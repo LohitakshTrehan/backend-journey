@@ -1,0 +1,19 @@
+import pg from 'pg';
+import { loadConfig } from './config.mjs';
+import { createApp } from './app.mjs';
+import { createPgStore } from './store-pg.mjs';
+import { createAuth } from './auth.mjs';
+import { googleSignIn } from './google.mjs';
+import { startServer } from './start-server.mjs';
+
+const config = loadConfig(); // crashes now, with a clear message, if the environment is wrong
+const pool = new pg.Pool({ connectionString: config.databaseUrl });
+const auth = createAuth({ pool, secureCookies: config.secureCookies });
+if (config.google) auth.router.use(googleSignIn({ auth, pool, secureCookies: config.secureCookies, ...config.google }));
+
+startServer({
+  app: createApp({ store: createPgStore(pool), auth, allowedOrigins: [config.publicUrl] }),
+  port: config.port,
+  timeoutMs: config.shutdownTimeoutMs,
+  onShutdown: () => pool.end(),
+});
