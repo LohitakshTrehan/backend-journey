@@ -1,0 +1,16 @@
+# Part II · Backend toolkit
+
+Part II adds what every production backend needs: users, security, caching, background work, API design, observability, load testing and containers. It runs from week 5 to week 12. It ends when your app survives a load test with sign-in, a cache, a background worker and metrics in place.
+
+| Chapter | Estimated hours | Week |
+| --- | --- | --- |
+| [6 · Authentication and authorization](06-authentication-and-authorization.md) | 7–9 | 5 |
+| [7 · Security essentials](07-security-essentials.md) | 6–8 | 6 |
+| 8 · Caching | 5–7 | 7 |
+| 9 · Background jobs and queues | 5–7 | 8 |
+| 10 · API design | 6–8 | 9 |
+| 11 · Observability | 6–8 | 10 |
+| 12 · Load testing and finding bottlenecks | 5–7 | 11 |
+| 13 · Containers, scaling and how services run | 6–8 | 12 |
+
+Every chapter keeps building `notes-app`. Each one's new files wait in `starters/chNN/` in your repo, and its tests join the suite, so all earlier tests keep running on every push.

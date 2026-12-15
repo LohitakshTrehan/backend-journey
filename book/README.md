@@ -13,7 +13,10 @@ This folder is a Markdown snapshot of the living book at https://claude.ai/artif
   3. [Your first API server](part-1-behind-the-api/03-your-first-api-server.md)
   4. [SQL and relational databases](part-1-behind-the-api/04-sql-and-relational-databases.md)
   5. [Shipping it](part-1-behind-the-api/05-shipping-it.md)
+- [Part II · Backend toolkit](part-2-backend-toolkit/README.md)
+  6. [Authentication and authorization](part-2-backend-toolkit/06-authentication-and-authorization.md)
+  7. [Security essentials](part-2-backend-toolkit/07-security-essentials.md)
 
-Parts II to VI are not written yet.
+Chapters 8 to 13 of Part II, and Parts III to VI, are not written yet.
 
 Known gaps and corrections: [ERRATA.md](ERRATA.md).

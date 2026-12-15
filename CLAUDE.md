@@ -34,7 +34,7 @@ Style: plain words, sentences under 25 words, specifics over adjectives, no fill
 
 ## Verification standard: nothing ships unverified
 
-- Run every lab: the starter fails and the reference solution passes. For Postgres tests, run `initdb` under `/var/lib/postgresql`, because the `postgres` user can't read the scratchpad.
+- Run every lab: the starter fails and the reference solution passes. Run the suite with `--test-concurrency=7` too: test files that share `notes_test` must still pass (the `npm test` script runs one file at a time). For Postgres tests, run `initdb` under `/var/lib/postgresql`, because the `postgres` user can't read the scratchpad.
 - Reproduce every Break it error and every number quoted, such as `EXPLAIN` timings and race outcomes.
 - Check that every external link loads.
 - Fact-check claims against primary sources: RFCs, official docs, the DDIA table of contents. Label estimates as approximate.
