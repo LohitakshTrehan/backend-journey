@@ -13,7 +13,7 @@ This repo pairs the book *From the Browser Down* with the owner's labs and notes
 ## Sources of truth
 
 - **The living book** is a Claude Doc: https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD (doc id `3b674196-58d5-43f7-9959-ec5bbd267c54`). Write and edit content there with the Claude Docs connector, then re-export to `book/`. Never edit `book/` by hand only.
-- Tab ids: Start here `5c684b03-a4dd` (body `84f201bc-58c4`), Part I `7b27aaed-1359` (body `b7eec7d9-facb`), Ch 1 `72fd0619-646a`, Ch 2 `e33dd85e-4e7b`, Ch 3 `a7096bcd-61cb`, Ch 4 `8eb90f07-c6cc`, Ch 5 `c729c047-14d5`. The Status dropdown enum is `1f5c225b-2075`. Each chapter tab nests under its Part tab, with orders `b01`, `b02` and so on. Each new Part tab gets the next order (`b2`, `b3`).
+- Tab ids: Start here `5c684b03-a4dd` (body `84f201bc-58c4`), Part I `7b27aaed-1359` (body `b7eec7d9-facb`), Ch 1 `72fd0619-646a`, Ch 2 `e33dd85e-4e7b`, Ch 3 `a7096bcd-61cb`, Ch 4 `8eb90f07-c6cc`, Ch 5 `c729c047-14d5`, Part II `2209e4e2-00b1` (body `9888bd2a-42c8`), Ch 6 `9f6eef19-7fc6` (body `2da68612-f653`), Ch 7 `d465a765-3a53` (body `5fa842f4-f209`). The Status dropdown enum is `1f5c225b-2075`. Each chapter tab nests under its Part tab, with orders `b01`, `b02` and so on. Each new Part tab gets the next order (`b2`, `b3`).
 - The full 50-chapter plan, timeline, lab setup and companions live in `book/00-start-here.md`.
 
 ## What every chapter contains, in this order
@@ -76,5 +76,6 @@ Verified on 2026-12-15: containers run, user-defined networks work, and publishe
 
 ## Progress
 
-- Written: Start here and Part I (Chapters 1 to 5).
-- Next: Part II (Chapters 6 to 13), with Part V's AI Chapters 36 and 37 alongside it.
+- Written: Start here, Part I (Chapters 1 to 5), and Part II Chapters 6 and 7.
+- Next: Part II in batches: Chapters 8 to 10 (caching, queues, API design), then 11 to 13 (observability, load testing, containers; Chapter 13 needs Docker, see above). Part V (AI) comes after Part IV.
+- Chapter 6 changed the app's contract: `createApp({ store, auth, ... })` requires `auth`, and tests that aren't about sign-in pass `fakeAuth()` from `test/helpers.mjs`. Store methods take `{ ownerId }`. Keep this in every later chapter's tests.

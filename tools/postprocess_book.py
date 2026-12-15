@@ -18,6 +18,7 @@ DIAGRAMS = {
     'A cross-stack design by week 36': 'roadmap.png',
     'A new connection costs': 'ch01-request-journey.png',
     'Every request passes': 'ch03-request-pipeline.png',
+    'Your server trades the code': 'ch06-sign-in-with-google.png',
 }
 
 
@@ -60,15 +61,30 @@ def diagrams(text, dest):
 # Plain-text tab names the export leaves behind -> relative links, by destination file name.
 LINKS = {
     '00-start-here.md': [
-        ('Written so far: Part I \u00b7 Behind the API, with all five chapters written, starting at 1 \u00b7 Following one request',
-         'Written so far: [Part I \u00b7 Behind the API](part-1-behind-the-api/README.md), with all five chapters written, '
-         'starting at [1 \u00b7 Following one request](part-1-behind-the-api/01-following-one-request.md)'),
+        ('Written so far: Part I \u00b7 Behind the API (Chapters 1 to 5) and Part II \u00b7 Backend toolkit',
+         'Written so far: [Part I \u00b7 Behind the API](part-1-behind-the-api/README.md) (Chapters 1 to 5) and '
+         '[Part II \u00b7 Backend toolkit](part-2-backend-toolkit/README.md)'),
+    ],
+    'part-1-behind-the-api/README.md': [
+        (f'| {name} |', f'| [{name}]({file}) |') for name, file in [
+            ('1 \u00b7 Following one request', '01-following-one-request.md'),
+            ('2 \u00b7 Networking', '02-networking.md'),
+            ('3 \u00b7 Your first API server', '03-your-first-api-server.md'),
+            ('4 \u00b7 SQL and relational databases', '04-sql-and-relational-databases.md'),
+            ('5 \u00b7 Shipping it', '05-shipping-it.md'),
+        ]
+    ],
+    'part-2-backend-toolkit/README.md': [
+        (f'| {name} |', f'| [{name}]({file}) |') for name, file in [
+            ('6 \u00b7 Authentication and authorization', '06-authentication-and-authorization.md'),
+            ('7 \u00b7 Security essentials', '07-security-essentials.md'),
+        ]
     ],
 }
 
 
 def links(text, dest):
-    for old, new in LINKS.get(dest.name, []):
+    for old, new in LINKS.get(f'{dest.parent.name}/{dest.name}', LINKS.get(dest.name, [])):
         if old not in text:
             print(f'warning: link text not found in {dest.name}: {old[:60]}', file=sys.stderr)
         text = text.replace(old, new)
