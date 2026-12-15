@@ -64,6 +64,67 @@ Verified on 2026-12-15: containers run, user-defined networks work, and publishe
 
 - 2026-12-15: Part V (AI engineering, Chapters 36 to 43) comes **after** Part IV, not alongside Parts II to IV. The core plan is 44 weeks: Part V runs weeks 37 to 44, and the optional Part VI weeks 45 to 58. Done in the doc and in `book/`.
 
+## The owner's working preferences
+
+- Before changing the book's structure, plan or numbering, explain the exact edits and wait for approval. Small fixes the owner asked for can go straight in.
+- Every edit lands in both places: first the doc, then `book/` in the repo. The owner expects them to stay in sync.
+- Write in batches of 2 or 3 chapters, and finish each batch completely, so a hard stop loses nothing. "Completely" means the doc, the starters, the exported `book/` files, the errata, the reference solutions and this file.
+- Stop and ask at real decision points. When the owner says "wait, I have questions", do nothing until they've asked them.
+- Be honest about what wasn't verified. Never say a step works unless it has run.
+- Ask before anything destructive. This session's GitHub connection can't delete remote branches (it answers 403), so ask the owner to delete them.
+- Hard problems and the Read alongside sections are mandatory. The owner chose them explicitly.
+
+## Git workflow
+
+- Commit on a short-lived `claude/<topic>` branch, fast-forward `main` to it, and push both. The owner approved this. End each commit message with the attribution lines from the session's system reminder.
+- The `reference-solutions` branch holds a working reference solution for every lab. **It is never merged into `main`**, so `main` stays spoiler-free.
+  - Use it to check each new chapter's starting state, and to build the next chapter on working code.
+  - Add each new chapter's solutions to it.
+  - `solutions/README.md` on that branch explains how to run them.
+
+## Promises earlier chapters make about later ones
+
+Keep these when writing those chapters:
+
+- **Chapter 3** says Chapter 10 makes `POST` safe to retry with idempotency keys. Its Hard problem 3 keeps keys in memory and says Chapter 10 moves them to the database.
+- **Chapters 1 and 3** say that Chapter 13 adds a supervisor that restarts crashed processes, and runs several identical copies behind a load balancer.
+- **Chapter 4** says Chapter 15 returns to SSTables and LSM-trees, and Chapter 20 covers isolation and concurrent transactions.
+- **Chapter 6:** login throttling is a hard problem there, and rate limiting proper is Chapter 26.
+- **Chapter 7:** security logging is a hard problem there, and structured logs are taught in Chapter 11.
+- **The Part II milestone:** the app survives a load test with sign-in, a cache, a background worker and metrics in place.
+- **Labs promised in the contents table:**
+  - 8, Caching: Redis cache-aside, measuring hit rate and p99 latency.
+  - 9, Background jobs and queues: a worker on Redis Streams, with retries and idempotency.
+  - 10, API design: pagination, idempotency keys, an OpenAPI spec and a small gRPC service.
+  - 11, Observability: structured logs, metrics and traces with OpenTelemetry.
+  - 12, Load testing: a k6 load test, then finding and fixing the slowest query.
+  - 13, Containers: Dockerize the app and run three instances behind a load balancer.
+
+## Editing the doc with the Claude Docs connector: pitfalls already hit
+
+- **Inline code** can't contain a backtick or `${...}`: the parser reads `$...$` as math and refuses the whole edit. Code blocks are fine.
+- **Widget code** can't use `top` as a variable name. Every typed `<text>` needs a literal `data-claude-text-id`. Take a screenshot after publishing, and fix overlaps.
+- **Whole-block replaces** need `ifHash` plus `ifRev`, taken from the read or the ack that showed that block. For small changes, use a `find` target with `"as":"text"`. Add `"nth"` when the phrase repeats.
+- **Answers and hints** go in `<details>` toggles. The export turns them into bullets, and `tools/postprocess_book.py` turns them back.
+- **A new chapter tab** nests under its Part tab with the next order (`b08`, and so on). Also update:
+  - the Part tab's chapter table (make the name a mention chip),
+  - the "Written so far" line on Start here,
+  - `LINKS` and `DIAGRAMS` in `tools/postprocess_book.py`.
+
+## Sandbox notes
+
+- **Postgres 16:** the binaries are in `/usr/lib/postgresql/16/bin`. The `postgres` user can't read the scratchpad, so keep its data under `/var/lib/postgresql`. Stop it when you're done.
+
+    ```bash
+    sudo -u postgres /usr/lib/postgresql/16/bin/initdb -D /var/lib/postgresql/lab-data -A trust -U postgres
+    sudo -u postgres /usr/lib/postgresql/16/bin/pg_ctl -D /var/lib/postgresql/lab-data -o "-p 5432 -k /var/lib/postgresql" -l /var/lib/postgresql/lab-data/log start
+    ```
+
+    Then create the `notes_test` database and use `TEST_DATABASE_URL=postgres://postgres@127.0.0.1/notes_test`.
+- **Redis 7** (`redis-server`) is installed, for Chapter 8.
+- **k6** is not installed. Chapter 12 needs it, so find an install route first.
+- **Never `rm -rf` a path built from a shell variable.** A safety check blocks it. Use fresh directory names instead.
+
 ## Repo layout and sync
 
 - `book/` is the Markdown export of the doc. After any doc edit:
@@ -71,6 +132,7 @@ Verified on 2026-12-15: containers run, user-defined networks work, and publishe
   2. Run `python3 tools/postprocess_book.py EXPORTED.md book/<path>.md`. It turns toggle bullets back into `<details>` blocks and swaps `*Diagram: ...*` placeholders for images.
   3. For a new diagram, save a screenshot (a widget `read` of kind `screenshot`) under `book/images/`, and add it to `DIAGRAMS` in the script.
   4. Turn tab names into relative links, then commit.
+- The next migration number is `003`. Test files live in `notes-app/test/*.test.mjs`. `npm test` runs one file at a time.
 - `labs/` holds standalone labs. `notes-app/` is the Part I app, starting at Chapter 3. `starters/chNN/` holds files added when the learner reaches that chapter. `notes/` holds the owner's write-ups and work log.
 - The owner works each chapter on a branch named `chNN` and opens a pull request. Claude reviews it like a senior backend engineer: run the tests, review the code, and give hints before answers.
 
