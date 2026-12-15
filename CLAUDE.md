@@ -41,6 +41,29 @@ Style: plain words, sentences under 25 words, specifics over adjectives, no fill
 - Before publishing a part, have a fresh reviewer (a subagent) read each chapter adversarially for technical errors, then fix what it finds.
 - Record anything not verified in `book/ERRATA.md`, and log every correction there.
 
+## Running Docker in this sandbox (Chapter 13 and later)
+
+Verified on 2026-12-15: containers run, user-defined networks work, and published ports are reachable from the host. A Compose setup of 3 replicas behind nginx spread 9 requests evenly, 3 to each.
+
+1. **Start the daemon** as a background task, then wait until `docker info` succeeds. Stop it when you're done.
+
+    ```bash
+    sudo -E env SSL_CERT_FILE=/root/.ccr/ca-bundle.crt HTTPS_PROXY="$HTTPS_PROXY" HTTP_PROXY="$HTTPS_PROXY" NO_PROXY="$NO_PROXY" dockerd
+    ```
+
+2. **Pull through a mirror.** Docker Hub refuses anonymous pulls here with `429 Too Many Requests`. Use Google's mirror, `mirror.gcr.io/library/<image>` (tested with `node:22-slim`, `nginx:alpine`, `postgres:16-alpine` and `redis:7-alpine`), or `public.ecr.aws/docker/library/<image>`. Dockerfiles in the book keep normal image names. Use the mirror names only in throwaway copies made for verification.
+3. **Builds that run `npm ci`** can't reach the npm registry from Docker's default network. To verify such a build, make a throwaway copy of the Dockerfile:
+    - Copy `/root/.ccr/ca-bundle.crt` into the build context as `proxy-ca.crt`.
+    - Just before `npm ci`, add `COPY proxy-ca.crt /tmp/proxy-ca.crt`.
+    - Run `npm ci` as `NODE_EXTRA_CA_CERTS=/tmp/proxy-ca.crt npm ci ...`.
+    - Build with `docker build --network host --build-arg HTTPS_PROXY="$HTTPS_PROXY" -f Dockerfile.sandbox .`.
+
+    Never put this workaround in the book's Dockerfiles: the owner's laptop doesn't need it.
+
+## Decisions
+
+- 2026-12-15: Part V (AI engineering, Chapters 36 to 43) comes **after** Part IV, not alongside Parts II to IV. The book still says "alongside" in several places, including Start here, the timeline, the roadmap diagram and the contents table. Change those once the owner approves the exact edits.
+
 ## Repo layout and sync
 
 - `book/` is the Markdown export of the doc. After any doc edit:
