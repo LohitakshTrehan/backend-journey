@@ -4,7 +4,7 @@ Your notes app gets a backend: a JSON API in Node with Express. You'll write the
 
 ## The request pipeline
 
-![The request pipeline](../images/ch03-request-pipeline.png)
+![Every request passes through the same pipeline, and errors have one exit](../images/ch03-request-pipeline.png)
 
 A request flows left to right. It leaves early only through the 404 handler, when no route matches, or through the error handler, when anything throws.
 
@@ -69,17 +69,14 @@ This chapter's server keeps notes in memory, which breaks two rules of productio
 
 ## Lab
 
-Create `notes-app/` at the top of your labs repo. It's the app you'll grow through Chapter 5.
+`notes-app/` is already in your repo, set up at this chapter's starting point. It's the app you'll grow through Chapter 5. Install its dependencies:
 
 ```bash
-mkdir notes-app && cd notes-app
-npm init -y
-npm pkg set type=module scripts.test='node --test "test/*.test.mjs"' scripts.start='node server.mjs'
-npm install express@5
-mkdir test
+cd notes-app
+npm install
 ```
 
-Add the four files below. Two are complete, `app.mjs` is yours to finish, and the tests define the API. Run `npm test`: only the health check passes at first. Make all 12 pass.
+The four files below are already in it, and the code here is the same, so you can read it here. Two are complete, `app.mjs` is yours to finish, and the tests define the API. Run `npm test`: only the health check passes at first. Make all 12 pass.
 
 `store-memory.mjs`, complete:
 

@@ -4,7 +4,7 @@ One `fetch()` call passes through nine stages before data comes back. This chapt
 
 ## The journey
 
-![One request, nine stages](../images/ch01-request-journey.png)
+![A new connection costs two round trips before the request is sent](../images/ch01-request-journey.png)
 
 Read the top row left to right, then the bottom row right to left. The shaded stages run once per connection, and everything else runs on every request.
 
@@ -105,7 +105,7 @@ Frameworks hide the fact that HTTP/1.1 is just text sent over TCP. Build a serve
 
 Every response also needs `Content-Length` (the body's size in bytes) and `Connection: close`.
 
-Create `labs/ch01-raw-http/` with the two files below, then run `node --test` there. All four tests fail at first, and your job is to make them pass.
+Both files are already in your repo at `labs/ch01-raw-http/`. The code below is the same, so you can read it here. Run `node --test` in that folder: all four tests fail at first, and your job is to make them pass.
 
 `server.mjs`, the starter:
 

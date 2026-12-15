@@ -70,13 +70,15 @@ Schema changes are code. Each change is a numbered SQL file, applied once in ord
 
 ## Lab
 
-You'll add tags to notes and move storage to Postgres. In `notes-app/`:
+You'll add tags to notes and move storage to Postgres. This chapter's files are in your repo at `starters/ch04/`, and the code below is the same, so you can read it here. From the repo root, copy them into the app, then set up the database:
 
 ```bash
+cp -R starters/ch04/. notes-app/
+cd notes-app
 npm install pg
+npm pkg set scripts.migrate='node migrate.mjs'
 createdb notes_dev
 createdb notes_test
-mkdir migrations
 ```
 
 The tests use `postgres://localhost/notes_test` and wipe it on every run. If your Postgres needs a user or password, set `TEST_DATABASE_URL`.
@@ -153,8 +155,6 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   await migrate(process.env.DATABASE_URL);
 }
 ```
-
-Also run `npm pkg set scripts.migrate='node migrate.mjs'`.
 
 ### Step 2: accept tags in the API
 
@@ -305,7 +305,7 @@ test('the database enforces its own rules, whatever the app checks', async () =>
 
 ### Step 4: run the real server on Postgres
 
-In `server.mjs`, replace the memory store with Postgres (Chapter 5 moves the URL into proper config):
+The `server.mjs` you copied in already uses Postgres instead of the memory store. Chapter 5 moves the database URL into proper config:
 
 ```js
 import pg from 'pg';

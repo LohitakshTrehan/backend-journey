@@ -68,8 +68,8 @@ Verified on 2026-12-15: containers run, user-defined networks work, and publishe
 
 - `book/` is the Markdown export of the doc. After any doc edit:
   1. Export each changed tab with the Claude Docs `export` tool, as markdown. It saves a file.
-  2. Turn `- Answer` and `- Hint ...` toggle bullets back into `<details>` blocks.
-  3. Replace `*Diagram: ...*` placeholders with screenshots in `book/images/`, taken with a widget `read` of kind `screenshot`.
+  2. Run `python3 tools/postprocess_book.py EXPORTED.md book/<path>.md`. It turns toggle bullets back into `<details>` blocks and swaps `*Diagram: ...*` placeholders for images.
+  3. For a new diagram, save a screenshot (a widget `read` of kind `screenshot`) under `book/images/`, and add it to `DIAGRAMS` in the script.
   4. Turn tab names into relative links, then commit.
 - `labs/` holds standalone labs. `notes-app/` is the Part I app, starting at Chapter 3. `starters/chNN/` holds files added when the learner reaches that chapter. `notes/` holds the owner's write-ups and work log.
 - The owner works each chapter on a branch named `chNN` and opens a pull request. Claude reviews it like a senior backend engineer: run the tests, review the code, and give hints before answers.

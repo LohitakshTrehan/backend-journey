@@ -70,6 +70,12 @@ CI runs your tests on every push, on a clean machine with its own Postgres, so a
 
 Five steps take the notes app from your laptop to a public URL. Steps 1 and 2 have tests. After Step 2, all 28 tests from Chapters 3 to 5 should pass.
 
+This chapter's files are in your repo at `starters/ch05/`, and the code below is the same, so you can read it here. From the repo root, copy them into the app:
+
+```bash
+cp -R starters/ch05/. notes-app/
+```
+
 ### Step 1: validated config
 
 `config.mjs`, the starter:
@@ -231,7 +237,7 @@ Then build the UI in `public/`: list notes, add one, filter by tag and delete. P
 
 ### Step 4: CI on every push
 
-Commit `package-lock.json`, and add a `.gitignore` containing `node_modules` and `.env`. Then add `.github/workflows/ci.yml` at the root of your repo:
+Commit `package-lock.json`. The `.gitignore` at the repo root already covers `node_modules` and `.env`. Then move the workflow you copied to the root of your repo, where GitHub looks for it, by running `mv notes-app/.github .` from the repo root. It contains:
 
 ```yaml
 name: ci

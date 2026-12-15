@@ -94,7 +94,7 @@ Last, open DevTools on any large site. Right-click the Network tab's column head
 
 ### Part B: a client that times every stage
 
-You'll write `timedGet(url)`, a small curl. It does the DNS lookup, TCP connect, TLS handshake and HTTP request by hand, and times each one. Create `labs/ch02-timed-get/` with the two files below, then run `node --test`. All four tests fail until you implement it. The tests start their own HTTP and HTTPS servers, using a certificate made with `openssl`, which macOS already has.
+You'll write `timedGet(url)`, a small curl. It does the DNS lookup, TCP connect, TLS handshake and HTTP request by hand, and times each one. Both files below are already in your repo at `labs/ch02-timed-get/`, so read them here and work there. Run `node --test` in that folder: all four tests fail until you implement it. The tests start their own HTTP and HTTPS servers, using a certificate made with `openssl`, which macOS already has.
 
 `timed-get.mjs`, the starter:
 

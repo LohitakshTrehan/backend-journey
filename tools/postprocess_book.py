@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""Turn a Claude Docs markdown export of one tab into its book/ version.
+
+Usage: python3 tools/postprocess_book.py EXPORTED.md book/part-1-behind-the-api/01-following-one-request.md
+
+- Toggle bullets ("- Answer", "- Hint ...") become collapsible <details> blocks.
+- "*Diagram: <title> (...)*" placeholders become images, using DIAGRAMS below.
+  A diagram missing from DIAGRAMS stays a placeholder and is reported: take a
+  screenshot of the widget, save it under book/images/, and add it here.
+"""
+import os
+import pathlib
+import re
+import sys
+
+# Start of a diagram's title -> image file under book/images/.
+DIAGRAMS = {
+    'Thirty-six weeks': 'roadmap.png',
+    'A new connection costs': 'ch01-request-journey.png',
+    'Every request passes': 'ch03-request-pipeline.png',
+}
+
+
+def toggles(text):
+    lines, out, i = text.split('\n'), [], 0
+    while i < len(lines):
+        m = re.match(r'^- ((Answer|Hint)[^\n]*)$', lines[i])
+        if not m:
+            out.append(lines[i])
+            i += 1
+            continue
+        j, body = i + 1, []
+        while j < len(lines) and (lines[j] == '' or lines[j].startswith('  ')):
+            body.append(lines[j][2:] if lines[j].startswith('  ') else '')
+            j += 1
+        while body and body[-1] == '':
+            body.pop()
+        while body and body[0] == '':
+            body.pop(0)
+        out += [f'<details><summary>{m.group(1)}</summary>', '', *body, '', '</details>', '']
+        i = j
+    return '\n'.join(out)
+
+
+def diagrams(text, dest):
+    book = next(p for p in [dest.parent, *dest.parent.parents] if p.name == 'book')
+
+    def swap(m):
+        title = m.group(1)
+        for prefix, image in DIAGRAMS.items():
+            if title.startswith(prefix):
+                rel = os.path.relpath(book / 'images' / image, dest.parent)
+                return f'![{title.split(" (")[0]}]({rel})'
+        print(f'warning: no image for diagram "{title}" in {dest}', file=sys.stderr)
+        return m.group(0)
+
+    return re.sub(r'^\*Diagram: (.+)\*$', swap, text, flags=re.M)
+
+
+def main(src, dest):
+    dest = pathlib.Path(dest).resolve()
+    text = diagrams(toggles(pathlib.Path(src).read_text()), dest)
+    dest.write_text(text.rstrip('\n') + '\n')
+
+
+if __name__ == '__main__':
+    main(*sys.argv[1:3])
