@@ -15,7 +15,7 @@ import sys
 
 # Start of a diagram's title -> image file under book/images/.
 DIAGRAMS = {
-    'Thirty-six weeks': 'roadmap.png',
+    'A cross-stack design by week 36': 'roadmap.png',
     'A new connection costs': 'ch01-request-journey.png',
     'Every request passes': 'ch03-request-pipeline.png',
 }
@@ -57,9 +57,27 @@ def diagrams(text, dest):
     return re.sub(r'^\*Diagram: (.+)\*$', swap, text, flags=re.M)
 
 
+# Plain-text tab names the export leaves behind -> relative links, by destination file name.
+LINKS = {
+    '00-start-here.md': [
+        ('Written so far: Part I \u00b7 Behind the API, with all five chapters written, starting at 1 \u00b7 Following one request',
+         'Written so far: [Part I \u00b7 Behind the API](part-1-behind-the-api/README.md), with all five chapters written, '
+         'starting at [1 \u00b7 Following one request](part-1-behind-the-api/01-following-one-request.md)'),
+    ],
+}
+
+
+def links(text, dest):
+    for old, new in LINKS.get(dest.name, []):
+        if old not in text:
+            print(f'warning: link text not found in {dest.name}: {old[:60]}', file=sys.stderr)
+        text = text.replace(old, new)
+    return text
+
+
 def main(src, dest):
     dest = pathlib.Path(dest).resolve()
-    text = diagrams(toggles(pathlib.Path(src).read_text()), dest)
+    text = links(diagrams(toggles(pathlib.Path(src).read_text()), dest), dest)
     dest.write_text(text.rstrip('\n') + '\n')
 
 

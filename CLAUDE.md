@@ -62,7 +62,7 @@ Verified on 2026-12-15: containers run, user-defined networks work, and publishe
 
 ## Decisions
 
-- 2026-12-15: Part V (AI engineering, Chapters 36 to 43) comes **after** Part IV, not alongside Parts II to IV. The book still says "alongside" in several places, including Start here, the timeline, the roadmap diagram and the contents table. Change those once the owner approves the exact edits.
+- 2026-12-15: Part V (AI engineering, Chapters 36 to 43) comes **after** Part IV, not alongside Parts II to IV. The core plan is 44 weeks: Part V runs weeks 37 to 44, and the optional Part VI weeks 45 to 58. Done in the doc and in `book/`.
 
 ## Repo layout and sync
 

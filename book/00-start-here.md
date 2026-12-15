@@ -2,7 +2,7 @@
 
 Dec 15, 2026 · @Lohitaksh Trehan
 
-This book turns an experienced frontend engineer into someone who can own a feature across the whole stack: backend, distributed systems, system design and AI. It runs about 36 weeks at 6 to 8 hours a week, plus 14 optional weeks of machine learning foundations, and every chapter ends in code you wrote and a note you can explain.
+This book turns an experienced frontend engineer into someone who can own a feature across the whole stack: backend, distributed systems, system design and AI. It runs about 44 weeks at 6 to 8 hours a week, plus 14 optional weeks of machine learning foundations, and every chapter ends in code you wrote and a note you can explain.
 
 ## How to use this book
 
@@ -24,13 +24,13 @@ Each chapter also has two optional sections. **Read alongside** lists the matchi
 
 ## Roadmap
 
-![Roadmap: thirty-six weeks from your first API to leading a cross-stack design](images/roadmap.png)
+![A cross-stack design by week 36, then AI engineering by week 44](images/roadmap.png)
 
-Each part ends in a milestone you can demonstrate. The At work row turns each part into evidence at your job. The AI chapters start in week 5.
+Each part ends in a milestone you can demonstrate. The At work row turns each part into evidence at your job. The AI chapters come after Part IV.
 
 ## Timeline
 
-At 6 to 8 hours a week, the core plan takes 36 weeks and the optional ML part 14 more. Dates assume you start on Monday Jan 4, 2027. Ask Claude to shift them for a different start date.
+At 6 to 8 hours a week, the core plan takes 44 weeks and the optional ML part 14 more. Dates assume you start on Monday Jan 4, 2027. Ask Claude to shift them for a different start date.
 
 | Part | Chapters | Weeks | Hours in total | Finish by |
 | --- | --- | --- | --- | --- |
@@ -38,14 +38,14 @@ At 6 to 8 hours a week, the core plan takes 36 weeks and the optional ML part 14
 | II · Backend toolkit | 6–13 | 5–12 | 48–64 | Mar 28, 2027 |
 | III · How systems scale | 14–23 | 13–24 | 72–96 | Jun 20, 2027 |
 | IV · System design | 24–35 | 25–36 | 72–96 | Sep 12, 2027 |
-| V · AI engineering, alongside II to IV | 36–43 | 5–36 | About 1.5 a week, inside the totals above | Sep 12, 2027 |
-| VI · ML foundations, optional | 44–50 | 37–50 | 84–112 | Dec 19, 2027 |
+| V · AI engineering | 36–43 | 37–44 | 48–64 | Nov 7, 2027 |
+| VI · ML foundations, optional | 44–50 | 45–58 | 84–112 | Feb 13, 2028 |
 
 Expect launches, on-call weeks and holidays to cost a few weeks a year. If you fall behind, drop a stretch goal before you drop a write-up.
 
 ## Contents and progress
 
-The book has 50 chapters in six parts. The AI chapters in Part V run alongside Parts II to IV, one session a week. Part VI, machine learning foundations, is optional and runs from week 37 to week 50. Each chapter gets its own tab when you reach it, and lists its own readings from DDIA, AlgoMaster and free sources. Update the Status column as you go.
+The book has 50 chapters in six parts. Part V, AI engineering, comes after Part IV. Part VI, machine learning foundations, is optional and runs from week 45 to week 58. Each chapter gets its own tab when you reach it, and lists its own readings from DDIA, AlgoMaster and free sources. Update the Status column as you go.
 
 **Tabs, in order:**
 
@@ -89,14 +89,14 @@ The book has 50 chapters in six parts. The AI chapters in Part V run alongside P
 | 33 | IV | Batch and stream processing | MapReduce word count; a stream consumer | DDIA ch. 10, 11 | Not started |
 | 34 | IV | Reliability and operations | Write an SLO; cause an outage and write its postmortem | SRE book: Service Level Objectives, Postmortem Culture | Not started |
 | 35 | IV | Leading a design at Google | Your real cross-stack design doc | DDIA ch. 12 | Not started |
-| 36 | V, with Part II | How LLMs work, for engineers | Experiments with tokens, context windows, sampling and images as input | AlgoMaster Generative AI: Foundations | Not started |
-| 37 | V, with Part II | Calling models from a backend | A streaming endpoint with server-side keys and cost tracking | AlgoMaster Generative AI: Tooling & Frameworks | Not started |
-| 38 | V, with Part III | Embeddings and vector search | Semantic search over your notes with pgvector, then hybrid search with BM25 | AlgoMaster RAG: Embeddings, Vector Databases | Not started |
-| 39 | V, with Part III | RAG pipelines | Chunking, retrieval, re-ranking and citations over your own write-ups | AlgoMaster RAG: Retrieval Techniques, Optimization | Not started |
-| 40 | V, with Part III | Evals | An eval set that scores retrieval recall and answer faithfulness | AlgoMaster RAG: Deployment & Scaling (evaluation) | Not started |
-| 41 | V, with Part IV | Prompting, RAG or fine-tuning? | Compare a prompt, RAG and a small LoRA fine-tune on one task | AlgoMaster Generative AI: Generative Models (fine-tuning) | Not started |
-| 42 | V, with Part IV | Tool use and agents | An agent that calls your notes API | AlgoMaster Generative AI: Tooling & Frameworks | Not started |
-| 43 | V, with Part IV | Shipping AI features | Streaming UX, fallbacks, guardrails and grounding; pitch one for your product | AlgoMaster Generative AI: Ethics & Safety | Not started |
+| 36 | V | How LLMs work, for engineers | Experiments with tokens, context windows, sampling and images as input | AlgoMaster Generative AI: Foundations | Not started |
+| 37 | V | Calling models from a backend | A streaming endpoint with server-side keys and cost tracking | AlgoMaster Generative AI: Tooling & Frameworks | Not started |
+| 38 | V | Embeddings and vector search | Semantic search over your notes with pgvector, then hybrid search with BM25 | AlgoMaster RAG: Embeddings, Vector Databases | Not started |
+| 39 | V | RAG pipelines | Chunking, retrieval, re-ranking and citations over your own write-ups | AlgoMaster RAG: Retrieval Techniques, Optimization | Not started |
+| 40 | V | Evals | An eval set that scores retrieval recall and answer faithfulness | AlgoMaster RAG: Deployment & Scaling (evaluation) | Not started |
+| 41 | V | Prompting, RAG or fine-tuning? | Compare a prompt, RAG and a small LoRA fine-tune on one task | AlgoMaster Generative AI: Generative Models (fine-tuning) | Not started |
+| 42 | V | Tool use and agents | An agent that calls your notes API | AlgoMaster Generative AI: Tooling & Frameworks | Not started |
+| 43 | V | Shipping AI features | Streaming UX, fallbacks, guardrails and grounding; pitch one for your product | AlgoMaster Generative AI: Ethics & Safety | Not started |
 | 44 | VI, optional | Just enough math for ML | Gradient descent fitting a line, in NumPy | 3Blue1Brown, Essence of Linear Algebra; AlgoMaster ML: Mathematical Foundations | Not started |
 | 45 | VI, optional | The ML workflow: data, features and evaluation | A spam classifier in scikit-learn, judged by precision and recall | [Google ML Crash Course](https://developers.google.com/machine-learning/crash-course); AlgoMaster ML: Core ML Concepts | Not started |
 | 46 | VI, optional | Classic models: regression, trees and boosting | House prices with gradient boosting; clustering with k-means | AlgoMaster ML: Supervised Learning, Unsupervised Learning | Not started |
@@ -124,7 +124,7 @@ Labs run on a personal laptop under a personal GitHub account, not on a corp mac
 
 On Linux, use your package manager's packages of the same names.
 
-**The labs repo.** Create an empty private repo named `backend-journey` and share its name with Claude. Claude adds a folder per chapter (`labs/ch01-…`) with starter code and failing tests. You write the code, add your write-up as `notes/ch01.md`, and push. Claude then pulls, runs the tests and reviews your work.
+**The labs repo** is [LohitakshTrehan/backend-journey](https://github.com/LohitakshTrehan/backend-journey). Every starter file and test in the labs is already there: `labs/` for Chapters 1 and 2, `notes-app/` for Chapters 3 to 5, and `starters/` for the files that Chapters 4 and 5 add. The book itself is in `book/` as Markdown. Work each chapter on its own branch, write `notes/chNN.md`, then push and open a pull request. Claude pulls it, runs the tests and reviews your code.
 
 ## Companions
 
