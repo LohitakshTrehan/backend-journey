@@ -15,3 +15,5 @@ This folder is a Markdown snapshot of the living book at https://claude.ai/artif
   5. [Shipping it](part-1-behind-the-api/05-shipping-it.md)
 
 Parts II to VI are not written yet.
+
+Known gaps and corrections: [ERRATA.md](ERRATA.md).

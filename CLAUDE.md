@@ -1,0 +1,57 @@
+# Instructions for Claude
+
+This repo pairs the book *From the Browser Down* with the owner's labs and notes. Read this first in every session.
+
+## The owner and the goal
+
+- An L5 frontend engineer at Google with 8 years of frontend experience. New to backend.
+- Goal: reach L6 by owning features across the whole stack, covering backend, distributed systems, system design and AI. In product orgs, L6 engineers are almost always cross-stack.
+- Wants practical depth, not rote learning: build it, break it, explain it, then use it at work.
+- Studies 6 to 8 hours a week. The timeline in the book assumes a start on Monday 2027-01-04.
+- Has full access to *Designing Data-Intensive Applications* (DDIA, first edition) and to AlgoMaster Premium.
+
+## Sources of truth
+
+- **The living book** is a Claude Doc: https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD (doc id `3b674196-58d5-43f7-9959-ec5bbd267c54`). Write and edit content there with the Claude Docs connector, then re-export to `book/`. Never edit `book/` by hand only.
+- Tab ids: Start here `5c684b03-a4dd` (body `84f201bc-58c4`), Part I `7b27aaed-1359` (body `b7eec7d9-facb`), Ch 1 `72fd0619-646a`, Ch 2 `e33dd85e-4e7b`, Ch 3 `a7096bcd-61cb`, Ch 4 `8eb90f07-c6cc`, Ch 5 `c729c047-14d5`. The Status dropdown enum is `1f5c225b-2075`. Each chapter tab nests under its Part tab, with orders `b01`, `b02` and so on. Each new Part tab gets the next order (`b2`, `b3`).
+- The full 50-chapter plan, timeline, lab setup and companions live in `book/00-start-here.md`.
+
+## What every chapter contains, in this order
+
+1. **Lead.** One or two sentences that state the point.
+2. **Lesson.** Start from what a frontend engineer already knows. Use tables for comparisons and a diagram where the shape matters.
+3. **Read alongside.** First "Core, this week", then "Go deeper". Always include:
+   - the exact DDIA section (first-edition chapter and section title),
+   - specific AlgoMaster lessons with URLs (courses include Computer Networks, API Design, System Design, SQL Interview, Microservices, Kafka, Operating Systems, Go and AI Engineering; the newsletter is blog.algomaster.io),
+   - free sources, every link checked.
+4. **Lab.** A starter and tests. The starter must fail and a reference solution must pass. Never commit solutions.
+5. **Break it.** Three or four deliberate failures, each with the exact error the learner will see.
+6. **Check.** Five questions, with answers in toggles.
+7. **Hard problems.** Four or five genuinely hard builds or puzzles, each with "done when" criteria. Reasoning answers go in toggles. Add AlgoMaster interview-question sets where they fit.
+8. **Write-up** (`notes/chNN.md`) and **At work**: a task in the owner's real job, logged in `notes/work-log.md`.
+
+Style: plain words, sentences under 25 words, specifics over adjectives, no filler.
+
+## Verification standard: nothing ships unverified
+
+- Run every lab: the starter fails and the reference solution passes. For Postgres tests, run `initdb` under `/var/lib/postgresql`, because the `postgres` user can't read the scratchpad.
+- Reproduce every Break it error and every number quoted, such as `EXPLAIN` timings and race outcomes.
+- Check that every external link loads.
+- Fact-check claims against primary sources: RFCs, official docs, the DDIA table of contents. Label estimates as approximate.
+- Before publishing a part, have a fresh reviewer (a subagent) read each chapter adversarially for technical errors, then fix what it finds.
+- Record anything not verified in `book/ERRATA.md`, and log every correction there.
+
+## Repo layout and sync
+
+- `book/` is the Markdown export of the doc. After any doc edit:
+  1. Export each changed tab with the Claude Docs `export` tool, as markdown. It saves a file.
+  2. Turn `- Answer` and `- Hint ...` toggle bullets back into `<details>` blocks.
+  3. Replace `*Diagram: ...*` placeholders with screenshots in `book/images/`, taken with a widget `read` of kind `screenshot`.
+  4. Turn tab names into relative links, then commit.
+- `labs/` holds standalone labs. `notes-app/` is the Part I app, starting at Chapter 3. `starters/chNN/` holds files added when the learner reaches that chapter. `notes/` holds the owner's write-ups and work log.
+- The owner works each chapter on a branch named `chNN` and opens a pull request. Claude reviews it like a senior backend engineer: run the tests, review the code, and give hints before answers.
+
+## Progress
+
+- Written: Start here and Part I (Chapters 1 to 5).
+- Next: Part II (Chapters 6 to 13), with Part V's AI Chapters 36 and 37 alongside it.
