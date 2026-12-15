@@ -1,0 +1,307 @@
+# 1 · Following one request, from click to database
+
+One `fetch()` call passes through nine stages before data comes back. This chapter names each stage. In the lab you measure them, then build the server end yourself on a raw TCP socket.
+
+## The journey
+
+![One request, nine stages](../images/ch01-request-journey.png)
+
+Read the top row left to right, then the bottom row right to left. The shaded stages run once per connection, and everything else runs on every request.
+
+## Step by step
+
+Stages 2 to 4 happen once per connection, not once per request. A reused connection skips straight to stage 5, which is why keep-alive and HTTP/2 matter so much.
+
+1. **The browser checks its caches.** Before any network work, the browser checks its HTTP cache and any service worker. You know this stage already: a fresh `Cache-Control: max-age` hit never leaves the machine.
+2. **DNS turns the name into an IP address.** `api.example.com` becomes an address like `142.250.72.14`. The operating system asks a resolver, which may ask other servers. Every answer carries a TTL, so most lookups come from a cache, like a memoized function.
+3. **TCP opens a connection.** TCP gives two machines a reliable, ordered stream of bytes. Opening it takes a handshake (SYN, SYN-ACK, ACK) that costs one round trip before any data moves.
+4. **TLS secures the connection.** The server proves who it is with a certificate, and both sides agree on encryption keys. TLS 1.3 costs one more round trip. This is the "s" in https.
+5. **The request is sent.** In HTTP/1.1 a request is plain text: a request line (`GET /api/notes HTTP/1.1`), headers, a blank line, then an optional body. HTTP/2 and HTTP/3 carry the same information as binary frames, many requests at once on one connection.
+6. **The edge receives it.** Large services don't expose app servers to the internet. A load balancer or reverse proxy at the edge ends the TLS connection and forwards the request to a healthy server. At Google, that edge is the Google Front End (GFE).
+7. **The application server runs a handler.** A router matches the method and path to a handler function, much like a frontend router matches a URL to a component. Middleware runs first: authentication, logging, rate limits. Then the handler runs the business logic.
+8. **The handler calls other services and the database.** Few handlers work alone. They call other services over RPC and read or write a database. This usually takes most of the server's time, and it's what Parts II and III are about.
+9. **The response travels back.** The handler returns a status code, headers and a body. Headers such as `Cache-Control` and `ETag` decide whether stage 1 can skip the whole trip next time.
+
+## Where the time goes
+
+Network round trips dominate: one California–Europe round trip costs as much as about a million memory reads. The figures below are approximate, in the spirit of the well-known "latency numbers every programmer should know" list. The last column rescales them to human time.
+
+| Operation | Approximate time | If 1 ns were 1 second |
+| --- | --- | --- |
+| Read from main memory | 100 ns | about 2 minutes |
+| Random read from an SSD | 20–150 µs | 6 hours to 2 days |
+| Round trip inside one data center | 0.5 ms | about 6 days |
+| One frame at 60 fps | 16 ms | about 6 months |
+| Round trip from a user to a nearby data center | 10–50 ms | 4 months to 1.5 years |
+| Round trip from California to Europe | 150 ms | about 5 years |
+
+So designs that remove round trips usually win: reused connections, CDNs close to users, caches, and batching many requests into one. You already do this in the frontend with bundling, `preconnect` and avoiding request waterfalls. The backend version is avoiding chains of sequential calls, like one database query per item in a list (the "N+1 query" problem).
+
+## Words to know
+
+| Term | Meaning | Frontend cousin |
+| --- | --- | --- |
+| Round trip time (RTT) | Time for a message to reach the other side and a reply to come back | The gap you see when you ping a host |
+| Latency | Time one request takes from start to finish | A request's duration in the Network tab |
+| Throughput | How many requests a system handles per second | Frames per second, for servers |
+| Port | A number that picks which program on a machine gets a connection | The `:3000` in `localhost:3000` |
+| Load balancer | Spreads incoming requests across many identical servers | None; it's new |
+| Handler | The function that runs for one method and path | A route's component |
+| Middleware | Code that runs around every handler, such as auth or logging | A `fetch` wrapper or interceptor |
+| Stateless server | Keeps nothing between requests, so any server can take any request | A pure function with no local state |
+| RPC | Calling a function on another machine, with a typed contract | `fetch()` with a generated client |
+
+## Read alongside
+
+**Core, this week:**
+
+- **DDIA** chapter 1, section "Describing Performance": why averages hide slow requests, and how percentiles such as p99 work.
+- **AlgoMaster** Computer Networks: [What Happens When You Type a URL](https://algomaster.io/learn/computer-networks/what-happens-when-you-type-a-url), the same journey in more detail.
+- **AlgoMaster** Computer Networks: [20 Must-Know Networking Concepts](https://algomaster.io/learn/computer-networks/20-must-know-networking-concepts), a video overview of the vocabulary.
+- **Free:** [High Performance Browser Networking, chapter 1](https://hpbn.co/primer-on-latency-and-bandwidth/), on where latency comes from physically.
+
+**Go deeper:**
+
+- **AlgoMaster** Computer Networks: [Where Latency Comes From](https://algomaster.io/learn/computer-networks/where-latency-comes-from) and [Latency vs Throughput vs Bandwidth](https://algomaster.io/learn/computer-networks/latency-vs-throughput-vs-bandwidth).
+- **AlgoMaster** System Design: [Proxy vs Reverse Proxy](https://algomaster.io/learn/system-design/proxy-vs-reverse-proxy), the edge from stage 6.
+- **AlgoMaster** newsletter: [Client-Server Architecture Explained](https://blog.algomaster.io/p/client-server-architecture-explained).
+- **Free:** [what-happens-when](https://github.com/alex/what-happens-when), an exhaustive walk from keypress to pixels.
+- **Free:** [Latency numbers by year](https://colin-scott.github.io/personal_website/research/interactive_latency.html), an interactive version of this chapter's table.
+- **Free:** [The Tail at Scale](https://research.google/pubs/the-tail-at-scale/), Jeff Dean and Luiz Barroso's paper on why slow outliers dominate large systems. It's needed for Hard problem 4.
+
+## Lab
+
+Part A takes about 20 minutes and measures stages 2 to 9 on a real site. Part B takes one or two sessions: you build stage 7 yourself, with nothing but a TCP socket.
+
+### Part A: time a real request
+
+Run this three times:
+
+```bash
+curl -s -o /dev/null -w "dns        %{time_namelookup}s\nconnect    %{time_connect}s\ntls        %{time_appconnect}s\nfirst byte %{time_starttransfer}s\ntotal      %{time_total}s\n" https://www.wikipedia.org
+```
+
+Each number counts from the start of the request, so subtract to get each stage:
+
+- **TCP handshake** = connect − dns
+- **TLS handshake** = tls − connect
+- **Server time plus one round trip** = first byte − tls
+
+Then run `ping -c 3 www.wikipedia.org`. The TCP handshake should take about one ping round trip, because that's what a handshake costs. If ping is blocked, try another site.
+
+Next, run `curl -v https://www.wikipedia.org -o /dev/null`. Lines starting with `*` are curl's notes on the connection and TLS, `>` lines are what you sent, and `<` lines are what came back.
+
+Last, open Chrome DevTools on any site, click a request in the Network tab, and open **Timing**. Match "DNS Lookup", "Initial connection", "SSL" and "Waiting for server response" to the stages above. Save all your numbers in `notes/ch01.md`.
+
+### Part B: an HTTP server on a raw TCP socket
+
+Frameworks hide the fact that HTTP/1.1 is just text sent over TCP. Build a server using only `node:net`, without the `http` module.
+
+| Request | Status | Content-Type | Body |
+| --- | --- | --- | --- |
+| `GET /` | 200 OK | `text/plain` | `hello from a raw socket` |
+| `GET /time` | 200 OK | `application/json` | `{"now":"<current time, ISO format>"}` |
+| Anything else | 404 Not Found | `text/plain` | `no route for <path>`, with the path decoded by `decodeURIComponent` |
+
+Every response also needs `Content-Length` (the body's size in bytes) and `Connection: close`.
+
+Create `labs/ch01-raw-http/` with the two files below, then run `node --test` there. All four tests fail at first, and your job is to make them pass.
+
+`server.mjs`, the starter:
+
+```js
+import net from 'node:net';
+
+const PORT = Number(process.env.PORT ?? 3000);
+
+const server = net.createServer((socket) => {
+  socket.once('data', (chunk) => {
+    const request = chunk.toString('utf8');
+    console.log(request); // 1. Look at what the client actually sent.
+
+    // 2. TODO: read the method and path from the first line, e.g. "GET /time HTTP/1.1".
+    // 3. TODO: choose a status, a content type and a body for "/", "/time" and anything else.
+    // 4. TODO: write the response: a status line, headers, a blank line, then the body.
+    //    Every line ends with "\r\n". Content-Length is the body's size in bytes.
+    socket.end();
+  });
+});
+
+server.listen(PORT, () => console.log(`listening on http://localhost:${PORT}`));
+```
+
+`server.test.mjs`, the tests:
+
+```js
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import net from 'node:net';
+
+const PORT = 3001;
+let server;
+
+before(async () => {
+  server = spawn('node', ['server.mjs'], { env: { ...process.env, PORT: String(PORT) }, stdio: 'ignore' });
+  for (let i = 0; i < 30; i++) {
+    try { await fetch(`http://localhost:${PORT}/`); return; } catch { await new Promise((r) => setTimeout(r, 100)); }
+  }
+  throw new Error('server did not start on port 3001');
+});
+after(() => server.kill());
+
+function rawGet(path) {
+  return new Promise((resolve, reject) => {
+    const socket = net.connect(PORT, 'localhost', () => {
+      socket.write(`GET ${path} HTTP/1.1\r\nHost: localhost\r\n\r\n`);
+    });
+    const chunks = [];
+    socket.on('data', (c) => chunks.push(c));
+    socket.on('end', () => resolve(Buffer.concat(chunks)));
+    socket.on('error', reject);
+    socket.setTimeout(2000, () => reject(new Error('no response within 2s: did you end the socket?')));
+  });
+}
+
+test('GET / answers 200 with a plain-text greeting', async () => {
+  const res = await fetch(`http://localhost:${PORT}/`);
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type'), /^text\/plain/);
+  assert.equal(await res.text(), 'hello from a raw socket');
+});
+
+test('GET /time answers 200 with JSON holding the current time', async () => {
+  const res = await fetch(`http://localhost:${PORT}/time`);
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type'), /^application\/json/);
+  const body = await res.json();
+  assert.ok(Math.abs(Date.parse(body.now) - Date.now()) < 5000, 'now should be an ISO date close to the current time');
+});
+
+test('an unknown path answers 404 and names the path', async () => {
+  const res = await fetch(`http://localhost:${PORT}/nope`);
+  assert.equal(res.status, 404);
+  assert.equal(await res.text(), 'no route for /nope');
+});
+
+test('the raw response has a status line, and Content-Length counts bytes', async () => {
+  const raw = await rawGet('/caf%C3%A9');
+  const text = raw.toString('utf8');
+  assert.match(text, /^HTTP\/1\.1 404 Not Found\r\n/);
+  const split = raw.indexOf('\r\n\r\n');
+  assert.ok(split > 0, 'headers must end with a blank line (\\r\\n\\r\\n)');
+  const headers = raw.subarray(0, split).toString('utf8');
+  const body = raw.subarray(split + 4);
+  assert.equal(body.toString('utf8'), 'no route for /café', 'decode the path before echoing it');
+  const length = Number(/content-length:\s*(\d+)/i.exec(headers)?.[1]);
+  assert.equal(length, body.length, 'Content-Length must equal the body size in bytes');
+});
+```
+
+When all four pass, run `node server.mjs`, open `http://localhost:3000/time` in a browser and read the raw request your server printed. Note which headers the browser sent that curl didn't.
+
+<details><summary>Hint 1: reading the request</summary>
+
+The first line of the request holds three parts separated by spaces: the method, the path and the version. Split the request on `\r\n`, take the first line, then split it on spaces.
+
+</details>
+
+<details><summary>Hint 2: the last test still fails</summary>
+
+`body.length` counts UTF-16 code units, not bytes. The character é is one code unit but two bytes in UTF-8. Node's `Buffer` has a function that counts bytes.
+
+</details>
+
+## Break it
+
+Make each change on a copy of your working server, run it, and request it with `curl -s -S http://localhost:3000/`. Write down what curl prints and why.
+
+1. **Lie about the length.** Add 10 to `Content-Length`. curl prints `curl: (18) transfer closed with 10 bytes remaining to read`. The client trusts the header to know when the body ends, so a wrong length means a truncated or hanging response.
+2. **Be slow.** Wrap the response in `setTimeout(..., 2000)`, then rerun the Part A timing command against `http://localhost:3000/`. Only "first byte" grows, by 2 seconds. That's server time, the same thing DevTools calls "Waiting for server response".
+3. **Crash.** Throw an error inside the handler for one path, then request it. curl prints `curl: (52) Empty reply from server`. Request any path again and you get `curl: (7) Failed to connect`, because the whole process died. One bad request took the server down for everyone. Real servers catch errors per request and run under a supervisor that restarts them, which is what Chapter 3 and Chapter 13 add.
+
+## Check
+
+Answer each question in your own words before opening its answer.
+
+**1. Which of the nine stages happen once per connection, and which happen on every request?**
+
+<details><summary>Answer</summary>
+
+DNS, TCP and TLS (stages 2 to 4) happen once per connection, and DNS is often cached across connections too. Stages 1 and 5 to 9 happen on every request. Reusing a connection skips the round trips of stages 3 and 4.
+
+</details>
+
+**2. curl reports dns 0.020s, connect 0.090s, tls 0.200s and first byte 0.450s. How long did the TCP handshake, the TLS handshake and the server part take?**
+
+<details><summary>Answer</summary>
+
+TCP took 0.070s (0.090 − 0.020) and TLS took 0.110s (0.200 − 0.090). The server part plus one round trip took 0.250s (0.450 − 0.200). The TCP handshake suggests a round trip of about 70 ms, so the server itself spent about 180 ms.
+
+</details>
+
+**3. A server is 100 ms away, round trip. With TLS 1.3, what's the shortest possible time to first byte on a new connection, ignoring DNS and server time? And on a reused connection?**
+
+<details><summary>Answer</summary>
+
+A new connection needs 300 ms: one round trip each for TCP, TLS and the request itself. A reused connection needs 100 ms, only the request's own round trip.
+
+</details>
+
+**4. Why must Content-Length count bytes rather than characters, and what happens when it's wrong?**
+
+<details><summary>Answer</summary>
+
+TCP carries bytes, and the client reads exactly Content-Length bytes to find where the body ends. A character such as é takes two bytes in UTF-8. Too small a length cuts the body off. Too large a length leaves the client waiting for bytes that never come, or failing when the connection closes.
+
+</details>
+
+**5. When your server crashed, what would a user of a frontend calling it see? What prevents this in production?**
+
+<details><summary>Answer</summary>
+
+`fetch()` rejects with a network error ("Failed to fetch") instead of returning an HTTP status, so error handling written for a 500 never runs. Every later request fails too, until the process restarts. Production prevents this in three ways: per-request error handling that returns a 500, a supervisor that restarts crashed processes, and several instances behind a load balancer.
+
+</details>
+
+## Hard problems
+
+Optional, and harder than the lab. This is where depth comes from.
+
+**1. Keep-alive, the framing problem.** Make your raw server keep connections open and serve many requests on one socket. It must handle one request split across several `data` events, and two requests arriving in a single `data` event. Done when curl fetching two URLs in one command reports `num_connects` 0 for the second, and a test that writes two requests in one `socket.write` gets two correct responses in order. Every protocol built on TCP has to solve this, because TCP delivers a stream of bytes, not messages.
+
+**2. Request bodies.** Add `POST /echo`, which returns the body it received. Use `Content-Length` to find the end of the body, even when it arrives in many chunks. Answer 400 when the header is missing or invalid, and 413 for bodies over 1 MB, without reading the rest. Test it with a 5 MB file and `curl --data-binary @file`.
+
+**3. Estimate, then measure.** A page makes 30 API calls to one origin over HTTP/1.1, with 6 connections and no warm connections. The round trip is 120 ms, each call spends 40 ms in the server, and TLS 1.3 is in use. Estimate the time until all 30 finish. Then estimate it for HTTP/2 on one connection. Finally, check your estimate: add a 40 ms delay to your server and write a client that limits itself to 6 concurrent requests.
+
+<details><summary>Answer</summary>
+
+HTTP/1.1 needs 240 ms of setup (TCP and TLS, one round trip each), then 5 rounds of 6 calls at 160 ms each: about 1,040 ms. HTTP/2 needs the same 240 ms of setup, then one round of 160 ms with all 30 calls in flight: about 400 ms. Both ignore bandwidth and slow start.
+
+</details>
+
+**4. The tail at scale.** A request fans out to 100 servers in parallel and waits for all of them. Each server answers in 10 ms 99% of the time and in 1 second 1% of the time. What fraction of user requests take at least 1 second? Then read *The Tail at Scale* and explain two techniques Google uses to fix this.
+
+<details><summary>Answer</summary>
+
+A request stays fast only if all 100 servers are fast: 0.99^100 ≈ 0.37. So about 63% of requests take at least 1 second, although each server is slow only 1% of the time. The paper describes hedged requests (send a second copy after a short delay and use whichever answers first) and tied requests (send to two servers that cancel each other once one starts).
+
+</details>
+
+## Write-up
+
+Add one page to `notes/ch01.md` covering three things:
+
+- What happens between `fetch('/api/notes')` and the response, explained to a frontend engineer who has never thought about it, using your own measured numbers
+- One thing that surprised you
+- One question you still have. Post it as a comment on this tab and send it to Claude.
+
+## At work
+
+This is the first entry in your L6 work log, and it takes about two hours.
+
+1. Pick one API request your product's UI makes, from the Network tab.
+2. Find what receives it in the backend: the service, then the handler function. Your team's request tracing and code search tools will get you there.
+3. List every service and datastore that handler calls, in order.
+4. Ask a backend teammate to check your list over 30 minutes. That conversation also starts the relationship you'll lean on from Chapter 3 onward.
+5. Log it: which request, which handler, which hops, and who reviewed it.
