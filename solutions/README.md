@@ -17,7 +17,7 @@ Postgres must be running (see "Sandbox notes" in `CLAUDE.md` on `main`), with a 
 cp -R solutions/notes-app /tmp/notes-check && cd /tmp/notes-check
 npm ci
 TEST_DATABASE_URL=postgres://postgres@127.0.0.1/notes_test npm test   # expect 55 of 55
-TEST_DATABASE_URL=postgres://postgres@127.0.0.1/notes_test node --test --test-concurrency=7 "test/*.test.mjs"   # files sharing notes_test may fail here; npm test runs one at a time
+TEST_DATABASE_URL=postgres://postgres@127.0.0.1/notes_test node --test --test-concurrency=7 "test/*.test.mjs"   # must pass too: each Postgres test file makes its own notes_test_<name> database
 ```
 
 For a lab: copy the starter's test file next to the solution, then run `node --test` there.
