@@ -69,6 +69,15 @@ Verified on 2026-12-15: containers run, user-defined networks work, and publishe
 
 ## Decisions
 
+- 2026-12-16: **The plan was renumbered** (owner approved the exact edits). It now has 60 chapters in seven parts, and the core plan is 48 weeks:
+  - **Chapter 14, Designing code: interfaces, patterns and async concurrency**, is new: the last chapter of Part II (week 13), in Node. The owner asked for a short LLD chapter before Part III; placing it after Chapter 13 is the only spot that renumbers no written chapter.
+  - Part III is Chapters 15 to 24 (weeks 14 to 25), in the same order: Go in a week is 15, Storage engines 16, and so on to the Google papers at 24.
+  - Part IV is Chapters 25 to 39 (weeks 26 to 40). It gains three chapters: **28 Traffic spikes and live events** (spike test, load shedding, a concurrency limit, scaling ahead of a scheduled match: the owner's India v Pakistan cricket case), **33 Bookings and flash sales** (no oversell, holds that expire) and **34 Payments and ledgers** (double-entry ledger, transfers safe to retry, reconciliation).
+  - Part V is Chapters 40 to 47 (weeks 41 to 48), Part VI (optional) 48 to 54 (weeks 49 to 62), and the new **Part VII, Low-level design in detail** (optional, last) 55 to 60 (weeks 63 to 68). Part VII's language is chosen when it is written.
+  - Finish dates: Part II Apr 4, 2027; III Jun 27; IV Oct 10; V Dec 5, 2027; VI Mar 12, 2028; VII Apr 23, 2028.
+  - Written chapters cite later chapters in only five places (Chapter 4: 16 and 21; Chapter 10: 18) plus the comment in `starters/ch10/notes.proto`; all were renumbered.
+- 2026-12-16: **Concurrency is a thread through batch 1** (owner): Chapter 14 teaches Node's event loop, a promise semaphore and `worker_threads`; Chapter 15 goroutines, mutexes, semaphores, deadlock and the race detector, and its lab adds an in-flight limit (load shedding, not Chapter 27's rate limiter); Chapter 16 an `RWMutex` and group commit. Later: Chapter 21 database deadlocks and 2PL; Chapters 22 and 23 distributed locks, leases and fencing tokens (which also keeps Chapter 8's lock-or-lease promise); Part VII thread pools and producer-consumer.
+- 2026-12-16: **Design drills** (owner): HLD problems without a chapter of their own go into a matching chapter's Hard problems as talk-through designs, linked to AlgoMaster System Design Interviews and Jordan has no life: Uber and Yelp (geospatial) in 35, Google Docs (collaborative editing) in 31, top-K, leaderboards and the web crawler in 37, live video and live comments in 28, ticketing and auctions in 33, digital wallets and stock trading in 34, the distributed job scheduler in 9's interview practice, distributed locks in 22 and 23.
 - 2026-12-16: The work log's columns are now "Evidence (kind only: change, doc, review)" and "Who saw it (role, not name)" (owner). The old names, "Evidence (CL, doc, thread)" and "Who saw it", invited internal details into a public repo.
 - 2026-12-16: Cite AlgoMaster wherever it has relevant material, in any course or lesson, not only the ones the contents table names (owner). Start here's row 13 now also names its System Design Interviews lessons on Docker and Kubernetes.
 - 2026-12-16: Chapter 12 may change Chapter 10's `listPage` SQL to fix the slowest query (owner). Results and signature stay the same, and every earlier test still passes. It's the one approved exception to "chapters are independent" so far.
@@ -77,7 +86,7 @@ Verified on 2026-12-15: containers run, user-defined networks work, and publishe
 - 2026-12-16: Sentence length is a soft target: aim for 30 words, allow up to 50 (owner). It replaces the old hard limit of 25. No sentence in the book was over 50 at the time.
 - 2026-12-16: The owner's personal details in this file and in the README stay as written, although the repo is public. The audit asked, and the owner chose to keep them.
 - 2026-12-16: The repo is **public**. Never commit the DDIA PDF or any other copyrighted material. Keep internal Google details (system names, dashboards, bugs, people) out of `notes/`, including the work log.
-- 2026-12-15: Part V (AI engineering, Chapters 36 to 43) comes **after** Part IV, not alongside Parts II to IV. The core plan is 44 weeks: Part V runs weeks 37 to 44, and the optional Part VI weeks 45 to 58. Done in the doc and in `book/`.
+- 2026-12-15: Part V (AI engineering) comes **after** Part IV, not alongside Parts II to IV. Done in the doc and in `book/`. Its chapter and week numbers changed on 2026-12-16: see the renumbering entry above.
 
 ## The owner's working preferences
 
@@ -105,8 +114,8 @@ Keep these when writing those chapters:
 
 - **Chapter 3** says Chapter 10 makes `POST` safe to retry with idempotency keys. Its Hard problem 3 keeps keys in memory and says Chapter 10 moves them to the database.
 - **Chapters 1 and 3** say that Chapter 13 adds a supervisor that restarts crashed processes, and runs several identical copies behind a load balancer.
-- **Chapter 4** says Chapter 15 returns to SSTables and LSM-trees, and Chapter 20 covers isolation and concurrent transactions.
-- **Chapter 6:** login throttling is a hard problem there, and rate limiting proper is Chapter 26.
+- **Chapter 4** says Chapter 16 returns to SSTables and LSM-trees, and Chapter 21 covers isolation and concurrent transactions.
+- **Chapter 6:** login throttling is a hard problem there, and rate limiting proper is Chapter 27.
 - **Chapter 7:** security logging is a hard problem there, and structured logs are taught in Chapter 11.
 - **Chapter 5:** Hard problem 5 is a first pass at structured logs and says Chapter 11 does them properly. It keeps the old text line in a `message` field, so Chapter 3's log test still passes.
 - **The Part II milestone:** the app survives a load test with sign-in, a cache, a background worker and metrics in place.
@@ -118,9 +127,9 @@ Keep these when writing those chapters:
   - 12, Load testing: a k6 load test, then finding and fixing the slowest query.
   - 13, Containers: Dockerize the app and run three instances behind a load balancer.
 - **Deferred by Chapters 8 to 10** (agreed 2026-12-16). Keep these out of Chapters 8 to 10, and pick them up in the chapter named:
-  - Rate limiting goes in Chapter 26. Chapter 8 introduces Redis but builds no rate limiter.
-  - Transaction isolation goes in Chapter 20. Chapter 10's concurrent idempotency keys rely on `INSERT ... ON CONFLICT` and only mention isolation.
-  - Protobuf schema evolution goes in Chapter 17. Chapter 10 introduces protobuf and field numbers only.
+  - Rate limiting goes in Chapter 27. Chapter 8 introduces Redis but builds no rate limiter.
+  - Transaction isolation goes in Chapter 21. Chapter 10's concurrent idempotency keys rely on `INSERT ... ON CONFLICT` and only mention isolation.
+  - Protobuf schema evolution goes in Chapter 18. Chapter 10 introduces protobuf and field numbers only.
   - Replicas under a supervisor go in Chapter 13. Chapter 8's stampede guard works within one process, and Chapter 9's worker is a second process. Chapter 13 runs both under a supervisor, with several copies.
   - Structured logs and metrics go in Chapter 11. Chapter 8's cache stats and Chapter 9's queue depth become metrics there.
 - **Kept in Chapters 11 to 13** (2026-12-16): every promise above that names Chapters 11 to 13. Chapter 11 builds structured logs with a `message` field, traces and metrics, with the cache stats and queue depth as metrics. Chapter 12 delivers the Part II milestone. Chapter 13 adds the supervisor and three copies behind nginx, and runs two workers.
@@ -135,7 +144,7 @@ Keep these when writing those chapters:
 - **Quoted starter code drifts.** Generate every code block that quotes a starter from the file itself, and diff each exported chapter against its draft before committing. When a quoted starter changes, `python3 tools/doc_code_ops.py CHAPTER.md FILE...` prints the find/replace ops for the doc; after exporting, `python3 tools/check_quotes.py CHAPTER.md=FILE ...` confirms each quote matches its file.
 - **Find limits:** a `find` text can be at most 1,024 characters; split longer hunks. `"as":"text"` finds work inside code blocks and across lines, but can't add formatting. If any op in an update is refused, nothing in that update is applied: fix it and resend the whole call.
 - **Locating blocks:** `read` with `{"kind":"search","text":"..."}` returns a block's id and hash. `{"kind":"view","parentId":"<list id>"}` shows a list's items, with any code blocks nested in them. To add a block, `insert` with `"side":"after"` a block id; that works inside list items and toggles.
-- **A new chapter tab** nests under its Part tab with the next order (`b14` is next, under a new Part III tab with order `b3`). Also update:
+- **A new chapter tab** nests under its Part tab with the next order: Chapter 14 is `b14` under Part II; Part III's tab gets order `b3`, and its chapters `b15` onwards. Also update:
   - the Part tab's chapter table (make the name a mention chip),
   - the "Written so far" line on Start here,
   - `LINKS` and `DIAGRAMS` in `tools/postprocess_book.py`.
@@ -181,7 +190,7 @@ Keep these when writing those chapters:
 - Written: Start here, Part I (Chapters 1 to 5), and Part II (Chapters 6 to 13). 108 tests pass with the reference solutions: Part I 28, Ch 6 20, Ch 7 7, Ch 8 7, Ch 9 8, Ch 10 15, Ch 11 11, Ch 12 4, Ch 13 8, plus Ch 13's 4 Docker tests with `DOCKER_TESTS=1`.
 - Chapters 11 to 13 had their fresh review on 2026-12-16 (one reviewer per chapter); every finding was reproduced and fixed, as logged in ERRATA. Part II is complete and reviewed.
 - Part I had a fresh review on 2026-12-16 (three parallel reviewers); every finding was reproduced and fixed, as logged in ERRATA. Chapter 1's lab now has 5 tests, Chapter 2's 4.
-- Next, after that review: Part III, from Chapter 14 (Go in a week). Every Part III chapter cites DDIA, so ask the owner to upload the PDF again. Part V (AI) comes after Part IV.
+- Next: batch 1 is Chapters 14 to 16 (the LLD chapter in Node, Go in a week, Storage engines), then Part III in batches of 2 or 3. Every Part III chapter cites DDIA, so ask the owner to upload the PDF again. Part V (AI) comes after Part IV.
 - Chapter 6 changed the app's contract: `createApp({ store, auth, ... })` requires `auth`, and tests that aren't about sign-in pass `fakeAuth()` from `test/helpers.mjs`. Store methods take `{ ownerId }`. Keep this in every later chapter's tests.
 - Chapters 8 to 10 only added to the contract:
   - `createApp` takes optional `queue` (Ch 9) and `idempotency` (Ch 10) options. Without them, behavior is as before.

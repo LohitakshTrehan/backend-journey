@@ -30,7 +30,7 @@ This returns one row per note-tag pair, so a note with three tags appears three 
 
 ## Transactions
 
-A transaction groups statements so that all of them happen or none do. Creating a note with two tags takes five statements: insert the note, then an upsert and a link for each tag. Without a transaction, a crash after the third leaves a note with half its tags. Wrap the group in `BEGIN` and `COMMIT`, and call `ROLLBACK` on error. Chapter 20 covers what happens when two transactions touch the same rows at once.
+A transaction groups statements so that all of them happen or none do. Creating a note with two tags takes five statements: insert the note, then an upsert and a link for each tag. Without a transaction, a crash after the third leaves a note with half its tags. Wrap the group in `BEGIN` and `COMMIT`, and call `ROLLBACK` on error. Chapter 21 covers what happens when two transactions touch the same rows at once.
 
 ## Indexes
 
@@ -55,7 +55,7 @@ Schema changes are code. Each change is a numbered SQL file, applied once in ord
 **Core, this week:**
 
 - **DDIA** chapter 2, section "Relational Model Versus Document Model", including many-to-one and many-to-many relationships: why tags want a join table.
-- **DDIA** chapter 3, section "Data Structures That Power Your Database": hash indexes, then B-trees. Skim the parts on SSTables and LSM-trees; Chapter 15 returns to them.
+- **DDIA** chapter 3, section "Data Structures That Power Your Database": hash indexes, then B-trees. Skim the parts on SSTables and LSM-trees; Chapter 16 returns to them.
 - **DDIA** chapter 7, section "The Slippery Concept of a Transaction": what ACID really promises.
 - **AlgoMaster** SQL Interview: [Introduction to Joins](https://algomaster.io/learn/sql-interview/introduction-to-joins), [LEFT JOIN](https://algomaster.io/learn/sql-interview/left-join), [GROUP BY and HAVING](https://algomaster.io/learn/sql-interview/group-by-and-having), [How Indexes Work](https://algomaster.io/learn/sql-interview/how-indexes-work), [EXPLAIN and Reading Execution Plans](https://algomaster.io/learn/sql-interview/explain-and-execution-plans) and [What is a Transaction?](https://algomaster.io/learn/sql-interview/what-is-a-transaction).
 - **Free:** [Use The Index, Luke](https://use-the-index-luke.com/), chapters 1 and 2: the best short explanation of how indexes serve queries.
@@ -63,7 +63,7 @@ Schema changes are code. Each change is a numbered SQL file, applied once in ord
 **Go deeper:**
 
 - **AlgoMaster** SQL Interview: [Composite, Partial, and Covering Indexes](https://algomaster.io/learn/sql-interview/composite-partial-covering-indexes), [Query Optimization and Anti-Patterns](https://algomaster.io/learn/sql-interview/query-optimization-anti-patterns), [Common Table Expressions](https://algomaster.io/learn/sql-interview/common-table-expressions) and [Introduction to Window Functions](https://algomaster.io/learn/sql-interview/introduction-to-window-functions).
-- **AlgoMaster** SQL Interview, a preview of Chapter 20: [Isolation Levels](https://algomaster.io/learn/sql-interview/isolation-levels) and [MVCC](https://algomaster.io/learn/sql-interview/mvcc).
+- **AlgoMaster** SQL Interview, a preview of Chapter 21: [Isolation Levels](https://algomaster.io/learn/sql-interview/isolation-levels) and [MVCC](https://algomaster.io/learn/sql-interview/mvcc).
 - **AlgoMaster** System Design: [B-Trees and B+ Trees](https://algomaster.io/learn/system-design/b-trees), [Indexing](https://algomaster.io/learn/system-design/indexing) and [SQL vs NoSQL](https://algomaster.io/learn/system-design/sql-vs-nosql). Newsletter: [Database Indexes: A detailed guide](https://blog.algomaster.io/p/a-detailed-guide-on-database-indexes).
 - **AlgoMaster** SQL Interview: [Keys and Constraints](https://algomaster.io/learn/sql-interview/keys-and-constraints), [Normalization](https://algomaster.io/learn/sql-interview/normalization) and [ACID Properties](https://algomaster.io/learn/sql-interview/acid-properties). System Design Interviews: [PostgreSQL](https://algomaster.io/learn/system-design-interviews/postgresql). Newsletter: [How Databases Guarantee Durability](https://blog.algomaster.io/p/how-databases-guarantee-durability), what happens on disk when a transaction commits.
 - **Free:** PostgreSQL docs, [Using EXPLAIN](https://www.postgresql.org/docs/current/using-explain.html), and the [OWASP SQL Injection Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html).
@@ -445,7 +445,7 @@ Done when each query returns the right rows on a small dataset you checked by ha
 
 <details><summary>Answer</summary>
 
-Session A deletes the old links and inserts its tags. Session B's delete waits on the rows A deleted. When A commits, B's delete finds those rows gone and deletes nothing, because A's new rows weren't visible when B's statement started. B then inserts its tags, so the note ends up with both sets, or B fails with a duplicate-key error if the sets overlap. Fix it by locking the note first with `SELECT 1 FROM notes WHERE id = $1 FOR UPDATE`, so tag replacements for one note run one at a time. Alternatively, use serializable isolation and retry on conflict. Chapter 20 covers this properly.
+Session A deletes the old links and inserts its tags. Session B's delete waits on the rows A deleted. When A commits, B's delete finds those rows gone and deletes nothing, because A's new rows weren't visible when B's statement started. B then inserts its tags, so the note ends up with both sets, or B fails with a duplicate-key error if the sets overlap. Fix it by locking the note first with `SELECT 1 FROM notes WHERE id = $1 FOR UPDATE`, so tag replacements for one note run one at a time. Alternatively, use serializable isolation and retry on conflict. Chapter 21 covers this properly.
 
 Check your `update()` too. If it runs `UPDATE notes` before `setTags`, that row lock already makes the second request wait, so two `PATCH` requests won't show this race. Any code that changes tags without touching the note row brings the race back, so the lock belongs in `setTags` itself.
 

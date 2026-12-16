@@ -65,7 +65,7 @@ The header is being standardized by the IETF, and Stripe made it popular. Google
 
 A contract describes every path, parameter, request and response, in a file both sides read. From an **OpenAPI** document you can generate docs, a TypeScript client for your frontend, and a mock server. The lab's contract test sends real requests and checks each response against the document, so a renamed or missing field fails a test. It checks only the requests it sends, so a contract test is a net, not a proof.
 
-**Protocol Buffers** (protobuf) is the contract for gRPC. A `.proto` file defines messages and services, and code is generated or loaded from it. On the wire, a field is sent as its number, not its name, which makes messages small and quick to parse. It's also why you must never reuse a field number: Chapter 17 is about evolving these schemas safely.
+**Protocol Buffers** (protobuf) is the contract for gRPC. A `.proto` file defines messages and services, and code is generated or loaded from it. On the wire, a field is sent as its number, not its name, which makes messages small and quick to parse. It's also why you must never reuse a field number: Chapter 18 is about evolving these schemas safely.
 
 ## REST, gRPC and GraphQL
 

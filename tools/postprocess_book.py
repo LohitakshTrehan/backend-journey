@@ -16,7 +16,7 @@ import sys
 
 # Start of a diagram's title -> image file under book/images/.
 DIAGRAMS = {
-    'A cross-stack design by week 36': 'roadmap.png',
+    'A cross-stack design by week': 'roadmap.png',
     'A new connection costs': 'ch01-request-journey.png',
     'Every request passes': 'ch03-request-pipeline.png',
     'Your server trades the code': 'ch06-sign-in-with-google.png',

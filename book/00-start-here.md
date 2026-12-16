@@ -2,7 +2,7 @@
 
 Dec 15, 2026 · @Lohitaksh Trehan
 
-This book turns an experienced frontend engineer into someone who can own a feature across the whole stack: backend, distributed systems, system design and AI. It runs about 44 weeks at 6 to 8 hours a week, plus 14 optional weeks of machine learning foundations, and every chapter ends in code you wrote and a note you can explain.
+This book turns an experienced frontend engineer into someone who can own a feature across the whole stack: backend, distributed systems, system design and AI. It runs about 48 weeks at 6 to 8 hours a week, plus 20 optional weeks of machine learning foundations and low-level design, and every chapter ends in code you wrote and a note you can explain.
 
 ## How to use this book
 
@@ -24,28 +24,29 @@ Each chapter also has two optional sections. **Read alongside** lists the matchi
 
 ## Roadmap
 
-![A cross-stack design by week 36, then AI engineering by week 44](images/roadmap.png)
+![A cross-stack design by week 40, then AI engineering by week 48](images/roadmap.png)
 
 Each part ends in a milestone you can demonstrate. The At work row turns each part into evidence at your job. The AI chapters come after Part IV.
 
 ## Timeline
 
-At 6 to 8 hours a week, the core plan takes 44 weeks and the optional ML part 14 more. Dates assume you start on Monday Jan 4, 2027. Ask Claude to shift them for a different start date.
+At 6 to 8 hours a week, the core plan takes 48 weeks, the optional ML part 14 more, and the optional low-level design part 6 more. Dates assume you start on Monday Jan 4, 2027. Ask Claude to shift them for a different start date.
 
 | Part | Chapters | Weeks | Hours in total | Finish by |
 | --- | --- | --- | --- | --- |
 | I · Behind the API | 1–5 | 1–4 | 24–32 | Jan 31, 2027 |
-| II · Backend toolkit | 6–13 | 5–12 | 48–64 | Mar 28, 2027 |
-| III · How systems scale | 14–23 | 13–24 | 72–96 | Jun 20, 2027 |
-| IV · System design | 24–35 | 25–36 | 72–96 | Sep 12, 2027 |
-| V · AI engineering | 36–43 | 37–44 | 48–64 | Nov 7, 2027 |
-| VI · ML foundations, optional | 44–50 | 45–58 | 84–112 | Feb 13, 2028 |
+| II · Backend toolkit | 6–14 | 5–13 | 54–72 | Apr 4, 2027 |
+| III · How systems scale | 15–24 | 14–25 | 72–96 | Jun 27, 2027 |
+| IV · System design | 25–39 | 26–40 | 90–120 | Oct 10, 2027 |
+| V · AI engineering | 40–47 | 41–48 | 48–64 | Dec 5, 2027 |
+| VI · ML foundations, optional | 48–54 | 49–62 | 84–112 | Mar 12, 2028 |
+| VII · Low-level design, optional | 55–60 | 63–68 | 36–48 | Apr 23, 2028 |
 
 Expect launches, on-call weeks and holidays to cost a few weeks a year. If you fall behind, drop a stretch goal before you drop a write-up.
 
 ## Contents and progress
 
-The book has 50 chapters in six parts. Part V, AI engineering, comes after Part IV. Part VI, machine learning foundations, is optional and runs from week 45 to week 58. Each chapter gets its own tab when you reach it, and lists its own readings from DDIA, AlgoMaster and free sources. Update the Status column as you go.
+The book has 60 chapters in seven parts. Part V, AI engineering, comes after Part IV. Part VI, machine learning foundations, is optional and runs from week 49 to week 62. Part VII, low-level design in detail, is optional too and runs from week 63 to week 68. Each chapter gets its own tab when you reach it, and lists its own readings from DDIA, AlgoMaster and free sources. Update the Status column as you go.
 
 **Tabs, in order:**
 
@@ -67,43 +68,53 @@ The book has 50 chapters in six parts. Part V, AI engineering, comes after Part 
 | 11 | II | Observability | Structured logs, metrics and traces with OpenTelemetry | SRE book: Monitoring Distributed Systems; AlgoMaster Backend: DevOps (monitoring) | Not started |
 | 12 | II | Load testing and finding bottlenecks | k6 load test; find and fix the slowest query | DDIA ch. 1 | Not started |
 | 13 | II | Containers, scaling and how services run | Dockerize the app; run three instances behind a load balancer | AlgoMaster System Design Interviews: Docker, Kubernetes; AlgoMaster Operating Systems (containers); AlgoMaster System Design (load balancing) | Not started |
-| 14 | III | Go in a week | Port one endpoint of the notes API to Go | [A Tour of Go](https://go.dev/tour); AlgoMaster Go | Not started |
-| 15 | III | Storage engines | A log-structured key-value store with a hash index and compaction | DDIA ch. 3 | Not started |
-| 16 | III | Data models: relational, document and wide-column | Model one app three ways and compare the queries each makes easy or hard | DDIA ch. 2; AlgoMaster Backend: Databases (NoSQL) | Not started |
-| 17 | III | Encoding and schema evolution | Evolve a protobuf schema without breaking old clients | DDIA ch. 4 | Not started |
-| 18 | III | Replication | Postgres primary and replica; measure replication lag | DDIA ch. 5; [Gossip Glomers](https://fly.io/dist-sys) | Not started |
-| 19 | III | Partitioning and consistent hashing | A consistent-hash ring with virtual nodes | DDIA ch. 6 | Not started |
-| 20 | III | Transactions and isolation | Reproduce a lost update and write skew in Postgres, then fix both | DDIA ch. 7; AlgoMaster SQL | Not started |
-| 21 | III | Faults, clocks and networks | Unique IDs and broadcast under network partitions | DDIA ch. 8; Gossip Glomers | Not started |
-| 22 | III | Consistency and consensus | Gossip Glomers counters and log; Raft as a stretch goal | DDIA ch. 9; [MIT 6.5840](https://pdos.csail.mit.edu/6.824/) | Not started |
-| 23 | III | Reading the Google papers | One-page summaries of GFS, MapReduce, Bigtable, Chubby, Spanner and Dynamo | The papers themselves | Not started |
-| 24 | IV | A method for system design | Estimate traffic and storage for your own product | AlgoMaster Full-Stack: case studies | Not started |
-| 25 | IV | Service boundaries: monoliths, microservices and events | Split the notes app into two services that talk through events | AlgoMaster Backend: Scaling & Architecture | Not started |
-| 26 | IV | Rate limiter | Token bucket and sliding window in Redis | SRE book: Handling Overload; AlgoMaster Backend: API Development | Not started |
-| 27 | IV | IDs and a URL shortener | A Snowflake-style ID generator | DDIA ch. 9 ("Noncausal sequence number generators") and ch. 6 | Not started |
-| 28 | IV | News feed and fanout | Fanout-on-write vs fanout-on-read, measured | DDIA ch. 1 (the Twitter example) | Not started |
-| 29 | IV | Chat and realtime | WebSocket chat with presence across two servers | HPBN ch. 17; AlgoMaster Backend: Projects (chat) | Not started |
-| 30 | IV | Notifications | A multi-channel sender with retries and deduplication | DDIA ch. 11 | Not started |
-| 31 | IV | Search and autocomplete | An inverted index with BM25 ranking, and a prefix-tree autocomplete | DDIA ch. 3; AlgoMaster Backend: Databases (search engines) | Not started |
-| 32 | IV | Media upload and CDN | Resumable upload to MinIO and a thumbnail worker | HPBN ch. 10; AlgoMaster Backend: Scaling & Architecture (CDNs) | Not started |
-| 33 | IV | Batch and stream processing | MapReduce word count; a stream consumer | DDIA ch. 10, 11 | Not started |
-| 34 | IV | Reliability and operations | Write an SLO; cause an outage and write its postmortem | SRE book: Service Level Objectives, Postmortem Culture | Not started |
-| 35 | IV | Leading a design at Google | Your real cross-stack design doc | DDIA ch. 12 | Not started |
-| 36 | V | How LLMs work, for engineers | Experiments with tokens, context windows, sampling and images as input | AlgoMaster Generative AI: Foundations | Not started |
-| 37 | V | Calling models from a backend | A streaming endpoint with server-side keys and cost tracking | AlgoMaster Generative AI: Tooling & Frameworks | Not started |
-| 38 | V | Embeddings and vector search | Semantic search over your notes with pgvector, then hybrid search with BM25 | AlgoMaster RAG: Embeddings, Vector Databases | Not started |
-| 39 | V | RAG pipelines | Chunking, retrieval, re-ranking and citations over your own write-ups | AlgoMaster RAG: Retrieval Techniques, Optimization | Not started |
-| 40 | V | Evals | An eval set that scores retrieval recall and answer faithfulness | AlgoMaster RAG: Deployment & Scaling (evaluation) | Not started |
-| 41 | V | Prompting, RAG or fine-tuning? | Compare a prompt, RAG and a small LoRA fine-tune on one task | AlgoMaster Generative AI: Generative Models (fine-tuning) | Not started |
-| 42 | V | Tool use and agents | An agent that calls your notes API | AlgoMaster Generative AI: Tooling & Frameworks | Not started |
-| 43 | V | Shipping AI features | Streaming UX, fallbacks, guardrails and grounding; pitch one for your product | AlgoMaster Generative AI: Ethics & Safety | Not started |
-| 44 | VI, optional | Just enough math for ML | Gradient descent fitting a line, in NumPy | 3Blue1Brown, Essence of Linear Algebra; AlgoMaster ML: Mathematical Foundations | Not started |
-| 45 | VI, optional | The ML workflow: data, features and evaluation | A spam classifier in scikit-learn, judged by precision and recall | [Google ML Crash Course](https://developers.google.com/machine-learning/crash-course); AlgoMaster ML: Core ML Concepts | Not started |
-| 46 | VI, optional | Classic models: regression, trees and boosting | House prices with gradient boosting; clustering with k-means | AlgoMaster ML: Supervised Learning, Unsupervised Learning | Not started |
-| 47 | VI, optional | Neural networks from scratch | Build a tiny autograd engine and train a small network with it | Andrej Karpathy, Neural Networks: Zero to Hero; AlgoMaster Deep Learning: Foundations | Not started |
-| 48 | VI, optional | Deep learning with PyTorch | An image classifier with a CNN, data augmentation and a learning-rate schedule | AlgoMaster Deep Learning: Optimization & Training, Practical Deep Learning | Not started |
-| 49 | VI, optional | Transformers from the inside | Train a tiny character-level transformer | AlgoMaster Deep Learning: Deep Architectures | Not started |
-| 50 | VI, optional | Ranking, recommendations and ML in production | A movie recommender with serving and drift monitoring | [Rules of ML](https://developers.google.com/machine-learning/guides/rules-of-ml); AlgoMaster ML: ML Engineering & Tools | Not started |
+| 14 | II | Designing code: interfaces, patterns and async concurrency | Machine-code an LRU cache with TTLs and an async task pool with a concurrency limit, against tests | AlgoMaster LLD: design principles, patterns; Jordan has no life: Low Level Design (Cache) | Not started |
+| 15 | III | Go in a week | Port one endpoint of the notes API to Go, with a concurrency limit | [A Tour of Go](https://go.dev/tour); AlgoMaster Go | Not started |
+| 16 | III | Storage engines | A log-structured key-value store with a hash index and compaction | DDIA ch. 3 | Not started |
+| 17 | III | Data models: relational, document and wide-column | Model one app three ways and compare the queries each makes easy or hard | DDIA ch. 2; AlgoMaster Backend: Databases (NoSQL) | Not started |
+| 18 | III | Encoding and schema evolution | Evolve a protobuf schema without breaking old clients | DDIA ch. 4 | Not started |
+| 19 | III | Replication | Postgres primary and replica; measure replication lag | DDIA ch. 5; [Gossip Glomers](https://fly.io/dist-sys) | Not started |
+| 20 | III | Partitioning and consistent hashing | A consistent-hash ring with virtual nodes | DDIA ch. 6 | Not started |
+| 21 | III | Transactions and isolation | Reproduce a lost update and write skew in Postgres, then fix both | DDIA ch. 7; AlgoMaster SQL | Not started |
+| 22 | III | Faults, clocks and networks | Unique IDs and broadcast under network partitions | DDIA ch. 8; Gossip Glomers | Not started |
+| 23 | III | Consistency and consensus | Gossip Glomers counters and log; Raft as a stretch goal | DDIA ch. 9; [MIT 6.5840](https://pdos.csail.mit.edu/6.824/) | Not started |
+| 24 | III | Reading the Google papers | One-page summaries of GFS, MapReduce, Bigtable, Chubby, Spanner and Dynamo | The papers themselves | Not started |
+| 25 | IV | A method for system design | Estimate traffic and storage for your own product | AlgoMaster Full-Stack: case studies | Not started |
+| 26 | IV | Service boundaries: monoliths, microservices and events | Split the notes app into two services that talk through events | AlgoMaster Backend: Scaling & Architecture | Not started |
+| 27 | IV | Rate limiter | Token bucket and sliding window in Redis | SRE book: Handling Overload; AlgoMaster Backend: API Development | Not started |
+| 28 | IV | Traffic spikes and live events | Spike-test the Chapter 13 stack, then add load shedding, a concurrency limit and scaling ahead of a scheduled match | SRE book: Addressing Cascading Failures; AlgoMaster System Design Interviews: traffic spikes, live comments | Not started |
+| 29 | IV | IDs and a URL shortener | A Snowflake-style ID generator | DDIA ch. 9 ("Noncausal sequence number generators") and ch. 6 | Not started |
+| 30 | IV | News feed and fanout | Fanout-on-write vs fanout-on-read, measured | DDIA ch. 1 (the Twitter example) | Not started |
+| 31 | IV | Chat and realtime | WebSocket chat with presence across two servers | HPBN ch. 17; AlgoMaster Backend: Projects (chat) | Not started |
+| 32 | IV | Notifications | A multi-channel sender with retries and deduplication | DDIA ch. 11 | Not started |
+| 33 | IV | Bookings and flash sales | 1,000 buyers race for 100 seats in Postgres: reproduce the oversell, then fix it with holds that expire | DDIA ch. 7; AlgoMaster System Design Interviews: preventing double booking, flash sale | Not started |
+| 34 | IV | Payments and ledgers | A double-entry ledger, transfers that are safe to retry, and a reconciliation job | DDIA ch. 12 ("Aiming for Correctness"); AlgoMaster System Design Interviews: payment system | Not started |
+| 35 | IV | Search and autocomplete | An inverted index with BM25 ranking, and a prefix-tree autocomplete | DDIA ch. 3; AlgoMaster Backend: Databases (search engines) | Not started |
+| 36 | IV | Media upload and CDN | Resumable upload to MinIO and a thumbnail worker | HPBN ch. 10; AlgoMaster Backend: Scaling & Architecture (CDNs) | Not started |
+| 37 | IV | Batch and stream processing | MapReduce word count; a stream consumer | DDIA ch. 10, 11 | Not started |
+| 38 | IV | Reliability and operations | Write an SLO; cause an outage and write its postmortem | SRE book: Service Level Objectives, Postmortem Culture | Not started |
+| 39 | IV | Leading a design at Google | Your real cross-stack design doc | DDIA ch. 12 | Not started |
+| 40 | V | How LLMs work, for engineers | Experiments with tokens, context windows, sampling and images as input | AlgoMaster Generative AI: Foundations | Not started |
+| 41 | V | Calling models from a backend | A streaming endpoint with server-side keys and cost tracking | AlgoMaster Generative AI: Tooling & Frameworks | Not started |
+| 42 | V | Embeddings and vector search | Semantic search over your notes with pgvector, then hybrid search with BM25 | AlgoMaster RAG: Embeddings, Vector Databases | Not started |
+| 43 | V | RAG pipelines | Chunking, retrieval, re-ranking and citations over your own write-ups | AlgoMaster RAG: Retrieval Techniques, Optimization | Not started |
+| 44 | V | Evals | An eval set that scores retrieval recall and answer faithfulness | AlgoMaster RAG: Deployment & Scaling (evaluation) | Not started |
+| 45 | V | Prompting, RAG or fine-tuning? | Compare a prompt, RAG and a small LoRA fine-tune on one task | AlgoMaster Generative AI: Generative Models (fine-tuning) | Not started |
+| 46 | V | Tool use and agents | An agent that calls your notes API | AlgoMaster Generative AI: Tooling & Frameworks | Not started |
+| 47 | V | Shipping AI features | Streaming UX, fallbacks, guardrails and grounding; pitch one for your product | AlgoMaster Generative AI: Ethics & Safety | Not started |
+| 48 | VI, optional | Just enough math for ML | Gradient descent fitting a line, in NumPy | 3Blue1Brown, Essence of Linear Algebra; AlgoMaster ML: Mathematical Foundations | Not started |
+| 49 | VI, optional | The ML workflow: data, features and evaluation | A spam classifier in scikit-learn, judged by precision and recall | [Google ML Crash Course](https://developers.google.com/machine-learning/crash-course); AlgoMaster ML: Core ML Concepts | Not started |
+| 50 | VI, optional | Classic models: regression, trees and boosting | House prices with gradient boosting; clustering with k-means | AlgoMaster ML: Supervised Learning, Unsupervised Learning | Not started |
+| 51 | VI, optional | Neural networks from scratch | Build a tiny autograd engine and train a small network with it | Andrej Karpathy, Neural Networks: Zero to Hero; AlgoMaster Deep Learning: Foundations | Not started |
+| 52 | VI, optional | Deep learning with PyTorch | An image classifier with a CNN, data augmentation and a learning-rate schedule | AlgoMaster Deep Learning: Optimization & Training, Practical Deep Learning | Not started |
+| 53 | VI, optional | Transformers from the inside | Train a tiny character-level transformer | AlgoMaster Deep Learning: Deep Architectures | Not started |
+| 54 | VI, optional | Ranking, recommendations and ML in production | A movie recommender with serving and drift monitoring | [Rules of ML](https://developers.google.com/machine-learning/guides/rules-of-ml); AlgoMaster ML: ML Engineering & Tools | Not started |
+| 55 | VII, optional | Objects, interfaces and SOLID | Split a tangled class into small parts behind interfaces, with tests | AlgoMaster LLD: OOP, design principles, SOLID | Not started |
+| 56 | VII, optional | Design patterns that earn their place | A notification sender built with strategy, observer and decorator | AlgoMaster LLD: design patterns | Not started |
+| 57 | VII, optional | Concurrency for machine coding | A thread pool and a producer-consumer queue, tested under load | AlgoMaster LLD: concurrency scenarios, thread pool and producer-consumer patterns | Not started |
+| 58 | VII, optional | Machine coding: state machines | An elevator and a vending machine, 90 minutes each | AlgoMaster LLD: elevator, vending machine; Jordan has no life: Elevator System | Not started |
+| 59 | VII, optional | Machine coding: bookings and money | A parking lot, a movie booking system and Splitwise | AlgoMaster LLD: parking lot, movie booking, Splitwise; Jordan has no life: Parking Garage | Not started |
+| 60 | VII, optional | Machine coding: infrastructure classes | A rate limiter class, a logger, pub-sub and a task scheduler, then a timed mock interview | AlgoMaster LLD: rate limiter, logging framework, pub-sub, task scheduler | Not started |
 
 ## Lab setup
 
@@ -116,11 +127,11 @@ Labs run on a personal laptop under a personal GitHub account, not on a corp mac
 | Redis 7 or later | Chapter 8 | `brew install redis && brew services start redis` |
 | Docker (Docker Desktop or Colima) | Chapter 11 | `brew install colima docker docker-compose docker-buildx && colima start`, then Chapter 11's plugin step |
 | k6 | Chapter 12 | `brew install k6` |
-| Go 1.24 or later | Chapter 14 | `brew install go` |
-| Java 21, Graphviz, gnuplot (for Gossip Glomers) | Chapter 18 | `brew install openjdk@21 graphviz gnuplot` |
-| Postgres with pgvector | Chapter 38 | `docker run -d -p 5433:5432 -e POSTGRES_PASSWORD=dev pgvector/pgvector:pg16` |
-| Python 3.12 and uv | Chapter 41 and Part VI | `brew install python@3.12 uv` |
-| A free GPU (Google Colab) | Chapters 41, 48 and 49 | Nothing to install; open [colab.research.google.com](https://colab.research.google.com) |
+| Go 1.25 or later | Chapter 15 | `brew install go` |
+| Java 21, Graphviz, gnuplot (for Gossip Glomers) | Chapter 19 | `brew install openjdk@21 graphviz gnuplot` |
+| Postgres with pgvector | Chapter 42 | `docker run -d -p 5433:5432 -e POSTGRES_PASSWORD=dev pgvector/pgvector:pg16` |
+| Python 3.12 and uv | Chapter 45 and Part VI | `brew install python@3.12 uv` |
+| A free GPU (Google Colab) | Chapters 45, 52 and 53 | Nothing to install; open [colab.research.google.com](https://colab.research.google.com) |
 
 On Linux, use your package manager's packages of the same names.
 
@@ -140,11 +151,11 @@ This book is the path through the material. The resources below fill in depth. U
 | [SQLBolt](https://sqlbolt.com) | Free interactive SQL lessons for Chapter 4. |
 | [OWASP Top 10](https://owasp.org/www-project-top-ten/) | The standard list of web security risks, for Chapter 7. |
 | [Google AIPs](https://google.aip.dev) | Google's public API design rules, for Chapter 10. |
-| [Google SRE book](https://sre.google/sre-book/table-of-contents/) | Free. Monitoring, overload, SLOs and postmortems for Chapters 11, 26 and 34. |
-| [A Tour of Go](https://go.dev/tour) | Free. The Go crash course for Chapter 14. |
-| [Gossip Glomers](https://fly.io/dist-sys) | Free distributed systems challenges for Chapters 18 to 22. |
-| [MIT 6.5840](https://pdos.csail.mit.edu/6.824/) | Free labs, including Raft, for the Chapter 22 stretch goal. |
-| [Google Machine Learning Crash Course](https://developers.google.com/machine-learning/crash-course) | Free. Google's own ML introduction, for Chapters 45 and 46. |
-| *Neural Networks: Zero to Hero* (Andrej Karpathy) | Free videos that build neural networks and a small GPT from scratch, for Chapters 47 to 49. |
-| 3Blue1Brown, *Essence of Linear Algebra* and *Neural Networks* | Free visual explanations, for Chapters 44 and 47. |
-| [Rules of ML](https://developers.google.com/machine-learning/guides/rules-of-ml) (Martin Zinkevich) | Lessons from running ML in production at Google, for Chapter 50. |
+| [Google SRE book](https://sre.google/sre-book/table-of-contents/) | Free. Monitoring, overload, SLOs and postmortems for Chapters 11, 27 and 38. |
+| [A Tour of Go](https://go.dev/tour) | Free. The Go crash course for Chapter 15. |
+| [Gossip Glomers](https://fly.io/dist-sys) | Free distributed systems challenges for Chapters 19 to 23. |
+| [MIT 6.5840](https://pdos.csail.mit.edu/6.824/) | Free labs, including Raft, for the Chapter 23 stretch goal. |
+| [Google Machine Learning Crash Course](https://developers.google.com/machine-learning/crash-course) | Free. Google's own ML introduction, for Chapters 49 and 50. |
+| *Neural Networks: Zero to Hero* (Andrej Karpathy) | Free videos that build neural networks and a small GPT from scratch, for Chapters 51 to 53. |
+| 3Blue1Brown, *Essence of Linear Algebra* and *Neural Networks* | Free visual explanations, for Chapters 48 and 51. |
+| [Rules of ML](https://developers.google.com/machine-learning/guides/rules-of-ml) (Martin Zinkevich) | Lessons from running ML in production at Google, for Chapter 54. |
