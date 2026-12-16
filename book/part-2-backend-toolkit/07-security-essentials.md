@@ -76,12 +76,14 @@ DDIA doesn't cover web security, so this chapter's reading comes from AlgoMaster
 **Core, this week:**
 
 - **AlgoMaster** API Design: [OWASP API Security Top 10 Walkthrough](https://algomaster.io/learn/api-design/owasp-api-security-top-10-walkthrough), [Input Handling](https://algomaster.io/learn/api-design/input-handling), [Transport and Browser Security: CORS and CSRF](https://algomaster.io/learn/api-design/transport-and-browser-security-cors-and-csrf) and [Data Protection](https://algomaster.io/learn/api-design/data-protection).
+- **AlgoMaster** SQL Interview: [SQL Injection and Safe Query Construction](https://algomaster.io/learn/sql-interview/sql-injection-safe-queries), the injection section seen from the database.
 - **Free:** the [OWASP Top 10:2025](https://top10.owasp.org/2025/), and OWASP's cheat sheets on preventing [CSRF](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html), [SSRF](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html) and [XSS](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html).
 - **Free:** PortSwigger's [Web Security Academy](https://portswigger.net/web-security), with free interactive labs for every attack in this chapter.
 
 **Go deeper:**
 
 - **AlgoMaster** Computer Networks: [Common Attacks: MITM, Replay, and Downgrade](https://algomaster.io/learn/computer-networks/mitm-replay-downgrade) and [Zero Trust Networking](https://algomaster.io/learn/computer-networks/zero-trust). API Design: [Abuse Prevention](https://algomaster.io/learn/api-design/abuse-prevention).
+- **AlgoMaster** SQL Interview: [Users, Roles, and Privileges](https://algomaster.io/learn/sql-interview/users-roles-privileges): give the app's database user only the rights it needs, so a successful injection can do less.
 - **Free:** web.dev's [strict CSP guide](https://web.dev/articles/strict-csp), by a Google security engineer, and MDN's [Using HTTP cookies](https://developer.mozilla.org/en-US/docs/Web/HTTP/Cookies).
 - **Free:** Google's [BeyondCorp paper](https://research.google/pubs/beyondcorp-a-new-approach-to-enterprise-security/), the origin of zero-trust access inside Google.
 - **Free:** Node's [`net.BlockList` docs](https://nodejs.org/api/net.html#class-netblocklist). Read them before Break it 2.

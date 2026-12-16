@@ -65,6 +65,7 @@ So designs that remove round trips usually win: reused connections, CDNs close t
 - **AlgoMaster** Computer Networks: [Where Latency Comes From](https://algomaster.io/learn/computer-networks/where-latency-comes-from) and [Latency vs Throughput vs Bandwidth](https://algomaster.io/learn/computer-networks/latency-vs-throughput-vs-bandwidth).
 - **AlgoMaster** System Design: [Proxy vs Reverse Proxy](https://algomaster.io/learn/system-design/proxy-vs-reverse-proxy), the edge from stage 6.
 - **AlgoMaster** newsletter: [Client-Server Architecture Explained](https://blog.algomaster.io/p/client-server-architecture-explained).
+- **AlgoMaster** Operating Systems: [What Happens When You Run a Program](https://algomaster.io/learn/operating-systems/what-happens-when-you-run-a-program), the process waiting at the end of the journey. System Design: [What are Load Balancers?](https://algomaster.io/learn/system-design/load-balancers). Newsletter: [Load Balancer vs Reverse Proxy vs API Gateway](https://blog.algomaster.io/p/load-balancer-vs-reverse-proxy-vs-api-gateway).
 - **Free:** [what-happens-when](https://github.com/alex/what-happens-when), an exhaustive walk from keypress to pixels.
 - **Free:** [Latency numbers by year](https://colin-scott.github.io/personal_website/research/interactive_latency.html), an interactive version of this chapter's table.
 - **Free:** [The Tail at Scale](https://research.google/pubs/the-tail-at-scale/), Jeff Dean and Luiz Barroso's paper on why slow outliers dominate large systems. It's needed for Hard problem 4.
