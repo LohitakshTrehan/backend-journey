@@ -1,6 +1,6 @@
 # Part II · Backend toolkit
 
-Part II adds what every production backend needs: users, security, caching, background work, API design, observability, load testing and containers. It runs from week 5 to week 12. It ends when your app survives a load test with sign-in, a cache, a background worker and metrics in place.
+Part II adds what every production backend needs: users, security, caching, background work, API design, observability, load testing, containers and code design. It runs from week 5 to week 13. It ends when your app survives a load test with sign-in, a cache, a background worker and metrics in place.
 
 | Chapter | Estimated hours | Week |
 | --- | --- | --- |
@@ -12,5 +12,8 @@ Part II adds what every production backend needs: users, security, caching, back
 | [11 · Observability](11-observability.md) | 6–8 | 10 |
 | [12 · Load testing](12-load-testing.md) | 5–7 | 11 |
 | [13 · Containers](13-containers.md) | 6–8 | 12 |
+| [14 · Designing code](14-designing-code.md) | 6–8 | 13 |
 
-Every chapter keeps building `notes-app`. Each one's new files wait in `starters/chNN/` in your repo, and its tests join the suite, so all earlier tests keep running on every push.
+Chapters 6 to 13 keep building `notes-app`. Each one's new files wait in `starters/chNN/` in your repo, and its tests join the suite, so all earlier tests keep running on every push.
+
+Chapter 14’s lab stands alone, in `labs/ch14-machine-coding/`.

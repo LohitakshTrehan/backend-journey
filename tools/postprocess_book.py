@@ -26,6 +26,9 @@ DIAGRAMS = {
     'One request, three signals': 'ch11-request-signals.png',
     'Each fix roughly doubled the load': 'ch12-knee.png',
     'Three copies behind one door': 'ch13-compose.png',
+    'One thread runs your JavaScript': 'ch14-event-loop.png',
+    'Two limits stand between': 'ch15-two-limits.png',
+    'Writes append, the index finds': 'ch16-log-store.png',
 }
 
 
@@ -68,9 +71,11 @@ def diagrams(text, dest):
 # Plain-text tab names the export leaves behind -> relative links, by destination file name.
 LINKS = {
     '00-start-here.md': [
-        ('Written so far: Part I \u00b7 Behind the API (Chapters 1 to 5) and Part II \u00b7 Backend toolkit',
-         'Written so far: [Part I \u00b7 Behind the API](part-1-behind-the-api/README.md) (Chapters 1 to 5) and '
-         '[Part II \u00b7 Backend toolkit](part-2-backend-toolkit/README.md)'),
+        ('Written so far: Part I \u00b7 Behind the API (Chapters 1 to 5), Part II \u00b7 Backend toolkit (Chapters 6 to 14) '
+         'and Part III \u00b7 How systems scale',
+         'Written so far: [Part I \u00b7 Behind the API](part-1-behind-the-api/README.md) (Chapters 1 to 5), '
+         '[Part II \u00b7 Backend toolkit](part-2-backend-toolkit/README.md) (Chapters 6 to 14) and '
+         '[Part III \u00b7 How systems scale](part-3-how-systems-scale/README.md)'),
     ],
     'part-1-behind-the-api/README.md': [
         (f'| {name} |', f'| [{name}]({file}) |') for name, file in [
@@ -91,6 +96,13 @@ LINKS = {
             ('11 \u00b7 Observability', '11-observability.md'),
             ('12 \u00b7 Load testing', '12-load-testing.md'),
             ('13 \u00b7 Containers', '13-containers.md'),
+            ('14 \u00b7 Designing code', '14-designing-code.md'),
+        ]
+    ],
+    'part-3-how-systems-scale/README.md': [
+        (f'| {name} |', f'| [{name}]({file}) |') for name, file in [
+            ('15 \u00b7 Go in a week', '15-go-in-a-week.md'),
+            ('16 \u00b7 Storage engines', '16-storage-engines.md'),
         ]
     ],
 }

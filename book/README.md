@@ -19,7 +19,14 @@ This folder is a Markdown snapshot of the living book at https://claude.ai/artif
   8. [Caching](part-2-backend-toolkit/08-caching.md)
   9. [Background jobs and queues](part-2-backend-toolkit/09-background-jobs-and-queues.md)
   10. [API design: REST, gRPC, GraphQL and protobuf](part-2-backend-toolkit/10-api-design.md)
+  11. [Observability](part-2-backend-toolkit/11-observability.md)
+  12. [Load testing and finding bottlenecks](part-2-backend-toolkit/12-load-testing.md)
+  13. [Containers, scaling and how services run](part-2-backend-toolkit/13-containers.md)
+  14. [Designing code: interfaces, patterns and async concurrency](part-2-backend-toolkit/14-designing-code.md)
+- [Part III · How systems scale](part-3-how-systems-scale/README.md)
+  15. [Go in a week](part-3-how-systems-scale/15-go-in-a-week.md)
+  16. [Storage engines](part-3-how-systems-scale/16-storage-engines.md)
 
-Chapters 11 to 13 of Part II, and Parts III to VI, are not written yet.
+Chapters 17 to 24 of Part III, and Parts IV to VII, are not written yet.
 
 Known gaps and corrections: [ERRATA.md](ERRATA.md).

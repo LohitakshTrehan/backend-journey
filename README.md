@@ -9,7 +9,7 @@ My path from frontend engineer to owning features across the whole stack: backen
 
 ```
 book/            the book, one Markdown file per chapter, plus its diagrams
-labs/            standalone labs, one folder per chapter (Chapters 1 and 2)
+labs/            standalone labs, one folder per chapter (Chapters 1, 2, 14 and 16)
 notes-app/       the app that grows from Chapter 3 on, starting at Chapter 3
 starters/        files to add to notes-app when you reach each chapter from 4 on
 notes/           your write-ups (ch01.md, ch02.md, ...) and your L6 work log
@@ -18,7 +18,7 @@ notes/           your write-ups (ch01.md, ch02.md, ...) and your L6 work log
 ## How to work a chapter
 
 1. Read the chapter in the book, with its **Read alongside** list.
-2. Do the lab in its folder. Run the tests until they pass: `node --test` in `labs/...`, or `npm test` in `notes-app/`.
+2. Do the lab in its folder. Run the tests until they pass: `node --test` in `labs/...`, `npm test` in `notes-app/`, or `go test ./...` in a Go lab.
 3. Do the **Break it** steps and answer the **Check** questions.
 4. Write `notes/chNN.md`, and add an entry to `notes/work-log.md` for the **At work** task.
 5. Push to a branch named after the chapter (for example `ch03`) and open a pull request. Ask Claude to review it.
@@ -41,3 +41,17 @@ notes/           your write-ups (ch01.md, ch02.md, ...) and your L6 work log
 - [ ] 11 · Observability
 - [ ] 12 · Load testing and finding bottlenecks
 - [ ] 13 · Containers, scaling and how services run: the app survives a load test with sign-in, a cache, a background worker and metrics
+- [ ] 14 · Designing code: interfaces, patterns and async concurrency
+
+## Part III progress
+
+- [ ] 15 · Go in a week
+- [ ] 16 · Storage engines
+- [ ] 17 · Data models: relational, document and wide-column
+- [ ] 18 · Encoding and schema evolution
+- [ ] 19 · Replication
+- [ ] 20 · Partitioning and consistent hashing
+- [ ] 21 · Transactions and isolation
+- [ ] 22 · Faults, clocks and networks
+- [ ] 23 · Consistency and consensus
+- [ ] 24 · Reading the Google papers
