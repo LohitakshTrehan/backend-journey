@@ -53,4 +53,24 @@ npm install @grpc/grpc-js @grpc/proto-loader
 npm install --save-dev @apidevtools/swagger-parser ajv ajv-formats
 ```
 
+**Chapter 11** adds the `telemetry.mjs` starter, `otel.mjs`, which starts OpenTelemetry, and the tests with their in-memory helper. It needs Docker, for Grafana's stack, and these packages, pinned to the versions the chapter was tested with:
+
+```bash
+cp -R starters/ch11/. notes-app/
+cd notes-app
+npm install @opentelemetry/api@1.10 @opentelemetry/sdk-trace@3.1 @opentelemetry/sdk-metrics@3.1 @opentelemetry/context-async-hooks@3.1 @opentelemetry/core@3.1 @opentelemetry/resources@3.1 @opentelemetry/exporter-trace-otlp-http@0.302 @opentelemetry/exporter-metrics-otlp-http@0.302
+```
+
+**Chapter 12** adds the load test's seed script, the k6 script starter and the tests. It needs k6 (`brew install k6`):
+
+```bash
+cp -R starters/ch12/. notes-app/
+```
+
+**Chapter 13** adds the supervisor starter and its test fixture, a `Dockerfile` starter, `.dockerignore`, `compose.yaml`, the nginx config, and the tests. The Docker tests run only with `DOCKER_TESTS=1`:
+
+```bash
+cp -R starters/ch13/. notes-app/
+```
+
 Each chapter in the book says which of these files are complete and which you finish.

@@ -9,8 +9,8 @@ Part II adds what every production backend needs: users, security, caching, back
 | [8 · Caching](08-caching.md) | 5–7 | 7 |
 | [9 · Background jobs and queues](09-background-jobs-and-queues.md) | 5–7 | 8 |
 | [10 · API design](10-api-design.md) | 6–8 | 9 |
-| 11 · Observability | 6–8 | 10 |
-| 12 · Load testing and finding bottlenecks | 5–7 | 11 |
-| 13 · Containers, scaling and how services run | 6–8 | 12 |
+| [11 · Observability](11-observability.md) | 6–8 | 10 |
+| [12 · Load testing](12-load-testing.md) | 5–7 | 11 |
+| [13 · Containers](13-containers.md) | 6–8 | 12 |
 
 Every chapter keeps building `notes-app`. Each one's new files wait in `starters/chNN/` in your repo, and its tests join the suite, so all earlier tests keep running on every push.

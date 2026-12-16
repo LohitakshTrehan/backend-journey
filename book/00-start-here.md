@@ -50,7 +50,7 @@ The book has 50 chapters in six parts. Part V, AI engineering, comes after Part 
 **Tabs, in order:**
 
 1. Start here: this tab
-2. One tab per part, with its chapters nested under it. Written so far: [Part I · Behind the API](part-1-behind-the-api/README.md) (Chapters 1 to 5) and [Part II · Backend toolkit](part-2-backend-toolkit/README.md) (Chapters 6 to 10; 11 to 13 come next).
+2. One tab per part, with its chapters nested under it. Written so far: [Part I · Behind the API](part-1-behind-the-api/README.md) (Chapters 1 to 5) and [Part II · Backend toolkit](part-2-backend-toolkit/README.md) (Chapters 6 to 13).
 
 | # | Part | Chapter | Lab | Read alongside | Status |
 | --- | --- | --- | --- | --- | --- |
@@ -66,7 +66,7 @@ The book has 50 chapters in six parts. Part V, AI engineering, comes after Part 
 | 10 | II | API design: REST, gRPC, GraphQL and protobuf | Pagination, idempotency keys, an OpenAPI spec and a small gRPC service | [Google AIPs](https://google.aip.dev); AlgoMaster Backend: API Development | Not started |
 | 11 | II | Observability | Structured logs, metrics and traces with OpenTelemetry | SRE book: Monitoring Distributed Systems; AlgoMaster Backend: DevOps (monitoring) | Not started |
 | 12 | II | Load testing and finding bottlenecks | k6 load test; find and fix the slowest query | DDIA ch. 1 | Not started |
-| 13 | II | Containers, scaling and how services run | Dockerize the app; run three instances behind a load balancer | AlgoMaster Docker, Kubernetes | Not started |
+| 13 | II | Containers, scaling and how services run | Dockerize the app; run three instances behind a load balancer | AlgoMaster Operating Systems (containers); AlgoMaster System Design (load balancing) | Not started |
 | 14 | III | Go in a week | Port one endpoint of the notes API to Go | [A Tour of Go](https://go.dev/tour); AlgoMaster Go | Not started |
 | 15 | III | Storage engines | A log-structured key-value store with a hash index and compaction | DDIA ch. 3 | Not started |
 | 16 | III | Data models: relational, document and wide-column | Model one app three ways and compare the queries each makes easy or hard | DDIA ch. 2; AlgoMaster Backend: Databases (NoSQL) | Not started |
@@ -115,7 +115,7 @@ Labs run on a personal laptop under a personal GitHub account, not on a corp mac
 | Postgres 16 | Chapter 4 | `brew install postgresql@16 && brew services start postgresql@16` |
 | Redis 7 or later | Chapter 8 | `brew install redis && brew services start redis` |
 | k6 | Chapter 12 | `brew install k6` |
-| Docker (Docker Desktop or Colima) | Chapter 13 | `brew install colima docker && colima start` |
+| Docker (Docker Desktop or Colima) | Chapter 11 | `brew install colima docker && colima start` |
 | Go 1.24 or later | Chapter 14 | `brew install go` |
 | Java 21, Graphviz, gnuplot (for Gossip Glomers) | Chapter 18 | `brew install openjdk@21 graphviz gnuplot` |
 | Postgres with pgvector | Chapter 38 | `docker run -d -p 5433:5432 -e POSTGRES_PASSWORD=dev pgvector/pgvector:pg16` |

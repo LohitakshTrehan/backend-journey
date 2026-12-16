@@ -4,7 +4,8 @@
 Usage: python3 tools/postprocess_book.py EXPORTED.md book/part-1-behind-the-api/01-following-one-request.md
 
 - Toggle bullets ("- Answer", "- Hint ...") become collapsible <details> blocks.
-- "*Diagram: <title> (...)*" placeholders become images, using DIAGRAMS below.
+- "*Diagram: <title> (...)*" placeholders become images, using DIAGRAMS below. A diagram
+  drawn from data rows (claude.Visualize) exports as "*Chart: <title> (...)*", handled the same way.
   A diagram missing from DIAGRAMS stays a placeholder and is reported: take a
   screenshot of the widget, save it under book/images/, and add it here.
 """
@@ -22,6 +23,9 @@ DIAGRAMS = {
     'Reads try Redis first': 'ch08-cache-aside.png',
     'A job is acknowledged only after': 'ch09-job-lifecycle.png',
     'Only the request that claims the key': 'ch10-idempotency-keys.png',
+    'One request, three signals': 'ch11-request-signals.png',
+    'Each fix roughly doubled the load': 'ch12-knee.png',
+    'Three copies behind one door': 'ch13-compose.png',
 }
 
 
@@ -58,7 +62,7 @@ def diagrams(text, dest):
         print(f'warning: no image for diagram "{title}" in {dest}', file=sys.stderr)
         return m.group(0)
 
-    return re.sub(r'^\*Diagram: (.+)\*$', swap, text, flags=re.M)
+    return re.sub(r'^\*(?:Diagram|Chart): (.+)\*$', swap, text, flags=re.M)
 
 
 # Plain-text tab names the export leaves behind -> relative links, by destination file name.
@@ -84,6 +88,9 @@ LINKS = {
             ('8 \u00b7 Caching', '08-caching.md'),
             ('9 \u00b7 Background jobs and queues', '09-background-jobs-and-queues.md'),
             ('10 \u00b7 API design', '10-api-design.md'),
+            ('11 \u00b7 Observability', '11-observability.md'),
+            ('12 \u00b7 Load testing', '12-load-testing.md'),
+            ('13 \u00b7 Containers', '13-containers.md'),
         ]
     ],
 }
