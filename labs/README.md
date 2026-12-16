@@ -7,4 +7,4 @@ Standalone labs, one folder per chapter. Each holds a starter file and its tests
 | [`ch01-raw-http/`](ch01-raw-http/) | 1 · Following one request | An HTTP server on a raw TCP socket |
 | [`ch02-timed-get/`](ch02-timed-get/) | 2 · Networking | A client that times DNS, TCP, TLS and the server |
 
-Chapters 3 to 5 build one app instead: see [`../notes-app/`](../notes-app/).
+From Chapter 3 on, the chapters build one app instead: see [`../notes-app/`](../notes-app/).

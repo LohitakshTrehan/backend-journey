@@ -16,7 +16,10 @@ This folder is a Markdown snapshot of the living book at https://claude.ai/artif
 - [Part II · Backend toolkit](part-2-backend-toolkit/README.md)
   6. [Authentication and authorization](part-2-backend-toolkit/06-authentication-and-authorization.md)
   7. [Security essentials](part-2-backend-toolkit/07-security-essentials.md)
+  8. [Caching](part-2-backend-toolkit/08-caching.md)
+  9. [Background jobs and queues](part-2-backend-toolkit/09-background-jobs-and-queues.md)
+  10. [API design: REST, gRPC, GraphQL and protobuf](part-2-backend-toolkit/10-api-design.md)
 
-Chapters 8 to 13 of Part II, and Parts III to VI, are not written yet.
+Chapters 11 to 13 of Part II, and Parts III to VI, are not written yet.
 
 Known gaps and corrections: [ERRATA.md](ERRATA.md).

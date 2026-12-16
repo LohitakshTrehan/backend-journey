@@ -166,7 +166,10 @@ export function parseCookies(header = '') {
   const cookies = {};
   for (const part of header.split(';')) {
     const i = part.indexOf('=');
-    if (i > 0) cookies[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+    if (i <= 0) continue;
+    try {
+      cookies[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+    } catch {} // a malformed cookie, perhaps another app's on localhost: skip it
   }
   return cookies;
 }

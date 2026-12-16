@@ -10,8 +10,8 @@ My path from frontend engineer to owning features across the whole stack: backen
 ```
 book/            the book, one Markdown file per chapter, plus its diagrams
 labs/            standalone labs, one folder per chapter (Chapters 1 and 2)
-notes-app/       the app that grows through Chapters 3 to 5, starting at Chapter 3
-starters/        files to add to notes-app when you reach Chapters 4 and 5
+notes-app/       the app that grows from Chapter 3 on, starting at Chapter 3
+starters/        files to add to notes-app when you reach each chapter from 4 on
 notes/           your write-ups (ch01.md, ch02.md, ...) and your L6 work log
 ```
 
@@ -30,3 +30,14 @@ notes/           your write-ups (ch01.md, ch02.md, ...) and your L6 work log
 - [ ] 3 · Your first API server
 - [ ] 4 · SQL and relational databases
 - [ ] 5 · Shipping it: app live, CI green, a redeploy drops no requests
+
+## Part II progress
+
+- [ ] 6 · Authentication and authorization
+- [ ] 7 · Security essentials
+- [ ] 8 · Caching
+- [ ] 9 · Background jobs and queues
+- [ ] 10 · API design
+- [ ] 11 · Observability
+- [ ] 12 · Load testing and finding bottlenecks
+- [ ] 13 · Containers, scaling and how services run: the app survives a load test with sign-in, a cache, a background worker and metrics

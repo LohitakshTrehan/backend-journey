@@ -19,7 +19,7 @@ Every answer carries a TTL in seconds. The browser, the operating system and the
 
 ## TCP: a reliable stream over an unreliable network
 
-The network drops, duplicates and reorders packets. TCP numbers every byte, resends what's lost, and hands your program an ordered stream. Three behaviours matter in practice:
+The network drops, duplicates and reorders packets. TCP numbers every byte, resends what's lost, and hands your program an ordered stream. Three behaviors matter in practice:
 
 - **The handshake** costs one round trip before any data moves.
 - **Slow start.** A new connection may send only about 10 packets (roughly 14 KB) before waiting for acknowledgements. Each round trip, that limit roughly doubles. A warm, reused connection skips the ramp-up, which is one more reason reuse is fast.

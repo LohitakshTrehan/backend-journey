@@ -69,7 +69,7 @@ This chapter's server keeps notes in memory, which breaks two rules of productio
 
 ## Lab
 
-`notes-app/` is already in your repo, set up at this chapter's starting point. It's the app you'll grow through Chapter 5. Install its dependencies:
+`notes-app/` is already in your repo, set up at this chapter's starting point. It's the app you'll keep growing from here on. Install its dependencies:
 
 ```bash
 cd notes-app

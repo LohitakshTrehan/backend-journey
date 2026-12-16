@@ -62,6 +62,7 @@ Verified on 2026-12-15: containers run, user-defined networks work, and publishe
 
 ## Decisions
 
+- 2026-12-16: The repo is **public**. Never commit the DDIA PDF or any other copyrighted material. Keep internal Google details (system names, dashboards, bugs, people) out of `notes/`, including the work log.
 - 2026-12-15: Part V (AI engineering, Chapters 36 to 43) comes **after** Part IV, not alongside Parts II to IV. The core plan is 44 weeks: Part V runs weeks 37 to 44, and the optional Part VI weeks 45 to 58. Done in the doc and in `book/`.
 
 ## The owner's working preferences
@@ -133,7 +134,7 @@ Keep these when writing those chapters:
 - **Redis 7** (`redis-server`) is installed. Start it with `redis-server --port 6379 --save '' --appendonly no --daemonize yes --dir <scratchpad>`, stop it with `redis-cli shutdown nosave`. Tests use `TEST_REDIS_URL` (default `redis://localhost:6379`).
 - **node-redis is v6.** `SET` takes `{ expiration: { type: 'EX', value } }` (the `EX` option is deprecated), `close()` replaces `quit()`, and `scanIterator` yields arrays of keys. Blocking reads (`XREADGROUP` with `BLOCK`) hold their connection, so the worker has its own client.
 - **Outbound fetches from Node** (for example the Chapter 9 worker importing a real page) need `NODE_USE_ENV_PROXY=1` here. Sandbox only; never put it in the book.
-- **The DDIA table of contents** isn't reachable from here (O'Reilly answers 403). DDIA section titles stay under "Not yet verified" in ERRATA.
+- **DDIA references** were checked on 2026-12-16 against the owner's own first-edition PDF, which they uploaded to the session. O'Reilly's site answers 403 from here. When a new chapter cites DDIA (all of Part III will), ask the owner to upload the PDF again, read it from the upload with `pdftotext`, and never commit it or any extract of it.
 - **k6** is not installed. Chapter 12 needs it, so find an install route first.
 - **Never `rm -rf` a path built from a shell variable.** A safety check blocks it. Use fresh directory names instead.
 

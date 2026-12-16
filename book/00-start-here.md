@@ -80,7 +80,7 @@ The book has 50 chapters in six parts. Part V, AI engineering, comes after Part 
 | 24 | IV | A method for system design | Estimate traffic and storage for your own product | AlgoMaster Full-Stack: case studies | Not started |
 | 25 | IV | Service boundaries: monoliths, microservices and events | Split the notes app into two services that talk through events | AlgoMaster Backend: Scaling & Architecture | Not started |
 | 26 | IV | Rate limiter | Token bucket and sliding window in Redis | SRE book: Handling Overload; AlgoMaster Backend: API Development | Not started |
-| 27 | IV | IDs and a URL shortener | A Snowflake-style ID generator | DDIA ch. 6 | Not started |
+| 27 | IV | IDs and a URL shortener | A Snowflake-style ID generator | DDIA ch. 9 ("Noncausal sequence number generators") and ch. 6 | Not started |
 | 28 | IV | News feed and fanout | Fanout-on-write vs fanout-on-read, measured | DDIA ch. 1 (the Twitter example) | Not started |
 | 29 | IV | Chat and realtime | WebSocket chat with presence across two servers | HPBN ch. 17; AlgoMaster Backend: Projects (chat) | Not started |
 | 30 | IV | Notifications | A multi-channel sender with retries and deduplication | DDIA ch. 11 | Not started |
@@ -113,7 +113,7 @@ Labs run on a personal laptop under a personal GitHub account, not on a corp mac
 | --- | --- | --- |
 | Node 22, git, curl | Chapter 1 | `brew install node@22 git curl` |
 | Postgres 16 | Chapter 4 | `brew install postgresql@16 && brew services start postgresql@16` |
-| Redis 7 | Chapter 8 | `brew install redis && brew services start redis` |
+| Redis 7 or later | Chapter 8 | `brew install redis && brew services start redis` |
 | k6 | Chapter 12 | `brew install k6` |
 | Docker (Docker Desktop or Colima) | Chapter 13 | `brew install colima docker && colima start` |
 | Go 1.24 or later | Chapter 14 | `brew install go` |
@@ -124,7 +124,7 @@ Labs run on a personal laptop under a personal GitHub account, not on a corp mac
 
 On Linux, use your package manager's packages of the same names.
 
-**The labs repo** is [LohitakshTrehan/backend-journey](https://github.com/LohitakshTrehan/backend-journey). Every starter file and test in the labs is already there: `labs/` for Chapters 1 and 2, `notes-app/` for Chapters 3 to 5, and `starters/` for the files that Chapters 4 and 5 add. The book itself is in `book/` as Markdown. Work each chapter on its own branch, write `notes/chNN.md`, then push and open a pull request. Claude pulls it, runs the tests and reviews your code.
+**The labs repo** is [LohitakshTrehan/backend-journey](https://github.com/LohitakshTrehan/backend-journey). Every starter file and test in the labs is already there: `labs/` for Chapters 1 and 2, `notes-app/` from Chapter 3 on, and `starters/` for the files each later chapter adds. The book itself is in `book/` as Markdown. Work each chapter on its own branch, write `notes/chNN.md`, then push and open a pull request. Claude pulls it, runs the tests and reviews your code.
 
 ## Companions
 
