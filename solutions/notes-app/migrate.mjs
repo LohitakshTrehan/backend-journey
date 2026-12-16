@@ -33,6 +33,6 @@ export async function migrate(databaseUrl, { log = console.log } = {}) {
 }
 
 // Run directly: DATABASE_URL=postgres://... node migrate.mjs
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.filename === process.argv[1]) {
   await migrate(process.env.DATABASE_URL);
 }
