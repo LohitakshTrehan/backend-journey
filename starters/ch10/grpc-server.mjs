@@ -23,8 +23,11 @@ const toMessage = (note) => ({
   update_time: toTimestamp(note.updatedAt),
 });
 
+// HTTP statuses from code below (such as the store's already_exists) as gRPC codes, per google/rpc/code.proto.
+const FROM_HTTP = { 400: grpc.status.INVALID_ARGUMENT, 401: grpc.status.UNAUTHENTICATED, 403: grpc.status.PERMISSION_DENIED, 404: grpc.status.NOT_FOUND, 409: grpc.status.ALREADY_EXISTS, 429: grpc.status.RESOURCE_EXHAUSTED };
+
 // Turns an async function into a gRPC handler. A grpcError becomes its status, and a 4xx error from
-// below (such as invalid_cursor) becomes INVALID_ARGUMENT. Anything else is INTERNAL with no
+// below (such as invalid_cursor) becomes the matching code. Anything else is INTERNAL with no
 // details, like app.mjs's 500: internals never leak.
 function unary(handler, log) {
   return (call, callback) => {
@@ -32,7 +35,7 @@ function unary(handler, log) {
       (reply) => callback(null, reply),
       (err) => {
         if (err.grpcCode !== undefined) return callback({ code: err.grpcCode, details: err.message });
-        if (err.status >= 400 && err.status < 500) return callback({ code: grpc.status.INVALID_ARGUMENT, details: err.message });
+        if (err.status >= 400 && err.status < 500) return callback({ code: FROM_HTTP[err.status] ?? grpc.status.INVALID_ARGUMENT, details: err.message });
         log(err.stack);
         callback({ code: grpc.status.INTERNAL, details: 'internal error' });
       },

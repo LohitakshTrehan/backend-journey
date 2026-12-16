@@ -10,7 +10,7 @@ const config = loadConfig();
 if (!config.redisUrl) throw new Error('The worker needs REDIS_URL');
 const pool = new pg.Pool({ connectionString: config.databaseUrl });
 // The worker's own Redis connection: XREADGROUP with BLOCK holds a connection while it waits.
-const redis = createClient({ url: config.redisUrl });
+const redis = createClient({ url: config.redisUrl, disableOfflineQueue: true }); // fail fast while Redis is down
 redis.on('error', (err) => console.log(`redis: ${err.message}`));
 await redis.connect();
 

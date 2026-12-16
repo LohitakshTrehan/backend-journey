@@ -113,7 +113,8 @@ Keep these when writing those chapters:
 - **Diagrams:** create the widget node first (`create` object node, engine widget, parent the tab's file), screenshot it, then embed it while filling its section (`<?claude block dia?>` with an `embed` chip). A widget nobody embeds isn't shown.
 - **Widget code** can't use `top` as a variable name. Every typed `<text>` needs a literal `data-claude-text-id`. Take a screenshot after publishing, and fix overlaps.
 - **Whole-block replaces** need `ifHash` plus `ifRev`, taken from the read or the ack that showed that block. For small changes, use a `find` target with `"as":"text"`. Add `"nth"` when the phrase repeats.
-- **Answers and hints** go in `<details>` toggles. The export turns them into bullets, and `tools/postprocess_book.py` turns them back.
+- **Answers and hints** go in `<details>` toggles, with the summary exactly `Answer` or `Hint N: ...`. The export turns them into bullets, and `tools/postprocess_book.py` turns them back. It only matches those two forms, so a normal bullet may start with the word "Answer".
+- **Quoted starter code drifts.** Generate every code block that quotes a starter from the file itself, and diff each exported chapter against its draft before committing.
 - **A new chapter tab** nests under its Part tab with the next order (`b11` is next, and so on). Also update:
   - the Part tab's chapter table (make the name a mention chip),
   - the "Written so far" line on Start here,

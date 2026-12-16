@@ -42,7 +42,7 @@ test('the second read of a note comes from Redis, not the store', async () => {
   assert.deepEqual(cache.stats(), { hits: 1, misses: 1, errors: 0, hitRate: 0.5 });
 });
 
-test('PATCH and DELETE through the app invalidate the cached note', async (t) => {
+test('writes invalidate the cached note, through the app and whatever case its id is in', async (t) => {
   const server = createApp({ store: cachedStore(createMemoryStore()), auth: fakeAuth(), log: () => {} }).listen(0);
   await once(server, 'listening');
   t.after(() => server.close());
@@ -55,6 +55,22 @@ test('PATCH and DELETE through the app invalidate the cached note', async (t) =>
   assert.equal((await (await send('GET', `/notes/${note.id}`)).json()).title, 'after', 'a read after a write must not be stale');
   assert.equal((await send('DELETE', `/notes/${note.id}`)).status, 204);
   assert.equal((await send('GET', `/notes/${note.id}`)).status, 404, 'a deleted note must not live on in the cache');
+
+  // Postgres accepts a UUID in either case, so the cache must too: one note, one key.
+  const store = createMemoryStore();
+  const caseless = {
+    ...store,
+    get: (id, scope) => store.get(id.toLowerCase(), scope),
+    update: (id, changes, scope) => store.update(id.toLowerCase(), changes, scope),
+    remove: (id, scope) => store.remove(id.toLowerCase(), scope),
+  };
+  const cache = cachedStore(caseless);
+  const other = await store.create({ title: 'v1', body: '', ownerId: ADA });
+  assert.equal((await cache.get(other.id.toUpperCase(), { ownerId: ADA })).title, 'v1'); // now cached
+  await cache.update(other.id, { title: 'v2' }, { ownerId: ADA });
+  assert.equal((await cache.get(other.id.toUpperCase(), { ownerId: ADA })).title, 'v2', 'an upper-case id must not find a stale copy');
+  await cache.remove(other.id, { ownerId: ADA });
+  assert.equal(await cache.get(other.id.toUpperCase(), { ownerId: ADA }), null, 'nor a deleted one');
 });
 
 test("a cached note is still private: Bob can't read Ada's note, an admin can", async () => {
@@ -66,7 +82,8 @@ test("a cached note is still private: Bob can't read Ada's note, an admin can", 
   assert.equal((await cache.get(note.id, { allOwners: true })).title, 'ada only');
   const cold = await store.create({ title: 'also ada', body: '', ownerId: ADA });
   assert.equal(await cache.get(cold.id, { ownerId: BOB }), null, 'a cache miss must check the owner too');
-  await assert.rejects(cache.get(note.id), /ownerId/, 'a call without a scope still throws');
+  await assert.rejects(cache.get(note.id), /Store calls must pass/, 'a call without a scope still throws');
+  await assert.rejects(cache.get(note.id, {}), /Store calls must pass/, 'an empty scope throws too, even on a cache hit');
 });
 
 test('cached notes expire after ttlSeconds, plus up to 10% random jitter', async () => {
@@ -117,4 +134,6 @@ test('percentile() uses the nearest-rank method', () => {
   assert.deepEqual(values, [3, 1, 2], 'the input is not reordered');
   assert.throws(() => percentile([1, 2], 0), RangeError);
   assert.throws(() => percentile([], 50), RangeError);
+  assert.equal(percentile(Array.from({ length: 100 }, (_, i) => i + 1), 7), 7, 'p7 of 1 to 100 is 7');
+  assert.equal(percentile(Array.from({ length: 1000 }, (_, i) => i + 1), 99.9), 999, 'p99.9 of 1 to 1,000 is 999, not the maximum');
 });

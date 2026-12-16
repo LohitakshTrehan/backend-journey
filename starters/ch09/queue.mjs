@@ -36,6 +36,7 @@ export function createQueue({
 }) {
   const keys = { stream: name, delayed: `${name}:delayed`, dead: `${name}:dead`, job: (id) => `${name}:job:${id}` };
   const stamp = () => new Date(now()).toISOString();
+  let claimFrom = '0-0'; // where the next XAUTOCLAIM scan starts: each call looks at only so many pending entries
 
   // Creates the consumer group, starting from the beginning of the stream (id 0, not $),
   // so jobs queued before the first worker ever started still run. Safe to call every time.
@@ -76,8 +77,9 @@ export function createQueue({
   //   1. Move due retries onto the stream:
   //        redis.eval(PROMOTE_DUE, { keys: [keys.delayed, keys.stream], arguments: [String(now())] })
   //   2. Take over a job another worker has left idle for claimIdleMs:
-  //        redis.xAutoClaim(keys.stream, group, consumer, claimIdleMs, '0-0', { COUNT: 1 })
-  //      Its .messages may hold nulls; take the first real one.
+  //        redis.xAutoClaim(keys.stream, group, consumer, claimIdleMs, claimFrom, { COUNT: 1 })
+  //      It answers { nextId, messages, deletedMessages }. Each call looks at only a few pending entries,
+  //      so save nextId in claimFrom for the next call: it comes back '0-0' after a full pass.
   //   3. Otherwise read one new job:
   //        redis.xReadGroup(group, consumer, { key: keys.stream, id: '>' }, { COUNT: 1 })
   //      Add BLOCK: blockMs only when blockMs > 0 (to Redis, BLOCK 0 means "wait forever").
@@ -100,7 +102,9 @@ export function createQueue({
 
   // TODO: work(handlers, { signal, blockMs = 2000 }) calls processOnce in a loop until signal is
   // aborted. Check the signal only between jobs, so the job in hand always finishes. If processOnce
-  // throws (Redis down?), log it, wait a second and carry on.
+  // throws, log it. For an error that mentions NOGROUP, Redis has lost the consumer group (a restart
+  // without persistence does that): call setup() and carry on. For anything else (Redis down?),
+  // wait a second and carry on.
   async function work(handlers, { signal, blockMs = 2000 } = {}) {
     throw new Error('not implemented');
   }

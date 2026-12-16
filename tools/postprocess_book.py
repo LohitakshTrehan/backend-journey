@@ -28,7 +28,7 @@ DIAGRAMS = {
 def toggles(text):
     lines, out, i = text.split('\n'), [], 0
     while i < len(lines):
-        m = re.match(r'^- ((Answer|Hint)[^\n]*)$', lines[i])
+        m = re.match(r'^- (Answer|Hint(?: \d+)?: [^\n]*)$', lines[i])  # a toggle's summary, never a bullet that starts with "Answer"
         if not m:
             out.append(lines[i])
             i += 1

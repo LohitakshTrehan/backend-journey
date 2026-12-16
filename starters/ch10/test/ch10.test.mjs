@@ -26,9 +26,9 @@ before(async () => {
 after(() => pool.end());
 
 // Signs a fresh user up in the database and starts an app that treats every request as theirs.
-async function startAs(t, { user = newUser(), appStore = store, appPool = pool } = {}) {
+async function startAs(t, { user = newUser(), appStore = store, appPool = pool, idempotencyPool = appPool } = {}) {
   await appPool.query('INSERT INTO users (id, email) VALUES ($1, $2) ON CONFLICT DO NOTHING', [user.id, user.email]);
-  const server = createApp({ store: appStore, auth: fakeAuth(user), log: () => {}, idempotency: createIdempotency({ pool: appPool }) }).listen(0);
+  const server = createApp({ store: appStore, auth: fakeAuth(user), log: () => {}, idempotency: createIdempotency({ pool: idempotencyPool }) }).listen(0);
   await once(server, 'listening');
   t.after(() => server.close());
   const base = `http://localhost:${server.address().port}`;
@@ -140,8 +140,9 @@ test('the same key with a different body gets 422, and each user has their own k
 });
 
 test('five concurrent requests with one key create exactly one note', async (t) => {
-  const slowStore = { ...store, create: async (fields) => { await new Promise((r) => setTimeout(r, 100)); return store.create(fields); } };
-  const { user, send } = await startAs(t, { appStore: slowStore });
+  // Every idempotency query waits 20 ms first, as on a busy database, so the requests overlap for sure.
+  const slowPool = { query: async (...args) => { await new Promise((r) => setTimeout(r, 20)); return pool.query(...args); } };
+  const { user, send } = await startAs(t, { idempotencyPool: slowPool });
   const results = await Promise.all(Array.from({ length: 5 }, () => send('POST', '/notes', { title: 'double click' }, { 'Idempotency-Key': 'click-1' })));
   const fresh = results.filter((r) => r.status === 201 && !r.headers.get('idempotent-replayed'));
   assert.equal(fresh.length, 1, 'exactly one request runs');
