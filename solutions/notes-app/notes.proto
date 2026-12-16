@@ -11,7 +11,7 @@ service Notes {
   rpc ListNotes(ListNotesRequest) returns (ListNotesResponse);
 }
 
-// The numbers are each field's tag on the wire. Never reuse or renumber one (Chapter 17).
+// The numbers are each field's tag on the wire. Never reuse or renumber one (Chapter 18).
 message Note {
   string name = 1;  // "notes/{id}", set by the server (AIP-122)
   string title = 2;
