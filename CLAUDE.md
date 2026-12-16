@@ -40,6 +40,10 @@ Style: plain words, and try for one idea per sentence. Sentence length is a soft
 - Fact-check claims against primary sources: RFCs, official docs, the DDIA table of contents. Label estimates as approximate.
 - Before publishing a part, have a fresh reviewer (a subagent) read each chapter adversarially for technical errors, then fix what it finds.
 - Record anything not verified in `book/ERRATA.md`, and log every correction there.
+- **Fresh reviews:** run one reviewer subagent per one or two chapters, in parallel. Give each the chapter, its starters, the reference solutions, and a scratch folder; reviewers report and never edit. Reproduce every finding yourself before fixing it.
+- **Starting states:** a chapter starts from the reference app at the end of the previous chapter (from `reference-solutions`, with `earlier-versions/chNN-*` swapped in) plus `starters/chNN/`. Recount whenever a test changes. Current counts: Chapter 1's lab fails 5 of 5, Chapter 2's 4 of 4; Chapter 3 passes 1 of 12; Chapter 4 fails 8 of its 10 new tests; Chapter 5 fails 6 of 28; Chapter 6 fails 26 of 48; Chapter 8 fails 5 of its 7; Chapter 9 all 8; Chapter 10 14 of 15.
+- **Tests that spawn processes or open sockets** get a `{ timeout }` and close their sockets in `after`, so a learner's bug fails with a message instead of hanging.
+- **Sentence length:** `python3 tools/sentence_lengths.py` lists any sentence over 50 words.
 
 ## Running Docker in this sandbox (Chapter 13 and later)
 
@@ -85,6 +89,7 @@ Verified on 2026-12-15: containers run, user-defined networks work, and publishe
   - Use it to check each new chapter's starting state, and to build the next chapter on working code.
   - Add each new chapter's solutions to it.
   - `solutions/README.md` on that branch explains how to run them.
+  - Work on it in a separate worktree: `git fetch origin reference-solutions && git worktree add <scratchpad>/refsol reference-solutions`.
 
 ## Promises earlier chapters make about later ones
 
@@ -118,7 +123,9 @@ Keep these when writing those chapters:
 - **Widget code** can't use `top` as a variable name. Every typed `<text>` needs a literal `data-claude-text-id`. Take a screenshot after publishing, and fix overlaps.
 - **Whole-block replaces** need `ifHash` plus `ifRev`, taken from the read or the ack that showed that block. For small changes, use a `find` target with `"as":"text"`. Add `"nth"` when the phrase repeats.
 - **Answers and hints** go in `<details>` toggles, with the summary exactly `Answer` or `Hint N: ...`. The export turns them into bullets, and `tools/postprocess_book.py` turns them back. It only matches those two forms, so a normal bullet may start with the word "Answer".
-- **Quoted starter code drifts.** Generate every code block that quotes a starter from the file itself, and diff each exported chapter against its draft before committing.
+- **Quoted starter code drifts.** Generate every code block that quotes a starter from the file itself, and diff each exported chapter against its draft before committing. When a quoted starter changes, `python3 tools/doc_code_ops.py CHAPTER.md FILE...` prints the find/replace ops for the doc; after exporting, `python3 tools/check_quotes.py CHAPTER.md=FILE ...` confirms each quote matches its file.
+- **Find limits:** a `find` text can be at most 1,024 characters; split longer hunks. `"as":"text"` finds work inside code blocks and across lines, but can't add formatting. If any op in an update is refused, nothing in that update is applied: fix it and resend the whole call.
+- **Locating blocks:** `read` with `{"kind":"search","text":"..."}` returns a block's id and hash. `{"kind":"view","parentId":"<list id>"}` shows a list's items, with any code blocks nested in them. To add a block, `insert` with `"side":"after"` a block id; that works inside list items and toggles.
 - **A new chapter tab** nests under its Part tab with the next order (`b11` is next, and so on). Also update:
   - the Part tab's chapter table (make the name a mention chip),
   - the "Written so far" line on Start here,
@@ -140,9 +147,11 @@ Keep these when writing those chapters:
 - **DDIA references** were checked on 2026-12-16 against the owner's own first-edition PDF, which they uploaded to the session. O'Reilly's site answers 403 from here. When a new chapter cites DDIA (all of Part III will), ask the owner to upload the PDF again, read it from the upload with `pdftotext`, and never commit it or any extract of it.
 - **k6** is not installed. Chapter 12 needs it, so find an install route first.
 - **Never `rm -rf` a path built from a shell variable.** A safety check blocks it. Use fresh directory names instead.
+- **A session restart stops Postgres and Redis.** Start them again with the commands above.
 
 ## Repo layout and sync
 
+- `tools/` holds `postprocess_book.py` (doc export to `book/`), `check_quotes.py`, `doc_code_ops.py` and `sentence_lengths.py`. Each script's docstring explains its use.
 - `book/` is the Markdown export of the doc. After any doc edit:
   1. Export each changed tab with the Claude Docs `export` tool, as markdown. It saves a file.
   2. Run `python3 tools/postprocess_book.py EXPORTED.md book/<path>.md`. It turns toggle bullets back into `<details>` blocks and swaps `*Diagram: ...*` placeholders for images.
