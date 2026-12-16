@@ -12,7 +12,9 @@ let pool, me, store, queries;
 before(async () => {
   const url = await freshDatabase('ch12');
   await migrate(url, { log: () => {} });
-  pool = new pg.Pool({ connectionString: url });
+  // Postgres's default planner costs, whatever your postgresql.conf says. With random_page_cost=1.1, a
+  // common SSD setting, the unfixed query can scan a whole index, and EXPLAIN counts only the rows it kept.
+  pool = new pg.Pool({ connectionString: url, options: '-c random_page_cost=4 -c seq_page_cost=1' });
   // Seed through one connection, with a fixed random seed, so every run gets the same data.
   const client = await pool.connect();
   try {
@@ -37,8 +39,16 @@ before(async () => {
   } finally {
     client.release();
   }
-  // The store talks to a pool that records every query it sends, so a test can EXPLAIN them.
-  const recorder = { query: (text, values) => (queries.push({ text, values }), pool.query(text, values)), connect: () => pool.connect() };
+  // The store talks to a pool that records every query it sends, so a test can EXPLAIN them,
+  // including queries sent on a client from connect(), as inTransaction does.
+  const record = (target) => (text, values) => (queries.push({ text, values }), target.query(text, values));
+  const recorder = {
+    query: record(pool),
+    connect: async () => {
+      const client = await pool.connect();
+      return { query: record(client), release: (err) => client.release(err) };
+    },
+  };
   store = createPgStore(recorder);
 });
 after(() => pool.end());
@@ -57,10 +67,11 @@ async function noteTagsExamined(fn) {
   queries = [];
   const result = await fn();
   const plans = [];
-  for (const { text, values } of queries) {
+  for (const { text, values } of queries.filter((q) => /^\s*(SELECT|WITH)\b/i.test(q.text))) { // not BEGIN or COMMIT
     const { rows: [{ 'QUERY PLAN': [plan] }] } = await pool.query(`EXPLAIN (ANALYZE, FORMAT JSON) ${text}`, values);
     plans.push({ text: text.replace(/\s+/g, ' ').trim().slice(0, 70), rows: rowsExamined(plan.Plan, 'note_tags'), ms: plan['Execution Time'] });
   }
+  assert.ok(plans.some((p) => p.rows > 0), 'listPage sent no query that reads note_tags, or none the test could see');
   const report = plans.map((p) => `  ${p.rows} rows, ${p.ms.toFixed(1)} ms: ${p.text}...`).join('\n');
   return { result, rows: plans.reduce((sum, p) => sum + p.rows, 0), report };
 }

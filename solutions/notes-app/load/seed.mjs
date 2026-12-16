@@ -1,6 +1,6 @@
 // Fills a database with realistic data for load testing: 50 users who can sign in, each with 2,000 notes,
 // and 1,000 more users with 100 notes each, so the tables are as big as a small real product's.
-// Tags are skewed: the most popular tag is on about a quarter of all notes, the rarest on a few hundred.
+// Tags are skewed: the most popular tag is on about 40% of notes, the rarest on about 1%.
 // Usage, from notes-app/:
 //   DATABASE_URL=postgres://localhost/notes_load node load/seed.mjs
 // Optional: LOAD_USERS (default 50), NOTES_PER_USER (2000), OTHER_USERS (1000), LOAD_PASSWORD.

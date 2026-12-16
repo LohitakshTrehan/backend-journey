@@ -39,18 +39,29 @@ export function requestTelemetry({ tracer, meter, logger }) {
     const parent = propagation.extract(context.active(), req.headers);
     const span = tracer.startSpan(req.method, { kind: SpanKind.SERVER, attributes: { 'http.request.method': req.method, 'url.path': req.path } }, parent);
     const active = trace.setSpan(parent, span);
-    res.on('finish', () => {
+    // 'close' fires once the response is sent, and also when the client hangs up before it.
+    // Listen for 'finish' alone, and the requests that time out vanish from your logs, traces and p99.
+    res.on('close', () => {
       const ms = performance.now() - start;
+      const sent = res.writableFinished; // false: the client gave up first, so no status code was sent
       // The route template, such as /notes/:id. Never the raw path: every note id would be a new time series.
       const route = req.route ? `${req.baseUrl}${req.route.path}` : undefined;
-      const attributes = { 'http.request.method': req.method, 'http.response.status_code': res.statusCode, ...(route && { 'http.route': route }) };
+      const attributes = {
+        'http.request.method': req.method,
+        ...(sent ? { 'http.response.status_code': res.statusCode } : { 'error.type': 'aborted' }),
+        ...(route && { 'http.route': route }),
+      };
       span.setAttributes(attributes);
       if (route) span.updateName(`${req.method} ${route}`);
-      if (res.statusCode >= 500) span.setStatus({ code: SpanStatusCode.ERROR });
+      if (!sent || res.statusCode >= 500) span.setStatus({ code: SpanStatusCode.ERROR });
       duration.record(ms / 1000, attributes);
-      context.with(active, () => logger.info(`${req.method} ${req.originalUrl} ${res.statusCode} ${ms.toFixed(1)}ms`, {
-        method: req.method, path: req.path, route, status: res.statusCode, latencyMs: Number(ms.toFixed(1)),
-      }));
+      // An aborted request's 'close' comes from its socket, outside the request's context: set it here.
+      context.with(active, () => {
+        const latencyMs = Number(ms.toFixed(1));
+        const { method, path } = req;
+        if (sent) logger.info(`${method} ${req.originalUrl} ${res.statusCode} ${ms.toFixed(1)}ms`, { method, path, route, status: res.statusCode, latencyMs });
+        else logger.warn(`${method} ${req.originalUrl} aborted ${ms.toFixed(1)}ms`, { method, path, route, aborted: true, latencyMs });
+      });
       span.end();
     });
     // Everything the request does from here runs inside its span, so store calls become its children.
