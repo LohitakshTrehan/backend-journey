@@ -13,7 +13,7 @@ This repo pairs the book *From the Browser Down* with the owner's labs and notes
 ## Sources of truth
 
 - **The living book** is a Claude Doc: https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD (doc id `3b674196-58d5-43f7-9959-ec5bbd267c54`). Write and edit content there with the Claude Docs connector, then re-export to `book/`. Never edit `book/` by hand only.
-- Tab ids: Start here `5c684b03-a4dd` (body `84f201bc-58c4`), Part I `7b27aaed-1359` (body `b7eec7d9-facb`), Ch 1 `72fd0619-646a`, Ch 2 `e33dd85e-4e7b`, Ch 3 `a7096bcd-61cb`, Ch 4 `8eb90f07-c6cc`, Ch 5 `c729c047-14d5`, Part II `2209e4e2-00b1` (body `9888bd2a-42c8`), Ch 6 `9f6eef19-7fc6` (body `2da68612-f653`), Ch 7 `d465a765-3a53` (body `5fa842f4-f209`). The Status dropdown enum is `1f5c225b-2075`. Each chapter tab nests under its Part tab, with orders `b01`, `b02` and so on. Each new Part tab gets the next order (`b2`, `b3`).
+- Tab ids: Start here `5c684b03-a4dd` (body `84f201bc-58c4`), Part I `7b27aaed-1359` (body `b7eec7d9-facb`), Ch 1 `72fd0619-646a`, Ch 2 `e33dd85e-4e7b`, Ch 3 `a7096bcd-61cb`, Ch 4 `8eb90f07-c6cc`, Ch 5 `c729c047-14d5`, Part II `2209e4e2-00b1` (body `9888bd2a-42c8`), Ch 6 `9f6eef19-7fc6` (body `2da68612-f653`), Ch 7 `d465a765-3a53` (body `5fa842f4-f209`), Ch 8 `112a4618-f6b4` (body `7a69a92b-613a`), Ch 9 `20c43646-50ca` (body `888fec7d-ea44`), Ch 10 `47066fe5-80ba` (body `87bfa2d2-27dc`). The Status dropdown enum is `1f5c225b-2075`. Each chapter tab nests under its Part tab, with orders `b01`, `b02` and so on. Each new Part tab gets the next order (`b2`, `b3`).
 - The full 50-chapter plan, timeline, lab setup and companions live in `book/00-start-here.md`.
 
 ## What every chapter contains, in this order
@@ -109,11 +109,12 @@ Keep these when writing those chapters:
 
 ## Editing the doc with the Claude Docs connector: pitfalls already hit
 
-- **Inline code** can't contain a backtick or `${...}`: the parser reads `$...$` as math and refuses the whole edit. Code blocks are fine.
+- **Inline code** can't contain a backtick or `${...}`: the parser reads `$...$` as math and refuses the whole edit. Keep every `$` (SQL parameters such as `$1`, Redis's `$` id) out of inline code; put it in a code block. Code blocks are fine.
+- **Diagrams:** create the widget node first (`create` object node, engine widget, parent the tab's file), screenshot it, then embed it while filling its section (`<?claude block dia?>` with an `embed` chip). A widget nobody embeds isn't shown.
 - **Widget code** can't use `top` as a variable name. Every typed `<text>` needs a literal `data-claude-text-id`. Take a screenshot after publishing, and fix overlaps.
 - **Whole-block replaces** need `ifHash` plus `ifRev`, taken from the read or the ack that showed that block. For small changes, use a `find` target with `"as":"text"`. Add `"nth"` when the phrase repeats.
 - **Answers and hints** go in `<details>` toggles. The export turns them into bullets, and `tools/postprocess_book.py` turns them back.
-- **A new chapter tab** nests under its Part tab with the next order (`b08`, and so on). Also update:
+- **A new chapter tab** nests under its Part tab with the next order (`b11` is next, and so on). Also update:
   - the Part tab's chapter table (make the name a mention chip),
   - the "Written so far" line on Start here,
   - `LINKS` and `DIAGRAMS` in `tools/postprocess_book.py`.
@@ -128,7 +129,10 @@ Keep these when writing those chapters:
     ```
 
     Then create the `notes_test` database and use `TEST_DATABASE_URL=postgres://postgres@127.0.0.1/notes_test`. Tests never write to `notes_test` itself: each test file creates `notes_test_<name>` from it.
-- **Redis 7** (`redis-server`) is installed, for Chapter 8.
+- **Redis 7** (`redis-server`) is installed. Start it with `redis-server --port 6379 --save '' --appendonly no --daemonize yes --dir <scratchpad>`, stop it with `redis-cli shutdown nosave`. Tests use `TEST_REDIS_URL` (default `redis://localhost:6379`).
+- **node-redis is v6.** `SET` takes `{ expiration: { type: 'EX', value } }` (the `EX` option is deprecated), `close()` replaces `quit()`, and `scanIterator` yields arrays of keys. Blocking reads (`XREADGROUP` with `BLOCK`) hold their connection, so the worker has its own client.
+- **Outbound fetches from Node** (for example the Chapter 9 worker importing a real page) need `NODE_USE_ENV_PROXY=1` here. Sandbox only; never put it in the book.
+- **The DDIA table of contents** isn't reachable from here (O'Reilly answers 403). DDIA section titles stay under "Not yet verified" in ERRATA.
 - **k6** is not installed. Chapter 12 needs it, so find an install route first.
 - **Never `rm -rf` a path built from a shell variable.** A safety check blocks it. Use fresh directory names instead.
 
@@ -139,12 +143,20 @@ Keep these when writing those chapters:
   2. Run `python3 tools/postprocess_book.py EXPORTED.md book/<path>.md`. It turns toggle bullets back into `<details>` blocks and swaps `*Diagram: ...*` placeholders for images.
   3. For a new diagram, save a screenshot (a widget `read` of kind `screenshot`) under `book/images/`, and add it to `DIAGRAMS` in the script.
   4. Turn tab names into relative links, then commit.
-- The next migration number is `003`. Test files live in `notes-app/test/*.test.mjs`. `npm test` runs one file at a time.
+- The next migration number is `004`. Test files live in `notes-app/test/*.test.mjs`. `npm test` runs one file at a time.
 - `labs/` holds standalone labs. `notes-app/` is the Part I app, starting at Chapter 3. `starters/chNN/` holds files added when the learner reaches that chapter. `notes/` holds the owner's write-ups and work log.
 - The owner works each chapter on a branch named `chNN` and opens a pull request. Claude reviews it like a senior backend engineer: run the tests, review the code, and give hints before answers.
 
 ## Progress
 
-- Written: Start here, Part I (Chapters 1 to 5), and Part II Chapters 6 and 7.
-- Next: Part II in batches: Chapters 8 to 10 (caching, queues, API design), then 11 to 13 (observability, load testing, containers; Chapter 13 needs Docker, see above). Part V (AI) comes after Part IV.
+- Written: Start here, Part I (Chapters 1 to 5), and Part II Chapters 6 to 10. 85 tests pass with the reference solutions: Part I 28, Ch 6 20, Ch 7 7, Ch 8 7, Ch 9 8, Ch 10 15.
+- Next: Chapters 11 to 13 (observability, load testing, containers; Chapter 13 needs Docker, see above). Part V (AI) comes after Part IV.
 - Chapter 6 changed the app's contract: `createApp({ store, auth, ... })` requires `auth`, and tests that aren't about sign-in pass `fakeAuth()` from `test/helpers.mjs`. Store methods take `{ ownerId }`. Keep this in every later chapter's tests.
+- Chapters 8 to 10 only added to the contract:
+  - `createApp` takes optional `queue` (Ch 9) and `idempotency` (Ch 10) options. Without them, behavior is as before.
+  - `createCachedStore(store, { redis })` (Ch 8) wraps any store; it spreads the store, so new store methods pass through, but a new write method must also invalidate.
+  - Store methods added: `store.create` takes an optional `id` and rejects a duplicate with code `already_exists` (Ch 9); `store.listPage({ tag, limit, cursor, ...scope })` returns `{ notes, nextCursor }` (Ch 10). `list` is unchanged. The memory store has neither, so tests that need them use Postgres.
+  - Routes added: `POST /imports` (202) and `GET /jobs/:id` (Ch 9). `GET /notes` pages only when sent `limit` or `cursor` (Ch 10).
+  - `createAuth` also returns `userForToken(token)` (Ch 10). `loadConfig` gained optional `redisUrl` (Ch 8) and `grpcPort` (Ch 10).
+  - Test helpers: `test/db.mjs` gives each Postgres test file its own database (Ch 4); `test/redis.mjs` gives each Redis test file its own key prefix (Ch 8).
+  - From Chapter 8 on, chapters ship no replacement `server.mjs`; each chapter shows the lines to add.

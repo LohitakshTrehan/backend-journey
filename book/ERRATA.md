@@ -16,6 +16,15 @@
 - Every reading link loads. OWASP's #1 risks, its scrypt settings, and Google's ID-token issuers were checked against their sources.
 - An independent reviewer read both chapters and the lab code, and every finding was fixed (see Corrections).
 
+### Part II, Chapters 8 to 10
+
+- All 85 tests pass with the reference solutions: 55 from earlier chapters, 7 from Chapter 8, 8 from Chapter 9 and 15 from Chapter 10. They pass one file at a time, and three runs in a row with `--test-concurrency=7`. Test runs leave no Redis keys behind.
+- Each chapter's starting point was checked test by test. Every earlier test keeps passing at every start, because these chapters only add. Chapter 8: 5 of its 7 tests fail at first, and the other 2 pass by design. Chapter 9: all 8 fail. Chapter 10: 14 of 15 fail, and the spec-validity test passes by design.
+- The cache bench numbers in Chapter 8 come from three runs of each setting on a 4-core Linux sandbox. So do the import timings and the Redis-outage behavior quoted in Chapters 8 and 9: about 104 ms per read with the offline queue on, 1 to 5 ms with it off, 503 for imports, and a worker that exits 2.17 s after SIGTERM.
+- Every Break it error in Chapters 8 to 10 was reproduced. The Chapter 10 check-then-insert race showed only with a 50 ms pause between the check and the insert, as the chapter says.
+- The real server ran end to end with Postgres and Redis. Notes were cached with the right TTL, a worker imported example.com, a replayed POST was byte for byte the first response, and the chapter's gRPC client script listed notes.
+- Every reading link loads. AlgoMaster lesson URLs were taken from the live course pages. AIP-158 and AIP-155 were quoted from google.aip.dev, the HTTP mapping from googleapis' `code.proto`, and Pub/Sub's exactly-once limits from its docs.
+
 ## Not yet verified
 
 - The GitHub Actions workflow (Chapter 5) was checked as valid YAML but hasn't run on GitHub.
@@ -24,6 +33,11 @@
 - AlgoMaster lessons were chosen from course outlines (titles and order), not from reading each lesson.
 - DDIA section titles come from the first edition's structure and haven't yet been checked line by line against the book.
 - The latency table in Chapter 1 uses widely cited approximate figures.
+- The CI workflow's Redis service (Chapter 8, Step 4) was checked as valid YAML but hasn't run on GitHub.
+- Chapters 8 and 9 stop and start Redis with `brew services`. That wasn't tested on a Mac. The crash and timeout behaviors were reproduced on Linux by stopping Redis with `redis-cli shutdown`.
+- Bench numbers and timings come from one Linux sandbox. The import timings went through the sandbox's HTTPS proxy, so they include it.
+- DDIA section titles for Chapters 8 to 10 haven't been checked against the book, because the first edition's table of contents wasn't reachable from the sandbox.
+- The Hard problems in Chapters 8 to 10 were checked for feasibility but not built.
 - Signing in with a real Google account (Chapter 6, Step 7) hasn't run. Its client code passes 6 tests against a local fake provider, and its account-linking logic is tested against Postgres, but no real Google OAuth client was available here.
 
 ## Corrections
