@@ -114,8 +114,8 @@ Labs run on a personal laptop under a personal GitHub account, not on a corp mac
 | Node 22, git, curl | Chapter 1 | `brew install node@22 git curl` |
 | Postgres 16 | Chapter 4 | `brew install postgresql@16 && brew services start postgresql@16` |
 | Redis 7 or later | Chapter 8 | `brew install redis && brew services start redis` |
-| k6 | Chapter 12 | `brew install k6` |
 | Docker (Docker Desktop or Colima) | Chapter 11 | `brew install colima docker && colima start` |
+| k6 | Chapter 12 | `brew install k6` |
 | Go 1.24 or later | Chapter 14 | `brew install go` |
 | Java 21, Graphviz, gnuplot (for Gossip Glomers) | Chapter 18 | `brew install openjdk@21 graphviz gnuplot` |
 | Postgres with pgvector | Chapter 38 | `docker run -d -p 5433:5432 -e POSTGRES_PASSWORD=dev pgvector/pgvector:pg16` |
