@@ -21,7 +21,7 @@ TEST_DATABASE_URL=postgres://postgres@127.0.0.1/notes_test npm test   # expect 8
 TEST_DATABASE_URL=postgres://postgres@127.0.0.1/notes_test node --test --test-concurrency=7 "test/*.test.mjs"   # must pass too: each Postgres test file makes its own notes_test_<name> database, each Redis test file its own key prefix
 ```
 
-For a lab: copy the starter's test file next to the solution, then run `node --test` there.
+For a lab: copy the starter's test file next to the solution, then run `node --test` there. Chapter 1's lab has 5 tests and Chapter 2's has 4.
 
 ## Adding a chapter
 

@@ -13,6 +13,7 @@ import { createGrpcServer, startGrpcServer } from './grpc-server.mjs';
 
 const config = loadConfig(); // crashes now, with a clear message, if the environment is wrong
 const pool = new pg.Pool({ connectionString: config.databaseUrl });
+pool.on('error', (err) => console.error('idle database client failed:', err.message)); // or it crashes the process
 const auth = createAuth({ pool, secureCookies: config.secureCookies });
 if (config.google) auth.router.use(googleSignIn({ auth, pool, secureCookies: config.secureCookies, ...config.google }));
 
