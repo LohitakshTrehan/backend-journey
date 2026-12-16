@@ -132,7 +132,7 @@ Keep these when writing those chapters:
     sudo -u postgres /usr/lib/postgresql/16/bin/pg_ctl -D /var/lib/postgresql/lab-data -o "-p 5432 -k /var/lib/postgresql" -l /var/lib/postgresql/lab-data/log start
     ```
 
-    Then create the `notes_test` database and use `TEST_DATABASE_URL=postgres://postgres@127.0.0.1/notes_test`. Tests never write to `notes_test` itself: each test file creates `notes_test_<name>` from it.
+    Then create the `notes_test` database and use `TEST_DATABASE_URL=postgres://postgres@127.0.0.1/notes_test`. Tests never write to `notes_test` itself: each test file connects to it and creates an empty `notes_test_<name>`.
 - **Redis 7** (`redis-server`) is installed. Start it with `redis-server --port 6379 --save '' --appendonly no --daemonize yes --dir <scratchpad>`, stop it with `redis-cli shutdown nosave`. Tests use `TEST_REDIS_URL` (default `redis://localhost:6379`).
 - **node-redis is v6.** `SET` takes `{ expiration: { type: 'EX', value } }` (the `EX` option is deprecated), `close()` replaces `quit()`, and `scanIterator` yields arrays of keys. Blocking reads (`XREADGROUP` with `BLOCK`) hold their connection, so the worker has its own client.
 - **Outbound fetches from Node** (for example the Chapter 9 worker importing a real page) need `NODE_USE_ENV_PROXY=1` here. Sandbox only; never put it in the book.

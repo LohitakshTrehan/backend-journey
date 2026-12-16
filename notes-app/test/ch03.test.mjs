@@ -48,8 +48,10 @@ test('POST /notes defaults body to an empty string', async () => {
   assert.equal(note.body, '');
 });
 
-test('POST /notes rejects a missing, empty or too-long title with 400', async () => {
-  for (const bad of [{}, { title: '' }, { title: '   ' }, { title: 'x'.repeat(201) }, { title: 42 }]) {
+test('POST /notes rejects an invalid title or body with 400', async () => {
+  const bodies = [{}, { title: '' }, { title: '   ' }, { title: 'x'.repeat(201) }, { title: 42 },
+    { title: 't', body: 7 }, { title: 't', body: 'x'.repeat(10001) }, ['not', 'an', 'object']];
+  for (const bad of bodies) {
     const res = await send('POST', '/notes', bad);
     assert.equal(res.status, 400, `expected 400 for ${JSON.stringify(bad).slice(0, 40)}`);
     assert.equal((await res.json()).error.code, 'invalid_request');
@@ -86,6 +88,7 @@ test('PATCH /notes/:id changes only the fields sent', async () => {
   assert.equal(updated.title, 'after');
   assert.equal(updated.body, 'keep me');
   assert.equal((await send('PATCH', `/notes/${note.id}`, { title: '' })).status, 400);
+  assert.equal((await send('PATCH', `/notes/${note.id}`, {})).status, 400, 'a PATCH must send at least one field');
   assert.equal((await send('PATCH', '/notes/not-a-real-id', { title: 'x' })).status, 404);
 });
 

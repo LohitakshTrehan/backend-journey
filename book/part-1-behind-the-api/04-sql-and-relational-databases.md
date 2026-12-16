@@ -81,7 +81,7 @@ createdb notes_dev
 createdb notes_test
 ```
 
-The tests never write to `notes_test` itself. Each test file creates its own throwaway database from it, such as `notes_test_ch04`, so test files can run in parallel. If your Postgres needs a user or password, set `TEST_DATABASE_URL`. That user needs permission to create databases, which Homebrew's default user has.
+The tests never write to `notes_test` itself. Each test file connects to it and creates its own empty database, such as `notes_test_ch04`, so test files can run in parallel. If your Postgres needs a user or password, set `TEST_DATABASE_URL`. That user needs permission to create databases, which Homebrew's default user has.
 
 ### Step 1: add the schema and the migration runner
 
@@ -151,7 +151,7 @@ export async function migrate(databaseUrl, { log = console.log } = {}) {
 }
 
 // Run directly: DATABASE_URL=postgres://... node migrate.mjs
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.filename === process.argv[1]) {
   await migrate(process.env.DATABASE_URL);
 }
 ```
@@ -236,8 +236,8 @@ test('notes survive a restart: a brand-new pool and store still find them', asyn
   assert.equal(found.body, 'still here');
 });
 
-test('POST /notes stores tags lowercased, sorted and without duplicates', async () => {
-  const { status, json } = await send('POST', '/notes', { title: 't', tags: ['Work', 'ideas', 'work'] });
+test('POST /notes stores tags trimmed, lowercased, sorted and without duplicates', async () => {
+  const { status, json } = await send('POST', '/notes', { title: 't', tags: ['Work', ' ideas ', 'work'] });
   assert.equal(status, 201);
   assert.deepEqual(json.tags, ['ideas', 'work']);
   assert.deepEqual((await send('GET', `/notes/${json.id}`)).json.tags, ['ideas', 'work']);
@@ -279,17 +279,27 @@ test('an id that is not a UUID answers 404, not 500', async () => {
   }
 });
 
-test('invalid tags are rejected with 400', async () => {
-  for (const tags of ['work', [''], ['x'.repeat(31)], Array.from({ length: 11 }, (_, i) => `t${i}`), [7]]) {
-    assert.equal((await send('POST', '/notes', { title: 't', tags })).status, 400, JSON.stringify(tags).slice(0, 30));
+test('invalid tags are rejected with 400, on POST and on PATCH', async () => {
+  const { json: note } = await send('POST', '/notes', { title: 'n' });
+  for (const tags of ['work', [''], ['   '], ['x'.repeat(31)], Array.from({ length: 11 }, (_, i) => `t${i}`), [7]]) {
+    const label = JSON.stringify(tags).slice(0, 30);
+    assert.equal((await send('POST', '/notes', { title: 't', tags })).status, 400, `POST ${label}`);
+    assert.equal((await send('PATCH', `/notes/${note.id}`, { tags })).status, 400, `PATCH ${label}`);
   }
 });
 
 test('creating a note with tags is all-or-nothing', async () => {
-  const store = createPgStore(pool);
-  await assert.rejects(store.create({ title: 'half', body: '', tags: ['ok', 'x'.repeat(40)] }));
+  // Make every tag link fail, so the failure comes after the note row, whatever order create() uses.
+  await pool.query(`CREATE FUNCTION fail_links() RETURNS trigger LANGUAGE plpgsql
+    AS $$ BEGIN RAISE EXCEPTION 'no tag links today'; END $$`);
+  await pool.query('CREATE TRIGGER fail_links BEFORE INSERT ON note_tags FOR EACH ROW EXECUTE FUNCTION fail_links()');
+  try {
+    await assert.rejects(createPgStore(pool).create({ title: 'half', body: '', tags: ['ok'] }), /no tag links today/);
+  } finally {
+    await pool.query('DROP FUNCTION fail_links() CASCADE'); // drops the trigger too
+  }
   const { rows } = await pool.query('SELECT count(*)::int AS n FROM notes');
-  assert.equal(rows[0].n, 0, 'the failed tag must roll back the note too');
+  assert.equal(rows[0].n, 0, 'the failed tag link must roll back the note too');
 });
 
 test('the database enforces its own rules, whatever the app checks', async () => {
@@ -297,6 +307,7 @@ test('the database enforces its own rules, whatever the app checks', async () =>
     pool.query('INSERT INTO notes (title) VALUES ($1)', ['x'.repeat(201)]),
     (err) => err.code === '23514', // check_violation
   );
+  await assert.rejects(pool.query('INSERT INTO tags (name) VALUES ($1)', ['x'.repeat(31)]), (err) => err.code === '23514');
 });
 ```
 
@@ -331,7 +342,7 @@ CREATE INDEX notes_title_idx ON notes (title);
 EXPLAIN ANALYZE SELECT * FROM notes WHERE title = 'note 123456';
 ```
 
-The first plan says `Seq Scan` and the second says `Index Scan`. Compare the `Execution Time` lines. When you're done, run `TRUNCATE notes CASCADE;`.
+The first plan shows a `Parallel Seq Scan` under `Gather`: Postgres reads every row, split across worker processes. The second shows an `Index Scan`. Compare the `Execution Time` lines. Keep the rows: Break it 3 uses them.
 
 **Stretch:** rewrite `list()` with an ORM or query builder such as Prisma or Kysely, turn on its query logging, and compare its SQL with yours.
 
@@ -361,7 +372,7 @@ Postgres rejects `'not-a-uuid'` for a `uuid` column with error `22P02`, which yo
 
 ## Break it
 
-1. **Drop the transaction.** Make `create()` run each statement with `pool.query`, without `BEGIN` and `COMMIT`, then run the tests. The all-or-nothing test fails: the note survives without its tags. Restore the transaction.
+1. **Drop the transaction.** Make `create()` run each statement with `pool.query`, without `BEGIN` and `COMMIT`, then run the tests. The all-or-nothing test fails with `the failed tag link must roll back the note too` and `1 !== 0`: the note survived without its tags. Restore the transaction.
 2. **Inject SQL.** Change the tag filter to build its SQL by string concatenation (`WHERE t.name = '${tag}'`), start the server, and run:
 
    ```bash
@@ -369,7 +380,7 @@ Postgres rejects `'not-a-uuid'` for a `uuid` column with error `22P02`, which yo
    ```
 
    Every tagged note comes back, not just ones tagged `x`. The input rewrote your query. Put the `$1` parameter back and run it again.
-3. **Lose the index.** With the 200,000 notes from Step 5 loaded, run `DROP INDEX notes_created_at_idx;` and then `EXPLAIN ANALYZE SELECT id, title FROM notes ORDER BY created_at DESC LIMIT 20;`. Postgres must now read and sort every row to find the newest 20. Recreate the index and compare the plans.
+3. **Lose the index.** With the 200,000 notes from Step 5 loaded, run `DROP INDEX notes_created_at_idx;` and then `EXPLAIN ANALYZE SELECT id, title FROM notes ORDER BY created_at DESC LIMIT 20;`. Postgres must now read every row to find the newest 20. The plan shows a `Sort` using `top-N heapsort`: it keeps only the newest 20 as it goes, but it still reads all 200,000. Recreate the index with `CREATE INDEX notes_created_at_idx ON notes (created_at DESC);` and compare the plans. Then clear the rows with `TRUNCATE notes CASCADE;`.
 
 ## Check
 
@@ -427,13 +438,15 @@ The app check gives clients a helpful 400. The schema check protects the data fr
 
 Done when each query returns the right rows on a small dataset you checked by hand, and `EXPLAIN ANALYZE` shows it faster after your change.
 
-**4. Full-text search.** Add `GET /notes?q=` with Postgres full-text search: a `tsvector` over title and body, a GIN index, and results ranked by `ts_rank`. On 200,000 notes, compare the plan and time against `ILIKE '%term%'`. Done when `EXPLAIN ANALYZE` shows the GIN index in use, and your write-up gives both queries' times.
+**4. Full-text search.** Add `GET /notes?q=` with Postgres full-text search: a `tsvector` over title and body, a GIN index, and results ranked by `ts_rank`. On 200,000 notes, compare the plan and time against `ILIKE '%term%'`. Seed varied text first: Step 5's notes all share one body, and for a word found in every row, Postgres rightly skips the index. Done when `EXPLAIN ANALYZE` shows the GIN index in use for a rare word, and your write-up gives both queries' times.
 
-**5. A race in your own code.** Two requests replace the same note's tags at the same moment, and `setTags` deletes, then inserts. Predict the outcome under Postgres's default isolation level. Then reproduce it with two `psql` sessions, each inside `BEGIN`, stepping through the statements by hand. Then fix it. Done when a test that runs two tag replacements at once always ends with exactly one of the two sets.
+**5. A race in your own code.** `setTags` deletes a note's tag links, then inserts new ones. Suppose two transactions run it for the same note at the same moment, and neither touches the `notes` row first. Predict the outcome under Postgres's default isolation level. Then reproduce it with two `psql` sessions, each inside `BEGIN`, stepping through the statements by hand. Then make `setTags` safe on its own. Done when the same two sessions, each running your fix's statement first, always end with exactly one of the two sets.
 
 <details><summary>Answer</summary>
 
 Session A deletes the old links and inserts its tags. Session B's delete waits on the rows A deleted. When A commits, B's delete finds those rows gone and deletes nothing, because A's new rows weren't visible when B's statement started. B then inserts its tags, so the note ends up with both sets, or B fails with a duplicate-key error if the sets overlap. Fix it by locking the note first with `SELECT 1 FROM notes WHERE id = $1 FOR UPDATE`, so tag replacements for one note run one at a time. Alternatively, use serializable isolation and retry on conflict. Chapter 20 covers this properly.
+
+Check your `update()` too. If it runs `UPDATE notes` before `setTags`, that row lock already makes the second request wait, so two `PATCH` requests won't show this race. Any code that changes tags without touching the note row brings the race back, so the lock belongs in `setTags` itself.
 
 </details>
 

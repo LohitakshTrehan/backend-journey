@@ -34,7 +34,7 @@ A REST API names things (resources) with URLs and actions with HTTP methods.
 
 "Safe to retry" is called idempotent. Chapter 10 makes `POST` safe to retry with idempotency keys.
 
-Status codes say whose fault a failure is. A **4xx** means the client must change the request: 400 invalid input, 401 not signed in, 403 not allowed, 404 not found, 409 conflict, 429 too many requests. A **5xx** means the server failed, and retrying later may work: 500 for a bug, 502, 503 and 504 when something upstream failed or is overloaded.
+Status codes say whose fault a failure is. A **4xx** means the client must change the request: 400 invalid input, 401 not signed in, 403 not allowed, 404 not found, 409 conflict. The exception is 429 too many requests: the same request can succeed later, so wait as long as its `Retry-After` header says, then retry. A **5xx** means the server failed, and retrying later may work: 500 for a bug, 502, 503 and 504 when something upstream failed or is overloaded.
 
 ## Validate at the edge
 
@@ -215,8 +215,10 @@ test('POST /notes defaults body to an empty string', async () => {
   assert.equal(note.body, '');
 });
 
-test('POST /notes rejects a missing, empty or too-long title with 400', async () => {
-  for (const bad of [{}, { title: '' }, { title: '   ' }, { title: 'x'.repeat(201) }, { title: 42 }]) {
+test('POST /notes rejects an invalid title or body with 400', async () => {
+  const bodies = [{}, { title: '' }, { title: '   ' }, { title: 'x'.repeat(201) }, { title: 42 },
+    { title: 't', body: 7 }, { title: 't', body: 'x'.repeat(10001) }, ['not', 'an', 'object']];
+  for (const bad of bodies) {
     const res = await send('POST', '/notes', bad);
     assert.equal(res.status, 400, `expected 400 for ${JSON.stringify(bad).slice(0, 40)}`);
     assert.equal((await res.json()).error.code, 'invalid_request');
@@ -253,6 +255,7 @@ test('PATCH /notes/:id changes only the fields sent', async () => {
   assert.equal(updated.title, 'after');
   assert.equal(updated.body, 'keep me');
   assert.equal((await send('PATCH', `/notes/${note.id}`, { title: '' })).status, 400);
+  assert.equal((await send('PATCH', `/notes/${note.id}`, {})).status, 400, 'a PATCH must send at least one field');
   assert.equal((await send('PATCH', '/notes/not-a-real-id', { title: 'x' })).status, 404);
 });
 
@@ -310,14 +313,14 @@ When the logging middleware runs, the handler hasn't run yet. Listen for `res.on
 
 <details><summary>Hint 3: the body might not be an object</summary>
 
-A client can send `null`, an array or a number as JSON, and `req.body` is `undefined` when nothing was sent. Check that the input is a plain object before reading `title`.
+`express.json()` already rejects `null`, numbers and strings as malformed JSON. A client can still send an array, though, and `req.body` is `undefined` when nothing was sent. Check that the input is a plain object before reading `title`.
 
 </details>
 
 ## Break it
 
-1. **Move the 404 handler above your routes.** Every request now gets 404, because middleware runs in registration order and the 404 handler answers first.
-2. **Delete your error handler** and run the crash test. Express's built-in handler answers with an HTML page, which includes the stack trace unless `NODE_ENV=production` is set. That's exactly what you must never show clients.
+1. **Move the 404 handler above your routes.** Put it just after `express.json()` and run the tests. Ten fail, starting with `404 !== 200` for `GET /health`, because middleware runs in registration order and the 404 handler answers before any route. The malformed-JSON test still passes: `express.json()` hands its error to the error handler, and error handlers skip the 404 handler.
+2. **Delete your error handler** and run the tests. The crash test and the malformed-JSON test fail with `SyntaxError: Unexpected token '<', "<!DOCTYPE "... is not valid JSON`. Express's built-in handler answered with an HTML page, which includes the stack trace unless `NODE_ENV=production` is set. That's exactly what you must never show clients.
 3. **Send a 5 MB body.** With the server running:
 
    ```bash
@@ -370,7 +373,7 @@ So callers choose the store. Tests pass a broken store to check the 500 path, an
 
 ## Hard problems
 
-**1. Stop lost updates.** Two people open the same note, both edit it, and the second save silently overwrites the first. Fix it with conditional requests. `GET /notes/:id` returns an `ETag` and answers 304 when `If-None-Match` matches. `PATCH` and `DELETE` require `If-Match`, and answer 412 Precondition Failed when the note has changed since the client read it, or 428 when the header is missing. Done when a race between two clients always ends with one edit saved and the other answered 412. A `PATCH` without `If-Match` must get 428.
+**1. Stop lost updates.** Two people open the same note, both edit it, and the second save silently overwrites the first. Fix it with conditional requests. Express already sends a weak `ETag` and answers 304 to a matching `If-None-Match`. But `If-Match` compares ETags strongly (RFC 9110, section 13.1.1), so a weak one never matches: set your own strong `ETag`, built from a version number that every change increments. `PATCH` and `DELETE` require `If-Match`, and answer 412 Precondition Failed when the note has changed since the client read it, or 428 when the header is missing. Check the 304 with `curl`: when you set `If-None-Match` yourself, `fetch` also sends `Cache-Control: no-cache`, and Express then answers 200. Done when a race between two clients always ends with one edit saved and the other answered 412. A `PATCH` without `If-Match` must get 428.
 
 **2. Cursor pagination that never skips.** `GET /notes?limit=20` returns `{ notes, nextCursor }`, where the cursor is an opaque string encoding the last note's position. Done when a test that inserts notes between page requests sees none skipped or repeated, and the same test fails with `?offset=20`. Explain why in your write-up.
 

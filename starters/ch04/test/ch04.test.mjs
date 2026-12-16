@@ -40,8 +40,8 @@ test('notes survive a restart: a brand-new pool and store still find them', asyn
   assert.equal(found.body, 'still here');
 });
 
-test('POST /notes stores tags lowercased, sorted and without duplicates', async () => {
-  const { status, json } = await send('POST', '/notes', { title: 't', tags: ['Work', 'ideas', 'work'] });
+test('POST /notes stores tags trimmed, lowercased, sorted and without duplicates', async () => {
+  const { status, json } = await send('POST', '/notes', { title: 't', tags: ['Work', ' ideas ', 'work'] });
   assert.equal(status, 201);
   assert.deepEqual(json.tags, ['ideas', 'work']);
   assert.deepEqual((await send('GET', `/notes/${json.id}`)).json.tags, ['ideas', 'work']);
@@ -83,17 +83,27 @@ test('an id that is not a UUID answers 404, not 500', async () => {
   }
 });
 
-test('invalid tags are rejected with 400', async () => {
-  for (const tags of ['work', [''], ['x'.repeat(31)], Array.from({ length: 11 }, (_, i) => `t${i}`), [7]]) {
-    assert.equal((await send('POST', '/notes', { title: 't', tags })).status, 400, JSON.stringify(tags).slice(0, 30));
+test('invalid tags are rejected with 400, on POST and on PATCH', async () => {
+  const { json: note } = await send('POST', '/notes', { title: 'n' });
+  for (const tags of ['work', [''], ['   '], ['x'.repeat(31)], Array.from({ length: 11 }, (_, i) => `t${i}`), [7]]) {
+    const label = JSON.stringify(tags).slice(0, 30);
+    assert.equal((await send('POST', '/notes', { title: 't', tags })).status, 400, `POST ${label}`);
+    assert.equal((await send('PATCH', `/notes/${note.id}`, { tags })).status, 400, `PATCH ${label}`);
   }
 });
 
 test('creating a note with tags is all-or-nothing', async () => {
-  const store = createPgStore(pool);
-  await assert.rejects(store.create({ title: 'half', body: '', tags: ['ok', 'x'.repeat(40)] }));
+  // Make every tag link fail, so the failure comes after the note row, whatever order create() uses.
+  await pool.query(`CREATE FUNCTION fail_links() RETURNS trigger LANGUAGE plpgsql
+    AS $$ BEGIN RAISE EXCEPTION 'no tag links today'; END $$`);
+  await pool.query('CREATE TRIGGER fail_links BEFORE INSERT ON note_tags FOR EACH ROW EXECUTE FUNCTION fail_links()');
+  try {
+    await assert.rejects(createPgStore(pool).create({ title: 'half', body: '', tags: ['ok'] }), /no tag links today/);
+  } finally {
+    await pool.query('DROP FUNCTION fail_links() CASCADE'); // drops the trigger too
+  }
   const { rows } = await pool.query('SELECT count(*)::int AS n FROM notes');
-  assert.equal(rows[0].n, 0, 'the failed tag must roll back the note too');
+  assert.equal(rows[0].n, 0, 'the failed tag link must roll back the note too');
 });
 
 test('the database enforces its own rules, whatever the app checks', async () => {
@@ -101,4 +111,5 @@ test('the database enforces its own rules, whatever the app checks', async () =>
     pool.query('INSERT INTO notes (title) VALUES ($1)', ['x'.repeat(201)]),
     (err) => err.code === '23514', // check_violation
   );
+  await assert.rejects(pool.query('INSERT INTO tags (name) VALUES ($1)', ['x'.repeat(31)]), (err) => err.code === '23514');
 });
