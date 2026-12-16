@@ -68,6 +68,7 @@ Schema changes are code. Each change is a numbered SQL file, applied once in ord
 - **AlgoMaster** SQL Interview: [Keys and Constraints](https://algomaster.io/learn/sql-interview/keys-and-constraints), [Normalization](https://algomaster.io/learn/sql-interview/normalization) and [ACID Properties](https://algomaster.io/learn/sql-interview/acid-properties). System Design Interviews: [PostgreSQL](https://algomaster.io/learn/system-design-interviews/postgresql). Newsletter: [How Databases Guarantee Durability](https://blog.algomaster.io/p/how-databases-guarantee-durability), what happens on disk when a transaction commits.
 - **Free:** PostgreSQL docs, [Using EXPLAIN](https://www.postgresql.org/docs/current/using-explain.html), and the [OWASP SQL Injection Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html).
 - **Free:** [CMU 15-445, Intro to Database Systems](https://15445.courses.cs.cmu.edu/), Andy Pavlo's course, with every lecture free on video. Watch the lectures on B+ trees and query execution.
+- **Jordan has no life** (YouTube): [Database Indexes: What do they do?](https://www.youtube.com/watch?v=LzNdvuj3a5M), [How do B-Tree Indexes work?](https://www.youtube.com/watch?v=Z2OaqmxiH20), [Intro to ACID Database Transactions](https://www.youtube.com/watch?v=oGmxzUBCYtY) and [MySQL vs PostgreSQL](https://www.youtube.com/watch?v=x6-RN-_i5Xs).
 
 ## Lab
 

@@ -68,6 +68,7 @@ A request can fail fast or fail slow. Failing fast is a refused connection or a 
 - **Free:** [The Illustrated TLS 1.3 Connection](https://tls13.xargs.org/), every byte of a real handshake, annotated.
 - **Free:** [Mess With DNS](https://messwithdns.net/), a sandbox where you create real DNS records and watch queries arrive, and Julia Evans's [What happens when you update your DNS?](https://jvns.ca/blog/how-updating-dns-works/).
 - **Free:** High Performance Browser Networking, [HTTP/2](https://hpbn.co/http2/), and Daniel Stenberg's [HTTP/3 explained](https://http3-explained.haxx.se/).
+- **Jordan has no life** (YouTube): [TCP vs. UDP in 12 minutes](https://www.youtube.com/watch?v=hPSsPCNxta4).
 
 ## Lab
 

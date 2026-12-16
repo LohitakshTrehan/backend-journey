@@ -97,6 +97,7 @@ At Google, tracing began with Dapper, whose 2010 paper is in the reading below, 
 - **AlgoMaster** System Design: [Alerts and Monitoring](https://algomaster.io/learn/system-design/alert-monitoring) and [Log Aggregation](https://algomaster.io/learn/system-design/log-aggregation). Microservices: [Distributed Tracing](https://algomaster.io/learn/microservices/distributed-tracing) and [Metrics, Health Checks, and Monitoring](https://algomaster.io/learn/microservices/metrics-health-checks-monitoring). API Design: [SLIs, SLOs, and Error Budgets](https://algomaster.io/learn/api-design/slis-slos-and-error-budgets).
 - **Free:** [Dapper, a Large-Scale Distributed Systems Tracing Infrastructure](https://research.google/pubs/dapper-a-large-scale-distributed-systems-tracing-infrastructure/), Google's tracing paper. The SRE book's [Practical Alerting from Time-Series Data](https://sre.google/sre-book/practical-alerting/), on Borgmon, which inspired Prometheus.
 - **Free:** Prometheus on [histograms and summaries](https://prometheus.io/docs/practices/histograms/), OpenTelemetry's [semantic conventions for HTTP metrics](https://opentelemetry.io/docs/specs/semconv/http/http-metrics/), where the bucket boundaries come from, Google Cloud on [structured logging](https://cloud.google.com/logging/docs/structured-logging), and OpenTelemetry's [JavaScript docs](https://opentelemetry.io/docs/languages/js/).
+- **Jordan has no life** (YouTube): [Google Dapper](https://www.youtube.com/watch?v=x-0gZiR2yqg), a walk through the tracing paper above, and [How are Time Series Databases SO FAST?](https://www.youtube.com/watch?v=fUpYLwzGtW0), on where metrics end up.
 
 ## Lab
 
@@ -403,7 +404,7 @@ Metrics first: they show which route slowed, when exactly, and whether errors or
 
 </details>
 
-**Interview practice:** AlgoMaster System Design Interviews: [Design Monitoring and Alerting System](https://algomaster.io/learn/system-design-interviews/design-monitoring-and-alerting-system).
+**Interview practice:** AlgoMaster System Design Interviews: [Design Monitoring and Alerting System](https://algomaster.io/learn/system-design-interviews/design-monitoring-and-alerting-system). Jordan has no life: [Distributed Logging & Metrics Framework](https://www.youtube.com/watch?v=p_q-n09B8KA).
 
 ## Write-up
 

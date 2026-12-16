@@ -80,6 +80,7 @@ Google Cloud offers this as Cloud Tasks and Pub/Sub. Pub/Sub even offers exactly
 - **AlgoMaster** System Design: [Outbox Pattern](https://algomaster.io/learn/system-design/outbox-pattern). Kafka: [Message Delivery Guarantees](https://algomaster.io/learn/kafka/message-delivery-guarantees) and [Designing Idempotent Consumers](https://algomaster.io/learn/kafka/designing-idempotent-consumers). API Design: [Retryable vs Non-Retryable Errors](https://algomaster.io/learn/api-design/retryable-vs-non-retryable-errors) and [Timeouts, Retries, and Exponential Backoff](https://algomaster.io/learn/api-design/timeouts-retries-and-exponential-backoff). Newsletter: [What are Message Queues and When to Use Them?](https://blog.algomaster.io/p/message-queues) and [What is Idempotency in Distributed Systems?](https://blog.algomaster.io/p/idempotency-in-distributed-systems)
 - **AlgoMaster** System Design Interviews: [Preventing Duplicate Processing](https://algomaster.io/learn/system-design-interviews/deduplicating-data) and [Scheduling Delayed and Recurring Jobs](https://algomaster.io/learn/system-design-interviews/scheduling-delayed-and-recurring-jobs), the problems behind this chapter's idempotent handler and delayed retries. API Design: [Webhooks](https://algomaster.io/learn/api-design/webhooks), the push alternative to polling `GET /jobs/:id`. Newsletter: [Kafka vs RabbitMQ vs SQS](https://blog.algomaster.io/p/kafka-vs-rabbitmq-vs-sqs).
 - **Free:** Redis on [persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/). Google Cloud on [Pub/Sub's exactly-once delivery](https://cloud.google.com/pubsub/docs/exactly-once-delivery) and on [choosing Cloud Tasks or Pub/Sub](https://cloud.google.com/tasks/docs/dual-overview). The SRE book's [Addressing Cascading Failures](https://sre.google/sre-book/addressing-cascading-failures/), on how retries can turn a slowdown into an outage. Brandur Leach's [Transactionally Staged Job Drains in Postgres](https://brandur.org/job-drain), the outbox pattern in practice.
+- **Jordan has no life** (YouTube): [Kafka vs. RabbitMQ](https://www.youtube.com/watch?v=_5mu7lZz5X4), [Kafka Consumer Groups](https://www.youtube.com/watch?v=ouVAhSpEdUM), the idea Kafka popularized and Redis Streams named theirs after, and [Durable Execution (Temporal/Inngest)](https://www.youtube.com/watch?v=GT9k8OSjzX8).
 
 ## Lab
 
@@ -288,7 +289,7 @@ One worker finishes 5 imports per second, so 20 per second needs 4 workers runni
 
 </details>
 
-**Interview practice:** AlgoMaster System Design Interviews: [Design Messaging Queue](https://algomaster.io/learn/system-design-interviews/design-messaging-queue), [Design Job Scheduler](https://algomaster.io/learn/system-design-interviews/design-job-scheduler) and [Handling Long-Running Tasks](https://algomaster.io/learn/system-design-interviews/handling-long-running-tasks).
+**Interview practice:** AlgoMaster System Design Interviews: [Design Messaging Queue](https://algomaster.io/learn/system-design-interviews/design-messaging-queue), [Design Job Scheduler](https://algomaster.io/learn/system-design-interviews/design-job-scheduler) and [Handling Long-Running Tasks](https://algomaster.io/learn/system-design-interviews/handling-long-running-tasks). Jordan has no life: [Distributed Job Scheduler](https://www.youtube.com/watch?v=pzDwYHRzEnk).
 
 ## Write-up
 

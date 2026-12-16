@@ -76,6 +76,7 @@ Verified on 2026-12-15: containers run, user-defined networks work, and publishe
   - Part V is Chapters 40 to 47 (weeks 41 to 48), Part VI (optional) 48 to 54 (weeks 49 to 62), and the new **Part VII, Low-level design in detail** (optional, last) 55 to 60 (weeks 63 to 68). Part VII's language is chosen when it is written.
   - Finish dates: Part II Apr 4, 2027; III Jun 27; IV Oct 10; V Dec 5, 2027; VI Mar 12, 2028; VII Apr 23, 2028.
   - Written chapters cite later chapters in only five places (Chapter 4: 16 and 21; Chapter 10: 18) plus the comment in `starters/ch10/notes.proto`; all were renumbered.
+- 2026-12-16: **Jordan has no life** (YouTube, https://www.youtube.com/@jordanhasnolife5163/playlists) is a source like DDIA and AlgoMaster (owner). Cite its videos in Read alongside wherever they fit, by title, with `https://www.youtube.com/watch?v=<id>` links. Prefer the current series (Systems Design 2.0, Systems Design Questions 3.0, Deep Dives, Low Level Design); use the channel's deprecated 1.0 concepts and 1.0 and 2.0 questions only for topics the current series lacks. 23 videos went into Chapters 2, 4, 6, 8, 9, 10, 11 and 13, plus a Companions row in Start here. The map for later chapters is under "Jordan has no life: videos for later chapters" below.
 - 2026-12-16: **Concurrency is a thread through batch 1** (owner): Chapter 14 teaches Node's event loop, a promise semaphore and `worker_threads`; Chapter 15 goroutines, mutexes, semaphores, deadlock and the race detector, and its lab adds an in-flight limit (load shedding, not Chapter 27's rate limiter); Chapter 16 an `RWMutex` and group commit. Later: Chapter 21 database deadlocks and 2PL; Chapters 22 and 23 distributed locks, leases and fencing tokens (which also keeps Chapter 8's lock-or-lease promise); Part VII thread pools and producer-consumer.
 - 2026-12-16: **Design drills** (owner): HLD problems without a chapter of their own go into a matching chapter's Hard problems as talk-through designs, linked to AlgoMaster System Design Interviews and Jordan has no life: Uber and Yelp (geospatial) in 35, Google Docs (collaborative editing) in 31, top-K, leaderboards and the web crawler in 37, live video and live comments in 28, ticketing and auctions in 33, digital wallets and stock trading in 34, the distributed job scheduler in 9's interview practice, distributed locks in 22 and 23.
 - 2026-12-16: The work log's columns are now "Evidence (kind only: change, doc, review)" and "Who saw it (role, not name)" (owner). The old names, "Evidence (CL, doc, thread)" and "Who saw it", invited internal details into a public repo.
@@ -152,6 +153,8 @@ Keep these when writing those chapters:
 - **A diagram drawn from rows** (`claude.Visualize`, such as a chart or a waterfall placed by data) exports as `*Chart: <title> (...)*`, not `*Diagram: ...*`; `postprocess_book.py` handles both.
 - **Long chapters:** the connector imports only Word files and Google Docs, not Markdown. Write a chapter's draft in the scratchpad first, with `@@QUOTE path@@` lines for whole starter files, render it, then send it one or two sections per `update`. The export then diffs cleanly against the rendered draft.
 
+- **Curly quotes creep in.** Text inserted through the connector (a table row as blocks, a cell, sometimes markdown) can come back from the export with `’` or `“ ”` where you typed straight quotes. The book uses straight ones. After every export, run `git diff -U0 book | grep '^+' | grep "[’“”‘]"`, and fix any hit in the doc with a `find` on the curly text.
+
 ## Sandbox notes
 
 - **Postgres 16:** the binaries are in `/usr/lib/postgresql/16/bin`. The `postgres` user can't read the scratchpad, so keep its data under `/var/lib/postgresql`. Stop it when you're done.
@@ -170,8 +173,41 @@ Keep these when writing those chapters:
 - **pg_stat_statements:** `ALTER SYSTEM SET shared_preload_libraries = 'pg_stat_statements'`, restart Postgres with `pg_ctl ... restart`, then `CREATE EXTENSION pg_stat_statements` in each database you query.
 - **OpenTelemetry JS 3.x** (December 2026): `@opentelemetry/sdk-trace` replaced `sdk-trace-base` and `sdk-trace-node`, with a `TracerProvider` class; span processors take `{ exporter }`; `resourceFromAttributes` makes a resource. Read the installed `.d.mts` files rather than trusting memory.
 - **The 4-core sandbox** runs Postgres, Redis, Grafana and k6 together, so load-test numbers near a knee vary a lot between runs: repeat them, and quote ranges.
+- **YouTube** answers this sandbox with 429 and a CAPTCHA page after about 40 quick page loads (2026-12-16), and the block lasted at least 15 minutes. Don't try to get around it. To check that a video link works, the owner allowed the web fetcher to read YouTube's oEmbed endpoint, `https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=<id>&format=json`, which returns the title and channel for a public video. Watch pages give the fetcher only a footer, and answer 200 even for removed videos, so they prove nothing. Ask the owner before each new batch of YouTube checks.
 - **Never `rm -rf` a path built from a shell variable.** A safety check blocks it. Use fresh directory names instead.
 - **A session restart stops Postgres and Redis.** Start them again with the commands above.
+
+## Jordan has no life: videos for later chapters
+
+Chosen by title and playlist on 2026-12-16 (not watched). Check each with oEmbed before citing it. Chapter numbers are the new ones.
+
+- **14** (LLD): Low Level Design, Cache `9wJgeze4esA`.
+- **16** Storage engines: Hash Indexes `I1wQsY-Nh_k`, B-Tree Indexes `Z2OaqmxiH20`, LSM Tree + SSTable `ciGAVER_erw`, Indexes Concluded `QO7KTO-8RWM`, Column Oriented Storage `Zt7rqtJ3uWA`; Bloom Filters (1.0) `a5pesP6ezRM`.
+- **17** Data models: SQL vs NoSQL `YgTLqO54UOA`, MongoDB vs. Cassandra `6bxin9cZL_w`, Cassandra deep dive `ddw7_fp05pU`, HBase vs Cassandra `ouxCE6ViVpw`, BigTable `x2MdvCTWh3o`, Graph Databases `Sdw_D-Gllac`, Facebook TAO `O3gv5eYfaWU`, DynamoDB `FeFYLKJQxTs`. These fill DDIA's gap on wide-column stores.
+- **18** Encoding: Data Serialization Frameworks `E7Gk8etqkgU`.
+- **19** Replication: Intro `FIPCDRRBGz4`, Stale Reads `Y29yuEoBmjM`, Single Leader `8h-a7TsXw28`, Multi Leader `tffuvQtiTwY`, Write Conflicts `sa4BJAFT8sU`, CRDTs `FG5Varj1Ows`, Leaderless `Jy4Cm2WEZVg`, Quorums `DAONthD50g0`, Summary `uvRcYQ8fdMs`; Amazon Aurora `AeZcCcc9bis`; Chain Replication (1.0) `fQvSKpeABxQ`; Merkle Trees (1.0) `FaTB91EQGzM`.
+- **20** Partitioning: Introduction `Bt8ZMC_Yuys`, Consistent Hashing `z-xxLoJAfmY`, PostgreSQL Scaling: Citus `Fcb9bJnA9_c`.
+- **21** Transactions: ACID `oGmxzUBCYtY`, Read Committed `oS60pr8H1e0`, Snapshot Isolation `Tgpa9TrxsfU`, Write Skew and Phantoms `eym48yrObhY`, Serial Execution `kN_rOaNZBng`, Two Phase Locking `gB7qazeSD3k`, SSI `4TAKYRzm_dA`, VoltDB `K-UXF8Y72X8`.
+- **22** Faults and clocks (1.0 only): Unreliable Clocks `ax39W2blN00`, Fencing Tokens `1At8wV8fwp8`, Gossip Protocol `8dz0riI13j8`.
+- **23** Consensus: Linearizable Databases `C_XLEeWUq3M`, Raft Leader Election `Al2JNJBGG30`, Raft Writes `FByzF2D_-KU`, ZooKeeper `F06tdYgcz_A`, Two Phase Commit `7DoT2sTGulc`, Spanner `YIaYoxqpE7E`, ZooKeeper vs Chubby `3S51y5OwbRQ`, KRaft `xP7YUk3lP7g`, Percolator `UkL1qYif6hE`, Megastore `bx-wLCfnkNY`; Distributed Locking (Questions 2.0) `Lp8oITg0MiI`.
+- **24** Google papers (Deep Dives): GFS `haho0XAFoeY`, MapReduce `U4dQmL_zu5E`, BigTable `x2MdvCTWh3o`, Chubby `Sj8vo4YmUZI`, Spanner `BNK_JMYoPyc`, Dynamo `TtrmHQCGbb0`; extras Dremel `9AEkIg043Kc`, Mesa `cOUTsmpd8M0`, Photon `CXGY1Kxu65g`, Napa `EX3pB5XtNBA`.
+- **25** Method: Systems Design 3.0 Is Here `A7xEG6smBAk`; Choosing a Database (1.0) `6GebEqt6Ynk`; Approaching Interview Questions (1.0) `IY2EPjShgc4`.
+- **26** Service boundaries: Monolith vs Microservices `kDHb99gTByU`, Kafka: Perfect For Logs? `KGNlY7V9xA8`, Debezium `6VbRlQ0rL3I`.
+- **27** Rate limiter: Design a Rate Limiter (Questions 2.0) `VzW41m4USGs`.
+- **28** Traffic spikes and live events: Live Streaming, Twitch (Questions 2.0) `MWjQs9I7clo`; CDNs `h5YK640kwXY`.
+- **29** IDs: URL Shortener `xFeWVugaouk`, PasteBin `V_yOcipUqUE` (Questions 3.0).
+- **30** News feed: News Feed `qogwP78LzAk` and its Deep Dives `mT3y0k_0ZBQ`, Like Button `RLdh1vQsVIQ` (Questions 3.0).
+- **31** Chat: Messenger/WhatsApp (3.0) `IbwgUJcGMnA`, Long Polling, WebSockets, SSE `fIwOd4PToAY`; drill: Google Docs (2.0) `YCjVIDv0zQY`.
+- **32** Notifications: Notification Service (3.0) `IScGMqojqKE`.
+- **33** Bookings: TicketMaster (2.0) `sMgxHf9AU_U`, eBay (2.0) `3aX-lC5_P1M`.
+- **34** Payments: Payment Gateway (2.0) `rT4sS4l51PY`, Robinhood (2.0) `SAa6xFyATcw`, Stock Exchange (2.0) `dGYfpO3WJ1o`.
+- **35** Search: Search Indexes `ty9DQhM32mM`, ElasticSearch `wmCWCVAl1Us`, Twitter Post Search (3.0) `D0g_zEsRPYw`, Typeahead (2.0) `MCKX3n4-UR4`; drills: GeoSpatial Indexes `9BewOp5Gaw8`, Yelp (3.0) `WLVnfPOQIfA`, Uber (3.0) `rUAdeHpCPq8` and `8wDRlS3vJvc`.
+- **36** Media and CDN: CDNs `h5YK640kwXY`, Object Stores `0lO2zEHFoh4`, S3 in Practice `zplIwqWBhwg`, Dropbox (3.0) `Qi3Kzq_rlKQ`, Magic Pocket `i_400CkR0lk`, Netflix + YouTube (2.0) `43bB7oSn190`.
+- **37** Batch and stream: Hadoop `ix88Zj0asjs`, MapReduce `lHp7M078nHo`, Batch Joins `gqxbQTVgdkI`, Spark `ZYTZ4JwRZqE`, Stream Processing `7PjPhgCoT9c`, Stream Joins `oiPCC8G6ufg`, Flink `fYO5-6Owt0w`, Ad Click Aggregator (3.0) `6TroztUV3f8`, Kafka Replication `330elaZHWbE`, Kafka Transactions `nKLjz1INBMA`; drills: Top K (2.0) `nQpkRONzEQI`, Web Crawler (2.0) `MdWvMX4J-Vc`.
+- **39** Leading a design: [Design Doc Review] Introducing The Data Harness `tbp0-o9sUfQ`, Concurrent Writes Are Hard `66MXMbflNRI` (Personal Projects).
+- **42** Vector search: Introduction To Vector Search `uiXi_-1JlZk`.
+- **54** Recommendations: TikTok Monolith `8WVthsOAJgM`, Recommendation Engine (2.0) `QrZTmiZSRcw`.
+- **55 to 60** (Part VII): the Low Level Design playlist: TicTacToe `Mw0fHf7d-38`, Cache `9wJgeze4esA`, Elevator System `4OjHA-BcJhw`, Parking Garage `-TSwjzJB74k`, Limit Order Book `nmYx6tQxtSs`, Air Traffic Controller `1chGrWLoK5E`.
 
 ## Repo layout and sync
 

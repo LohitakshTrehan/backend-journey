@@ -144,7 +144,8 @@ This book is the path through the material. The resources below fill in depth. U
 | Resource | Role in this book |
 | --- | --- |
 | *Designing Data-Intensive Applications* (Kleppmann) | The main text for Part III. Chapter numbers here follow the first edition. |
-| AlgoMaster roadmaps: Backend, Full-Stack, RAG, Generative AI, Machine Learning, Deep Learning | The roadmaps work as checklists. For the lessons themselves, each chapter's Read alongside section links specific lessons from the Computer Networks, API Design, System Design and SQL Interview courses, plus newsletter articles. |
+| AlgoMaster roadmaps: Backend, Full-Stack, RAG, Generative AI, Machine Learning, Deep Learning | The roadmaps work as checklists. For the lessons themselves, each chapter's Read alongside section links specific lessons from the Computer Networks, API Design, System Design, SQL Interview and LLD courses, plus newsletter articles. |
+| [Jordan has no life](https://www.youtube.com/@jordanhasnolife5163/playlists) (YouTube) | Free videos by an ex-Google engineer. Systems Design 2.0 covers most of DDIA's topics in 10-minute videos, for Part III. Deep Dives explains one paper or system per video, including all six papers in Chapter 24. Systems Design Questions 3.0 works through interview problems, for Part IV. Each chapter's Read alongside links the videos that fit it. |
 | [roadmap.sh](https://roadmap.sh) Backend, System Design and AI Engineer | Checklists. Tick off topics; don't read them start to finish. |
 | [fanout.sh system design course](https://fanout.sh/system/overview) | Its free module list shaped the Part IV topics. You don't need the paid tier. |
 | [High Performance Browser Networking](https://hpbn.co) | Free. The bridge from the browser to the network, for Parts I and IV. |

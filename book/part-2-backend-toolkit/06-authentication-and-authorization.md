@@ -95,6 +95,7 @@ DDIA doesn't cover authentication, so this chapter's reading comes from AlgoMast
 - **Free:** Aaron Parecki's [OAuth 2.0 Simplified](https://www.oauth.com/), the clearest book-length guide to OAuth.
 - **Free:** [RFC 7636](https://www.rfc-editor.org/rfc/rfc7636), which defines PKCE, and [RFC 9700](https://www.rfc-editor.org/rfc/rfc9700), the current best practice for OAuth security.
 - **Free:** the [OWASP API Security Top 10 (2023)](https://api-security.owasp.org/editions/2023/en/0x11-t10), whose first entry, Broken Object Level Authorization, is the bug this chapter's ownership tests catch.
+- **Jordan has no life** (YouTube): [Google Zanzibar](https://www.youtube.com/watch?v=D7DbBRUyTRU), a walk through the paper on Google's authorization system, the role checks of this chapter at Google's scale.
 
 ## Lab
 

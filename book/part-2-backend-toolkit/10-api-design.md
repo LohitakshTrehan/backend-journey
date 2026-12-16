@@ -108,6 +108,7 @@ Inside Google, most services talk to each other in protobuf, and public APIs fol
 - **Free:** more AIPs: [121](https://google.aip.dev/121) (resource-oriented design), [122](https://google.aip.dev/122) (resource names), [132](https://google.aip.dev/132) (List), [180](https://google.aip.dev/180) (backwards compatibility) and [193](https://google.aip.dev/193) (errors).
 - **Free:** Stripe's [Idempotent requests](https://docs.stripe.com/api/idempotent_requests), and Brandur Leach's [Implementing Stripe-like Idempotency Keys in Postgres](https://brandur.org/idempotency-keys), which also handles crashes mid-request. Markus Winand's [no-offset](https://use-the-index-luke.com/no-offset) page, on why offsets get slow.
 - **Free:** the [OpenAPI 3.1 specification](https://spec.openapis.org/oas/v3.1.0), gRPC's [introduction](https://grpc.io/docs/what-is-grpc/introduction/), [core concepts](https://grpc.io/docs/what-is-grpc/core-concepts/) and [status codes](https://grpc.io/docs/guides/status-codes/), the [proto3 language guide](https://protobuf.dev/programming-guides/proto3/), Google's [code.proto](https://raw.githubusercontent.com/googleapis/googleapis/master/google/rpc/code.proto) with the HTTP mapping, and GraphQL's own page on [pagination](https://graphql.org/learn/pagination/).
+- **Jordan has no life** (YouTube): [Data Serialization Frameworks](https://www.youtube.com/watch?v=E7Gk8etqkgU). Chapter 18 returns to these formats, and to changing a schema safely.
 
 ## Lab
 
