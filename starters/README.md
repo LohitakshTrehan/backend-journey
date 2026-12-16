@@ -2,7 +2,7 @@
 
 Files to add to `notes-app/` when you reach a chapter. Run the commands from the repo root.
 
-**Chapter 4** adds the schema, the migration runner, the Postgres store starter, its tests and a Postgres `server.mjs`:
+**Chapter 4** adds the schema, the migration runner, the Postgres store starter, its tests, `test/db.mjs` (which gives each test file its own database) and a Postgres `server.mjs`:
 
 ```bash
 cp -R starters/ch04/. notes-app/

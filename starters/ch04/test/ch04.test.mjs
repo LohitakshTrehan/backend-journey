@@ -4,16 +4,13 @@ import pg from 'pg';
 import { createApp } from '../app.mjs';
 import { createPgStore } from '../store-pg.mjs';
 import { migrate } from '../migrate.mjs';
+import { freshDatabase } from './db.mjs';
 
-// A throwaway database: this test wipes it. Create it once with `createdb notes_test`.
-const DATABASE_URL = process.env.TEST_DATABASE_URL ?? 'postgres://localhost/notes_test';
-let pool, server, base;
+// This file's own throwaway database, notes_test_ch04. See test/db.mjs.
+let DATABASE_URL, pool, server, base;
 
 before(async () => {
-  const admin = new pg.Client({ connectionString: DATABASE_URL });
-  await admin.connect();
-  await admin.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public');
-  await admin.end();
+  DATABASE_URL = await freshDatabase('ch04');
   await migrate(DATABASE_URL, { log: () => {} });
   pool = new pg.Pool({ connectionString: DATABASE_URL });
   server = createApp({ store: createPgStore(pool), log: () => {} }).listen(0);

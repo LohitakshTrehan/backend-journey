@@ -34,7 +34,7 @@ Style: plain words, sentences under 25 words, specifics over adjectives, no fill
 
 ## Verification standard: nothing ships unverified
 
-- Run every lab: the starter fails and the reference solution passes. Run the suite with `--test-concurrency=7` too: test files that share `notes_test` must still pass (the `npm test` script runs one file at a time). For Postgres tests, run `initdb` under `/var/lib/postgresql`, because the `postgres` user can't read the scratchpad.
+- Run every lab: the starter fails and the reference solution passes. Run the suite with `--test-concurrency=7` too, and it must pass: every Postgres test file gets its own database from `freshDatabase('chNN')` in `test/db.mjs` (added in Chapter 4), and every Redis test uses its own random key prefix. The `npm test` script still runs one file at a time. For Postgres tests, run `initdb` under `/var/lib/postgresql`, because the `postgres` user can't read the scratchpad.
 - Reproduce every Break it error and every number quoted, such as `EXPLAIN` timings and race outcomes.
 - Check that every external link loads.
 - Fact-check claims against primary sources: RFCs, official docs, the DDIA table of contents. Label estimates as approximate.
@@ -127,7 +127,7 @@ Keep these when writing those chapters:
     sudo -u postgres /usr/lib/postgresql/16/bin/pg_ctl -D /var/lib/postgresql/lab-data -o "-p 5432 -k /var/lib/postgresql" -l /var/lib/postgresql/lab-data/log start
     ```
 
-    Then create the `notes_test` database and use `TEST_DATABASE_URL=postgres://postgres@127.0.0.1/notes_test`.
+    Then create the `notes_test` database and use `TEST_DATABASE_URL=postgres://postgres@127.0.0.1/notes_test`. Tests never write to `notes_test` itself: each test file creates `notes_test_<name>` from it.
 - **Redis 7** (`redis-server`) is installed, for Chapter 8.
 - **k6** is not installed. Chapter 12 needs it, so find an install route first.
 - **Never `rm -rf` a path built from a shell variable.** A safety check blocks it. Use fresh directory names instead.

@@ -81,7 +81,7 @@ createdb notes_dev
 createdb notes_test
 ```
 
-The tests use `postgres://localhost/notes_test` and wipe it on every run. If your Postgres needs a user or password, set `TEST_DATABASE_URL`.
+The tests never write to `notes_test` itself. Each test file creates its own throwaway database from it, such as `notes_test_ch04`, so test files can run in parallel. If your Postgres needs a user or password, set `TEST_DATABASE_URL`. That user needs permission to create databases, which Homebrew's default user has.
 
 ### Step 1: add the schema and the migration runner
 
@@ -191,7 +191,7 @@ export function createPgStore(pool) {
 }
 ```
 
-`test/ch04.test.mjs`, the tests. With Chapter 3's 12, that makes 22 to pass:
+`test/ch04.test.mjs`, the tests. They get their own database from `test/db.mjs`, a helper that is complete. With Chapter 3's 12, that makes 22 to pass:
 
 ```js
 import { test, before, after, beforeEach } from 'node:test';
@@ -200,16 +200,13 @@ import pg from 'pg';
 import { createApp } from '../app.mjs';
 import { createPgStore } from '../store-pg.mjs';
 import { migrate } from '../migrate.mjs';
+import { freshDatabase } from './db.mjs';
 
-// A throwaway database: this test wipes it. Create it once with `createdb notes_test`.
-const DATABASE_URL = process.env.TEST_DATABASE_URL ?? 'postgres://localhost/notes_test';
-let pool, server, base;
+// This file's own throwaway database, notes_test_ch04. See test/db.mjs.
+let DATABASE_URL, pool, server, base;
 
 before(async () => {
-  const admin = new pg.Client({ connectionString: DATABASE_URL });
-  await admin.connect();
-  await admin.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public');
-  await admin.end();
+  DATABASE_URL = await freshDatabase('ch04');
   await migrate(DATABASE_URL, { log: () => {} });
   pool = new pg.Pool({ connectionString: DATABASE_URL });
   server = createApp({ store: createPgStore(pool), log: () => {} }).listen(0);
