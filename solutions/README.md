@@ -5,10 +5,14 @@ Working solutions for every lab, so Claude can check each new chapter. `main` st
 | Path | What it is |
 | --- | --- |
 | `labs/ch01-raw-http/server.mjs`, `labs/ch02-timed-get/timed-get.mjs` | Solutions to the standalone labs |
-| `notes-app/` | The complete app at the end of Chapter 10: every starter from Chapters 3 to 10 applied and finished, with all 85 tests, `worker.mjs` and the gRPC service |
+| `notes-app/` | The complete app at the end of Chapter 13: every starter from Chapters 3 to 13 applied and finished, with all 104 tests (plus 4 Docker tests that run only with `DOCKER_TESTS=1`), `worker.mjs`, the gRPC service, telemetry, the load test, migration 004, the supervisor, the Dockerfile and `compose.yaml` |
 | `earlier-versions/ch05-*.mjs` | The app, Postgres store and config at the end of Chapter 5, for checking Chapter 6's starting state |
 | `earlier-versions/ch06-app.mjs` | The app at the end of Chapter 6, before Chapter 7's security changes, for checking Chapter 7's starting state |
-| `earlier-versions/ch07-*`, `ch08-*`, `ch09-*` | `app.mjs`, `config.mjs`, `server.mjs`, `store-pg.mjs` and `package.json` at the end of Chapters 7, 8 and 9, plus `ch09-auth.mjs` (before Chapter 10's `userForToken`). Together with `notes-app/` they rebuild any chapter's starting point: every other file is the same as in `notes-app/`, or is added by a later chapter. |
+| `earlier-versions/ch07-*`, `ch08-*`, `ch09-*` | `app.mjs`, `config.mjs`, `server.mjs`, `store-pg.mjs` and `package.json` at the end of Chapters 7, 8 and 9, plus `ch09-auth.mjs` (before Chapter 10's `userForToken`). |
+| `earlier-versions/ch10-*` | `app.mjs`, `config.mjs`, `server.mjs`, `worker.mjs`, `queue.mjs` and `package.json` at the end of Chapter 10, before Chapter 11's telemetry. |
+| `earlier-versions/ch11-store-pg.mjs` | The Postgres store at the end of Chapter 11, before Chapter 12 rewrote `listPage`'s tag filter. Chapter 13 changes no existing file. |
+
+Together with `notes-app/`, the earlier versions rebuild any chapter's starting point: every other file is the same as in `notes-app/`, or is added by a later chapter. Use the earliest version of each file that is newer than the chapter you're rebuilding: for Chapter 11's start, the `ch10-*` files and Chapter 10's `store-pg.mjs`, which is `ch11-store-pg.mjs`.
 
 ## Running them
 
@@ -17,9 +21,11 @@ Postgres and Redis must be running (see "Sandbox notes" in `CLAUDE.md` on `main`
 ```bash
 cp -R solutions/notes-app /tmp/notes-check && cd /tmp/notes-check
 npm ci
-TEST_DATABASE_URL=postgres://postgres@127.0.0.1/notes_test npm test   # expect 85 of 85
+TEST_DATABASE_URL=postgres://postgres@127.0.0.1/notes_test npm test   # expect 104 passing, 4 skipped (the Docker tests)
 TEST_DATABASE_URL=postgres://postgres@127.0.0.1/notes_test node --test --test-concurrency=7 "test/*.test.mjs"   # must pass too: each Postgres test file makes its own notes_test_<name> database, each Redis test file its own key prefix
 ```
+
+The Docker tests build the image and start `compose.yaml`: `DOCKER_TESTS=1 node --test test/ch13-docker.test.mjs`, with Docker running and port 8080 free. In the Claude sandbox, `npm ci` can't reach the registry from a build, so run them from a throwaway copy that builds with `Dockerfile.sandbox` and points compose at that image, as CLAUDE.md describes.
 
 For a lab: copy the starter's test file next to the solution, then run `node --test` there. Chapter 1's lab has 5 tests and Chapter 2's has 4.
 

@@ -1,0 +1,83 @@
+# The whole notes service on one machine: Postgres, Redis, three copies of the app behind nginx,
+# two workers, and Grafana's all-in-one telemetry stack. From notes-app/:
+#   docker compose up --build
+# Then open http://localhost:8080 for the app and http://localhost:3000 for Grafana.
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: dev-only-password   # local only: never a real password in a file you commit
+      POSTGRES_DB: notes
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 2s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]   # keep queued jobs across a restart (Chapter 9)
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      retries: 30
+
+  # Runs the migrations once, then exits. The app and the workers wait until it has succeeded.
+  migrate:
+    build: .
+    command: ["node", "migrate.mjs"]
+    environment:
+      DATABASE_URL: postgres://postgres:dev-only-password@postgres:5432/notes
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  app:
+    build: .
+    init: true          # a tiny init process as PID 1: it passes signals on and reaps zombie processes
+    restart: unless-stopped
+    deploy:
+      replicas: 3
+    environment: &app-env
+      DATABASE_URL: postgres://postgres:dev-only-password@postgres:5432/notes
+      REDIS_URL: redis://redis:6379
+      PUBLIC_URL: http://localhost:8080
+      SECURE_COOKIES: "false"   # plain HTTP on localhost
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://lgtm:4318
+      SHUTDOWN_TIMEOUT_MS: "8000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:8080/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 5s
+      timeout: 2s
+      retries: 3
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+
+  worker:
+    build: .
+    command: ["node", "worker.mjs"]
+    init: true
+    restart: unless-stopped
+    deploy:
+      replicas: 2
+    environment: *app-env
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+
+  nginx:
+    image: nginx:alpine
+    ports: ["8080:80"]
+    volumes: ["./deploy/nginx.conf:/etc/nginx/nginx.conf:ro"]
+    depends_on:
+      app: { condition: service_healthy }
+
+  lgtm:
+    image: grafana/otel-lgtm
+    restart: unless-stopped   # it occasionally fails to start: Docker tries again
+    ports: ["3000:3000"]
+
+volumes:
+  pgdata:
+  redisdata:

@@ -18,6 +18,8 @@ export function loadConfig(env = process.env) {
   if (redisUrl && !/^rediss?:\/\//.test(redisUrl)) problems.push('REDIS_URL must start with redis:// or rediss://');
   const grpcPort = env.GRPC_PORT === undefined ? null : Number(env.GRPC_PORT);
   if (grpcPort !== null && (!Number.isInteger(grpcPort) || grpcPort < 1 || grpcPort > 65535)) problems.push(`GRPC_PORT must be a whole number from 1 to 65535, got "${env.GRPC_PORT}"`);
+  const otlpEndpoint = env.OTEL_EXPORTER_OTLP_ENDPOINT ?? null;
+  if (otlpEndpoint && !/^https?:\/\/[^/]+$/.test(otlpEndpoint)) problems.push('OTEL_EXPORTER_OTLP_ENDPOINT must look like http://localhost:4318, with no path');
   if (problems.length) throw new Error(`Invalid configuration:\n- ${problems.join('\n- ')}`);
-  return Object.freeze({ port, databaseUrl: env.DATABASE_URL, shutdownTimeoutMs, publicUrl, secureCookies, google, redisUrl, grpcPort });
+  return Object.freeze({ port, databaseUrl: env.DATABASE_URL, shutdownTimeoutMs, publicUrl, secureCookies, google, redisUrl, grpcPort, otlpEndpoint });
 }

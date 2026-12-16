@@ -1,12 +1,14 @@
 import express from 'express';
 import { fileURLToPath } from 'node:url';
 import { securityHeaders, csrfGuard, checkUrl } from './security.mjs';
-export function createApp({ store, auth, log = console.log, allowedOrigins = [], queue = null, idempotency = null }) {
+import { requestTelemetry, reportError } from './telemetry.mjs';
+export function createApp({ store, auth, log = console.log, allowedOrigins = [], queue = null, idempotency = null, telemetry = null }) {
   if (!auth) throw new Error('createApp needs auth: createAuth(...) in production, fakeAuth() in tests');
   const app = express();
   app.disable('x-powered-by');
   app.use(securityHeaders());
-  app.use((req, res, next) => {
+  if (telemetry) app.use(requestTelemetry(telemetry)); // Chapter 11: spans, metrics and JSON logs
+  else app.use((req, res, next) => {
     const start = performance.now();
     res.on('finish', () => log(`${req.method} ${req.originalUrl} ${res.statusCode} ${(performance.now() - start).toFixed(1)}ms`));
     next();
@@ -83,7 +85,8 @@ export function createApp({ store, auth, log = console.log, allowedOrigins = [],
   app.use((err, req, res, next) => {
     if (err.type === 'entity.parse.failed') return res.status(400).json({ error: { code: 'invalid_json', message: 'Body is not valid JSON' } });
     if (err.status >= 400 && err.status < 500) return res.status(err.status).json({ error: { code: err.code ?? 'invalid_request', message: err.message } });
-    log(err.stack);
+    if (telemetry) reportError(telemetry, err);
+    else log(err.stack);
     res.status(500).json({ error: { code: 'internal', message: 'Something went wrong' } });
   });
   return app;

@@ -148,5 +148,21 @@ export function createQueue({
     }
   }
 
-  return { setup, enqueue, status, processOnce, work };
+  // How many jobs are in each state, for a dashboard (Chapter 11). waiting: queued, never delivered.
+  // pending: delivered but not acknowledged, so running, or held by a worker that crashed.
+  // retrying: waiting out a backoff. dead: in the dead-letter stream.
+  async function depth() {
+    const [groups, retrying, dead] = await Promise.all([
+      redis.xInfoGroups(keys.stream).catch((err) => {
+        if (err.message.includes('no such key')) return []; // nothing was ever queued
+        throw err;
+      }),
+      redis.zCard(keys.delayed),
+      redis.xLen(keys.dead),
+    ]);
+    const mine = groups.find((g) => g.name === group);
+    return { waiting: mine?.lag ?? 0, pending: mine?.pending ?? 0, retrying, dead };
+  }
+
+  return { setup, enqueue, status, processOnce, work, depth };
 }

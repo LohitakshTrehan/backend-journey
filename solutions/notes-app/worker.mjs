@@ -5,29 +5,35 @@ import { loadConfig } from './config.mjs';
 import { createPgStore } from './store-pg.mjs';
 import { createQueue } from './queue.mjs';
 import { createJobHandlers } from './jobs.mjs';
+import { startTelemetry } from './otel.mjs';
+import { createLogger, traceCalls } from './telemetry.mjs';
 
 const config = loadConfig();
 if (!config.redisUrl) throw new Error('The worker needs REDIS_URL');
+const otel = startTelemetry({ serviceName: 'notes-worker', otlpEndpoint: config.otlpEndpoint });
+const logger = createLogger();
 const pool = new pg.Pool({ connectionString: config.databaseUrl });
-pool.on('error', (err) => console.error('idle database client failed:', err.message)); // or it crashes the process
+pool.on('error', (err) => logger.error('idle database client failed', { error: err })); // or it crashes the process
 // The worker's own Redis connection: XREADGROUP with BLOCK holds a connection while it waits.
 const redis = createClient({ url: config.redisUrl, disableOfflineQueue: true }); // fail fast while Redis is down
-redis.on('error', (err) => console.log(`redis: ${err.message}`));
+redis.on('error', (err) => logger.warn(`redis: ${err.message}`));
 await redis.connect();
 
-const queue = createQueue({ redis });
+const queue = createQueue({ redis, log: (message) => logger.warn(message) });
 await queue.setup();
-const handlers = createJobHandlers({ store: createPgStore(pool) });
+// Each job becomes a span named job.<type>, with its store calls inside it.
+const handlers = traceCalls(createJobHandlers({ store: traceCalls(createPgStore(pool), { tracer: otel.tracer, prefix: 'postgres' }) }), { tracer: otel.tracer, prefix: 'job' });
 
 // SIGTERM, as on every deploy: stop taking new jobs, but finish the one in hand (Chapter 5).
 const stop = new AbortController();
 for (const signal of ['SIGTERM', 'SIGINT']) {
   process.on(signal, () => {
-    console.log(`${signal} received: finishing the job in hand`);
+    logger.info(`${signal} received: finishing the job in hand`);
     stop.abort();
   });
 }
-console.log(`worker ${process.pid} waiting for jobs`);
+logger.info(`worker ${process.pid} waiting for jobs`);
 await queue.work(handlers, { signal: stop.signal });
 await Promise.all([pool.end(), redis.close()]);
-console.log('worker stopped');
+await otel.shutdown(); // send the last spans
+logger.info('worker stopped');

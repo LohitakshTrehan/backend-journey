@@ -44,24 +44,34 @@ export function createPgStore(pool) {
     async listPage({ tag, limit = 20, cursor, ...scope } = {}) {
       const ownerId = ownerOf(scope);
       const after = cursor === undefined ? null : decodeCursor(cursor, { tag });
+      const params = [ownerId, after?.position ?? null, after?.id ?? null, limit + 1];
+      // Chapter 12: look the tag's id up first, and filter on note_tags.tag_id only when there's a tag.
+      // Postgres then plans with that tag's own statistics, and stops after limit + 1 notes. Behind a join
+      // and "$1 IS NULL OR ...", every tag page built a hash of every note with that tag, from every user.
+      let tagFilter = '';
+      if (tag != null) {
+        const { rows: [found] } = await pool.query('SELECT id FROM tags WHERE name = $1', [tag]);
+        if (!found) return { notes: [], nextCursor: null }; // nobody has used this tag
+        params.push(found.id);
+        tagFilter = 'AND n.id IN (SELECT nt.note_id FROM note_tags nt WHERE nt.tag_id = $5)'; // fixed text: values stay parameters
+      }
       // First pick the page's notes from the notes table alone, so the index can stop after limit + 1
       // rows. Only then join their tags: aggregating first would read every note the owner has.
       const { rows } = await pool.query(`
         WITH page AS (
           SELECT n.id, n.title, n.body, n.owner_id, n.created_at, n.updated_at
           FROM notes n
-          WHERE ($1::text IS NULL OR n.id IN (SELECT nt.note_id FROM note_tags nt JOIN tags t ON t.id = nt.tag_id WHERE t.name = $1))
-            AND ($2::uuid IS NULL OR n.owner_id = $2)
-            AND ($3::bigint IS NULL OR (n.created_at, n.id) < ('epoch'::timestamptz + $3::bigint * interval '1 microsecond', $4::uuid))
+          WHERE ($1::uuid IS NULL OR n.owner_id = $1) ${tagFilter}
+            AND ($2::bigint IS NULL OR (n.created_at, n.id) < ('epoch'::timestamptz + $2::bigint * interval '1 microsecond', $3::uuid))
           ORDER BY n.created_at DESC, n.id DESC
-          LIMIT $5)
+          LIMIT $4)
         SELECT p.*, (extract(epoch FROM p.created_at) * 1000000)::bigint::text AS position,
                COALESCE(array_agg(t.name ORDER BY t.name) FILTER (WHERE t.name IS NOT NULL), '{}') AS tags
         FROM page p
         LEFT JOIN note_tags nt ON nt.note_id = p.id
         LEFT JOIN tags t ON t.id = nt.tag_id
         GROUP BY p.id, p.title, p.body, p.owner_id, p.created_at, p.updated_at
-        ORDER BY p.created_at DESC, p.id DESC`, [tag ?? null, ownerId, after?.position ?? null, after?.id ?? null, limit + 1]);
+        ORDER BY p.created_at DESC, p.id DESC`, params);
       const page = rows.slice(0, limit); // the extra row only says whether there's another page
       const last = page.at(-1);
       return { notes: page.map(toNote), nextCursor: rows.length > limit ? encodeCursor({ position: last.position, id: last.id, tag }) : null };
