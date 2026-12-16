@@ -19,13 +19,16 @@ DIAGRAMS = {
     'A new connection costs': 'ch01-request-journey.png',
     'Every request passes': 'ch03-request-pipeline.png',
     'Your server trades the code': 'ch06-sign-in-with-google.png',
+    'Reads try Redis first': 'ch08-cache-aside.png',
+    'A job is acknowledged only after': 'ch09-job-lifecycle.png',
+    'Only the request that claims the key': 'ch10-idempotency-keys.png',
 }
 
 
 def toggles(text):
     lines, out, i = text.split('\n'), [], 0
     while i < len(lines):
-        m = re.match(r'^- ((Answer|Hint)[^\n]*)$', lines[i])
+        m = re.match(r'^- (Answer|Hint(?: \d+)?: [^\n]*)$', lines[i])  # a toggle's summary, never a bullet that starts with "Answer"
         if not m:
             out.append(lines[i])
             i += 1
@@ -78,6 +81,9 @@ LINKS = {
         (f'| {name} |', f'| [{name}]({file}) |') for name, file in [
             ('6 \u00b7 Authentication and authorization', '06-authentication-and-authorization.md'),
             ('7 \u00b7 Security essentials', '07-security-essentials.md'),
+            ('8 \u00b7 Caching', '08-caching.md'),
+            ('9 \u00b7 Background jobs and queues', '09-background-jobs-and-queues.md'),
+            ('10 \u00b7 API design', '10-api-design.md'),
         ]
     ],
 }

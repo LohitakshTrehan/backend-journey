@@ -28,4 +28,29 @@ cp -R starters/ch06/. notes-app/
 cp -R starters/ch07/. notes-app/
 ```
 
+From Chapter 8 on, a chapter only adds files. It never replaces one you already have, and the chapter shows the lines to add to files you own, such as `server.mjs` and `config.mjs`.
+
+**Chapter 8** adds the cache starter, the benchmark and its percentile starter, and the tests, with a helper that gives each test file its own Redis key prefix. It needs the `redis` package:
+
+```bash
+cp -R starters/ch08/. notes-app/
+cd notes-app && npm install redis
+```
+
+**Chapter 9** adds the queue and job-handler starters, the worker process and the tests:
+
+```bash
+cp -R starters/ch09/. notes-app/
+cd notes-app && npm pkg set scripts.worker='node worker.mjs'
+```
+
+**Chapter 10** adds the idempotency-keys migration, the cursor, idempotency and gRPC starters, `notes.proto`, a partial `openapi.yaml` and three test files:
+
+```bash
+cp -R starters/ch10/. notes-app/
+cd notes-app
+npm install @grpc/grpc-js @grpc/proto-loader
+npm install --save-dev @apidevtools/swagger-parser ajv ajv-formats
+```
+
 Each chapter in the book says which of these files are complete and which you finish.
