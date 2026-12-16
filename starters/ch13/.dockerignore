@@ -1,0 +1,13 @@
+# Never sent to `docker build`. npm ci installs dependencies inside the image, for Linux.
+node_modules
+npm-debug.log
+.env*
+.git
+test
+load
+bench
+fixtures
+Dockerfile
+.dockerignore
+compose.yaml
+deploy
