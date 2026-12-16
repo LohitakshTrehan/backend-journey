@@ -1,0 +1,33 @@
+import pg from 'pg';
+import { loadConfig } from './config.mjs';
+import { createApp } from './app.mjs';
+import { createPgStore } from './store-pg.mjs';
+import { createAuth } from './auth.mjs';
+import { googleSignIn } from './google.mjs';
+import { startServer } from './start-server.mjs';
+import { createClient } from 'redis';
+import { createCachedStore } from './cache.mjs';
+
+const config = loadConfig(); // crashes now, with a clear message, if the environment is wrong
+const pool = new pg.Pool({ connectionString: config.databaseUrl });
+const auth = createAuth({ pool, secureCookies: config.secureCookies });
+if (config.google) auth.router.use(googleSignIn({ auth, pool, secureCookies: config.secureCookies, ...config.google }));
+
+let store = createPgStore(pool);
+let redis = null;
+if (config.redisUrl) {
+  redis = createClient({ url: config.redisUrl, disableOfflineQueue: true }); // fail fast while disconnected
+  redis.on('error', (err) => console.log(`redis: ${err.message}`)); // without a listener, one Redis error crashes the process
+  redis.connect().catch((err) => console.log(`redis: ${err.message}`)); // don't wait: the app runs without its cache until Redis answers
+  store = createCachedStore(store, { redis, log: console.log });
+}
+
+startServer({
+  app: createApp({ store, auth, allowedOrigins: [config.publicUrl] }),
+  port: config.port,
+  timeoutMs: config.shutdownTimeoutMs,
+  onShutdown: async () => {
+    await pool.end();
+    await redis?.close();
+  },
+});

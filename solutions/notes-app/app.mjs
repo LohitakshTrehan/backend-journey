@@ -1,7 +1,7 @@
 import express from 'express';
 import { fileURLToPath } from 'node:url';
 import { securityHeaders, csrfGuard, checkUrl } from './security.mjs';
-export function createApp({ store, auth, log = console.log, allowedOrigins = [] }) {
+export function createApp({ store, auth, log = console.log, allowedOrigins = [], queue = null, idempotency = null }) {
   if (!auth) throw new Error('createApp needs auth: createAuth(...) in production, fakeAuth() in tests');
   const app = express();
   app.disable('x-powered-by');
@@ -17,8 +17,16 @@ export function createApp({ store, auth, log = console.log, allowedOrigins = [] 
   app.use(auth.router);
   app.use('/notes', auth.requireUser);
   const mine = (req) => ({ ownerId: req.user.id });
-  app.get('/notes', async (req, res) => res.json({ notes: await store.list({ tag: req.query.tag?.toLowerCase(), ...mine(req) }) }));
-  app.post('/notes', async (req, res) => {
+  app.get('/notes', async (req, res) => {
+    const tag = req.query.tag?.toLowerCase();
+    // Without limit or cursor, the answer is exactly what it was before Chapter 10: every note.
+    if (req.query.limit === undefined && req.query.cursor === undefined) return res.json({ notes: await store.list({ tag, ...mine(req) }) });
+    // AIP-158: no limit, or 0, means the default; above the maximum shrinks to it; negative is an error.
+    const limit = req.query.limit === undefined ? 0 : Number(req.query.limit);
+    if (!Number.isInteger(limit) || limit < 0) return invalid(res, 'limit must be a whole number, 0 or more');
+    res.json(await store.listPage({ tag, limit: Math.min(limit || 20, 100), cursor: req.query.cursor, ...mine(req) }));
+  });
+  app.post('/notes', idempotency ?? ((req, res, next) => next()), async (req, res) => {
     const problem = validate(req.body, { partial: false });
     if (problem) return invalid(res, problem);
     const note = await store.create({ title: req.body.title.trim(), body: req.body.body ?? '', tags: normalizeTags(req.body.tags ?? []), ...mine(req) });
@@ -49,6 +57,26 @@ export function createApp({ store, auth, log = console.log, allowedOrigins = [] 
   });
   app.delete('/notes/:id', async (req, res) => {
     (await store.remove(req.params.id, mine(req))) ? res.status(204).end() : notFound(res);
+  });
+  app.use(['/imports', '/jobs'], auth.requireUser);
+  // Chapter 9: the import as a background job. Chapter 7's POST /notes/import stays as it was.
+  app.post('/imports', async (req, res) => {
+    const { url } = await checkUrl(req.body?.url); // refuse a bad URL now, with a 400, not later in the worker
+    const unavailable = () => res.status(503).set('Retry-After', '5').json({ error: { code: 'unavailable', message: 'Background jobs are unavailable. Try again later.' } });
+    if (!queue) return unavailable();
+    let id;
+    try {
+      id = await queue.enqueue({ type: 'import', payload: { url: url.toString() }, ownerId: req.user.id });
+    } catch (err) {
+      log(`enqueue failed: ${err.message}`);
+      return unavailable();
+    }
+    res.status(202).location(`/jobs/${id}`).json({ id, status: 'queued' });
+  });
+  app.get('/jobs/:id', async (req, res) => {
+    const job = queue ? await queue.status(req.params.id) : null;
+    if (!job || job.ownerId !== req.user.id) return notFound(res);
+    res.json({ id: job.id, type: job.type, status: job.status, attempts: job.attempts, ...(job.result && { result: job.result }), ...(job.lastError && { error: job.lastError }) });
   });
   app.use(express.static(fileURLToPath(new URL('./public/', import.meta.url))));
   app.use((req, res) => notFound(res));

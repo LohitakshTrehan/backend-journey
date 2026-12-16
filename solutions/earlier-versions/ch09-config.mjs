@@ -1,0 +1,21 @@
+export function loadConfig(env = process.env) {
+  const problems = [];
+  const port = Number(env.PORT ?? 8080);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) problems.push(`PORT must be a whole number from 1 to 65535, got "${env.PORT}"`);
+  if (!env.DATABASE_URL) problems.push('DATABASE_URL is required');
+  else if (!/^postgres(ql)?:\/\//.test(env.DATABASE_URL)) problems.push('DATABASE_URL must start with postgres://');
+  const shutdownTimeoutMs = Number(env.SHUTDOWN_TIMEOUT_MS ?? 10000);
+  if (!Number.isInteger(shutdownTimeoutMs) || shutdownTimeoutMs < 0) problems.push('SHUTDOWN_TIMEOUT_MS must be a whole number of milliseconds');
+  const publicUrl = env.PUBLIC_URL ?? `http://localhost:${port}`;
+  if (!/^https?:\/\/[^/]+$/.test(publicUrl)) problems.push('PUBLIC_URL must look like https://notes.example.com, with no path or trailing slash');
+  const secureCookies = env.SECURE_COOKIES !== 'false';
+  let google = null;
+  if (env.GOOGLE_CLIENT_ID || env.GOOGLE_CLIENT_SECRET) {
+    if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) problems.push('Set both GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, or neither');
+    google = { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET, redirectUri: `${publicUrl}/auth/google/callback` };
+  }
+  const redisUrl = env.REDIS_URL ?? null;
+  if (redisUrl && !/^rediss?:\/\//.test(redisUrl)) problems.push('REDIS_URL must start with redis:// or rediss://');
+  if (problems.length) throw new Error(`Invalid configuration:\n- ${problems.join('\n- ')}`);
+  return Object.freeze({ port, databaseUrl: env.DATABASE_URL, shutdownTimeoutMs, publicUrl, secureCookies, google, redisUrl });
+}

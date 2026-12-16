@@ -14,6 +14,10 @@ export function loadConfig(env = process.env) {
     if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) problems.push('Set both GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, or neither');
     google = { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET, redirectUri: `${publicUrl}/auth/google/callback` };
   }
+  const redisUrl = env.REDIS_URL ?? null;
+  if (redisUrl && !/^rediss?:\/\//.test(redisUrl)) problems.push('REDIS_URL must start with redis:// or rediss://');
+  const grpcPort = env.GRPC_PORT === undefined ? null : Number(env.GRPC_PORT);
+  if (grpcPort !== null && (!Number.isInteger(grpcPort) || grpcPort < 1 || grpcPort > 65535)) problems.push(`GRPC_PORT must be a whole number from 1 to 65535, got "${env.GRPC_PORT}"`);
   if (problems.length) throw new Error(`Invalid configuration:\n- ${problems.join('\n- ')}`);
-  return Object.freeze({ port, databaseUrl: env.DATABASE_URL, shutdownTimeoutMs, publicUrl, secureCookies, google });
+  return Object.freeze({ port, databaseUrl: env.DATABASE_URL, shutdownTimeoutMs, publicUrl, secureCookies, google, redisUrl, grpcPort });
 }

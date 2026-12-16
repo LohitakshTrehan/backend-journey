@@ -27,13 +27,17 @@ export function createAuth({ pool, secureCookies = true }) {
     await pool.query('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, now() + make_interval(secs => $3))', [sha256(token), userId, SESSION_SECONDS]);
     res.append('Set-Cookie', sessionCookie(token, { secure: secureCookies, maxAgeSeconds: SESSION_SECONDS }));
   }
+  // The user a session token belongs to, or null. requireUser reads the token from the cookie;
+  // the gRPC server (Chapter 10) reads it from call metadata.
+  async function userForToken(token) {
+    if (typeof token !== 'string' || !token) return null;
+    const { rows } = await pool.query('SELECT u.id, u.email, u.role FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = $1 AND s.expires_at > now()', [sha256(token)]);
+    return rows[0] ?? null;
+  }
   async function requireUser(req, res, next) {
-    const token = parseCookies(req.headers.cookie).sid;
-    const { rows } = token
-      ? await pool.query('SELECT u.id, u.email, u.role FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = $1 AND s.expires_at > now()', [sha256(token)])
-      : { rows: [] };
-    if (!rows[0]) return fail(res, 401, 'unauthenticated', 'Sign in first');
-    req.user = rows[0];
+    const user = await userForToken(parseCookies(req.headers.cookie).sid);
+    if (!user) return fail(res, 401, 'unauthenticated', 'Sign in first');
+    req.user = user;
     next();
   }
   const credentials = (body) => ({
@@ -69,5 +73,5 @@ export function createAuth({ pool, secureCookies = true }) {
     res.status(204).end();
   });
   router.get('/auth/me', requireUser, (req, res) => res.json(publicUser(req.user)));
-  return { router, requireUser, startSession };
+  return { router, requireUser, startSession, userForToken };
 }

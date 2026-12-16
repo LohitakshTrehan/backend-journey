@@ -1,0 +1,346 @@
+openapi: 3.1.0
+info:
+  title: Notes API
+  version: 1.0.0
+  description: >-
+    The notes app from From the Browser Down. Every route except /health needs a session:
+    sign in with POST /auth/login, and the browser sends the sid cookie it gets back.
+security:
+  - session: []
+
+paths:
+  /health:
+    get:
+      operationId: getHealth
+      summary: Is the server up?
+      security: []
+      responses:
+        '200':
+          description: The server is up.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok]
+                properties:
+                  ok: { const: true }
+
+  /notes:
+    get:
+      operationId: listNotes
+      summary: List your notes, newest first.
+      description: >-
+        Without limit or cursor, answers every note, as before Chapter 10. With either one, answers
+        one page and a cursor for the next. Pass that cursor back with the same tag filter.
+      parameters:
+        - name: tag
+          in: query
+          description: Only notes with this tag.
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: At most this many notes. 0 means the default, 20, and values above 100 count as 100.
+          schema: { type: integer, minimum: 0 }
+        - name: cursor
+          in: query
+          description: The nextCursor from the previous page.
+          schema: { type: string }
+      responses:
+        '200':
+          description: Your notes, or one page of them.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/NoteList'
+                  - $ref: '#/components/schemas/NotePage'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+    post:
+      operationId: createNote
+      summary: Create a note.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NewNote' }
+      responses:
+        '201':
+          description: The note, created now or, for a retried Idempotency-Key, the first time.
+          headers:
+            Location:
+              description: The new note's URL.
+              schema: { type: string }
+            Idempotent-Replayed:
+              description: '"true" when this response was saved from an earlier request with the same key.'
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Note' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/ForbiddenOrigin' }
+        '409':
+          description: A request with this Idempotency-Key is still running. Retry in a moment.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '415': { $ref: '#/components/responses/NotJson' }
+        '422':
+          description: This Idempotency-Key was already used for a different request.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /notes/{id}:
+    parameters:
+      - $ref: '#/components/parameters/NoteId'
+    get:
+      operationId: getNote
+      summary: Read one note. Admins can read anyone's.
+      responses:
+        '200':
+          description: The note.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Note' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      operationId: updateNote
+      summary: Change some of a note's fields.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NoteChanges' }
+      responses:
+        '200':
+          description: The changed note.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Note' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      operationId: deleteNote
+      summary: Delete a note.
+      responses:
+        '204':
+          description: Deleted.
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /notes/import:
+    post:
+      operationId: importNote
+      summary: Save a web page as a note, while you wait (Chapter 7).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ImportRequest' }
+      responses:
+        '201':
+          description: The new note, titled with the page's title.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Note' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '422':
+          description: The page didn't answer 200.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /imports:
+    post:
+      operationId: startImport
+      summary: Save a web page as a note, in the background (Chapter 9).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ImportRequest' }
+      responses:
+        '202':
+          description: Queued. Follow Location to see how the job is doing.
+          headers:
+            Location:
+              description: The job's URL.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JobAccepted' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '503':
+          description: Background jobs are unavailable. Retry after the Retry-After header's seconds.
+          headers:
+            Retry-After:
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /jobs/{id}:
+    get:
+      operationId: getJob
+      summary: How a background job is doing.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: The job.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Job' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: sid
+
+  parameters:
+    NoteId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: >-
+        Any unique string, such as a UUID. Retrying with the same key returns the first response
+        instead of creating a second note. Keys last 24 hours and belong to one user.
+      schema: { type: string, minLength: 1, maxLength: 255 }
+
+  responses:
+    BadRequest:
+      description: The request is invalid. error.code says how.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Unauthenticated:
+      description: Sign in first.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    ForbiddenOrigin:
+      description: The request came from another site (Chapter 7).
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotFound:
+      description: No such thing, or it isn't yours.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotJson:
+      description: The body must be application/json.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+
+  schemas:
+    Note:
+      type: object
+      additionalProperties: false
+      required: [id, title, body, tags, ownerId, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string, minLength: 1, maxLength: 200 }
+        body: { type: string, maxLength: 10000 }
+        tags:
+          type: array
+          maxItems: 10
+          items: { type: string, minLength: 1, maxLength: 30 }
+        ownerId: { type: string, format: uuid }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    NewNote:
+      type: object
+      required: [title]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 200 }
+        body: { type: string, maxLength: 10000 }
+        tags:
+          type: array
+          maxItems: 10
+          items: { type: string, minLength: 1, maxLength: 30 }
+    NoteChanges:
+      type: object
+      minProperties: 1
+      properties:
+        title: { type: string, minLength: 1, maxLength: 200 }
+        body: { type: string, maxLength: 10000 }
+        tags:
+          type: array
+          maxItems: 10
+          items: { type: string, minLength: 1, maxLength: 30 }
+    NoteList:
+      type: object
+      additionalProperties: false
+      required: [notes]
+      properties:
+        notes:
+          type: array
+          items: { $ref: '#/components/schemas/Note' }
+    NotePage:
+      type: object
+      additionalProperties: false
+      required: [notes, nextCursor]
+      properties:
+        notes:
+          type: array
+          items: { $ref: '#/components/schemas/Note' }
+        nextCursor:
+          description: Pass this as cursor to get the next page. null on the last page.
+          type: [string, 'null']
+    ImportRequest:
+      type: object
+      required: [url]
+      properties:
+        url: { type: string, format: uri }
+    JobAccepted:
+      type: object
+      additionalProperties: false
+      required: [id, status]
+      properties:
+        id: { type: string, format: uuid }
+        status: { const: queued }
+    Job:
+      type: object
+      additionalProperties: false
+      required: [id, type, status, attempts]
+      properties:
+        id: { type: string, format: uuid }
+        type: { type: string }
+        status: { enum: [queued, running, retrying, succeeded, dead] }
+        attempts: { type: integer, minimum: 0 }
+        result: {}
+        error: { type: string }
+    Error:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
