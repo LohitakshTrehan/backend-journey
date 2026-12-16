@@ -103,9 +103,9 @@ Frameworks hide the fact that HTTP/1.1 is just text sent over TCP. Build a serve
 | `GET /time` | 200 OK | `application/json` | `{"now":"<current time, ISO format>"}` |
 | Anything else | 404 Not Found | `text/plain` | `no route for <path>`, with the path decoded by `decodeURIComponent` |
 
-Every response also needs `Content-Length` (the body's size in bytes) and `Connection: close`.
+Every response also needs `Content-Length` (the body's size in bytes) and `Connection: close`. A path that won't decode, such as `/%`, gets 400 Bad Request with the body `bad path`. And handle each socket's `error` event: a client can reset the connection at any moment, and an unhandled error crashes the whole server.
 
-Both files are already in your repo at `labs/ch01-raw-http/`. The code below is the same, so you can read it here. Run `node --test` in that folder: all four tests fail at first, and your job is to make them pass.
+Both files are already in your repo at `labs/ch01-raw-http/`. The code below is the same, so you can read it here. Run `node --test` in that folder: all five tests fail at first, most with `fetch failed`, because the starter closes each connection without answering. Your job is to make them pass.
 
 `server.mjs`, the starter:
 
@@ -115,12 +115,15 @@ import net from 'node:net';
 const PORT = Number(process.env.PORT ?? 3000);
 
 const server = net.createServer((socket) => {
+  // 5. TODO: a client can reset the connection at any moment. Handle the socket's 'error'
+  //    event, or that one client's error crashes the whole server.
   socket.once('data', (chunk) => {
     const request = chunk.toString('utf8');
     console.log(request); // 1. Look at what the client actually sent.
 
     // 2. TODO: read the method and path from the first line, e.g. "GET /time HTTP/1.1".
     // 3. TODO: choose a status, a content type and a body for "/", "/time" and anything else.
+    //    A path that won't decode, such as "/%", gets 400 instead of crashing the server.
     // 4. TODO: write the response: a status line, headers, a blank line, then the body.
     //    Every line ends with "\r\n". Content-Length is the body's size in bytes.
     socket.end();
@@ -141,10 +144,17 @@ import net from 'node:net';
 const PORT = 3001;
 let server;
 
+// True once something accepts connections on the port. It says nothing about the responses.
+const accepting = () => new Promise((resolve) => {
+  const s = net.connect(PORT, 'localhost', () => { s.destroy(); resolve(true); });
+  s.on('error', () => resolve(false));
+});
+
 before(async () => {
   server = spawn('node', ['server.mjs'], { env: { ...process.env, PORT: String(PORT) }, stdio: 'ignore' });
   for (let i = 0; i < 30; i++) {
-    try { await fetch(`http://localhost:${PORT}/`); return; } catch { await new Promise((r) => setTimeout(r, 100)); }
+    if (await accepting()) return;
+    await new Promise((r) => setTimeout(r, 100));
   }
   throw new Error('server did not start on port 3001');
 });
@@ -175,7 +185,8 @@ test('GET /time answers 200 with JSON holding the current time', async () => {
   assert.equal(res.status, 200);
   assert.match(res.headers.get('content-type'), /^application\/json/);
   const body = await res.json();
-  assert.ok(Math.abs(Date.parse(body.now) - Date.now()) < 5000, 'now should be an ISO date close to the current time');
+  assert.equal(body.now, new Date(body.now).toISOString(), 'now should be an ISO 8601 string, as toISOString() writes it');
+  assert.ok(Math.abs(Date.parse(body.now) - Date.now()) < 5000, 'now should be close to the current time');
 });
 
 test('an unknown path answers 404 and names the path', async () => {
@@ -195,10 +206,29 @@ test('the raw response has a status line, and Content-Length counts bytes', asyn
   assert.equal(body.toString('utf8'), 'no route for /café', 'decode the path before echoing it');
   const length = Number(/content-length:\s*(\d+)/i.exec(headers)?.[1]);
   assert.equal(length, body.length, 'Content-Length must equal the body size in bytes');
+  assert.match(headers, /\r\nconnection: close(\r\n|$)/i, 'say Connection: close, because you close the socket');
+});
+
+test('one bad client cannot crash the server', async () => {
+  const raw = (await rawGet('/%')).toString('utf8');
+  assert.match(raw, /^HTTP\/1\.1 400 /, 'a path that will not decode gets 400');
+  for (let i = 0; i < 20; i++) {
+    await new Promise((resolve) => {
+      const s = net.connect(PORT, 'localhost', () => {
+        s.write('GET / HTTP/1.1\r\nHost: localhost\r\n\r\n');
+        s.resetAndDestroy(); // hang up abruptly, as a crashed browser tab or a flaky network does
+        resolve();
+      });
+      s.on('error', resolve);
+    });
+  }
+  await new Promise((r) => setTimeout(r, 200));
+  assert.ok(await accepting(), 'the server died: handle the socket error event');
+  assert.equal((await fetch(`http://localhost:${PORT}/`)).status, 200);
 });
 ```
 
-When all four pass, run `node server.mjs`, open `http://localhost:3000/time` in a browser and read the raw request your server printed. Note which headers the browser sent that curl didn't.
+When all five pass, run `node server.mjs`, open `http://localhost:3000/time` in a browser and read the raw request your server printed. Note which headers the browser sent that curl didn't.
 
 <details><summary>Hint 1: reading the request</summary>
 
@@ -216,8 +246,8 @@ The first line of the request holds three parts separated by spaces: the method,
 
 Make each change on a copy of your working server, run it, and request it with `curl -s -S http://localhost:3000/`. Write down what curl prints and why.
 
-1. **Lie about the length.** Add 10 to `Content-Length`. curl prints `curl: (18) transfer closed with 10 bytes remaining to read`. The client trusts the header to know when the body ends, so a wrong length means a truncated or hanging response.
-2. **Be slow.** Wrap the response in `setTimeout(..., 2000)`, then rerun the Part A timing command against `http://localhost:3000/`. Only "first byte" grows, by 2 seconds. That's server time, the same thing DevTools calls "Waiting for server response".
+1. **Lie about the length.** Add 10 to `Content-Length`. curl prints `curl: (18) transfer closed with 10 bytes remaining to read`, or `curl: (18) end of response with 10 bytes missing` from curl 8.9 on. The client trusts the header to know when the body ends, so a wrong length means a truncated or hanging response.
+2. **Be slow.** Wrap the response in `setTimeout(..., 2000)`, then rerun the Part A timing command against `http://localhost:3000/`. The "first byte" line grows by 2 seconds, and "total" with it, while "dns" and "connect" stay the same. That's server time, the same thing DevTools calls "Waiting for server response". On `http://`, "tls" prints 0, because there's no handshake.
 3. **Crash.** Throw an error inside the handler for one path, then request it. curl prints `curl: (52) Empty reply from server`. Request any path again and you get `curl: (7) Failed to connect`, because the whole process died. One bad request took the server down for everyone. Real servers catch errors per request and run under a supervisor that restarts them, which is what Chapter 3 and Chapter 13 add.
 
 ## Check
@@ -240,11 +270,11 @@ TCP took 0.070s (0.090 − 0.020) and TLS took 0.110s (0.200 − 0.090). The ser
 
 </details>
 
-**3. A server is 100 ms away, round trip. With TLS 1.3, what's the shortest possible time to first byte on a new connection, ignoring DNS and server time? And on a reused connection?**
+**3. A server is 100 ms away, round trip. With a full TLS 1.3 handshake, what's the time to first byte on a new connection, ignoring DNS and server time? And on a reused connection?**
 
 <details><summary>Answer</summary>
 
-A new connection needs 300 ms: one round trip each for TCP, TLS and the request itself. A reused connection needs 100 ms, only the request's own round trip.
+A new connection needs 300 ms: one round trip each for TCP, TLS and the request itself. A reused connection needs 100 ms, only the request's own round trip. A returning client can save one more round trip with TLS 1.3's 0-RTT resumption, which sends the request inside its first TLS message.
 
 </details>
 
@@ -270,13 +300,13 @@ Optional, and harder than the lab. This is where depth comes from.
 
 **1. Keep-alive, the framing problem.** Make your raw server keep connections open and serve many requests on one socket. It must handle one request split across several `data` events, and two requests arriving in a single `data` event. Done when curl fetching two URLs in one command reports `num_connects` 0 for the second, and a test that writes two requests in one `socket.write` gets two correct responses in order. Every protocol built on TCP has to solve this, because TCP delivers a stream of bytes, not messages.
 
-**2. Request bodies.** Add `POST /echo`, which returns the body it received. Use `Content-Length` to find the end of the body, even when it arrives in many chunks. Answer 400 when the header is missing or invalid, and 413 for bodies over 1 MB, without reading the rest. Done when a 5 MB upload with `curl --data-binary @file` gets 413 before it finishes and a missing `Content-Length` gets 400. A body sent in many small writes must come back intact.
+**2. Request bodies.** Add `POST /echo`, which returns the body it received. Use `Content-Length` to find the end of the body, even when it arrives in many chunks. Answer 411 Length Required when the header is missing, 400 when it's invalid, and 413 for bodies over 1 MB, without reading the rest. Done when a 5 MB upload with `curl --data-binary @file` gets 413 before it finishes, and a request without `Content-Length` gets 411. A body sent in many small writes must come back intact.
 
-**3. Estimate, then measure.** A page makes 30 API calls to one origin over HTTP/1.1, with 6 connections and no warm connections. The round trip is 120 ms, each call spends 40 ms in the server, and TLS 1.3 is in use. Estimate the time until all 30 finish. Then estimate it for HTTP/2 on one connection. Finally, check your estimate: add a 40 ms delay to your server and write a client that limits itself to 6 concurrent requests. Done when you can account for every millisecond of difference between your measurement and your estimate.
+**3. Estimate, then measure.** A page makes 30 API calls to one origin over HTTP/1.1, with 6 connections and no warm connections. The round trip is 120 ms, each call spends 40 ms in the server, and TLS 1.3 is in use. Estimate the time until all 30 finish. Then estimate it for HTTP/2 on one connection. Finally, check the HTTP/1.1 case without TLS, which saves one round trip per connection. Localhost has almost no round trip, so build one: a small TCP proxy that holds every chunk for 60 ms in each direction, and holds a new connection's first chunk for one extra round trip, standing in for the TCP handshake. Put it in front of your keep-alive server from problem 1, delay each response by 40 ms, and send the 30 calls over at most 6 connections. Done when your measurement is within 10% of your estimate without TLS, and you can explain the difference.
 
 <details><summary>Answer</summary>
 
-HTTP/1.1 needs 240 ms of setup (TCP and TLS, one round trip each), then 5 rounds of 6 calls at 160 ms each: about 1,040 ms. HTTP/2 needs the same 240 ms of setup, then one round of 160 ms with all 30 calls in flight: about 400 ms. Both ignore bandwidth and slow start.
+HTTP/1.1 needs 240 ms of setup (TCP and TLS, one round trip each), then 5 rounds of 6 calls at 160 ms each: about 1,040 ms. HTTP/2 needs the same 240 ms of setup, then one round of 160 ms with all 30 calls in flight: about 400 ms. Both ignore bandwidth and slow start. Without TLS, the HTTP/1.1 case drops to 120 + 5 × 160 = 920 ms, which is what your proxy should show.
 
 </details>
 

@@ -33,7 +33,7 @@ The server sends a certificate: a document that binds a domain name to a public 
 2. The certificate hasn't expired.
 3. The name on it matches the host it asked for.
 
-Then both sides agree on keys, and everything after that is encrypted. TLS 1.3 needs one round trip for this, and a returning client can sometimes send data in the very first flight. Every TLS error you'll meet is one of those three checks failing.
+The server also signs the handshake with the certificate's private key. That proves it holds the key, because anyone can copy a certificate but not its key. In TLS 1.3 the two sides agree on keys first, so even the certificate travels encrypted, and the whole handshake takes one round trip. A returning client can sometimes send data in the very first flight. Most certificate errors you'll meet are one of those three checks failing. Others mean the two sides couldn't speak TLS at all: speak TLS to a plain-HTTP port and you get `ERR_SSL_WRONG_VERSION_NUMBER`.
 
 ## HTTP/1.1, HTTP/2 and HTTP/3
 
@@ -49,7 +49,7 @@ Domain sharding, sprite sheets and giant bundles were all workarounds for HTTP/1
 
 ## Timeouts
 
-A request can fail fast or fail slow. Failing fast is a refused connection or a DNS error, and you know within milliseconds. Failing slow is a server that accepts the connection and never answers: without a timeout, you wait forever while holding memory and a connection. From now on, every network call you write gets a timeout. `fetch` has none by default, so pass `signal: AbortSignal.timeout(ms)`.
+A request can fail fast or fail slow. Failing fast is a refused connection or a DNS error, and you know within milliseconds. Failing slow is a server that accepts the connection and never answers: without a timeout, you wait forever while holding memory and a connection. From now on, every network call you write gets a timeout. In the browser, `fetch` has none by default, and Node's gives up only after about 5 minutes without response headers. Pass `signal: AbortSignal.timeout(ms)` instead.
 
 ## Read alongside
 
@@ -107,19 +107,21 @@ import { performance } from 'node:perf_hooks';
 
 // Fetch a URL by hand, timing each stage from Chapter 1.
 // Returns { status, body, timings: { dnsMs, tcpMs, tlsMs, serverMs, downloadMs, totalMs } }.
-export async function timedGet(url, { ca, timeoutMs = 5000 } = {}) {
-  const { protocol, hostname, port, pathname, search } = new URL(url);
+// Tests can pass their own lookup, which works like dns.lookup.
+export async function timedGet(url, { ca, timeoutMs = 5000, lookup = dns.lookup } = {}) {
+  const { protocol, hostname, host, port, pathname, search } = new URL(url);
   const isHttps = protocol === 'https:';
   const start = performance.now();
 
-  // 1. DNS: turn hostname into an IP address with dns.lookup.
+  // 1. DNS: turn hostname into an IP address with lookup(hostname).
   // 2. TCP: net.connect to that address and the port (default 80 or 443); wait for 'connect'.
   // 3. TLS (https only): tls.connect({ socket, servername: hostname, ca }); wait for 'secureConnect'.
   // 4. Send "GET <path> HTTP/1.1", a Host header and "Connection: close", then a blank line.
+  //    Use host for the Host header: it keeps the port when it isn't the default.
   // 5. Note when the first 'data' chunk arrives, collect every chunk, and wait for 'end'.
   // 6. Parse the status code from the first line and the body after the blank line.
-  // 7. If nothing has finished within timeoutMs, destroy the socket and throw an Error
-  //    whose code is 'ETIMEDOUT'.
+  // 7. If nothing has finished within timeoutMs, throw an Error whose code is 'ETIMEDOUT',
+  //    and destroy the socket if there is one. The deadline covers DNS too, before any socket exists.
   throw new Error('not implemented');
 }
 ```
@@ -139,6 +141,7 @@ import net from 'node:net';
 import { timedGet } from './timed-get.mjs';
 
 let httpServer, httpsServer, silentServer, cert;
+const silentSockets = new Set();
 const handler = (req, res) => {
   res.setHeader('Content-Type', 'text/plain');
   res.end(`you asked for ${req.url}`);
@@ -154,9 +157,12 @@ before(async () => {
   cert = readFileSync(`${dir}/cert.pem`);
   httpServer = http.createServer(handler).listen(0);
   httpsServer = https.createServer({ key: readFileSync(`${dir}/key.pem`), cert }, handler).listen(0);
-  silentServer = net.createServer(() => {}).listen(0); // accepts connections, never answers
+  silentServer = net.createServer((s) => silentSockets.add(s)).listen(0); // accepts connections, never answers
 });
-after(() => [httpServer, httpsServer, silentServer].forEach((s) => s.close()));
+after(() => {
+  silentSockets.forEach((s) => s.destroy()); // so a run with a missing timeout still ends
+  [httpServer, httpsServer, silentServer].forEach((s) => s.close());
+});
 
 const port = (s) => s.address().port;
 
@@ -182,13 +188,18 @@ test('timings are non-negative and add up to the total', async () => {
   assert.ok(Math.abs(sum - totalMs) < 5, `phases add to ${sum}, total is ${totalMs}`);
 });
 
-test('a server that never answers fails with ETIMEDOUT instead of hanging', async () => {
-  const started = Date.now();
-  await assert.rejects(
-    timedGet(`http://localhost:${port(silentServer)}/`, { timeoutMs: 300 }),
-    (err) => err.code === 'ETIMEDOUT',
-  );
-  assert.ok(Date.now() - started < 2000);
+test('a silent server or a stuck DNS lookup fails with ETIMEDOUT instead of hanging', { timeout: 5000 }, async () => {
+  let asked = false;
+  const stuckLookup = () => { asked = true; return new Promise(() => {}); }; // a DNS lookup that never returns
+  for (const options of [{ timeoutMs: 300 }, { timeoutMs: 300, lookup: stuckLookup }]) {
+    const started = Date.now();
+    await assert.rejects(
+      timedGet(`http://localhost:${port(silentServer)}/`, options),
+      (err) => err.code === 'ETIMEDOUT',
+    );
+    assert.ok(Date.now() - started < 2000, 'give up soon after timeoutMs');
+  }
+  assert.ok(asked, 'look up the name with the lookup option, so tests can replace it');
 });
 ```
 
@@ -202,7 +213,7 @@ Real servers often send the body in pieces with `Transfer-Encoding: chunked`, so
 
 <details><summary>Hint 1: one timeout for everything</summary>
 
-Start one `setTimeout` before the DNS lookup. When it fires, destroy the current socket with an error: `socket.destroy(Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' }))`. Any `await once(socket, ...)` waiting on that socket then rejects. Clear the timer in a `finally` block.
+Start one `setTimeout` before the DNS lookup, inside a promise that rejects with your `ETIMEDOUT` error when the timer fires. Race each stage against it, as in `await Promise.race([lookup(hostname), deadline])`. During DNS there's no socket yet, so destroying the socket alone can't stop a slow lookup. When the timer fires, also destroy the socket if there is one, and clear the timer in a `finally` block.
 
 </details>
 
@@ -218,8 +229,8 @@ Each error code tells you a different thing about where the request died. Learn 
 
 1. **Nobody listening.** Call `timedGet('http://localhost:1/')`. You get `ECONNREFUSED` immediately: the machine answered, but no program is on that port.
 2. **No such name.** Call `timedGet('http://no-such-host.invalid/')`. You get `ENOTFOUND`: DNS has no record, so no connection was even attempted.
-3. **The wrong certificate.** In the HTTPS test, change `localhost` in the URL to `127.0.0.1` and run the tests. You get `ERR_TLS_CERT_ALTNAME_INVALID`, because the name doesn't match the certificate. Change it back, then remove `{ ca: cert }`. Now you get `DEPTH_ZERO_SELF_SIGNED_CERT`, because no trusted CA signed it.
-4. **No timeout.** Delete your timeout and run the last test. It hangs until you press Ctrl-C. That's what a stuck dependency does to a server with no timeouts, except the server is also holding a connection and memory for every stuck request. Put the timeout back.
+3. **The wrong certificate.** In the HTTPS test, change `localhost` in the URL to `127.0.0.1` and run the tests. You get `ERR_TLS_CERT_ALTNAME_INVALID`, because the name doesn't match the certificate. Node also prints a `DEP0123` warning: RFC 6066 doesn't allow an IP address as the TLS server name. Change it back, then remove `{ ca: cert }`. Now you get `DEPTH_ZERO_SELF_SIGNED_CERT`, because no trusted CA signed it.
+4. **No timeout.** Delete your timeout and run the tests. The last test fails after 5 seconds with `test timed out after 5000ms`: the test's own limit stopped it, and without that limit it would hang forever. That's what a stuck dependency does to a server with no timeouts, except the server is also holding a connection and memory for every stuck request. Put the timeout back.
 
 ## Check
 

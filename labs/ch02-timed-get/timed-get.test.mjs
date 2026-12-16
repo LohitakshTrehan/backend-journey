@@ -10,6 +10,7 @@ import net from 'node:net';
 import { timedGet } from './timed-get.mjs';
 
 let httpServer, httpsServer, silentServer, cert;
+const silentSockets = new Set();
 const handler = (req, res) => {
   res.setHeader('Content-Type', 'text/plain');
   res.end(`you asked for ${req.url}`);
@@ -25,9 +26,12 @@ before(async () => {
   cert = readFileSync(`${dir}/cert.pem`);
   httpServer = http.createServer(handler).listen(0);
   httpsServer = https.createServer({ key: readFileSync(`${dir}/key.pem`), cert }, handler).listen(0);
-  silentServer = net.createServer(() => {}).listen(0); // accepts connections, never answers
+  silentServer = net.createServer((s) => silentSockets.add(s)).listen(0); // accepts connections, never answers
 });
-after(() => [httpServer, httpsServer, silentServer].forEach((s) => s.close()));
+after(() => {
+  silentSockets.forEach((s) => s.destroy()); // so a run with a missing timeout still ends
+  [httpServer, httpsServer, silentServer].forEach((s) => s.close());
+});
 
 const port = (s) => s.address().port;
 
@@ -53,11 +57,16 @@ test('timings are non-negative and add up to the total', async () => {
   assert.ok(Math.abs(sum - totalMs) < 5, `phases add to ${sum}, total is ${totalMs}`);
 });
 
-test('a server that never answers fails with ETIMEDOUT instead of hanging', async () => {
-  const started = Date.now();
-  await assert.rejects(
-    timedGet(`http://localhost:${port(silentServer)}/`, { timeoutMs: 300 }),
-    (err) => err.code === 'ETIMEDOUT',
-  );
-  assert.ok(Date.now() - started < 2000);
+test('a silent server or a stuck DNS lookup fails with ETIMEDOUT instead of hanging', { timeout: 5000 }, async () => {
+  let asked = false;
+  const stuckLookup = () => { asked = true; return new Promise(() => {}); }; // a DNS lookup that never returns
+  for (const options of [{ timeoutMs: 300 }, { timeoutMs: 300, lookup: stuckLookup }]) {
+    const started = Date.now();
+    await assert.rejects(
+      timedGet(`http://localhost:${port(silentServer)}/`, options),
+      (err) => err.code === 'ETIMEDOUT',
+    );
+    assert.ok(Date.now() - started < 2000, 'give up soon after timeoutMs');
+  }
+  assert.ok(asked, 'look up the name with the lookup option, so tests can replace it');
 });

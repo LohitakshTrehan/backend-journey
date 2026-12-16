@@ -6,10 +6,17 @@ import net from 'node:net';
 const PORT = 3001;
 let server;
 
+// True once something accepts connections on the port. It says nothing about the responses.
+const accepting = () => new Promise((resolve) => {
+  const s = net.connect(PORT, 'localhost', () => { s.destroy(); resolve(true); });
+  s.on('error', () => resolve(false));
+});
+
 before(async () => {
   server = spawn('node', ['server.mjs'], { env: { ...process.env, PORT: String(PORT) }, stdio: 'ignore' });
   for (let i = 0; i < 30; i++) {
-    try { await fetch(`http://localhost:${PORT}/`); return; } catch { await new Promise((r) => setTimeout(r, 100)); }
+    if (await accepting()) return;
+    await new Promise((r) => setTimeout(r, 100));
   }
   throw new Error('server did not start on port 3001');
 });
@@ -40,7 +47,8 @@ test('GET /time answers 200 with JSON holding the current time', async () => {
   assert.equal(res.status, 200);
   assert.match(res.headers.get('content-type'), /^application\/json/);
   const body = await res.json();
-  assert.ok(Math.abs(Date.parse(body.now) - Date.now()) < 5000, 'now should be an ISO date close to the current time');
+  assert.equal(body.now, new Date(body.now).toISOString(), 'now should be an ISO 8601 string, as toISOString() writes it');
+  assert.ok(Math.abs(Date.parse(body.now) - Date.now()) < 5000, 'now should be close to the current time');
 });
 
 test('an unknown path answers 404 and names the path', async () => {
@@ -60,4 +68,23 @@ test('the raw response has a status line, and Content-Length counts bytes', asyn
   assert.equal(body.toString('utf8'), 'no route for /café', 'decode the path before echoing it');
   const length = Number(/content-length:\s*(\d+)/i.exec(headers)?.[1]);
   assert.equal(length, body.length, 'Content-Length must equal the body size in bytes');
+  assert.match(headers, /\r\nconnection: close(\r\n|$)/i, 'say Connection: close, because you close the socket');
+});
+
+test('one bad client cannot crash the server', async () => {
+  const raw = (await rawGet('/%')).toString('utf8');
+  assert.match(raw, /^HTTP\/1\.1 400 /, 'a path that will not decode gets 400');
+  for (let i = 0; i < 20; i++) {
+    await new Promise((resolve) => {
+      const s = net.connect(PORT, 'localhost', () => {
+        s.write('GET / HTTP/1.1\r\nHost: localhost\r\n\r\n');
+        s.resetAndDestroy(); // hang up abruptly, as a crashed browser tab or a flaky network does
+        resolve();
+      });
+      s.on('error', resolve);
+    });
+  }
+  await new Promise((r) => setTimeout(r, 200));
+  assert.ok(await accepting(), 'the server died: handle the socket error event');
+  assert.equal((await fetch(`http://localhost:${PORT}/`)).status, 200);
 });
