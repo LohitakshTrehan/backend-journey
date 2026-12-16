@@ -28,14 +28,21 @@ export function createLogger({ write = (line) => process.stdout.write(`${line}\n
 //     with attributes 'http.request.method' and 'url.path' (req.path).
 //   - Call next() inside context.with(trace.setSpan(parent, span), ...), so everything the request
 //     does runs inside its span.
-//   - On res 'finish':
+//   - On res 'close', which fires once the response is sent, and also when the client hangs up
+//     first. ('finish' fires only for a sent response: abandoned requests would leave no trace.)
+//     - res.writableFinished is true if the response was sent, false if the client gave up.
 //     - The route is req.baseUrl + req.route.path, such as /notes/:id. There's no route for a 404.
 //     - Use 'http.request.method', 'http.response.status_code' and, when there's a route, 'http.route'
 //       as attributes: set them on the span, and record the duration in SECONDS with them.
 //       Never the raw URL: every note id would become its own time series.
-//     - Rename the span to "GET /notes/:id", and set status ERROR for a 5xx.
-//     - Log at INFO, inside the span's context, with the Chapter 3 text line as the message:
-//       "GET /health 200 1.2ms", and fields method, path, route, status and latencyMs (a number).
+//       If the client gave up, no status code was sent: use 'error.type': 'aborted' in its place.
+//     - Rename the span to "GET /notes/:id". Set status ERROR for a 5xx or an abandoned request,
+//       but not for a 4xx, which is the client's mistake.
+//     - Log inside context.with(the span's context, ...): when the client hangs up, 'close' comes
+//       from the socket, outside the request's context. A sent response logs at INFO, with the
+//       Chapter 3 text line as the message, "GET /health 200 1.2ms", and fields method, path, route,
+//       status and latencyMs (a number). An abandoned one logs at WARNING, "GET /notes/... aborted
+//       50.2ms", with aborted: true in place of status.
 //     - End the span.
 export function requestTelemetry({ tracer, meter, logger }) {
   return (req, res, next) => next();

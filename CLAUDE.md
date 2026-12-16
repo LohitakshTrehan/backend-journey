@@ -41,7 +41,7 @@ Style: plain words, and try for one idea per sentence. Sentence length is a soft
 - Before publishing a part, have a fresh reviewer (a subagent) read each chapter adversarially for technical errors, then fix what it finds.
 - Record anything not verified in `book/ERRATA.md`, and log every correction there.
 - **Fresh reviews:** run one reviewer subagent per one or two chapters, in parallel. Give each the chapter, its starters, the reference solutions, and a scratch folder; reviewers report and never edit. Reproduce every finding yourself before fixing it.
-- **Starting states:** a chapter starts from the reference app at the end of the previous chapter (from `reference-solutions`, with `earlier-versions/chNN-*` swapped in) plus `starters/chNN/`. Recount whenever a test changes. Current counts: Chapter 1's lab fails 5 of 5, Chapter 2's 4 of 4; Chapter 3 passes 1 of 12; Chapter 4 fails 8 of its 10 new tests; Chapter 5 fails 6 of 28; Chapter 6 fails 26 of 48; Chapter 7 fails 6 of its 7; Chapter 8 5 of 7; Chapter 9 all 8; Chapter 10 14 of 15; Chapter 11 all 9; Chapter 12 3 of 4; Chapter 13 all 6, with its 4 Docker tests skipped (all 4 fail with `DOCKER_TESTS=1` and the starter `Dockerfile`).
+- **Starting states:** a chapter starts from the reference app at the end of the previous chapter (from `reference-solutions`, with `earlier-versions/chNN-*` swapped in) plus `starters/chNN/`. Recount whenever a test changes. Current counts: Chapter 1's lab fails 5 of 5, Chapter 2's 4 of 4; Chapter 3 passes 1 of 12; Chapter 4 fails 8 of its 10 new tests; Chapter 5 fails 6 of 28; Chapter 6 fails 26 of 48; Chapter 7 fails 6 of its 7; Chapter 8 5 of 7; Chapter 9 all 8; Chapter 10 14 of 15; Chapter 11 all 11; Chapter 12 3 of 4; Chapter 13 all 6, with its 4 Docker tests skipped (all 4 fail with `DOCKER_TESTS=1` and the starter `Dockerfile`).
 - **Tests that spawn processes or open sockets** get a `{ timeout }` and close their sockets in `after`, so a learner's bug fails with a message instead of hanging.
 - **Sentence length:** `python3 tools/sentence_lengths.py` lists any sentence over 50 words.
 
@@ -176,7 +176,7 @@ Keep these when writing those chapters:
 
 ## Progress
 
-- Written: Start here, Part I (Chapters 1 to 5), and Part II (Chapters 6 to 13). 104 tests pass with the reference solutions: Part I 28, Ch 6 20, Ch 7 7, Ch 8 7, Ch 9 8, Ch 10 15, Ch 11 9, Ch 12 4, Ch 13 6, plus Ch 13's 4 Docker tests with `DOCKER_TESTS=1`.
+- Written: Start here, Part I (Chapters 1 to 5), and Part II (Chapters 6 to 13). 106 tests pass with the reference solutions: Part I 28, Ch 6 20, Ch 7 7, Ch 8 7, Ch 9 8, Ch 10 15, Ch 11 11, Ch 12 4, Ch 13 6, plus Ch 13's 4 Docker tests with `DOCKER_TESTS=1`.
 - **Pending: the fresh adversarial review of Chapters 11 to 13.** Three reviewers started on 2026-12-16 and all stopped at the account's usage limit before reporting. Run it next: one reviewer per chapter, with the workspaces described under Verification standard, then reproduce and fix each finding, re-export, and update ERRATA.
 - Part I had a fresh review on 2026-12-16 (three parallel reviewers); every finding was reproduced and fixed, as logged in ERRATA. Chapter 1's lab now has 5 tests, Chapter 2's 4.
 - Next, after that review: Part III, from Chapter 14 (Go in a week). Every Part III chapter cites DDIA, so ask the owner to upload the PDF again. Part V (AI) comes after Part IV.

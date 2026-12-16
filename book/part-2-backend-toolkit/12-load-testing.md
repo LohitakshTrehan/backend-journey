@@ -12,7 +12,7 @@ Lighthouse and Web Vitals taught you two ways to measure a page. A lab test runs
 | Web Vitals from real users | Production metrics, like Chapter 11's dashboards |
 | A slow device or network | Too many requests for one resource: a CPU, a connection pool, a lock |
 
-A server's latency stays nearly flat as traffic grows, until one resource runs out. From then on requests wait in a queue, and latency climbs steeply. That point is called the knee. A load test finds the knee before your users do, and tells you which resource it is.
+A server's latency rises slowly as traffic grows, until one resource runs out. From then on requests wait in a queue, and latency climbs steeply. That point is called the knee. A load test finds the knee before your users do, and tells you which resource it is.
 
 ## Open and closed load models
 
@@ -48,19 +48,23 @@ Each tool narrows the search:
 1. **The load test** says which route broke. At 200 requests a second, the unfixed app failed its latency thresholds, and tag pages were the slowest: a median of 72 ms and a p99 of 306 ms.
 2. **Chapter 11's traces** say where a slow request spends its time. In a tag page's trace, nearly all of it is the `postgres.listPage` span.
 3. **`pg_stat_statements`** ranks the SQL itself. It records every statement Postgres runs, with its calls and its total and mean time. In a 2-minute run at 100 requests a second, `listPage`'s query took 159.6 seconds of database time in all. The next statement on the list took 0.4 seconds.
-4. **`EXPLAIN ANALYZE`**, with real parameters, shows why. For a user with 2,000 notes and the tag `work`, the query took 97 ms. Postgres read all 378,621 rows of `note_tags`, to collect every note with that tag, from every user, then kept the 22 it needed. These are three lines of its plan, with the costs left out:
+4. **`EXPLAIN ANALYZE`**, with real parameters, shows why. For a user with 2,000 notes and the tag `work`, the query took 97 ms. Postgres read all 378,621 rows of `note_tags`, to collect every note with that tag, from every user, then kept the 22 it needed. These are lines of its plan, with the costs left out:
 
 ```text
 ->  Index Scan using notes_owner_created_idx on notes n  (actual time=96.222..96.307 rows=22 loops=1)
-      ->  Hash Join  (actual time=0.032..72.266 rows=80401 loops=1)
-            ->  Seq Scan on note_tags nt_1  (actual time=0.004..32.989 rows=378621 loops=1)
+      Filter: (hashed SubPlan 1)
+      SubPlan 1
+        ->  Hash Join  (actual time=0.032..72.266 rows=80401 loops=1)
+              ->  Seq Scan on note_tags nt_1  (actual time=0.004..32.989 rows=378621 loops=1)
 ```
 
-`pg_stat_statements` groups calls by their SQL text, so tag pages and plain pages share one row: a mean of 19 ms hid tag pages near 45 ms and plain pages near 1 ms. That's why step 4 runs the query with a real tag.
+`Filter: (hashed SubPlan 1)` is the subquery: run once, in full, and kept in a hash table that each of the user's notes is checked against. The planner expected the join inside it to return about 9,466 rows, the table's 378,621 divided by its 40 tags, and it returned 80,401. The `OR` itself is gone from the plan: Postgres dropped it once it saw a real tag, but only after it had decided to run the subquery this way.
+
+`pg_stat_statements` groups calls by statement, with their values taken out, so tag pages and plain pages share one row: a mean of 19 ms hid tag pages near 45 ms and plain pages near 1 ms. That's why step 4 runs the query with a real tag.
 
 There were two causes. First, no index starts with `tag_id`. The primary key, `(note_id, tag_id)`, is sorted by note, like a phone book sorted by last name: it can't find everyone named Ada without reading every page. Second, the query's shape hid the tag from the planner. The filter sat inside an `OR`, beside a test for a missing tag, and Postgres can't turn a subquery inside an `OR` into a join, so it ran the subquery once, in full, and hashed the result. The tag also arrived as a name, joined through `tags`, so the planner couldn't use that tag's own statistics.
 
-The fix takes two steps, and each helps a different case. These are single `EXPLAIN ANALYZE` runs for one user with 2,000 notes:
+The fix takes two steps, and each helps a different case. These are `EXPLAIN ANALYZE` times for one user with 2,000 notes, over a few runs each:
 
 | Version | Popular tag `work`, on 80,401 notes | Rare tag `astronomy`, on 2,343 notes |
 | --- | --- | --- |
@@ -68,7 +72,7 @@ The fix takes two steps, and each helps a different case. These are single `EXPL
 | With an index on `note_tags (tag_id, note_id)` | 43–52 ms | 3–4 ms |
 | With the index, and the query rewritten | 0.5–0.7 ms | 2–3 ms |
 
-The index lets Postgres find a tag's notes without reading the whole table, which fixes rare tags. A popular tag still had to hash 80,401 notes. The rewrite looks the tag's id up first, and adds the filter only when there is a tag, so Postgres can walk the user's newest notes and stop after 21.
+The index lets Postgres find a tag's notes without reading the whole table, which fixes rare tags. A popular tag still had to hash 80,401 notes. The rewrite looks the tag's id up first, and adds the filter only when there is a tag, so Postgres plans with that tag's own statistics. For a popular tag, it walks the user's newest notes and stops after 21; for a rare one, it reads the tag's few links from the new index.
 
 ## Each fix moved the knee
 
@@ -116,7 +120,7 @@ The copy adds these files and replaces none:
 - `load/notes.js`, the k6 script, complete except for its options
 - `test/ch12.test.mjs`, the 4 new tests, in their own Postgres database
 
-All 94 earlier tests still pass. Three of the 4 new ones fail. The fourth checks that tag pages return the right notes, in order, through every cursor. It passes now, and your fix must keep it passing.
+All 96 earlier tests still pass. Three of the 4 new ones fail. The fourth checks that tag pages return the right notes, in order, through every cursor. It passes now, and your fix must keep it passing.
 
 ### Step 1: a database worth loading
 
@@ -185,10 +189,10 @@ SELECT calls, round(total_exec_time) AS total_ms, round(mean_exec_time::numeric,
 FROM pg_stat_statements ORDER BY total_exec_time DESC LIMIT 5;
 ```
 
-To see the plan with real values, `PREPARE` the query, with its parameters, and `EXPLAIN` an `EXECUTE` of it. Copy the SQL from your own `listPage`, and use the id of `load-1@example.com`:
+To see the plan with real values, `PREPARE` the query, and `EXPLAIN` an `EXECUTE` of it. Postgres works out each parameter's type from how the query uses it. Copy the SQL from your own `listPage`, and use the id of `load-1@example.com`:
 
 ```sql
-PREPARE page(text, uuid, bigint, uuid, int) AS
+PREPARE page AS
   -- your listPage query, with its $1 to $5 as they are
   ;
 EXPLAIN (ANALYZE, BUFFERS) EXECUTE page('work', '<the user id>', NULL, NULL, 21);
@@ -231,7 +235,7 @@ Build the SQL text from fixed strings, and keep every value a parameter. A piece
 const tagFilter = tagId === null ? '' : 'AND n.id IN (SELECT nt.note_id FROM note_tags nt WHERE nt.tag_id = $5)';
 ```
 
-Push the tag's id onto the parameter list only when you use it: Postgres refuses a parameter that the text never mentions.
+Push the tag's id onto the parameter list only when you use it: Postgres refuses a parameter that the text never mentions. Give it the last number, after the four parameters every page has, so theirs stay the same with or without a tag.
 
 </details>
 
@@ -243,7 +247,7 @@ Push the tag's id onto the parameter list only when you use it: Postgres refuses
 
 ## Break it
 
-1. **Close the model.** In a copy of `load/notes.js`, make `browse` a closed model, with `executor: 'constant-vus'`, `vus: 100`, and a `sleep(0.5)` at the end of `browse()`, and run it with `RATE=200`. On paper that's 200 reads a second. Against the unfixed app, the reference sent about 166 a second, and reported a p99 of 241 ms for tag pages, against 306 ms from the open model. Writes looked better still: 251 ms against 492. The test backed off just as the server struggled, which is coordinated omission.
+1. **Close the model.** In a copy of `load/notes.js`, make `browse` a closed model, with `executor: 'constant-vus'`, `vus: 100`, and a `sleep(0.5)`, imported from `'k6'`, at the end of `browse()`, and run it with `RATE=200`. On paper that's 200 reads a second. Against the unfixed app, the reference sent about 166 a second, and reported a p99 of 241 ms for tag pages, against 306 ms from the open model. Writes looked better still: 251 ms against 492. The test backed off just as the server struggled, which is coordinated omission.
 2. **Sign in on every request.** Make `browse()` sign in before each read. At 20 sign-ins a second, they took 96 ms at the median. At 50 a second, the median was 4.4 seconds and the p99 7.4 seconds, and k6 dropped 273 iterations. The scrypt hash runs on Node's thread pool, which has 4 threads, and no sign-in took less than 84 ms, so the app could hash at most about 47 passwords a second. Above that, the queue grows without limit. Real users sign in once and keep a session, so a load test should too.
 3. **Rewrite without the index.** Leave `listPage` rewritten, and delete migration 004. The tests fail with `no index on note_tags starts with tag_id, so "which notes have this tag?" reads the whole table`, and with `a page examined 37883 of the 37838 rows in note_tags`. That's more rows than the table holds, because the plan read all of it, then each page note's own tags.
 4. **Index without the rewrite.** Restore the migration, and put the old query back. Now the rare tag passes, and the popular one fails with `a page of 20 examined 8872 rows of note_tags; it needs a few hundred at most`. That's every note tagged `work`, from every user, hashed for a page of 20.
@@ -262,7 +266,7 @@ Each virtual user waits for its answer before sending the next request. When the
 
 <details><summary>Answer</summary>
 
-It groups calls by their SQL text, and pages with and without a tag sent the same text, with different parameters. The mean mixed tag pages, near 45 ms, with plain pages, near 1 ms. The total time still pointed at the right statement; the plan for one real tag showed why it was slow.
+It groups calls by statement, and pages with and without a tag sent the same statement, with different parameters. The mean mixed tag pages, near 45 ms, with plain pages, near 1 ms. The total time still pointed at the right statement; the plan for one real tag showed why it was slow.
 
 </details>
 
@@ -294,7 +298,7 @@ Both, as a range, and the fact that the rate is past the knee. Near saturation, 
 
 **1. Find the knee automatically.** Add a scenario with the `ramping-arrival-rate` executor that raises the rate from 50 to 1,000 requests a second over 5 minutes. Record the rate at which tag pages' p99 first crosses 100 ms, from Grafana or from k6's output. Done when your write-up gives the knee for the app before and after each fix, measured twice each.
 
-**2. A load test in CI.** Add a job to your GitHub Actions workflow that seeds a small database, starts the app, and runs a 30-second k6 test at a low rate, with thresholds. Done when a pull request that deletes migration 004 fails CI, and the same pull request without that change passes.
+**2. A load test in CI.** Add a job to your GitHub Actions workflow that seeds a small database, starts the app, and runs a 30-second k6 test at a low rate, with thresholds. A small seed hides a missing index, so test the job itself. Done when a pull request that adds a 150 ms delay to `listPage` passes `npm test` but fails CI at the k6 step, and the same pull request without the delay passes.
 
 **3. More sign-ins per second.** scrypt hashes run on libuv's thread pool, which has 4 threads unless `UV_THREADPOOL_SIZE` says otherwise. Measure sign-ins per second, and their p99, with 4 and with 8 threads on your laptop. Done when your write-up shows both, and explains why threads beyond your number of cores don't help.
 

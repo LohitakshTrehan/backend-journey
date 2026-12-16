@@ -118,7 +118,7 @@ The copy adds these files and replaces none:
 - `test/ch13.test.mjs`, the 6 supervisor tests
 - `test/ch13-docker.test.mjs`, 4 tests that build the image and start `compose.yaml`. They take a minute or two, so they run only when you ask.
 
-All 98 earlier tests still pass. The 6 supervisor tests fail, and the 4 Docker tests are reported as skipped.
+All 100 earlier tests still pass. The 6 supervisor tests fail, and the 4 Docker tests are reported as skipped.
 
 ### Step 1: the supervisor
 

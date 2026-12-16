@@ -68,6 +68,15 @@ test('createLogger writes one JSON object per line: time, severity, message and 
   assert.equal(error.severity, 'ERROR');
   assert.equal(error.error?.message, 'the page answered 404', 'an Error keeps its message (JSON.stringify of an Error alone gives {})');
   assert.match(error.error?.stack ?? '', /the page answered 404\n\s+at /, 'and its stack');
+
+  lines.length = 0;
+  logger.info('kept', { time: 'yesterday', severity: 'DEBUG', message: 'replaced' });
+  assert.deepEqual(parse(lines[0]), { time: '2027-03-01T09:00:00.000Z', severity: 'INFO', message: 'kept' }, 'a field can\'t replace time, severity or message');
+  const warnings = [];
+  const strict = createLogger({ write: (line) => warnings.push(parse(line)), level: 'WARNING' });
+  strict.info('routine');
+  strict.warn('unusual');
+  assert.deepEqual(warnings.map((entry) => entry.message), ['unusual'], 'level: WARNING drops INFO too');
 });
 
 test('inside a span, every log line carries its trace_id and span_id', async (t) => {
@@ -121,6 +130,46 @@ test('each request is a server span named after its route, with its store calls 
   assert.ok(get, 'traceCalls makes a span named store.get');
   assert.equal(get.spanContext().traceId, server.spanContext().traceId, 'store.get is in the request\'s trace');
   assert.equal(get.parentSpanContext?.spanId, server.spanContext().spanId, 'store.get is a child of the request span');
+
+  assert.equal((await fetch(`${url}/no-such-page`)).status, 404);
+  const missing = await waitFor(() => otel.spans().find((s) => s.attributes['url.path'] === '/no-such-page'), 'the span for /no-such-page');
+  assert.equal(missing.name, 'GET', 'a 404 matched no route, so its span keeps the plain method name');
+  assert.equal(missing.attributes['http.route'], undefined, 'and has no http.route');
+  assert.equal(missing.status.code, SpanStatusCode.UNSET, 'a 4xx is the client\'s mistake, not the server\'s: leave the status unset');
+});
+
+test('traceCalls nests: postgres.get, called inside cache.get, is its child', async (t) => {
+  const otel = testTelemetry();
+  t.after(() => otel.shutdown());
+  const postgres = traceCalls({ get: async (id) => ({ id }) }, { tracer: otel.tracer, prefix: 'postgres' });
+  const cache = traceCalls({ get: (id) => postgres.get(id) }, { tracer: otel.tracer, prefix: 'cache' }); // as server.mjs wraps the cache
+  assert.deepEqual(await cache.get('n1'), { id: 'n1' }, 'a wrapped method returns what the original returns');
+  const outer = otel.spans().find((s) => s.name === 'cache.get');
+  const inner = otel.spans().find((s) => s.name === 'postgres.get');
+  assert.ok(outer && inner, 'one span per call, named <prefix>.<method>');
+  assert.equal(inner.parentSpanContext?.spanId, outer.spanContext().spanId, 'the inner call is a child: each span must be the current one while its call runs');
+});
+
+test('a request the client abandons still gets its span, its log line and its duration', { timeout: 10_000 }, async (t) => {
+  const store = createMemoryStore();
+  const note = await store.create({ title: 'Slow', body: '', ...scope });
+  const slow = { ...store, get: async (...args) => { await sleep(300); return store.get(...args); } };
+  const { url, otel, lines } = await startApp(t, { store: slow });
+  await assert.rejects(fetch(`${url}/notes/${note.id}`, { signal: AbortSignal.timeout(50) }), { name: 'TimeoutError' });
+  const server = await serverSpan(otel);
+  assert.equal(server.name, 'GET /notes/:id', 'the route matched before the client gave up');
+  assert.equal(server.attributes['error.type'], 'aborted', 'no status code was sent, so error.type says why');
+  assert.equal(server.attributes['http.response.status_code'], undefined);
+  assert.equal(server.status.code, SpanStatusCode.ERROR);
+  const entry = parse(await waitFor(() => lines.find((line) => line.includes(' aborted ')), 'a log line for the abandoned request'));
+  assert.match(entry.message, /^GET \/notes\/\S+ aborted \d+(\.\d+)?ms$/);
+  assert.equal(entry.severity, 'WARNING');
+  assert.equal(entry.aborted, true);
+  assert.equal(entry.trace_id, server.spanContext().traceId, 'the line still leads to its trace');
+  const [point] = (await otel.metric('http.server.request.duration'))?.dataPoints ?? [];
+  assert.equal(point?.value.count, 1, 'and its duration still counts toward p99');
+  assert.equal(point.attributes['error.type'], 'aborted');
+  await waitFor(() => otel.spans().some((s) => s.name === 'store.get'), 'the slow store call to end');
 });
 
 test('a traceparent header continues the caller\'s trace', { timeout: 10_000 }, async (t) => {
@@ -156,7 +205,8 @@ test('request durations go into a histogram in seconds, with one series per rout
   const store = createMemoryStore();
   const notes = [];
   for (let i = 0; i < 3; i++) notes.push(await store.create({ title: `note ${i}`, body: '', ...scope }));
-  const { url, otel } = await startApp(t, { store });
+  const slow = { ...store, get: async (...args) => { await sleep(20); return store.get(...args); } };
+  const { url, otel } = await startApp(t, { store: slow });
   for (const note of notes) assert.equal((await fetch(`${url}/notes/${note.id}`)).status, 200);
   await waitFor(() => otel.spans().filter((s) => s.kind === SpanKind.SERVER).length === 3, 'three request spans');
   const metric = await otel.metric('http.server.request.duration');
@@ -164,10 +214,13 @@ test('request durations go into a histogram in seconds, with one series per rout
   assert.equal(metric.descriptor.unit, 's');
   const series = metric.dataPoints;
   assert.equal(series.length, 1, 'three different notes, one series: label by route, never by URL');
-  assert.deepEqual(series[0].attributes, { 'http.request.method': 'GET', 'http.route': '/notes/:id', 'http.response.status_code': 200 });
-  assert.equal(series[0].value.count, 3);
-  assert.ok(series[0].value.sum < 1, 'durations are recorded in seconds');
-  assert.deepEqual(series[0].value.buckets.boundaries, DURATION_BUCKETS, 'buckets in seconds, not the default ones made for milliseconds');
+  const { attributes, value } = series[0];
+  assert.equal(attributes['http.request.method'], 'GET');
+  assert.equal(attributes['http.route'], '/notes/:id');
+  assert.equal(attributes['http.response.status_code'], 200);
+  assert.equal(value.count, 3);
+  assert.ok(value.sum > 0.05 && value.sum < 1, `three reads of at least 20 ms each take 0.06 s or more, recorded in seconds, not ${value.sum}`);
+  assert.deepEqual(value.buckets.boundaries, DURATION_BUCKETS, 'buckets in seconds, not the default ones made for milliseconds');
 });
 
 test('cache hits, misses and errors become counters; the hit rate is left to the dashboard', async (t) => {
