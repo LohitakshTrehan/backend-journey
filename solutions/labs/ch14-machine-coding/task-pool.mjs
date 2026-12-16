@@ -34,10 +34,12 @@ export function createTaskPool({ concurrency } = {}) {
           } catch (err) {
             result = Promise.reject(err); // a task that throws before returning a promise
           }
-          result.then(resolve, reject).finally(() => {
-            running--;
+          const finish = (settle) => (outcome) => {
+            running--; // free the slot first, so pool.running is right when run()'s caller resumes
             startNext();
-          });
+            settle(outcome);
+          };
+          result.then(finish(resolve), finish(reject));
         },
         onAbort() {
           const i = waiting.indexOf(job);

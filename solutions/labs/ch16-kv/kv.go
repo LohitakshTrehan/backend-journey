@@ -112,6 +112,9 @@ func Open(dir string, opts Options) (*DB, error) {
 			return nil, err
 		}
 		f.Close()
+		if err := syncDir(dir); err != nil { // a new file is safe only once its directory is synced
+			return nil, err
+		}
 	}
 	for i, id := range ids {
 		f, err := os.Open(db.segmentPath(id))

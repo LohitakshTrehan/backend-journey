@@ -1,13 +1,18 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const (
@@ -136,10 +141,10 @@ func TestSecurityHeaders(t *testing.T) {
 		t.Fatalf("an id nobody has: got %d, want 404", r.status)
 	}
 	want := map[string]string{
-		"Content-Type":              "application/json; charset=utf-8",
-		"X-Content-Type-Options":    "nosniff",
-		"Referrer-Policy":           "strict-origin-when-cross-origin",
-		"Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+		"Content-Type":               "application/json; charset=utf-8",
+		"X-Content-Type-Options":     "nosniff",
+		"Referrer-Policy":            "strict-origin-when-cross-origin",
+		"Strict-Transport-Security":  "max-age=31536000; includeSubDomains",
 		"Cross-Origin-Opener-Policy": "same-origin",
 	}
 	for name, value := range want {
@@ -175,5 +180,53 @@ func TestManyReadsAtOnce(t *testing.T) {
 		if statuses[i] != http.StatusOK || bodies[i] != bodies[0] {
 			t.Fatalf("read %d of 50 at once: got %d %s, want 200 and the same body as the first", i, statuses[i], bodies[i])
 		}
+	}
+}
+
+func TestADatabaseErrorIsA500(t *testing.T) {
+	_, token := newUser(t, "user")
+	broken, err := pgxpool.New(context.Background(), testDBURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	broken.Close() // every query on a closed pool fails
+	srv := httptest.NewServer(newServer(broken, Options{}))
+	t.Cleanup(srv.Close)
+	r := get(t, srv.URL, "/notes/00000000-0000-0000-0000-000000000000", token)
+	if r.status != http.StatusInternalServerError {
+		t.Fatalf("with the database down: got %d, want 500. A database error is not \"no such session\" or \"no such note\": pass it to s.fail", r.status)
+	}
+	assertJSON(t, "the 500", r.body, `{"error":{"code":"internal","message":"Something went wrong"}}`)
+}
+
+func TestAQueryStopsWhenItsClientHangsUp(t *testing.T) {
+	for _, table := range []string{"sessions", "notes"} {
+		t.Run(table, func(t *testing.T) {
+			base := startServer(t)
+			owner, token := newUser(t, "user")
+			id := newNote(t, owner, "Locked", "", nil, "2026-12-01 10:00:00+00", "2026-12-01 10:00:00+00")
+			ctx := context.Background()
+			tx, err := testDB.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback(ctx)
+			if _, err := tx.Exec(ctx, "LOCK TABLE "+table+" IN ACCESS EXCLUSIVE MODE"); err != nil {
+				t.Fatal(err)
+			}
+			impatient := &http.Client{Timeout: 100 * time.Millisecond}
+			req, _ := http.NewRequest(http.MethodGet, base+"/notes/"+id, nil)
+			req.AddCookie(&http.Cookie{Name: "sid", Value: token})
+			if res, err := impatient.Do(req); err == nil {
+				res.Body.Close()
+				t.Fatalf("got an answer while the %s table was locked", table)
+			}
+			waitFor(t, "the query on "+table+" to stop after its client hung up: pass r.Context() to every query", func() bool {
+				var waiting int
+				tx.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
+					WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting)
+				return waiting == 0
+			})
+		})
 	}
 }

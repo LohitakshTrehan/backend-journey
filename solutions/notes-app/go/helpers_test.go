@@ -32,6 +32,9 @@ var (
 // such as notes_test_ch15_go, and runs the notes app's migrations in it. Like test/db.mjs, it never
 // writes to the base database itself.
 func TestMain(m *testing.M) {
+	// pgx returns times in time.Local, which is UTC on most servers but not on your laptop. Test in
+	// India's zone, so a time that isn't converted to UTC shows up here, not in production.
+	time.Local = time.FixedZone("UTC+5:30", 5*60*60+30*60)
 	ctx := context.Background()
 	base := os.Getenv("TEST_DATABASE_URL")
 	if base == "" {
@@ -187,6 +190,7 @@ func fetch(base, path, token string) (reply, error) {
 		return reply{}, err
 	}
 	if token != "" {
+		req.AddCookie(&http.Cookie{Name: "theme", Value: "dark"}) // a browser sends every cookie it has
 		req.AddCookie(&http.Cookie{Name: "sid", Value: token})
 	}
 	res, err := client.Do(req)

@@ -10,10 +10,30 @@ import (
 	"os/exec"
 	"reflect"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 )
+
+// lockedBuffer is a bytes.Buffer that two goroutines can use at once: os/exec writes the Node app's
+// stderr into it while the test reads it.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
 
 // startNodeApp runs your Node app (testdata/node-server.mjs) against the test database, and returns
 // its base URL. It needs `node` on your PATH and `npm ci` already run in notes-app/.
@@ -22,7 +42,7 @@ func startNodeApp(t *testing.T) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	cmd := exec.CommandContext(ctx, "node", "testdata/node-server.mjs")
 	cmd.Env = append(os.Environ(), "DATABASE_URL="+testDBURL)
-	var stderr bytes.Buffer
+	var stderr lockedBuffer
 	cmd.Stderr = &stderr
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -77,6 +97,7 @@ func TestParityWithTheNodeApp(t *testing.T) {
 	untagged := newNote(t, owner, "Untagged", "", nil, "2026-12-01 10:00:00+00", "2026-12-01 10:00:00+00")
 	precise := newNote(t, owner, "Precise", "", nil, "2026-12-16 10:00:00.123987+00", "2026-12-16 23:59:59.999999+00")
 	orphan := newNote(t, "", "From before Chapter 6", "", nil, "2026-01-01 00:00:00+00", "2026-01-01 00:00:00+00")
+	endless := newNote(t, owner, "Endless", "", nil, "infinity", "infinity") // Postgres stores it; JSON can't show it
 
 	cases := []struct{ name, path, token string }{
 		{"your note with tags", "/notes/" + tagged, token},
@@ -88,6 +109,7 @@ func TestParityWithTheNodeApp(t *testing.T) {
 		{"an admin reading a note with no owner", "/notes/" + orphan, adminToken},
 		{"a malformed id", "/notes/not-a-uuid", token},
 		{"an id nobody has", "/notes/00000000-0000-0000-0000-000000000000", token},
+		{"a time that breaks the code: a 500, not a 404", "/notes/" + endless, token},
 		{"no cookie", "/notes/" + tagged, ""},
 		{"an expired session", "/notes/" + tagged, expired},
 		{"health", "/health", ""},

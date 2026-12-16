@@ -30,7 +30,7 @@ TEST_DATABASE_URL=postgres://postgres@127.0.0.1/notes_test node --test --test-co
 
 The Docker tests build the image and start `compose.yaml`: `DOCKER_TESTS=1 node --test test/ch13-docker.test.mjs`, with Docker running and port 8080 free. In the Claude sandbox, `npm ci` can't reach the registry from a build, so run them from a throwaway copy that builds with `Dockerfile.sandbox` and points compose at that image, as CLAUDE.md describes.
 
-For a lab: copy the starter's test file next to the solution, then run `node --test` there. Chapter 1's lab has 5 tests, Chapter 2's has 4 and Chapter 14's has 18 (copy `lru-cache.test.mjs`, `task-pool.test.mjs` and `event-loop-demo.mjs` from `labs/ch14-machine-coding/` on `main`).
+For a lab: copy the starter's test file next to the solution, then run `node --test` there. Chapter 1's lab has 5 tests, Chapter 2's has 4 and Chapter 14's has 22 (copy `lru-cache.test.mjs`, `task-pool.test.mjs` and `event-loop-demo.mjs` from `labs/ch14-machine-coding/` on `main`).
 
 The Go code needs Go 1.25 or later; in the Claude sandbox, prefix each command with `GOTOOLCHAIN=go1.27.5`. Chapter 16's module is complete here, tests included:
 
@@ -43,7 +43,7 @@ Chapter 15's service lives in `notes-app/go/`, and its parity test starts the No
 
 ```bash
 cd /tmp/notes-check/go
-go vet ./... && TEST_DATABASE_URL=postgres://postgres@127.0.0.1/notes_test go test -race -count=3 ./...   # expect 15 passing; it makes notes_test_ch15_go
+go vet ./... && TEST_DATABASE_URL=postgres://postgres@127.0.0.1/notes_test go test -race -count=3 ./...   # expect 18 passing; it makes notes_test_ch15_go
 ```
 
 ## Rebuilding a starting state

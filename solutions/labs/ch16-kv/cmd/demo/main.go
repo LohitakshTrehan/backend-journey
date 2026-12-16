@@ -20,7 +20,9 @@ func main() {
 		os.Exit(2)
 	}
 	dir := os.Args[2]
-	db, err := kv.Open(dir, kv.Options{}) // no Sync: Put returns once the bytes are in the page cache
+	// No Sync, so Put returns once the bytes are in the page cache. One large segment, because the store
+	// fsyncs a full segment when it moves on to the next one: this way it never calls fsync at all.
+	db, err := kv.Open(dir, kv.Options{MaxSegmentBytes: 1 << 30})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
