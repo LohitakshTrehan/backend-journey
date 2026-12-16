@@ -9,7 +9,6 @@ import path from 'node:path';
 
 const { MODE = 'steady', DIR, COPY = '0' } = process.env;
 const record = (event) => fs.appendFileSync(path.join(DIR, 'events.log'), `${event} ${COPY} ${process.pid} ${Date.now()}\n`);
-record('start');
 const marker = path.join(DIR, `crashed-${COPY}`);
 if (MODE === 'crash' || (MODE === 'crash-once' && !fs.existsSync(marker))) {
   fs.writeFileSync(marker, '');
@@ -25,3 +24,5 @@ if (MODE === 'crash' || (MODE === 'crash-once' && !fs.existsSync(marker))) {
     }, 100);
   });
 }
+// Recorded last, so a test that signals as soon as it sees 'start' finds the SIGTERM handler in place.
+record('start');

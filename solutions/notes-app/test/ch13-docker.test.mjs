@@ -1,7 +1,8 @@
 // Checks the Dockerfile and compose.yaml for real, with Docker. These tests build images and start
 // containers, which takes a minute or two, so they run only when you ask:
 //   DOCKER_TESTS=1 node --test test/ch13-docker.test.mjs
-// They need port 8080 free, and they remove everything they started.
+// They need port 8080 free. They remove the containers, networks and volumes they start, and keep the
+// images they build, so the next run is faster.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
