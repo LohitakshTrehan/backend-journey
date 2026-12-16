@@ -95,6 +95,7 @@ Keep these when writing those chapters:
 - **Chapter 4** says Chapter 15 returns to SSTables and LSM-trees, and Chapter 20 covers isolation and concurrent transactions.
 - **Chapter 6:** login throttling is a hard problem there, and rate limiting proper is Chapter 26.
 - **Chapter 7:** security logging is a hard problem there, and structured logs are taught in Chapter 11.
+- **Chapter 5:** Hard problem 5 is a first pass at structured logs and says Chapter 11 does them properly. It keeps the old text line in a `message` field, so Chapter 3's log test still passes.
 - **The Part II milestone:** the app survives a load test with sign-in, a cache, a background worker and metrics in place.
 - **Labs promised in the contents table:**
   - 8, Caching: Redis cache-aside, measuring hit rate and p99 latency.
@@ -154,6 +155,7 @@ Keep these when writing those chapters:
 ## Progress
 
 - Written: Start here, Part I (Chapters 1 to 5), and Part II Chapters 6 to 10. 85 tests pass with the reference solutions: Part I 28, Ch 6 20, Ch 7 7, Ch 8 7, Ch 9 8, Ch 10 15.
+- Part I had a fresh review on 2026-12-16 (three parallel reviewers); every finding was reproduced and fixed, as logged in ERRATA. Chapter 1's lab now has 5 tests, Chapter 2's 4.
 - Next: Chapters 11 to 13 (observability, load testing, containers; Chapter 13 needs Docker, see above). Part V (AI) comes after Part IV.
 - Chapter 6 changed the app's contract: `createApp({ store, auth, ... })` requires `auth`, and tests that aren't about sign-in pass `fakeAuth()` from `test/helpers.mjs`. Store methods take `{ ownerId }`. Keep this in every later chapter's tests.
 - Chapters 8 to 10 only added to the contract:

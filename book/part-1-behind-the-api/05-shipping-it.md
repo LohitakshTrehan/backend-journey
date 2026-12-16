@@ -15,15 +15,15 @@ Passwords and API keys live in a secret manager, Google Cloud Secret Manager in 
 Platforms stop instances all the time: on every deploy, when scaling down, and when moving work between machines. They send `SIGTERM`, wait a grace period, then kill the process. Cloud Run, for example, waits 10 seconds. A graceful server uses that window to:
 
 1. stop accepting new connections,
-2. finish the requests already in flight,
+2. finish the requests already in flight, closing each keep-alive connection once it goes idle,
 3. close its database pool, then
 4. exit.
 
-A server that skips this drops in-flight requests on every deploy, and users see random failures that nobody can reproduce.
+Cloud Run itself sends new requests elsewhere and lets in-flight ones finish before it sends `SIGTERM`, so there the handler mostly covers the exceptions. Kubernetes and many VM setups can send `SIGTERM` while requests are still arriving. A server that skips this drops those requests on every deploy, and users see random failures that nobody can reproduce.
 
 ## Health checks
 
-Load balancers poll a health endpoint before and during sending traffic. **Liveness** (`/health` here) means the process is up and responding. **Readiness** means it can do useful work, for example it can reach the database. Keep health checks cheap. If every instance's check queries a slow database, they can all fail at once, and the load balancer pulls every instance out, turning a slowdown into an outage.
+Platforms poll health endpoints, and the two kinds of failure do different things. A failed **liveness** check (`/health` here: the process is up and responding) makes the platform restart the instance. A failed **readiness** check (it can do useful work, for example reach the database) stops new traffic to that instance until it passes again. Keep both cheap. If every instance's readiness check queries a slow database, they all fail at once, and no instance gets traffic: a slowdown becomes an outage.
 
 ## Migrations at deploy time
 
@@ -60,7 +60,7 @@ CI runs your tests on every push, on a clean machine with its own Postgres, so a
 
 **Go deeper:**
 
-- **DDIA** chapter 4, the opening pages and "Formats for Encoding Data": backward and forward compatibility during rolling upgrades. That's the theory behind expand and contract.
+- **DDIA** chapter 4: the opening pages, "Formats for Encoding Data", and "Dataflow Through Databases" under "Modes of Dataflow". They cover backward and forward compatibility during rolling upgrades, and why data outlives code. That's the theory behind expand and contract.
 - **AlgoMaster** System Design: [Blue-Green Deployments](https://algomaster.io/learn/system-design/blue-green-deployments), [Canary Releases](https://algomaster.io/learn/system-design/canary-releases), [Feature Flags](https://algomaster.io/learn/system-design/feature-flags), [Rollbacks & Immutable Infrastructure](https://algomaster.io/learn/system-design/rollbacks-and-immutable-infrastructure) and [Logging Best Practices](https://algomaster.io/learn/system-design/logging).
 - **Free:** Google SRE workbook, [Canarying Releases](https://sre.google/workbook/canarying-releases/).
 - **Free:** Stripe's [Online migrations at scale](https://stripe.com/blog/online-migrations), expand and contract on a live payments system.
@@ -68,7 +68,7 @@ CI runs your tests on every push, on a clean machine with its own Postgres, so a
 
 ## Lab
 
-Five steps take the notes app from your laptop to a public URL. Steps 1 and 2 have tests. After Step 2, all 28 tests from Chapters 3 to 5 should pass.
+Five steps take the notes app from your laptop to a public URL. Steps 1 to 3 have tests. After Step 3, all 28 tests from Chapters 3 to 5 should pass.
 
 This chapter's files are in your repo at `starters/ch05/`, and the code below is the same, so you can read it here. From the repo root, copy them into the app:
 
@@ -101,7 +101,9 @@ export function loadConfig(env = process.env) {
 // Starts `app` on `port` and logs "listening on port <n>".
 // On SIGTERM or SIGINT, shut down gracefully:
 //   1. stop accepting new connections (server.close does this),
-//   2. let requests already in flight finish (server.close's callback runs when they have),
+//   2. let requests already in flight finish. server.close's callback runs once every connection
+//      has closed, but a keep-alive connection stays open after its response, so keep closing
+//      idle connections (server.closeIdleConnections) until that callback runs,
 //   3. run onShutdown (for example, closing the database pool), log "shutdown complete", exit 0.
 // If that takes longer than timeoutMs, log "shutdown timed out" and exit 1.
 export function startServer({ app, port, onShutdown = async () => {}, timeoutMs = 10000, log = console.log }) {
@@ -119,7 +121,10 @@ import express from 'express';
 import { startServer } from '../start-server.mjs';
 
 const app = express();
-app.get('/slow', (req, res) => setTimeout(() => res.send('finished'), 500));
+app.get('/slow', (req, res) => setTimeout(() => {
+  res.send('finished');
+  console.log('slow request finished');
+}, 500));
 app.get('/hang', () => {}); // never answers
 startServer({
   app,
@@ -140,6 +145,9 @@ import { startServer } from './start-server.mjs';
 
 const config = loadConfig(); // crashes now, with a clear message, if the environment is wrong
 const pool = new pg.Pool({ connectionString: config.databaseUrl });
+// An idle client can lose its connection, for example when Neon scales to zero. Without a
+// listener, that error crashes the process; with one, the pool just opens a new connection.
+pool.on('error', (err) => console.error('idle database client failed:', err.message));
 
 startServer({
   app: createApp({ store: createPgStore(pool) }),
@@ -149,6 +157,8 @@ startServer({
 });
 ```
 
+From now on, `npm start` needs `DATABASE_URL`, and it listens on port 8080 unless you set `PORT`. Locally, run `DATABASE_URL=postgres://localhost/notes_dev PORT=3000 npm start`.
+
 `test/ch05.test.mjs`, the tests:
 
 ```js
@@ -156,6 +166,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import http from 'node:http';
 import { loadConfig } from '../config.mjs';
 import { createApp } from '../app.mjs';
 import { createMemoryStore } from '../store-memory.mjs';
@@ -166,6 +177,9 @@ test('loadConfig applies defaults and parses numbers', () => {
   assert.equal(config.shutdownTimeoutMs, 10000);
   assert.equal(loadConfig({ DATABASE_URL: 'postgres://db/notes', PORT: '3000' }).port, 3000);
   assert.ok(Object.isFrozen(config));
+  // Neon and many hosts write postgresql://, and numbers must be whole numbers, not just start with one.
+  assert.equal(loadConfig({ DATABASE_URL: 'postgresql://db/notes', SHUTDOWN_TIMEOUT_MS: '500' }).shutdownTimeoutMs, 500);
+  assert.throws(() => loadConfig({ DATABASE_URL: 'postgres://db/notes', PORT: '80abc' }), /PORT/);
 });
 
 test('loadConfig lists every problem at once', () => {
@@ -188,38 +202,57 @@ test('the app serves the UI from public/', async (t) => {
   assert.match(res.headers.get('content-type'), /text\/html/);
 });
 
-// Starts fixtures/slow-server.mjs and resolves with its port and output so far.
+// Starts fixtures/slow-server.mjs and resolves with its port, its output so far, and a promise of its exit code.
 async function startFixture(t, env = {}) {
   const child = spawn('node', ['fixtures/slow-server.mjs'], { env: { ...process.env, ...env } });
   t.after(() => child.kill('SIGKILL'));
-  let out = '';
+  let out = '', err = '';
   child.stdout.on('data', (d) => (out += d));
-  while (!/listening on port (\d+)/.test(out)) await new Promise((r) => setTimeout(r, 20));
-  return { child, port: Number(/listening on port (\d+)/.exec(out)[1]), output: () => out };
+  child.stderr.on('data', (d) => (err += d));
+  let exitedAt;
+  const exited = once(child, 'exit').then(([code]) => { exitedAt = Date.now(); return code; });
+  while (!/listening on port (\d+)/.test(out)) {
+    if (exitedAt) throw new Error(`the fixture exited before it was listening:\n${err}`);
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  return { child, port: Number(/listening on port (\d+)/.exec(out)[1]), output: () => out, exited, exitedAt: () => exitedAt };
 }
 
-test('SIGTERM lets an in-flight request finish, then exits 0', async (t) => {
-  const { child, port, output } = await startFixture(t);
-  const inFlight = fetch(`http://localhost:${port}/slow`);
+// GET over a keep-alive connection, the way browsers and most HTTP clients send requests.
+function keepAliveGet(t, url) {
+  const agent = new http.Agent({ keepAlive: true });
+  t.after(() => agent.destroy());
+  return new Promise((resolve, reject) => {
+    http.get(url, { agent }, (res) => {
+      let body = '';
+      res.on('data', (d) => (body += d));
+      res.on('end', () => resolve({ status: res.statusCode, body, at: Date.now() }));
+    }).on('error', reject);
+  });
+}
+
+test('SIGTERM refuses new connections, lets an in-flight request finish, then exits 0', { timeout: 10000 }, async (t) => {
+  const { child, port, output, exited, exitedAt } = await startFixture(t);
+  const inFlight = keepAliveGet(t, `http://localhost:${port}/slow`);
   await new Promise((r) => setTimeout(r, 100));
   child.kill('SIGTERM');
+  await new Promise((r) => setTimeout(r, 50));
+  await assert.rejects(fetch(`http://localhost:${port}/`), 'a new connection after SIGTERM must be refused');
   const res = await inFlight;
   assert.equal(res.status, 200);
-  assert.equal(await res.text(), 'finished');
-  const [code] = await once(child, 'exit');
-  assert.equal(code, 0);
-  assert.match(output(), /cleanup ran/);
-  assert.match(output(), /shutdown complete/);
+  assert.equal(res.body, 'finished');
+  assert.equal(await exited, 0);
+  assert.ok(exitedAt() - res.at < 1000, 'exit soon after the last response, even when the client keeps its connection open');
+  assert.match(output(), /slow request finished[\s\S]*cleanup ran[\s\S]*shutdown complete/, 'finish requests, then clean up');
 });
 
-test('a request that never finishes cannot block shutdown forever', async (t) => {
-  const { child, port, output } = await startFixture(t, { SHUTDOWN_TIMEOUT_MS: '300' });
+test('a request that never finishes cannot block shutdown forever', { timeout: 10000 }, async (t) => {
+  const { child, port, output, exited } = await startFixture(t, { SHUTDOWN_TIMEOUT_MS: '300' });
   fetch(`http://localhost:${port}/hang`).catch(() => {});
   await new Promise((r) => setTimeout(r, 100));
   const started = Date.now();
   child.kill('SIGTERM');
-  const [code] = await once(child, 'exit');
-  assert.equal(code, 1);
+  assert.equal(await exited, 1);
   assert.ok(Date.now() - started < 2000);
   assert.match(output(), /shutdown timed out/);
 });
@@ -277,39 +310,51 @@ Push, then open the repo's **Actions** tab and watch all 28 tests run on a fresh
 
 This uses Cloud Run for the app and Neon for Postgres, because both have free tiers. Check their current limits before you start. Any platform that runs Node and offers Postgres works, such as Render, Fly.io or Railway.
 
-1. Create a free Postgres database at [neon.tech](https://neon.tech) and copy its connection string.
-2. From `notes-app/`, migrate it: `DATABASE_URL='<your Neon URL>' npm run migrate`.
-3. In a personal Google Cloud project with billing turned on, store the URL as a secret and give Cloud Run access to it:
+1. Create a free Postgres database at [neon.tech](https://neon.tech) and copy two connection strings: the pooled one, whose host contains `-pooler`, for the app, and the direct one, with pooling turned off, for migrations. Migrations need the direct one because `migrate.mjs` takes a session-level advisory lock, which Neon's pooler doesn't support. In both strings, change `sslmode=require` to `sslmode=verify-full`: pg already treats them the same, and prints a `SECURITY WARNING` for the first.
+2. From `notes-app/`, migrate with the direct string. `read -rs` reads it without showing it, so the password stays off your screen and out of your shell history:
+
+   ```bash
+   read -rs NEON_DIRECT_URL   # paste the direct string, then press Enter
+   DATABASE_URL="$NEON_DIRECT_URL" npm run migrate
+   ```
+3. In a personal Google Cloud project with billing turned on, store the pooled URL as a secret and give Cloud Run access to it. The last command lets the default service account build from source, a role that newer organizations no longer grant it automatically:
 
    ```bash
    gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com secretmanager.googleapis.com
-   printf '%s' '<your Neon URL>' | gcloud secrets create notes-db-url --data-file=-
+   read -rs NEON_POOLED_URL   # paste the pooled string, then press Enter
+   printf '%s' "$NEON_POOLED_URL" | gcloud secrets create notes-db-url --data-file=-
    PROJECT_NUMBER=$(gcloud projects describe $(gcloud config get-value project) --format='value(projectNumber)')
    gcloud secrets add-iam-policy-binding notes-db-url --member="serviceAccount:${PROJECT_NUMBER}-compute@developer.gserviceaccount.com" --role=roles/secretmanager.secretAccessor
+   gcloud projects add-iam-policy-binding $(gcloud config get-value project) --member="serviceAccount:${PROJECT_NUMBER}-compute@developer.gserviceaccount.com" --role=roles/run.builder
    ```
 4. Deploy from source. Cloud Run builds the app from `package.json`, so no Dockerfile is needed yet:
 
    ```bash
-   gcloud run deploy notes-app --source . --region us-central1 --allow-unauthenticated --set-secrets DATABASE_URL=notes-db-url:latest
+   gcloud run deploy notes-app --source . --region us-central1 --allow-unauthenticated --set-secrets DATABASE_URL=notes-db-url:latest --set-env-vars SHUTDOWN_TIMEOUT_MS=8000
    ```
+
+   Cloud Run sends `SIGKILL` 10 seconds after `SIGTERM`, so the deploy sets `SHUTDOWN_TIMEOUT_MS` to 8000: your own timeout then fires, and logs, before the kill.
 5. Open the URL it prints and use your app.
-6. Test the graceful shutdown for real. In one terminal, run a request loop against your URL. In another, deploy again. Every line should read `200`:
+6. Check a redeploy under load. In one terminal, run this request loop against your service. In another, deploy again. Every line should read `200`:
 
    ```bash
+   URL=$(gcloud run services describe notes-app --region us-central1 --format='value(status.url)')
    while true; do curl -s -o /dev/null -w "%{http_code}\n" "$URL/notes"; sleep 0.2; done
    ```
 
+   On Cloud Run this mostly tests the rollout, because Cloud Run moves new requests to the new revision and lets old instances finish before it sends `SIGTERM`. To see your own handler run, look in the old revision's logs for `shutdown complete` after Cloud Run retires its instances.
+
 <details><summary>Hint: what server.close() does</summary>
 
-`server.close(callback)` stops accepting new connections immediately and calls `callback` once every open request has finished. Start your timeout before calling it, and call `.unref()` on the timer so it doesn't keep a finished process alive.
+`server.close(callback)` stops accepting new connections at once, and closes the connections that are idle right then. Its `callback` runs only when every connection has closed. A keep-alive connection that was busy stays open after its response, until the client hangs up, so call `server.closeIdleConnections()` every 100 ms or so until the callback runs. Start your timeout before calling `close`, and call `.unref()` on the timer so it doesn't keep a finished process alive.
 
 </details>
 
 ## Break it
 
-1. **Start without config.** Unset `DATABASE_URL` and run `npm start`. It refuses to start and lists the problem. Now temporarily replace `loadConfig()` with a plain read of `process.env.DATABASE_URL` and start again. The server starts happily, then fails on the first request that needs the database. Restore `loadConfig()`.
-2. **Skip graceful shutdown.** Comment out your signal handlers and run the Chapter 5 tests. The in-flight request dies with a network error, which is what users see on every deploy of a server without them. Restore the handlers.
-3. **Leak a secret, locally only.** On a throwaway branch that you never push, commit a file containing `FAKE_KEY=abc123`, then delete the file in a second commit. Run `git log -p -S abc123`: the value is still in the history. Delete the branch. That's why a leaked secret must be rotated, not just deleted.
+1. **Start without config.** Unset `DATABASE_URL` and run `npm start`. It refuses to start, with `Error: Invalid configuration:` followed by `- DATABASE_URL is required`. Now temporarily replace `loadConfig()` with a plain read of `process.env.DATABASE_URL` and start again. The server starts happily, then `GET /notes` answers 500, and the log shows an error from pg's fallback settings, such as `no PostgreSQL user name specified in startup packet`. Restore `loadConfig()`.
+2. **Skip graceful shutdown.** Comment out your signal handlers and run the Chapter 5 tests. The in-flight request dies with `socket hang up`, which is what users see on every deploy of a server without them. The timeout test fails with `null !== 1`: the signal killed the process, so it has no exit code. Restore the handlers.
+3. **Leak a secret, locally only.** On a throwaway branch that you never push, commit a file such as `leak.txt` containing `FAKE_KEY=abc123`. Don't name it `.env`, because the repo's `.gitignore` already ignores that name. Then delete the file in a second commit. Run `git log -p -S abc123`: the value is still in the history. Delete the branch. That's why a leaked secret must be rotated, not just deleted.
 
 ## Check
 
@@ -355,15 +400,15 @@ When the database slows down, every instance's check fails at the same moment. T
 
 ## Hard problems
 
-**1. Readiness that drains.** Add `/ready`. It checks the database with a 200 ms timeout and caches the result for 2 seconds, so a burst of health checks costs one query. On `SIGTERM`, it must start answering 503 before the server stops accepting connections, so the load balancer stops sending new traffic while in-flight requests finish. Done when a test shows `/ready` answering 503 after `SIGTERM` while a slow request still completes, and 100 quick readiness checks run one query.
+**1. Readiness that drains.** Add `/ready`. It checks the database with a 200 ms timeout and caches the result for 2 seconds, so a burst of health checks costs one query. On `SIGTERM`, it must start answering 503 before the server stops accepting connections, so the load balancer stops sending new traffic while in-flight requests finish. Every instance shares the database, so a slow database fails them all at once: the outage in Check 5. Decide how your check avoids that, for example by failing only after several timeouts in a row. Done when a test shows `/ready` answering 503 after `SIGTERM` while a slow request still completes, 100 quick readiness checks run one query, and your write-up explains your choice.
 
-**2. A zero-downtime rename.** Rename `notes.title` to `notes.heading` in production with expand and contract. Use at least three deploys, keep CI green at each, and make every migration safe for the code running at the time. Keep the request loop from the lab running across all the deploys: it must show zero errors. Record each step's migration and code change in your write-up. Done when `notes.heading` is live, `notes.title` is gone, and the loop logged zero errors across every deploy.
+**2. A zero-downtime rename.** Rename `notes.title` to `notes.heading` with expand and contract, on real infrastructure you can throw away: a Neon branch, a second Cloud Run service and a git branch you never merge. Every later chapter's code and tests use `title`, so the rename must not reach `main`. Use at least three deploys, keep CI green at each by updating the tests that use `title` as you go, and make every migration safe for the code running at the time. Keep the request loop from the lab running across all the deploys: it must show zero errors. Record each step's migration and code change in your write-up. Done when `notes.heading` is live, `notes.title` is gone, and the loop logged zero errors across every deploy.
 
-**3. A canary with automatic rollback.** Deploy a new revision with `gcloud run deploy --no-traffic`, then send it 10% of traffic with `gcloud run services update-traffic`. Write a script that watches the new revision's 5xx rate for five minutes and moves all traffic back if it passes 1%. Done when a deliberately broken revision gets 10% of traffic, and your script moves all traffic back within five minutes, unattended.
+**3. A canary with automatic rollback.** Deploy a new revision with `gcloud run deploy --no-traffic`, then send it 10% of traffic with `gcloud run services update-traffic`. Write a script that watches the new revision's 5xx rate for five minutes and moves all traffic back if it passes 1%. Break the revision inside a request handler, not at startup: a revision that fails its startup check never gets traffic at all. When you're done, run `gcloud run services update-traffic notes-app --to-latest --region us-central1`, because after `--no-traffic`, later deploys don't get traffic on their own. Done when a deliberately broken revision gets 10% of traffic, and your script moves all traffic back within five minutes, unattended.
 
 **4. Continuous deployment without keys.** Extend the GitHub Actions workflow so that a push to `main` runs the tests, then the migrations, then the deploy. Authenticate to Google Cloud with Workload Identity Federation, so no long-lived service account key is stored in GitHub. Done when a push to `main` deploys with no key stored in GitHub, and a failing test stops the workflow before the migrations run.
 
-**5. Logs you can query.** Switch to structured logs: one JSON object per line with severity, request id, method, path, status and latency. Then, in Cloud Logging, find your slowest request from the last hour by filtering on those fields. Done when every log line parses as JSON with those fields, and one saved Cloud Logging query finds that request.
+**5. Logs you can query.** Switch to structured logs: one JSON object per line with severity, request id, method, path, status and latency. Keep the old text line as the `message` field: Cloud Logging shows that field as each entry's summary, and Chapter 3's log test still finds the text there. This is a first pass, and Chapter 11 does structured logging properly. Done when every line your server logs parses as JSON with those fields, and a saved Cloud Logging query, such as `jsonPayload.latencyMs > 500`, lists the last hour's slow requests.
 
 ## Write-up
 
