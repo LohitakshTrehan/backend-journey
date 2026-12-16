@@ -73,6 +73,7 @@ Verified on 2026-12-15: containers run, user-defined networks work, and publishe
 - Be honest about what wasn't verified. Never say a step works unless it has run.
 - Ask before anything destructive. This session's GitHub connection can't delete remote branches (it answers 403), so ask the owner to delete them.
 - Hard problems and the Read alongside sections are mandatory. The owner chose them explicitly.
+- **Chapters are independent** (owner, 2026-12-16). A new chapter adds new files, routes, store methods or optional parameters. It doesn't change an earlier route's behavior or response, an earlier store method, or an earlier test, and it doesn't replace earlier files. If a change to earlier work seems unavoidable, explain why and ask first.
 
 ## Git workflow
 
@@ -99,6 +100,12 @@ Keep these when writing those chapters:
   - 11, Observability: structured logs, metrics and traces with OpenTelemetry.
   - 12, Load testing: a k6 load test, then finding and fixing the slowest query.
   - 13, Containers: Dockerize the app and run three instances behind a load balancer.
+- **Deferred by Chapters 8 to 10** (agreed 2026-12-16). Keep these out of Chapters 8 to 10, and pick them up in the chapter named:
+  - Rate limiting goes in Chapter 26. Chapter 8 introduces Redis but builds no rate limiter.
+  - Transaction isolation goes in Chapter 20. Chapter 10's concurrent idempotency keys rely on `INSERT ... ON CONFLICT` and only mention isolation.
+  - Protobuf schema evolution goes in Chapter 17. Chapter 10 introduces protobuf and field numbers only.
+  - Replicas under a supervisor go in Chapter 13. Chapter 8's stampede guard works within one process, and Chapter 9's worker is a second process. Chapter 13 runs both under a supervisor, with several copies.
+  - Structured logs and metrics go in Chapter 11. Chapter 8's cache stats and Chapter 9's queue depth become metrics there.
 
 ## Editing the doc with the Claude Docs connector: pitfalls already hit
 
