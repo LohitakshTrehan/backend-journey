@@ -1,0 +1,179 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+)
+
+const (
+	unauthenticated = `{"error":{"code":"unauthenticated","message":"Sign in first"}}`
+	notFound        = `{"error":{"code":"not_found","message":"No such note or route"}}`
+)
+
+// assertJSON fails unless body is the same JSON value as want: same fields and values, in any order.
+func assertJSON(t *testing.T, label, body, want string) {
+	t.Helper()
+	var got, exp any
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatalf("%s: the body is not JSON: %q", label, body)
+	}
+	if err := json.Unmarshal([]byte(want), &exp); err != nil {
+		t.Fatalf("%s: bad expectation %q", label, want)
+	}
+	if !reflect.DeepEqual(got, exp) {
+		t.Fatalf("%s:\n got %s\nwant %s", label, strings.TrimSpace(body), want)
+	}
+}
+
+func TestNotesNeedALiveSession(t *testing.T) {
+	base := startServer(t)
+	owner, _ := newUser(t, "user")
+	id := newNote(t, owner, "Secret", "", nil, "2026-12-01 10:00:00+00", "2026-12-01 10:00:00+00")
+	expired := newSession(t, owner, "-1 hour")
+	for _, c := range []struct{ label, token string }{
+		{"no cookie", ""},
+		{"a token no session has", "not-a-real-token"},
+		{"an expired session", expired},
+	} {
+		r := get(t, base, "/notes/"+id, c.token)
+		if r.status != http.StatusUnauthorized {
+			t.Fatalf("%s: got %d, want 401", c.label, r.status)
+		}
+		assertJSON(t, c.label, r.body, unauthenticated)
+	}
+}
+
+func TestYourOwnNote(t *testing.T) {
+	base := startServer(t)
+	owner, token := newUser(t, "user")
+	id := newNote(t, owner, "Go in a week", "goroutines, channels", []string{"study", "go"},
+		"2026-12-01 10:00:00.250+00", "2026-12-02 11:30:00+00")
+	r := get(t, base, "/notes/"+id, token)
+	if r.status != http.StatusOK {
+		t.Fatalf("got %d, want 200: %s", r.status, r.body)
+	}
+	assertJSON(t, "your own note", r.body, fmt.Sprintf(`{"id":%q,"title":"Go in a week","body":"goroutines, channels",
+		"tags":["go","study"],"ownerId":%q,"createdAt":"2026-12-01T10:00:00.250Z","updatedAt":"2026-12-02T11:30:00.000Z"}`, id, owner))
+}
+
+func TestANoteWithoutTagsHasAnEmptyList(t *testing.T) {
+	base := startServer(t)
+	owner, token := newUser(t, "user")
+	id := newNote(t, owner, "Untagged", "", nil, "2026-12-01 10:00:00+00", "2026-12-01 10:00:00+00")
+	r := get(t, base, "/notes/"+id, token)
+	if !strings.Contains(r.body, `"tags":[]`) {
+		t.Fatalf(`tags must be [] as in the Node app, not null or missing: %s (a nil slice marshals as null)`, r.body)
+	}
+}
+
+func TestTimesLookLikeJavaScripts(t *testing.T) {
+	base := startServer(t)
+	owner, token := newUser(t, "user")
+	// Postgres keeps microseconds; JavaScript's Date keeps milliseconds and drops the rest.
+	id := newNote(t, owner, "Precise", "", nil, "2026-12-16 10:00:00.123987+00", "2026-12-16 23:59:59.999999+00")
+	r := get(t, base, "/notes/"+id, token)
+	var n struct{ CreatedAt, UpdatedAt string }
+	json.Unmarshal([]byte(r.body), &n)
+	if n.CreatedAt != "2026-12-16T10:00:00.123Z" || n.UpdatedAt != "2026-12-16T23:59:59.999Z" {
+		t.Fatalf("createdAt %q and updatedAt %q: want 2026-12-16T10:00:00.123Z and 2026-12-16T23:59:59.999Z, "+
+			"like toISOString(): UTC, exactly three digits, cut rather than rounded", n.CreatedAt, n.UpdatedAt)
+	}
+}
+
+func TestSomeoneElsesNoteIsNotFound(t *testing.T) {
+	base := startServer(t)
+	owner, _ := newUser(t, "user")
+	_, otherToken := newUser(t, "user")
+	id := newNote(t, owner, "Mine", "", nil, "2026-12-01 10:00:00+00", "2026-12-01 10:00:00+00")
+	r := get(t, base, "/notes/"+id, otherToken)
+	if r.status != http.StatusNotFound {
+		t.Fatalf("another user's note: got %d, want 404 (a 403 would tell them the id exists)", r.status)
+	}
+	assertJSON(t, "another user's note", r.body, notFound)
+}
+
+func TestAnAdminReadsAnyNote(t *testing.T) {
+	base := startServer(t)
+	owner, _ := newUser(t, "user")
+	_, adminToken := newUser(t, "admin")
+	id := newNote(t, owner, "Theirs", "", nil, "2026-12-01 10:00:00+00", "2026-12-01 10:00:00+00")
+	if r := get(t, base, "/notes/"+id, adminToken); r.status != http.StatusOK {
+		t.Fatalf("an admin reading a user's note: got %d, want 200", r.status)
+	}
+	orphan := newNote(t, "", "From before Chapter 6", "", nil, "2026-01-01 00:00:00+00", "2026-01-01 00:00:00+00")
+	r := get(t, base, "/notes/"+orphan, adminToken)
+	if r.status != http.StatusOK || !strings.Contains(r.body, `"ownerId":null`) {
+		t.Fatalf("an admin reading a note with no owner: got %d %s, want 200 with \"ownerId\":null", r.status, r.body)
+	}
+}
+
+func TestAMalformedIDIsNotFound(t *testing.T) {
+	base := startServer(t)
+	owner, token := newUser(t, "user")
+	for _, bad := range []string{"not-a-uuid", "123", "00000000-0000-0000-0000-00000000000g"} {
+		r := get(t, base, "/notes/"+bad, token)
+		if r.status != http.StatusNotFound {
+			t.Fatalf("GET /notes/%s: got %d, want 404. Postgres rejects a malformed uuid with an error, so check the id first", bad, r.status)
+		}
+		assertJSON(t, "malformed id "+bad, r.body, notFound)
+	}
+	id := newNote(t, owner, "Upper", "", nil, "2026-12-01 10:00:00+00", "2026-12-01 10:00:00+00")
+	if r := get(t, base, "/notes/"+strings.ToUpper(id), token); r.status != http.StatusOK {
+		t.Fatalf("an upper-case id: got %d, want 200, as in the Node app", r.status)
+	}
+}
+
+func TestSecurityHeaders(t *testing.T) {
+	base := startServer(t)
+	_, token := newUser(t, "user")
+	r := get(t, base, "/notes/00000000-0000-0000-0000-000000000000", token)
+	if r.status != http.StatusNotFound {
+		t.Fatalf("an id nobody has: got %d, want 404", r.status)
+	}
+	want := map[string]string{
+		"Content-Type":              "application/json; charset=utf-8",
+		"X-Content-Type-Options":    "nosniff",
+		"Referrer-Policy":           "strict-origin-when-cross-origin",
+		"Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+		"Cross-Origin-Opener-Policy": "same-origin",
+	}
+	for name, value := range want {
+		if got := r.header.Get(name); got != value {
+			t.Errorf("%s: got %q, want %q", name, got, value)
+		}
+	}
+	if !strings.Contains(r.header.Get("Content-Security-Policy"), "default-src 'self'") {
+		t.Errorf("Content-Security-Policy: got %q", r.header.Get("Content-Security-Policy"))
+	}
+}
+
+func TestManyReadsAtOnce(t *testing.T) {
+	base := startServer(t)
+	owner, token := newUser(t, "user")
+	id := newNote(t, owner, "Popular", "read me", []string{"hot"}, "2026-12-01 10:00:00+00", "2026-12-01 10:00:00+00")
+	var wg sync.WaitGroup
+	bodies := make([]string, 50)
+	statuses := make([]int, 50)
+	for i := range 50 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			r, err := fetch(base, "/notes/"+id, token)
+			if err != nil {
+				r.body = err.Error()
+			}
+			statuses[i], bodies[i] = r.status, r.body
+		}()
+	}
+	wg.Wait()
+	for i := range 50 {
+		if statuses[i] != http.StatusOK || bodies[i] != bodies[0] {
+			t.Fatalf("read %d of 50 at once: got %d %s, want 200 and the same body as the first", i, statuses[i], bodies[i])
+		}
+	}
+}
