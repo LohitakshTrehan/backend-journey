@@ -370,15 +370,15 @@ So callers choose the store. Tests pass a broken store to check the 500 path, an
 
 ## Hard problems
 
-**1. Stop lost updates.** Two people open the same note, both edit it, and the second save silently overwrites the first. Fix it with conditional requests. `GET /notes/:id` returns an `ETag` and answers 304 when `If-None-Match` matches. `PATCH` and `DELETE` require `If-Match`, and answer 412 Precondition Failed when the note has changed since the client read it, or 428 when the header is missing. Write a test where two clients race: one edit wins and the other gets 412, never a silent overwrite.
+**1. Stop lost updates.** Two people open the same note, both edit it, and the second save silently overwrites the first. Fix it with conditional requests. `GET /notes/:id` returns an `ETag` and answers 304 when `If-None-Match` matches. `PATCH` and `DELETE` require `If-Match`, and answer 412 Precondition Failed when the note has changed since the client read it, or 428 when the header is missing. Done when a race between two clients always ends with one edit saved and the other answered 412. A `PATCH` without `If-Match` must get 428.
 
-**2. Cursor pagination that never skips.** `GET /notes?limit=20` returns `{ notes, nextCursor }`, where the cursor is an opaque string encoding the last note's position. Write a test that inserts new notes between page requests and proves no note is skipped or repeated. Then explain, with the same test, why `?offset=20` pagination fails it.
+**2. Cursor pagination that never skips.** `GET /notes?limit=20` returns `{ notes, nextCursor }`, where the cursor is an opaque string encoding the last note's position. Done when a test that inserts notes between page requests sees none skipped or repeated, and the same test fails with `?offset=20`. Explain why in your write-up.
 
-**3. Safe retries for POST.** Clients send an `Idempotency-Key` header. The same key with the same body returns the original response, with the same note id, without creating a second note. The same key with a different body returns 422. Two concurrent requests with the same key must create exactly one note. Keep the keys in memory for now: Chapter 10 moves them to the database.
+**3. Safe retries for POST.** Clients send an `Idempotency-Key` header. The same key with the same body returns the original response, with the same note id, without creating a second note. The same key with a different body returns 422. Two concurrent requests with the same key must create exactly one note. Keep the keys in memory for now: Chapter 10 moves them to the database. Done when tests cover all three cases, and the concurrent test creates one note in every run.
 
 **4. One id per request.** Accept an `X-Request-Id` header, or generate one. Put it in every log line, return it in every response and include it in error bodies. Done when one id finds every log line for a failed request.
 
-**5. Design review.** Rewrite your error format to follow AIP-193. In your write-up, argue which format is better for your clients and why, the way you would in a real API review.
+**5. Design review.** Rewrite your error format to follow AIP-193. In your write-up, argue which format is better for your clients and why, the way you would in a real API review. Done when every error the server returns has AIP-193's shape, and your argument fits on one page.
 
 ## Write-up
 

@@ -265,11 +265,11 @@ Refused means the machine is reachable but nothing accepts connections on that p
 
 ## Hard problems
 
-**1. Chunked bodies.** Make `timedGet` decode `Transfer-Encoding: chunked` correctly, even when a chunk-size line or a chunk is split across TCP reads. Test it against a Node `http` server that calls `res.write` several times with delays between calls.
+**1. Chunked bodies.** Make `timedGet` decode `Transfer-Encoding: chunked` correctly, even when a chunk-size line or a chunk is split across TCP reads. Done when it returns the exact body from two test servers: a Node `http` server that calls `res.write` several times with delays between calls, and a raw `net` server that splits a chunk-size line across two writes.
 
-**2. Redirects and reuse.** Add a `maxRedirects` option (default 5) that follows `Location`, handles relative URLs and detects loops. Then add a mode that sends several requests over one kept-alive connection to the same host. Measure 10 requests to one site with and without reuse, and explain the difference stage by stage.
+**2. Redirects and reuse.** Add a `maxRedirects` option (default 5) that follows `Location`, handles relative URLs and detects loops. Then add a mode that sends several requests over one kept-alive connection to the same host. Measure 10 requests to one site with and without reuse, and explain the difference stage by stage. Done when tests show a relative redirect followed and a loop stopped with an error. Your measurement must show connection setup on only the first of the 10 requests.
 
-**3. Happy Eyeballs.** Many hosts have both IPv6 and IPv4 addresses, and one path is sometimes broken. Implement the core of RFC 8305: look up both families, try IPv6 first, and if it hasn't connected within 250 ms, start IPv4 in parallel. Keep whichever connects first and close the other. Handle both kinds of failure: a fast refusal and a silent timeout.
+**3. Happy Eyeballs.** Many hosts have both IPv6 and IPv4 addresses, and one path is sometimes broken. Implement the core of RFC 8305: look up both families, try IPv6 first, and if it hasn't connected within 250 ms, start IPv4 in parallel. Keep whichever connects first and close the other. Handle both kinds of failure: a fast refusal and a silent timeout. Done when tests with an injected DNS lookup show both failures falling back to IPv4. A refused IPv6 address falls back at once, and a silent one after about 250 ms.
 
 **4. The bandwidth-delay product.** A 1 Gbit/s path has a 100 ms round trip. How much data must be in flight to keep it full? Starting from a 14 KB window that doubles every round trip, how many round trips until a new connection reaches that? How long does a 2 MB download take on a new connection versus a warm one?
 
@@ -279,7 +279,7 @@ Bandwidth × round trip = 125 MB/s × 0.1 s = 12.5 MB. Getting from 14 KB to 12.
 
 </details>
 
-**5. Interview-grade questions.** Answer AlgoMaster's [Transport Layer](https://algomaster.io/learn/computer-networks/transport-layer-interview-questions), [DNS](https://algomaster.io/learn/computer-networks/dns-interview-questions) and [HTTP and HTTPS](https://algomaster.io/learn/computer-networks/http-https-interview-questions) question sets in writing, before reading any answers. Then check yourself.
+**5. Interview-grade questions.** Answer AlgoMaster's [Transport Layer](https://algomaster.io/learn/computer-networks/transport-layer-interview-questions), [DNS](https://algomaster.io/learn/computer-networks/dns-interview-questions) and [HTTP and HTTPS](https://algomaster.io/learn/computer-networks/http-https-interview-questions) question sets in writing, before reading any answers. Done when every answer is checked against AlgoMaster's, and each one you got wrong is rewritten in your own words.
 
 ## Write-up
 

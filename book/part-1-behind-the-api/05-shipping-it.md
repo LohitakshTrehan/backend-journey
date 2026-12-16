@@ -355,15 +355,15 @@ When the database slows down, every instance's check fails at the same moment. T
 
 ## Hard problems
 
-**1. Readiness that drains.** Add `/ready`. It checks the database with a 200 ms timeout and caches the result for 2 seconds, so a burst of health checks costs one query. On `SIGTERM`, it must start answering 503 before the server stops accepting connections, so the load balancer stops sending new traffic while in-flight requests finish. Write a test that checks this order of events.
+**1. Readiness that drains.** Add `/ready`. It checks the database with a 200 ms timeout and caches the result for 2 seconds, so a burst of health checks costs one query. On `SIGTERM`, it must start answering 503 before the server stops accepting connections, so the load balancer stops sending new traffic while in-flight requests finish. Done when a test shows `/ready` answering 503 after `SIGTERM` while a slow request still completes, and 100 quick readiness checks run one query.
 
-**2. A zero-downtime rename.** Rename `notes.title` to `notes.heading` in production with expand and contract. Use at least three deploys, keep CI green at each, and make every migration safe for the code running at the time. Keep the request loop from the lab running across all the deploys: it must show zero errors. Record each step's migration and code change in your write-up.
+**2. A zero-downtime rename.** Rename `notes.title` to `notes.heading` in production with expand and contract. Use at least three deploys, keep CI green at each, and make every migration safe for the code running at the time. Keep the request loop from the lab running across all the deploys: it must show zero errors. Record each step's migration and code change in your write-up. Done when `notes.heading` is live, `notes.title` is gone, and the loop logged zero errors across every deploy.
 
-**3. A canary with automatic rollback.** Deploy a new revision with `gcloud run deploy --no-traffic`, then send it 10% of traffic with `gcloud run services update-traffic`. Write a script that watches the new revision's 5xx rate for five minutes and moves all traffic back if it passes 1%. Prove the script works by deploying a deliberately broken revision.
+**3. A canary with automatic rollback.** Deploy a new revision with `gcloud run deploy --no-traffic`, then send it 10% of traffic with `gcloud run services update-traffic`. Write a script that watches the new revision's 5xx rate for five minutes and moves all traffic back if it passes 1%. Done when a deliberately broken revision gets 10% of traffic, and your script moves all traffic back within five minutes, unattended.
 
-**4. Continuous deployment without keys.** Extend the GitHub Actions workflow so that a push to `main` runs the tests, then the migrations, then the deploy. Authenticate to Google Cloud with Workload Identity Federation, so no long-lived service account key is stored in GitHub.
+**4. Continuous deployment without keys.** Extend the GitHub Actions workflow so that a push to `main` runs the tests, then the migrations, then the deploy. Authenticate to Google Cloud with Workload Identity Federation, so no long-lived service account key is stored in GitHub. Done when a push to `main` deploys with no key stored in GitHub, and a failing test stops the workflow before the migrations run.
 
-**5. Logs you can query.** Switch to structured logs: one JSON object per line with severity, request id, method, path, status and latency. Then, in Cloud Logging, find your slowest request from the last hour by filtering on those fields.
+**5. Logs you can query.** Switch to structured logs: one JSON object per line with severity, request id, method, path, status and latency. Then, in Cloud Logging, find your slowest request from the last hour by filtering on those fields. Done when every log line parses as JSON with those fields, and one saved Cloud Logging query finds that request.
 
 ## Write-up
 

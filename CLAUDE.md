@@ -62,6 +62,7 @@ Verified on 2026-12-15: containers run, user-defined networks work, and publishe
 
 ## Decisions
 
+- 2026-12-16: The owner's personal details in this file and in the README stay as written, although the repo is public. The audit asked, and the owner chose to keep them.
 - 2026-12-16: The repo is **public**. Never commit the DDIA PDF or any other copyrighted material. Keep internal Google details (system names, dashboards, bugs, people) out of `notes/`, including the work log.
 - 2026-12-15: Part V (AI engineering, Chapters 36 to 43) comes **after** Part IV, not alongside Parts II to IV. The core plan is 44 weeks: Part V runs weeks 37 to 44, and the optional Part VI weeks 45 to 58. Done in the doc and in `book/`.
 

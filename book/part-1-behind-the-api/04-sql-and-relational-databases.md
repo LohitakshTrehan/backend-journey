@@ -415,9 +415,9 @@ The app check gives clients a helpful 400. The schema check protects the data fr
 
 ## Hard problems
 
-**1. SQL drills.** At [PostgreSQL Exercises](https://pgexercises.com/), finish the Joins and Subqueries, Aggregation and Recursive sections without looking up answers. Then work through the Interview Patterns section of AlgoMaster's [SQL Interview course](https://algomaster.io/learn/sql-interview/course-roadmap), which covers top-N per group, gaps in sequences, funnels and percentiles.
+**1. SQL drills.** At [PostgreSQL Exercises](https://pgexercises.com/), finish the Joins and Subqueries, Aggregation and Recursive sections without looking up answers. Then work through the Interview Patterns section of AlgoMaster's [SQL Interview course](https://algomaster.io/learn/sql-interview/course-roadmap), which covers top-N per group, gaps in sequences, funnels and percentiles. Done when you've solved every exercise in those sections and every Interview Patterns problem before reading its solution.
 
-**2. Kill an N+1.** Write a naive `list()` that runs one query for notes, then one query per note for its tags. Seed 1,000 notes with 3 tags each, log every query, and time `GET /notes` for both versions. Report the query counts and times, then explain the difference in round trips.
+**2. Kill an N+1.** Write a naive `list()` that runs one query for notes, then one query per note for its tags. Seed 1,000 notes with 3 tags each, log every query, and time `GET /notes` for both versions. Done when the naive version logs 1,001 queries and the fixed one logs 1. In your write-up, report both times and explain the difference in round trips.
 
 **3. Hard queries on your schema.** Write and then make fast, with `EXPLAIN ANALYZE` before and after, on 1,000,000 `note_tags` rows:
 
@@ -425,9 +425,11 @@ The app check gives clients a helpful 400. The schema check protects the data fr
 - each tag's most recent note,
 - notes that carry every tag in a given list, which is relational division and harder than it looks.
 
-**4. Full-text search.** Add `GET /notes?q=` with Postgres full-text search: a `tsvector` over title and body, a GIN index, and results ranked by `ts_rank`. On 200,000 notes, compare the plan and time against `ILIKE '%term%'`.
+Done when each query returns the right rows on a small dataset you checked by hand, and `EXPLAIN ANALYZE` shows it faster after your change.
 
-**5. A race in your own code.** Two requests replace the same note's tags at the same moment, and `setTags` deletes, then inserts. Predict the outcome under Postgres's default isolation level. Then reproduce it with two `psql` sessions, each inside `BEGIN`, stepping through the statements by hand. Then fix it.
+**4. Full-text search.** Add `GET /notes?q=` with Postgres full-text search: a `tsvector` over title and body, a GIN index, and results ranked by `ts_rank`. On 200,000 notes, compare the plan and time against `ILIKE '%term%'`. Done when `EXPLAIN ANALYZE` shows the GIN index in use, and your write-up gives both queries' times.
+
+**5. A race in your own code.** Two requests replace the same note's tags at the same moment, and `setTags` deletes, then inserts. Predict the outcome under Postgres's default isolation level. Then reproduce it with two `psql` sessions, each inside `BEGIN`, stepping through the statements by hand. Then fix it. Done when a test that runs two tag replacements at once always ends with exactly one of the two sets.
 
 <details><summary>Answer</summary>
 
