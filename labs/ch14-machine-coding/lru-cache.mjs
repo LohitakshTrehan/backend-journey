@@ -4,7 +4,8 @@
 // costs with 100.
 export class LruCache {
   // maxEntries: a whole number, 1 or more; anything else throws a RangeError.
-  // ttlMs: how long an entry lives, unless set() gives its own. Infinity means forever.
+  // ttlMs: how long an entry lives, unless set() gives its own. An entry set at time t is gone once
+  //   now() >= t + ttlMs. Infinity means forever.
   // now: the clock, in milliseconds. Tests pass a fake one, so always read the time through it.
   // onEvict(key, value, reason): called when an entry leaves because the cache is full
   //   (reason 'capacity') or because it expired (reason 'expired'). Not for delete() or a replaced value.
@@ -24,13 +25,14 @@ export class LruCache {
   }
 
   // Whether key is there and not expired. A peek: it is not a use, and counts as neither hit nor miss.
+  // Like get(), it removes an expired entry and reports it to onEvict.
   has(key) {
     throw new Error('not implemented');
   }
 
   // Stores value under key, as the most recently used entry, and returns this. Setting an existing
-  // key replaces its value. When the cache then holds more than maxEntries, the least recently used
-  // entry leaves. The option ttlMs overrides the cache's default for this entry.
+  // key replaces its value and restarts its ttl. When the cache then holds more than maxEntries, the
+  // least recently used entry leaves. The option ttlMs overrides the cache's default for this entry.
   set(key, value, { ttlMs } = {}) {
     throw new Error('not implemented');
   }
@@ -40,7 +42,8 @@ export class LruCache {
     throw new Error('not implemented');
   }
 
-  // { hits, misses, evictions, expirations }, counted since the cache was made.
+  // A copy of { hits, misses, evictions, expirations }, counted since the cache was made. evictions
+  // counts entries that left because the cache was full; expirations counts the expired ones.
   stats() {
     throw new Error('not implemented');
   }

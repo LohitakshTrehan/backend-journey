@@ -17,6 +17,8 @@ test('get returns what set stored, and counts hits and misses', T, () => {
   assert.equal(cache.get('nope'), undefined);
   assert.equal(cache.size, 1);
   assert.deepEqual(cache.stats(), { hits: 1, misses: 1, evictions: 0, expirations: 0 });
+  cache.stats().hits = 99;
+  assert.equal(cache.stats().hits, 1, 'stats() must return a copy, so a caller can\'t change the counts');
 });
 
 test('a full cache evicts the least recently used key, and get counts as a use', T, () => {
@@ -56,18 +58,32 @@ test('has() is a peek: it does not count as a use', T, () => {
 test('entries expire after ttlMs, by the injected clock, and each set can override the ttl', T, () => {
   const clock = fakeClock();
   const evicted = [];
-  const cache = new LruCache({ maxEntries: 10, ttlMs: 100, now: clock.now, onEvict: (key, value, reason) => evicted.push([key, reason]) });
+  const cache = new LruCache({ maxEntries: 10, ttlMs: 100, now: clock.now, onEvict: (key, value, reason) => evicted.push([key, value, reason]) });
   cache.set('short', 's').set('long', 'l', { ttlMs: 1000 });
   clock.advance(99);
-  assert.equal(cache.get('short'), 's', 'still fresh at 99 ms');
+  assert.equal(cache.get('short'), 's', 'still fresh at 99 ms: read the time from the `now` option, not Date.now()');
   clock.advance(1);
-  assert.equal(cache.get('short'), undefined, 'expired at exactly ttlMs: read the time from the `now` option, not Date.now()');
+  assert.equal(cache.get('short'), undefined, 'set at t with a ttl of 100, an entry is gone once now() >= t + 100: expired at exactly 100 ms');
   assert.equal(cache.has('short'), false);
   assert.equal(cache.size, 1, 'an expired entry is removed when it is found');
   assert.equal(cache.get('long'), 'l', 'the per-entry ttlMs of 1000 overrides the default');
-  assert.deepEqual(evicted, [['short', 'expired']]);
-  assert.equal(cache.stats().expirations, 1);
-  assert.equal(cache.stats().misses, 1);
+  assert.deepEqual(evicted, [['short', 's', 'expired']], 'onEvict gets the key, the value and the reason');
+  assert.deepEqual(cache.stats(), { hits: 2, misses: 1, evictions: 0, expirations: 1 }, 'an expiry is not an eviction');
+});
+
+test('has() also removes and reports an expired entry, and setting a key again restarts its ttl', T, () => {
+  const clock = fakeClock();
+  const evicted = [];
+  const cache = new LruCache({ maxEntries: 10, ttlMs: 100, now: clock.now, onEvict: (key, value, reason) => evicted.push([key, value, reason]) });
+  cache.set('peek', 1).set('again', 'old');
+  clock.advance(90);
+  cache.set('again', 'new'); // its 100 ms start again now
+  clock.advance(10);
+  assert.equal(cache.has('peek'), false, 'has() must check expiry too');
+  assert.deepEqual(evicted, [['peek', 1, 'expired']], 'has() finds that peek expired, so it removes it and reports it, as get() would');
+  assert.deepEqual(cache.stats(), { hits: 0, misses: 0, evictions: 0, expirations: 1 }, 'has() counts neither hits nor misses');
+  clock.advance(50);
+  assert.equal(cache.get('again'), 'new', 'set again at 90 ms, it lives until 190 ms: setting a key restarts its ttl');
 });
 
 test('delete removes a key without calling onEvict', T, () => {
@@ -81,7 +97,7 @@ test('delete removes a key without calling onEvict', T, () => {
 });
 
 test('the constructor rejects a bad maxEntries', T, () => {
-  for (const maxEntries of [0, -1, 1.5, '3', undefined, NaN]) {
+  for (const maxEntries of [0, -1, 1.5, '3', undefined, NaN, Infinity]) {
     assert.throws(() => new LruCache({ maxEntries }), RangeError, `maxEntries ${String(maxEntries)} should throw a RangeError`);
   }
 });
@@ -106,5 +122,5 @@ test('get and set take constant time: a cache 1,000 times larger is not much slo
   const small = Math.min(timeOps(100), timeOps(100));
   const large = Math.min(timeOps(100_000), timeOps(100_000));
   assert.ok(large < small * 5 + 60,
-    `50,000 operations took ${large === Infinity ? 'over 3 s' : `${large.toFixed(0)} ms`} with 100,000 entries, and ${small.toFixed(0)} ms with 100: some operation grows with the cache. Finding or removing the oldest entry must not walk past the others`);
+    `50,000 sets and 50,000 gets took ${large === Infinity ? 'over 3 s' : `${large.toFixed(0)} ms`} with 100,000 entries, and ${small.toFixed(0)} ms with 100: some operation grows with the cache. Finding or removing the oldest entry must not walk past the others`);
 });

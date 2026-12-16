@@ -30,7 +30,8 @@ func benchmarkPut(b *testing.B, opts Options, parallel bool) {
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
 			if err := db.Put(fmt.Sprintf("key-%d", n.Add(1)), value); err != nil {
-				b.Fatal(err)
+				b.Error(err) // b.Fatal may only be called from the benchmark's own goroutine
+				return
 			}
 		}
 	})

@@ -47,7 +47,15 @@ func limited(t *testing.T, max int, wait time.Duration, h http.Handler) string {
 	srv := httptest.NewUnstartedServer(limitInFlight(max, wait)(h))
 	srv.Config.ErrorLog = log.New(io.Discard, "", 0) // the panic test's stack trace isn't news
 	srv.Start()
-	t.Cleanup(srv.Close)
+	t.Cleanup(func() {
+		closed := make(chan struct{})
+		go func() { srv.Close(); close(closed) }() // Close waits for every request to finish
+		select {
+		case <-closed:
+		case <-time.After(10 * time.Second):
+			t.Errorf("10 s after the test ended, a request was still in the limiter or the handler: is a slot given back before it was taken?")
+		}
+	})
 	return srv.URL
 }
 
@@ -78,7 +86,7 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 func TestLimitTurnsAwayARequestThatFindsNoSlot(t *testing.T) {
 	g := newGate()
 	defer g.open()
-	base := limited(t, 2, 50*time.Millisecond, g)
+	base := limited(t, 2, 30*time.Millisecond, g)
 	first, second := async(base, "/"), async(base, "/")
 	waitFor(t, "two requests in the handler", func() bool { return g.inFlight.Load() == 2 })
 	start := time.Now()
@@ -87,8 +95,11 @@ func TestLimitTurnsAwayARequestThatFindsNoSlot(t *testing.T) {
 	if r.status != http.StatusServiceUnavailable {
 		t.Fatalf("a third request with 2 slots taken: got %d, want 503", r.status)
 	}
-	if waited < 40*time.Millisecond {
-		t.Fatalf("the 503 came after %v: a request should wait up to maxWait (50ms) for a slot first", waited)
+	if waited < 25*time.Millisecond {
+		t.Fatalf("the 503 came after %v: a request should wait up to maxWait (30ms) for a slot first", waited)
+	}
+	if waited > 90*time.Millisecond {
+		t.Fatalf("the 503 came after %v: a request should wait only maxWait (30ms) for a slot", waited)
 	}
 	if r.header.Get("Retry-After") != "1" {
 		t.Fatalf("Retry-After: got %q, want \"1\"", r.header.Get("Retry-After"))
@@ -153,14 +164,25 @@ func TestLimitDoesNotRunARequestWhoseClientGaveUp(t *testing.T) {
 	}
 }
 
+func TestLimitTakesAFreeSlotWithoutWaiting(t *testing.T) {
+	ok := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
+	base := limited(t, 4, 0, ok) // maxWait 0: a request that finds no free slot is refused at once
+	for i := range 200 {         // one at a time, so a slot is always free
+		if r := get(t, base, "/", ""); r.status != http.StatusOK {
+			t.Fatalf("request %d of 200, sent one at a time, got %d: with a free slot, take it before you start the timer, because select picks at random among ready cases", i+1, r.status)
+		}
+	}
+}
+
 func TestLimitNeverLetsMoreThanMaxIn(t *testing.T) {
 	g := newGate()
+	defer g.open()
 	base := limited(t, 4, 5*time.Second, g)
 	results := make([]chan reply, 40)
 	for i := range results {
 		results[i] = async(base, "/")
 	}
-	waitFor(t, "four requests in the handler", func() bool { return g.inFlight.Load() == 4 })
+	waitFor(t, "four requests in the handler", func() bool { return g.inFlight.Load() >= 4 })
 	time.Sleep(20 * time.Millisecond)
 	g.open()
 	for i, ch := range results {

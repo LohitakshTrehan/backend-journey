@@ -2,7 +2,9 @@
 // Run it two ways:
 //   node event-loop-demo.mjs          scrypt on libuv's thread pool: the loop stays free
 //   node event-loop-demo.mjs sync     scryptSync on the main thread: the loop waits for every hash
-// monitorEventLoopDelay samples how late the loop is to run a timer, in nanoseconds.
+// monitorEventLoopDelay runs a timer every `resolution` ms (here 1) and records, in nanoseconds, how
+// long each run took to come round. So an idle loop reads about 1.1 ms; anything above that is time
+// the loop spent busy.
 import { scrypt, scryptSync, randomBytes } from 'node:crypto';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { promisify } from 'node:util';

@@ -10,9 +10,9 @@
 //     every one of those settles run()'s promise, and frees the slot.
 //   - A failing task rejects only its own run(). The others carry on.
 //   - signal is an optional AbortSignal. If it's already aborted, run() rejects with signal.reason
-//     at once. If it's aborted while the task waits for a slot, the task leaves the queue, never
-//     starts, and run() rejects with signal.reason. A running task gets the signal, and stopping is
-//     up to the task.
+//     at once, even when every slot is taken. If it's aborted while the task waits for a slot, the
+//     task leaves the queue, never starts, and run() rejects with signal.reason. A running task gets
+//     the signal, and stopping is up to the task: run() settles with what the task returns or throws.
 //   - running and waiting are how many tasks are in flight and how many wait for a slot.
 //   - onIdle() resolves once nothing is running or waiting: at once if the pool is idle already.
 export function createTaskPool({ concurrency } = {}) {

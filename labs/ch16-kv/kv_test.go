@@ -2,6 +2,7 @@ package kv
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -186,6 +187,7 @@ func TestATornWriteIsCutOff(t *testing.T) {
 				t.Fatalf("the newest segment is %d bytes after Open, want %d: cut the file back to its last good record", after.Size(), before.Size())
 			}
 			put(t, db, "e", "5")
+			want(t, db, "e", "5") // before a restart too: Open must have set where the next write goes
 			db.Close()
 			db = open(t, dir, Options{})
 			defer db.Close()
@@ -223,23 +225,48 @@ func TestGetDetectsACorruptRecord(t *testing.T) {
 		t.Fatalf("Get of a damaged record: got %q, %v; want an error matching ErrCorrupt. Check the checksum on every read", got, err)
 	}
 	want(t, db, "k06", fmt.Sprintf("value-of-k06-%s", strings.Repeat("y", 30)))
+
+	dir = t.TempDir() // a record whose end is missing is damaged too
+	short := open(t, dir, Options{})
+	defer short.Close()
+	put(t, short, "a", strings.Repeat("v", 100))
+	files := segmentFiles(t, dir)
+	info, _ := os.Stat(files[0])
+	os.Truncate(files[0], info.Size()-10)
+	if got, err := short.Get("a"); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("Get of a record cut short: got %q, %v; want an error matching ErrCorrupt. io.ErrUnexpectedEOF counts as ErrCorrupt", got, err)
+	}
 }
 
 func TestOpenRefusesADamagedOldSegment(t *testing.T) {
-	dir := t.TempDir()
-	db := open(t, dir, Options{MaxSegmentBytes: 256})
-	for i := range 20 {
-		put(t, db, fmt.Sprintf("k%02d", i), fmt.Sprintf("value-of-k%02d-%s", i, strings.Repeat("y", 30)))
-	}
-	db.Close()
-	damage(t, dir, "value-of-k00") // in the oldest segment, which no crash can leave half-written
-	db, err := Open(dir, Options{MaxSegmentBytes: 256})
-	if err == nil {
-		db.Close()
-		t.Fatalf("Open succeeded with a damaged record in an old segment: only the newest segment can end in a torn write")
-	}
-	if !errors.Is(err, ErrCorrupt) {
-		t.Fatalf("Open: %v; want an error matching ErrCorrupt", err)
+	for _, harm := range []struct {
+		name string
+		do   func(t *testing.T, dir string)
+	}{
+		{"a flipped byte", func(t *testing.T, dir string) { damage(t, dir, "value-of-k00") }},
+		{"a record cut short", func(t *testing.T, dir string) {
+			oldest := segmentFiles(t, dir)[0]
+			info, _ := os.Stat(oldest)
+			os.Truncate(oldest, info.Size()-5)
+		}},
+	} {
+		t.Run(harm.name, func(t *testing.T) {
+			dir := t.TempDir()
+			db := open(t, dir, Options{MaxSegmentBytes: 256})
+			for i := range 20 {
+				put(t, db, fmt.Sprintf("k%02d", i), fmt.Sprintf("value-of-k%02d-%s", i, strings.Repeat("y", 30)))
+			}
+			db.Close()
+			harm.do(t, dir) // in the oldest segment, which no crash can leave half-written
+			db, err := Open(dir, Options{MaxSegmentBytes: 256})
+			if err == nil {
+				db.Close()
+				t.Fatalf("Open succeeded with %s in an old segment: only the newest segment can end in a torn write", harm.name)
+			}
+			if !errors.Is(err, ErrCorrupt) {
+				t.Fatalf("Open: %v; want an error matching ErrCorrupt", err)
+			}
+		})
 	}
 }
 
@@ -303,16 +330,26 @@ func TestCompactionSurvivesACrashAtEveryStep(t *testing.T) {
 				db.Delete(fmt.Sprintf("gone-%d", i))
 			}
 			db.Close()
+			oldest := segmentFiles(t, dir)[0] // compaction may delete it only after the rename
 
-			cmd := exec.Command(os.Args[0], "-test.run=^$")
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^$") // killed if Compact never ends
+			cmd.WaitDelay = 5 * time.Second
 			cmd.Env = append(os.Environ(), "KV_CRASH_DIR="+dir, "KV_CRASH_STEP="+step)
 			out, err := cmd.CombinedOutput()
+			if ctx.Err() != nil {
+				t.Fatalf("the crash helper's Compact ran for 30 s without reaching %s: is a loop stuck?\n%s", step, out)
+			}
 			var exit *exec.ExitError
 			if !errors.As(err, &exit) || exit.ExitCode() != 3 {
 				if errors.As(err, &exit) && exit.ExitCode() == 4 {
 					t.Fatalf("Compact finished without calling testHook(%q): call it right after that step", step)
 				}
 				t.Fatalf("the crash helper didn't crash at %s: %v\n%s", step, err, out)
+			}
+			if _, err := os.Stat(oldest); step != "compact-deleted" && err != nil {
+				t.Fatalf("at %s, the oldest segment was already gone: delete the old segments only after the rename, so a crash between them loses nothing", step)
 			}
 
 			db, err = Open(dir, Options{MaxSegmentBytes: 512})
@@ -330,8 +367,11 @@ func TestCompactionSurvivesACrashAtEveryStep(t *testing.T) {
 					t.Fatalf("after a crash at %s, %q came back as %q, though it was deleted", step, key, got)
 				}
 			}
-			if left, _ := filepath.Glob(filepath.Join(dir, "*.compact")); len(left) > 0 {
-				t.Fatalf("Open left the crashed compaction's temporary file behind: %v", left)
+			all, _ := filepath.Glob(filepath.Join(dir, "*"))
+			for _, f := range all {
+				if !strings.HasSuffix(f, ".seg") {
+					t.Fatalf("after recovering, %s is left in the folder: name the temporary file segmentPath(newest) + compactSuffix, so Open finds it and removes it", filepath.Base(f))
+				}
 			}
 			if err := db.Compact(); err != nil {
 				t.Fatalf("a compaction after recovering: %v", err)
@@ -343,17 +383,40 @@ func TestCompactionSurvivesACrashAtEveryStep(t *testing.T) {
 
 func TestWritesThatArriveTogetherShareAnFsync(t *testing.T) {
 	var syncs atomic.Int32
+	var db *DB
+	dir := t.TempDir()
+	var order string // what the first fsync found, checked once the first Put returns
 	setHook(t, func(step string) {
-		if step == "synced" {
-			syncs.Add(1)
-			time.Sleep(time.Millisecond) // a real disk takes time to sync; meanwhile more writes queue up
+		if step != "synced" {
+			return
 		}
+		if syncs.Add(1) == 1 {
+			files, _ := filepath.Glob(filepath.Join(dir, "*.seg"))
+			info, _ := os.Stat(files[len(files)-1])
+			if info.Size() == 0 {
+				order = "the segment was still empty at the first fsync: write the batch, then fsync it"
+			}
+			found := make(chan error, 1)
+			go func() { _, err := db.Get("seq-0"); found <- err }()
+			select {
+			case err := <-found:
+				if !errors.Is(err, ErrNotFound) {
+					order = fmt.Sprintf("Get(\"seq-0\") during its fsync: %v; want ErrNotFound. Update the index only after the fsync, so no reader sees a write that might not survive a crash", err)
+				}
+			case <-time.After(time.Second):
+				order = "Get blocked during an fsync: don't hold db.mu while you fsync"
+			}
+		}
+		time.Sleep(time.Millisecond) // a real disk takes time to sync; meanwhile more writes queue up
 	})
-	db := open(t, t.TempDir(), Options{Sync: true})
+	db = open(t, dir, Options{Sync: true})
 	defer db.Close()
 
 	for i := range 20 { // one at a time, each Put must wait for its own fsync
 		put(t, db, fmt.Sprintf("seq-%d", i), "x")
+		if order != "" {
+			t.Fatal(order)
+		}
 	}
 	if n := syncs.Load(); n != 20 {
 		t.Fatalf("20 Puts, one after another, with Sync: %d fsyncs reported, want 20. Call testHook(\"synced\") after each fsync, and fsync before Put returns", n)

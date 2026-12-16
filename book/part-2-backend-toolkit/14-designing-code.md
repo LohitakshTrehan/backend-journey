@@ -47,11 +47,11 @@ Node runs all your JavaScript on one thread. It still serves thousands of reques
 
 ![One thread runs your JavaScript; slow work must leave it](../images/ch14-event-loop.png)
 
-The thread runs one callback at a time, to the end. That rule gives Node two kinds of trouble, and neither looks like a thread bug.
+The thread runs one callback at a time, to the end. Between callbacks, Node first runs every queued `process.nextTick` callback, then every promise callback, and only then moves on to timers, I/O and `setImmediate` callbacks. Hard problem 5 shows the order, and its one exception. That rule gives Node two kinds of trouble, and neither looks like a thread bug.
 
-**Blocking.** Any callback that keeps the thread busy delays every other request. This chapter's lab includes `event-loop-demo.mjs`, which signs in 40 users 5 ms apart and measures how late the event loop runs. In this book's sandbox, three runs with `crypto.scrypt`, which runs on the thread pool, gave an event-loop delay of 1.5 to 1.9 ms at p99. With `crypto.scryptSync`, which runs on the main thread, the p99 was 189 to 421 ms, and the 40 sign-ins took 1.1 to 1.7 s instead of 0.34 to 0.37 s. Chapter 12's sign-in queue was the async version hitting the thread pool's limit; this is worse, because nothing else runs at all.
+**Blocking.** Any callback that keeps the thread busy delays every other request. This chapter's lab includes `event-loop-demo.mjs`, which signs in 40 users 5 ms apart and measures how late the event loop runs. In this book's sandbox, runs with `crypto.scrypt`, which runs on the thread pool, gave an event-loop delay of about 2 ms at p99: 1.5 to 5.6 ms over 21 runs, where an idle loop reads about 1.1 ms. With `crypto.scryptSync`, which runs on the main thread, the p99 was 182 to 421 ms, and the 40 sign-ins took 1.0 to 1.7 s instead of 0.3 to 0.5 s. Chapter 12's sign-in queue was the async version hitting the thread pool's limit; this is worse, because nothing else runs at all.
 
-**Interleaving.** Between two `await`s, any other callback may run. So "check, then act" across an `await` is a race, even on one thread. Chapter 10's idempotency keys raced exactly this way: two requests both checked for a key, both found nothing, and both inserted. Chapter 8's single flight is the fix pattern: decide and record in the same synchronous step, before anything can await.
+**Interleaving.** At every `await`, other callbacks may run before your function resumes. So "check, then act" across an `await` is a race, even on one thread. Chapter 10's Break it 2 raced exactly this way: several requests checked for an idempotency key, found none, and all tried to insert it, so all but one failed on the primary key. Chapter 8's single flight is the fix pattern: decide and record in the same synchronous step, before anything can await.
 
 |  | Threads (Java, Go, C++) | Node's event loop |
 | --- | --- | --- |
@@ -76,13 +76,13 @@ JavaScript offers a shortcut. A `Map` keeps keys in insertion order, so deleting
 | 10,000 | 170 to 186 ms | 8 to 12 ms |
 | 100,000 | 424 to 443 ms | 28 to 30 ms |
 
-The `Map` alone gets slower as it grows. A second measurement shows why: after deleting 10,000 keys from the front of a 100,000-key `Map`, one call to `keys().next()` took about 4.7 µs instead of 0.05 µs. V8, the engine in Node and Chrome, appears to leave deleted entries in place until it rebuilds the table, and finding the first live key walks past them. The lesson for a review is broader than `Map`: when someone says "that's constant time", a measurement settles it.
+The `Map` alone gets slower as it grows. A second measurement shows why: after deleting 10,000 keys from the front of a 100,000-key `Map`, one call to `keys().next()` took about 4.7 µs instead of 0.05 µs. V8, the engine in Node and Chrome, leaves a hole where each deleted entry was, until adding a key finds the table full and rebuilds it, and finding the first live key walks past the holes. The lesson for a review is broader than `Map`: when someone says "that's constant time", a measurement settles it.
 
 ## Read alongside
 
 **Core, this week:**
 
-- **DDIA** chapter 1, section "Maintainability", subsections "Simplicity: Managing Complexity" and "Evolvability: Making Change Easy": abstraction as the main tool against accidental complexity.
+- **DDIA** chapter 1, section "Maintainability", subsections "Simplicity: Managing Complexity" and "Evolvability: Making Change Easy": abstraction as one of the best tools against accidental complexity.
 - **AlgoMaster** Low Level Design: [How to Approach Machine Coding Interviews](https://algomaster.io/learn/low-level-design/machine-coding-approach), [Dependency Injection Pattern](https://algomaster.io/learn/low-level-design/dependency-injection), [Decorator Design Pattern](https://algomaster.io/learn/low-level-design/decorator), [Strategy Design Pattern](https://algomaster.io/learn/low-level-design/strategy), [Observer Design Pattern](https://algomaster.io/learn/low-level-design/observer) and [Design LRU Cache](https://algomaster.io/learn/low-level-design/design-lru-cache). Operating Systems: [Mutexes, Semaphores, and Condition Variables](https://algomaster.io/learn/operating-systems/mutexes-semaphores-and-condition-variables).
 - **Free:** Node's [The Node.js Event Loop](https://nodejs.org/en/learn/asynchronous-work/event-loop-timers-and-nexttick) and [Don't Block the Event Loop (or the Worker Pool)](https://nodejs.org/en/learn/asynchronous-work/dont-block-the-event-loop), which lists what runs on the thread pool. Jake Archibald's [Tasks, microtasks, queues and schedules](https://jakearchibald.com/2015/tasks-microtasks-queues-and-schedules/), the browser side you know.
 
@@ -90,7 +90,7 @@ The `Map` alone gets slower as it grows. A second measurement shows why: after d
 
 - **AlgoMaster** Low Level Design: [Single Responsibility Principle (SRP)](https://algomaster.io/learn/low-level-design/srp), [Dependency Inversion Principle (DIP)](https://algomaster.io/learn/low-level-design/dip), [Coupling and Cohesion](https://algomaster.io/learn/low-level-design/coupling-and-cohesion), [Composing Objects Principle](https://algomaster.io/learn/low-level-design/composing-objects), [Repository Pattern](https://algomaster.io/learn/low-level-design/repository), [Chain of Responsibility Design Pattern](https://algomaster.io/learn/low-level-design/chain-of-responsibility), [Producer-Consumer Pattern](https://algomaster.io/learn/low-level-design/producer-consumer) and [How to Handle Concurrency in LLD Interviews](https://algomaster.io/learn/low-level-design/handling-concurrency). Operating Systems: [Race Conditions and Hardware Atomicity](https://algomaster.io/learn/operating-systems/race-conditions-and-atomicity) and [How Language Runtimes Map to Kernel Threads](https://algomaster.io/learn/operating-systems/runtime-threading-models). Newsletter: [Every Important Design Pattern Explained in 18 Minutes](https://blog.algomaster.io/p/every-important-design-pattern-explained), [S.O.L.I.D Principles Explained With Code](https://blog.algomaster.io/p/solid-principles-explained-with-code) and [Concurrency vs Parallelism](https://blog.algomaster.io/p/concurrency-vs-parallelism).
 - **Jordan has no life** (YouTube): [Cache](https://www.youtube.com/watch?v=9wJgeze4esA), episode 2 of his Low Level Design series.
-- **Free:** Refactoring.Guru's catalog of [Design Patterns](https://refactoring.guru/design-patterns). Martin Fowler's [Inversion of Control Containers and the Dependency Injection pattern](https://martinfowler.com/articles/injection.html). Node's docs on [worker threads](https://nodejs.org/api/worker_threads.html) and [performance measurement](https://nodejs.org/api/perf_hooks.html), which covers `monitorEventLoopDelay`. MDN's [guide to microtasks](https://developer.mozilla.org/en-US/docs/Web/API/HTML_DOM_API/Microtask_guide).
+- **Free:** Refactoring.Guru's catalog of [Design Patterns](https://refactoring.guru/design-patterns). Martin Fowler's [Inversion of Control Containers and the Dependency Injection pattern](https://martinfowler.com/articles/injection.html). Node's docs on [worker threads](https://nodejs.org/docs/latest-v22.x/api/worker_threads.html) and [performance measurement](https://nodejs.org/docs/latest-v22.x/api/perf_hooks.html), which covers `monitorEventLoopDelay`. MDN's [guide to microtasks](https://developer.mozilla.org/en-US/docs/Web/API/HTML_DOM_API/Microtask_guide).
 
 ## Lab
 
@@ -101,7 +101,7 @@ cd labs/ch14-machine-coding
 node --test
 ```
 
-The folder holds two starters, `lru-cache.mjs` and `task-pool.mjs`, their tests, and `event-loop-demo.mjs`, which is complete. All 18 tests fail. Treat the first pass as a machine-coding round: give yourself 90 minutes for both parts, note where you got to, then finish.
+The folder holds two starters, `lru-cache.mjs` and `task-pool.mjs`, their tests, and `event-loop-demo.mjs`, which is complete. All 22 tests fail. Treat the first pass as a machine-coding round: give yourself 90 minutes for both parts, note where you got to, then finish.
 
 ### Step 1: the LRU cache
 
@@ -114,7 +114,8 @@ The folder holds two starters, `lru-cache.mjs` and `task-pool.mjs`, their tests,
 // costs with 100.
 export class LruCache {
   // maxEntries: a whole number, 1 or more; anything else throws a RangeError.
-  // ttlMs: how long an entry lives, unless set() gives its own. Infinity means forever.
+  // ttlMs: how long an entry lives, unless set() gives its own. An entry set at time t is gone once
+  //   now() >= t + ttlMs. Infinity means forever.
   // now: the clock, in milliseconds. Tests pass a fake one, so always read the time through it.
   // onEvict(key, value, reason): called when an entry leaves because the cache is full
   //   (reason 'capacity') or because it expired (reason 'expired'). Not for delete() or a replaced value.
@@ -134,13 +135,14 @@ export class LruCache {
   }
 
   // Whether key is there and not expired. A peek: it is not a use, and counts as neither hit nor miss.
+  // Like get(), it removes an expired entry and reports it to onEvict.
   has(key) {
     throw new Error('not implemented');
   }
 
   // Stores value under key, as the most recently used entry, and returns this. Setting an existing
-  // key replaces its value. When the cache then holds more than maxEntries, the least recently used
-  // entry leaves. The option ttlMs overrides the cache's default for this entry.
+  // key replaces its value and restarts its ttl. When the cache then holds more than maxEntries, the
+  // least recently used entry leaves. The option ttlMs overrides the cache's default for this entry.
   set(key, value, { ttlMs } = {}) {
     throw new Error('not implemented');
   }
@@ -150,14 +152,15 @@ export class LruCache {
     throw new Error('not implemented');
   }
 
-  // { hits, misses, evictions, expirations }, counted since the cache was made.
+  // A copy of { hits, misses, evictions, expirations }, counted since the cache was made. evictions
+  // counts entries that left because the cache was full; expirations counts the expired ones.
   stats() {
     throw new Error('not implemented');
   }
 }
 ```
 
-Write the constructor's checks first, then `set` and `get` without expiry, then expiry, reading the time only through `now`. Run one file's tests at a time with `node --test lru-cache.test.mjs`. The last test compares 50,000 operations on a cache of 100 entries with the same on 100,000 entries. A `Map` alone fails it.
+Write the constructor's checks first, then `set` and `get` without expiry, then expiry, reading the time only through `now`. Run one file's tests at a time with `node --test lru-cache.test.mjs`. The last test compares 50,000 sets and 50,000 gets on a cache of 100 entries with the same on 100,000 entries. A `Map` alone fails it.
 
 ### Step 2: the task pool
 
@@ -176,9 +179,9 @@ Write the constructor's checks first, then `set` and `get` without expiry, then 
 //     every one of those settles run()'s promise, and frees the slot.
 //   - A failing task rejects only its own run(). The others carry on.
 //   - signal is an optional AbortSignal. If it's already aborted, run() rejects with signal.reason
-//     at once. If it's aborted while the task waits for a slot, the task leaves the queue, never
-//     starts, and run() rejects with signal.reason. A running task gets the signal, and stopping is
-//     up to the task.
+//     at once, even when every slot is taken. If it's aborted while the task waits for a slot, the
+//     task leaves the queue, never starts, and run() rejects with signal.reason. A running task gets
+//     the signal, and stopping is up to the task: run() settles with what the task returns or throws.
 //   - running and waiting are how many tasks are in flight and how many wait for a slot.
 //   - onIdle() resolves once nothing is running or waiting: at once if the pool is idle already.
 export function createTaskPool({ concurrency } = {}) {
@@ -213,16 +216,16 @@ Increment the running count in the same synchronous step that decides the task m
 
 <details><summary>Hint 3: a task that throws before it returns a promise</summary>
 
-`task()` may throw during the call itself, before there's any promise to catch. Call it inside `try`, and turn a throw into a rejected promise, so that one code path settles `run()`'s promise and frees the slot. When a task starts, remove its `abort` listener, or a later abort would try to dequeue a task that's already running.
+`task()` may throw during the call itself, before there's any promise to catch. Call it inside `try`, and turn a throw into a rejected promise, so that one code path settles `run()`'s promise and frees the slot. When a task starts, remove its `abort` listener, or a later abort would settle the task's promise early, while the task still runs and holds its slot.
 
 </details>
 
 ## Break it
 
-1. **A `Map` alone.** Write the LRU cache with only a `Map`, moving keys by deleting and setting them again. Every test passes but the last, which fails with `50,000 operations took 422 ms with 100,000 entries, and 13 ms with 100: some operation grows with the cache`.
-2. **An `await` between the check and the count.** In `run()`, wait for a free slot, then `await` anything, such as a log call, before incrementing the count. The first pool test fails with `ran 60 tasks at once with concurrency 3`: every waiting task saw a free slot before any of them took it.
+1. **A `Map` alone.** Write the LRU cache with only a `Map`, moving keys by deleting and setting them again. Every test passes but the last. In this book's sandbox it took 389 to 422 ms with 100,000 entries, against 11 to 13 ms with 100, and failed with `50,000 sets and 50,000 gets took 406 ms with 100,000 entries, and 12 ms with 100: some operation grows with the cache. Finding or removing the oldest entry must not walk past the others`.
+2. **An `await` between the check and the count.** In `run()`, wait for a free slot, then `await` anything, such as a log call, before incrementing the count. Four pool tests fail, the first with `ran 60 tasks at once with concurrency 3`: every waiting task saw a free slot before any of them took it.
 3. **A synchronous throw.** Call `task(signal)` without catching what it throws. The pool test for it fails with `a task that throws synchronously never gave its slot back, so the pool is stuck`. With a limit of 1, the pool never runs another task.
-4. **Block the event loop.** Run `node event-loop-demo.mjs sync`. In this book's sandbox, the event loop's p99 delay went from 1.5 to 1.9 ms with `scrypt` to 189 to 421 ms with `scryptSync`. Every other request on that server would have waited that long, whatever it was doing.
+4. **Block the event loop.** Run `node event-loop-demo.mjs sync`. In this book's sandbox, the event loop's p99 delay went from about 2 ms with `scrypt` to 182 to 421 ms with `scryptSync`. Every other request on that server would have waited that long, whatever it was doing.
 
 ## Check
 
@@ -262,15 +265,15 @@ Every slot is taken, so every later task waits forever: the pool is stuck, even 
 
 <details><summary>Answer</summary>
 
-CPU usage can be high with no blocking at all. In the demo, `scrypt` kept the thread pool busy while the event loop's p99 delay stayed under 2 ms. Event-loop delay measures what users feel: how late every callback runs. A high delay means some callback held the thread, whatever the CPU graph shows.
+CPU usage can be high with no blocking at all. In the demo, `scrypt` kept the thread pool busy while the event loop's p99 delay stayed at about 2 ms, close to the 1.1 ms an idle loop reads. Event-loop delay measures what users feel: how late every callback runs. A high delay means some callback held the thread, whatever the CPU graph shows.
 
 </details>
 
 ## Hard problems
 
-**1. A lock per key.** Write `createKeyedMutex()`, whose `lock(key)` resolves to a `release` function, so that callers holding the same key take turns, and callers holding different keys don't wait for each other. Use it to make a read-modify-write of one note's counter safe within one process. Done when 50 concurrent increments of one key end at exactly 50, and a test shows that a slow holder of key `a` doesn't delay key `b`. Across several processes, this needs a lock in a shared store, which Chapters 22 and 23 cover with leases and fencing tokens.
+**1. A lock per key.** Write `createKeyedMutex()`, whose `lock(key)` resolves to a `release` function, so that callers asking for the same key take turns, and callers asking for different keys don't wait for each other. Use it to make a read-modify-write of one note's counter safe within one process. Done when 50 concurrent increments of one key end at exactly 50, and a test shows that a slow holder of key `a` doesn't delay key `b`. Across several processes, this needs a lock in a shared store, which Chapters 22 and 23 cover with leases and fencing tokens.
 
-**2. CPU work off the main thread.** Some work has no async version: parsing a 50 MB JSON export, rendering a large document. Build a pool of `worker_threads` that runs such a job and returns its result, using your task pool to cap how many run at once. Done when `monitorEventLoopDelay` shows a p99 under 10 ms while 8 large parses run on workers, and your write-up compares it with the same 8 parses on the main thread.
+**2. CPU work off the main thread.** Some work has no async version: parsing a 50 MB JSON export, rendering a large document. Build a pool of `worker_threads` that runs such a job and returns its result, using your task pool to cap how many run at once. Results come back as copies, which the main thread has to unpack, so return a summary, or transfer an `ArrayBuffer`. Done when `monitorEventLoopDelay` shows a max under 50 ms, not only a low p99, while 8 large parses run on workers, and your write-up compares it with the same 8 parses on the main thread.
 
 **3. Evict by size.** Change the LRU cache to limit total bytes instead of entries: each `set` takes a size, and eviction drops least recently used entries until the total fits. Done when tests show that one large entry can evict several small ones, an entry larger than the whole limit is refused, and the constant-time test still passes.
 

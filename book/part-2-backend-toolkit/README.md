@@ -16,4 +16,4 @@ Part II adds what every production backend needs: users, security, caching, back
 
 Chapters 6 to 13 keep building `notes-app`. Each one's new files wait in `starters/chNN/` in your repo, and its tests join the suite, so all earlier tests keep running on every push.
 
-Chapter 14’s lab stands alone, in `labs/ch14-machine-coding/`.
+Chapter 14's lab stands alone, in `labs/ch14-machine-coding/`.

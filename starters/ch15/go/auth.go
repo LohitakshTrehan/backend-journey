@@ -23,7 +23,7 @@ func userFrom(ctx context.Context) *user {
 }
 
 // TODO: write userForToken(ctx, token), which looks a session token up the way the Node app's
-// userForToken does (auth.mjs, Chapter 6). Only a SHA-256 hash of the token is stored: hash it with
+// userForToken does (auth.mjs, Chapter 10). Only a SHA-256 hash of the token is stored: hash it with
 // crypto/sha256, and pass the hash's bytes as the query's parameter. Accept only a session that hasn't
 // expired. Join users, and scan id (cast to text), email and role into a user. Return (nil, nil) when
 // there's no such session: QueryRow(...).Scan(...) then returns an error that matches

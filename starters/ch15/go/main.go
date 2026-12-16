@@ -1,12 +1,14 @@
 // The notes service's GET /notes/{id}, in Go. It reads the same Postgres tables and the same session
 // cookie as the Node app, and answers with the same JSON. Run it from notes-app/go/:
-//   DATABASE_URL=postgres://localhost/notes go run .
+//
+//	DATABASE_URL=postgres://localhost/notes_dev go run .
 package main
 
 import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -26,8 +28,8 @@ func main() {
 	}
 	port := envOr("PORT", "8090")
 	maxInFlight, err := strconv.Atoi(envOr("MAX_IN_FLIGHT", "64"))
-	if err != nil || maxInFlight < 1 {
-		log.Error("MAX_IN_FLIGHT must be a whole number, 1 or more")
+	if err != nil || maxInFlight < 0 {
+		log.Error("MAX_IN_FLIGHT must be a whole number: 0 means no limit")
 		os.Exit(1)
 	}
 
@@ -42,20 +44,28 @@ func main() {
 	}
 	defer db.Close()
 
+	// Listen before saying so, and fail loudly, with exit code 1, if the port is taken.
+	ln, err := net.Listen("tcp", ":"+port)
+	if err != nil {
+		log.Error("can't listen", "port", port, "error", err.Error())
+		os.Exit(1)
+	}
 	srv := &http.Server{
-		Addr:              ":" + port,
 		Handler:           newServer(db, Options{MaxInFlight: maxInFlight, MaxWait: 100 * time.Millisecond, Logger: log}),
 		ReadHeaderTimeout: 5 * time.Second, // a client that sends headers slowly can't hold a connection forever
 	}
-	go func() {
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Error("server failed", "error", err.Error())
-			stop()
-		}
-	}()
+	served := make(chan error, 1)
+	go func() { served <- srv.Serve(ln) }()
 	log.Info("listening", "port", port, "max_in_flight", maxInFlight)
 
-	<-ctx.Done()
+	select {
+	case <-ctx.Done():
+	case err := <-served:
+		if !errors.Is(err, http.ErrServerClosed) {
+			log.Error("server failed", "error", err.Error())
+			os.Exit(1)
+		}
+	}
 	// Stop accepting connections, and wait up to 10 seconds for requests in flight, as Chapter 5's
 	// graceful shutdown does.
 	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)

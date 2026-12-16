@@ -1,16 +1,16 @@
 # 16 · Storage engines
 
-You’ll build the storage engine DDIA starts with: an append-only log with a hash index. It writes fast, reads with one seek, survives a crash in the middle of a write, and gets its space back by compaction. Then you’ll see how LSM-trees and B-trees, the engines behind most databases, answer the same questions, including how Postgres reclaims the space its updates leave behind.
+You'll build the storage engine DDIA starts with: an append-only log with a hash index. It writes fast, reads with one seek, survives a crash in the middle of a write, and gets its space back by compaction. Then you'll see how LSM-trees and B-trees, the engines behind most databases, answer the same questions, including how Postgres reclaims the space its updates leave behind.
 
 ## You already use append-only logs
 
-Git never changes a commit. Each new object is written once, and `git gc` later packs the loose ones together and drops what nothing points to. A Redux store does something similar in memory: every change is a new action appended to the history, and the current state is what you get by applying them in order. A log-structured storage engine works the same way on disk:
+Git never changes a commit. Each new object is written once, and `git gc` later packs the loose ones together and drops what nothing has pointed to for two weeks. Redux works in the same spirit in memory: a reducer never changes the old state, each action makes a new one, and Redux DevTools can replay the actions in order to rebuild any state. A log-structured storage engine works the same way on disk:
 
 | In git or Redux | In a log-structured store |
 | --- | --- |
 | A commit is never edited; a fix is a new commit | A record is never overwritten; an update is a new record |
-| A branch name points to its latest commit | The index maps each key to its latest record’s position |
-| `git gc` packs objects and drops unreachable ones | Compaction rewrites segments without the records nothing points to |
+| A branch name points to its latest commit | The index maps each key to its latest record's position |
+| `git gc` packs objects, and drops unreachable ones once they are two weeks old | Compaction rewrites segments without the records nothing points to |
 | A revert is a new commit | A delete is a new record, called a tombstone |
 
 ## A log and a hash index
@@ -19,100 +19,115 @@ Every `Put` appends a record to the end of the newest file, called a segment. An
 
 ![Writes append, the index finds, compaction reclaims](../images/ch16-log-store.png)
 
-DDIA’s section “Hash Indexes” lists what makes this simple idea work in practice. Each one is a test in this chapter’s lab:
+DDIA's section "Hash Indexes" lists what makes this simple idea work in practice. Each one has its place in this chapter's lab:
 
 | Problem | The answer | In the lab |
 | --- | --- | --- |
 | File format | Binary records: a length, then the bytes, so nothing needs escaping | `record.go`, complete |
 | Deleting records | Append a tombstone; compaction keeps the delete | `Delete`, and the crash test |
 | Crash recovery | Rebuild the index by reading every segment at startup | `load`, in `Open` |
-| Partially written records | A checksum on every record finds a torn write, which is cut off | The torn-write tests |
+| Partially written records | A checksum on every record finds a torn write at the end of the newest segment, which is cut off | The torn-write tests |
 | Concurrency control | One writer goroutine; readers share a read lock | The race test, under `-race` |
 
 The catch is memory. The index holds every key, so the keys must fit in RAM. Bitcask, the engine DDIA describes, accepts that in return for one seek per read.
 
 ## Durability: write, the page cache and fsync
 
-A successful `write()` doesn’t mean the data is on disk. The operating system copies it into the page cache, its memory copy of the file, and returns. The disk gets it later: on Linux, data older than 30 seconds is flushed by a background thread that wakes every 5 seconds, by default. Until then, a power cut or a kernel crash loses it.
+A successful `write()` doesn't mean the data is on disk. The operating system copies it into the page cache, its memory copy of the file, and returns. The disk gets it later: on Linux, data older than 30 seconds is flushed by a background thread that wakes every 5 seconds, by default. Until then, a power cut or a kernel crash loses it.
 
-A process crash doesn’t. The page cache belongs to the kernel, not to your program, so it survives `kill -9`. In this book’s sandbox, a program wrote 100,000 keys without ever calling fsync, and was killed with `kill -9`; a fresh `Open` found all 100,000, three runs out of three. That’s Break it 4.
+A process crash doesn't. The page cache belongs to the kernel, not to your program, so it survives `kill -9`. In this book's sandbox, a program wrote 100,000 keys and never fsynced the file that held them, and was killed with `kill -9`; a fresh `Open` found all 100,000, three runs out of three. That's Break it 4.
 
-`fsync` makes the kernel write a file’s data to the device, and waits until the device says it’s stored. It is the only way to make a write survive a power cut, and it’s slow. Measured with this lab’s benchmarks, on the sandbox’s virtual disk:
+`fsync` makes the kernel write a file's data to the device, and waits until the device says it's stored. It, or a variant such as `fdatasync`, is the only way to make a write survive a power cut, and it's slow. Measured with this lab's benchmarks, on the sandbox's virtual disk, whose fsync skips the drive's own cache, so expect slower fsyncs on a laptop:
 
 | How `Put` writes | Time per Put, approximate |
 | --- | --- |
 | No fsync | 2.6 to 2.7 µs |
 | fsync after every Put, one Put at a time | 84 to 95 µs |
-| fsync after every Put, 64 goroutines at once | 6.2 to 7.4 µs |
+| fsync after every Put, 16 goroutines per CPU at once, 64 here | 6.2 to 7.4 µs |
 
-A laptop’s disk will give different numbers, so run the benchmarks yourself. On a Mac, Go’s `File.Sync` uses `fcntl` with `F_FULLFSYNC`, because a plain `fsync` there doesn’t flush the drive’s own cache, and that’s usually slower still.
+A laptop's disk will give different numbers, so run the benchmarks yourself. On a Mac, Go's `File.Sync` uses `fcntl` with `F_FULLFSYNC`, because a plain `fsync` there doesn't flush the drive's own cache, and that's usually slower still.
 
 The last row is **group commit**. One goroutine does all the writing. While it waits for one fsync, other `Put`s queue up, and the next batch writes all of them at once and pays for one fsync. Every caller still waits until its own data is synced, so nothing is promised early. Postgres does the same when it flushes its write-ahead log, and its docs call it group commit too.
 
-Two more rules hide in the details. A new, renamed or deleted file is safe only once its directory is synced too, which is what `syncDir` does. And a rename is atomic: after a crash, the name points to the old file or the new one, never a mix.
+Two more rules hide in the details. A new, renamed or deleted file is safe only once its directory is synced too, which is what `syncDir` does. And on journaling file systems such as ext4, XFS and APFS, a rename survives a crash whole, as long as the new file was fsynced first: the name points to the old file or the new one, never a mix. POSIX itself promises that only while the system is running.
 
 ## Compaction, and a crash in the middle
 
-Every overwrite leaves a dead record behind, so the segments grow forever. Compaction rewrites the old segments into one, keeping only each key’s latest record. The order of the steps is what makes it safe:
+Every overwrite leaves a dead record behind, so the segments grow forever. Compaction rewrites the old segments into one, keeping only each key's latest record. The order of the steps is what makes it safe:
 
 1. Write the latest records to a temporary file, and fsync it.
 2. Rename it over the newest segment it replaces, and fsync the directory.
 3. Delete the older segments.
 
-A crash before step 2 leaves the old segments whole, and `Open` deletes the temporary file. A crash after step 2 leaves the compacted file plus some old segments, and the compacted file wins, because it’s newer. That’s also why compaction must keep tombstones. If it dropped them, a crash between steps 2 and 3 would leave an old segment that still holds a deleted key’s value, and `Open` would bring the key back. The lab’s crash test kills a copy of itself at each step to check exactly this.
+A crash before step 2 leaves the old segments whole, and `Open` deletes the temporary file. A crash after step 2 leaves the compacted file plus some old segments, and the compacted file wins, because it's newer. That's also why compaction must keep tombstones. If it dropped them, a crash between steps 2 and 3 would leave an old segment that still holds a deleted key's value, and `Open` would bring the key back. The lab's crash test kills a copy of itself at each step to check exactly this. A killed process can't lose what the page cache holds, so the test can't check the fsyncs: only a power cut could. The lab's compaction also keeps every live value in memory while it works, and every tombstone. Bitcask's merge streams records instead, and real engines drop a tombstone once no older segment can still hold its key.
 
 ## LSM-trees: segments kept in order
 
-Chapter 4 promised a return to SSTables. An SSTable, a sorted string table, is a segment whose records are sorted by key. Sorting buys three things a hash index can’t give:
+Chapter 4 promised a return to SSTables. An SSTable, a sorted string table, is a segment whose records are sorted by key. Sorting buys three things a hash index can't give:
 
 - **Range queries.** Reading every key from `a` to `c` is one pass through sorted files.
 - **A small index.** The index needs one key every few kilobytes, not every key, because the rest are found by scanning a little way from the nearest entry.
 - **Cheap merging.** Merging sorted segments works like the merge step of mergesort, reading each file once.
 
-Writes can’t arrive sorted, so they first go into a memtable, a sorted tree in memory, and also to a log on disk, for crash recovery. When the memtable is full, it’s written out as a new SSTable, and its log is thrown away. A read checks the memtable, then the newest SSTable, then older ones. A Bloom filter per SSTable, a small structure that can say “this key is definitely not here”, saves reading files for keys they don’t hold.
+Writes can't arrive sorted, so they first go into a memtable, a sorted structure in memory, often a skip list, and also to a log on disk, for crash recovery. When the memtable is full, it's written out as a new SSTable, and its log is thrown away. A read checks the memtable, then the newest SSTable, then older ones. A Bloom filter per SSTable, a small structure that can say "this key is definitely not here", saves reading files for keys they don't hold.
 
-This design is the log-structured merge-tree, or LSM-tree. LevelDB and RocksDB use it, and so do Cassandra, HBase, and Google’s Bigtable, whose paper introduced the terms SSTable and memtable. Engines differ mostly in how they compact. LevelDB and RocksDB use leveled compaction, which keeps disk use low; HBase uses size-tiered; Cassandra supports both.
+This design is the log-structured merge-tree, or LSM-tree. LevelDB and RocksDB use it, and so do Cassandra, HBase, and Google's Bigtable, whose paper introduced the terms SSTable and memtable. Engines differ mostly in how they compact. LevelDB and RocksDB use leveled compaction by default, which keeps disk use low; HBase uses size-tiered; RocksDB and Cassandra also offer size-tiered, and other strategies.
 
 ## B-trees: pages updated in place
 
-Postgres, MySQL and SQLite store their indexes as B-trees, and Chapter 4’s indexes were B-trees. A B-tree splits the data into fixed-size pages, traditionally 4 KB and 8 KB in Postgres. Each page holds sorted keys and pointers to the pages below. Finding a key walks from the root down through a few pages, and changing it overwrites a page in place. A crash in the middle of overwriting a page could corrupt it, so every change is first written to a write-ahead log, Postgres’s WAL, and replayed after a crash.
+Postgres, MySQL and SQLite store their indexes as B-trees, and Chapter 4's indexes were B-trees. A B-tree splits the data into fixed-size pages, traditionally 4 KB; Postgres uses 8 KB, and InnoDB in MySQL uses 16 KB. Each inner page holds sorted keys and pointers to the pages below, and the leaf pages at the bottom hold the keys with their values or row pointers. Finding a key walks from the root down through a few pages, and changing it overwrites a page in place. A crash in the middle of overwriting a page could corrupt it, so every change is first written to a write-ahead log, Postgres's WAL, and replayed after a crash.
 
-Postgres’s tables, as opposed to its indexes, add a twist that looks like this chapter’s lab. An `UPDATE` doesn’t change a row in place: it writes a new version of the row and marks the old one dead, so that other transactions can still read the old version. Dead rows pile up, and VACUUM reclaims them. Measured in the sandbox, on a one-row table with autovacuum off:
+Postgres's tables, as opposed to its indexes, add a twist that looks like this chapter's lab. An `UPDATE` doesn't change a row in place: it writes a new version of the row and marks the old one dead, so that other transactions can still read the old version. Dead rows pile up, and VACUUM reclaims them. Measured in the sandbox, on a one-row table with autovacuum off, with this psql script:
 
-| What happened | Table size | Dead rows |
-| --- | --- | --- |
-| 10,000 separate updates of a column with no index | 8,192 bytes, one page | 53 |
-| 10,000 more, after indexing that column | 286,720 bytes | 10,000 |
-| Then `VACUUM` | 286,720 bytes | 0 |
-| Then `VACUUM FULL` | 8,192 bytes | 0 |
+```sql
+CREATE TABLE t (id int PRIMARY KEY, n int) WITH (autovacuum_enabled = off);
+INSERT INTO t VALUES (1, 0);
+-- \gexec runs each row of the result as a statement: 10,000 separate updates
+SELECT 'UPDATE t SET n = n + 1 WHERE id = 1' FROM generate_series(1, 10000) \gexec
+SELECT pg_relation_size('t');
+CREATE INDEX ON t (n);
+SELECT 'UPDATE t SET n = n + 1 WHERE id = 1' FROM generate_series(1, 10000) \gexec
+SELECT pg_relation_size('t');
+VACUUM t;
+SELECT pg_relation_size('t');
+VACUUM FULL t;
+SELECT pg_relation_size('t');
+```
 
-The first 10,000 were heap-only tuple updates: with no index on the changed column, Postgres keeps the new version on the same page, and prunes old versions as it goes. Indexing the column stopped that. Plain VACUUM marks the dead rows’ space as free for later rows, but doesn’t shrink the file. `VACUUM FULL` rewrites the table, which is compaction, and locks it while it runs.
+| What happened | Table size |
+| --- | --- |
+| 10,000 separate updates of a column with no index | 8 KB, one page, in most runs; at most 40 KB |
+| 10,000 more, after indexing that column | 287 to 303 KB |
+| Then `VACUUM` | The same |
+| Then `VACUUM FULL` | 8 KB |
+
+The first 10,000 were heap-only tuple updates: with no index on the changed column, Postgres keeps the new version on the same page, and prunes old versions as it goes. Indexing the column stopped that. Each new version then needs its own index entry. Pruning can still free the data of an old version, but must keep its 4-byte slot, a dead line pointer, until VACUUM removes the index entries that point to it. About 9,900 of them filled 35 to 37 pages. Plain VACUUM marks that space free for later rows, but gives it back to the file system only from empty pages at the very end of the table, and the one live row sat in the last page. `VACUUM FULL` rewrites the table, which is compaction, and locks it while it runs.
 
 |  | Log and hash index | LSM-tree | B-tree |
 | --- | --- | --- | --- |
-| Writes | Append | Append to the memtable’s log; flush and merge in the background | Overwrite pages, after logging them |
+| Writes | Append | Append to the memtable's log; flush and merge in the background | Overwrite pages, after logging them |
 | Reads | One seek | Memtable, then SSTables newest first; Bloom filters skip most | A few pages, root to leaf |
 | Range queries | No | Yes | Yes |
 | Keys must fit in memory | Yes | No | No |
-| Used in | Bitcask | LevelDB, RocksDB, Cassandra, HBase, Bigtable | Postgres, MySQL’s InnoDB, SQLite |
+| Used in | Bitcask | LevelDB, RocksDB, Cassandra, HBase, Bigtable | Postgres, MySQL's InnoDB, SQLite |
 
-DDIA’s rule of thumb is that LSM-trees are typically faster for writes, while B-trees are thought to be faster for reads, and that only a test with your own workload settles it.
+DDIA's rule of thumb is that LSM-trees are typically faster for writes, while B-trees are thought to be faster for reads, and that only a test with your own workload settles it.
 
 ## Read alongside
 
 **Core, this week:**
 
-- **DDIA** chapter 3, section “Data Structures That Power Your Database”: subsections “Hash Indexes”, “SSTables and LSM-Trees”, “B-Trees” and “Comparing B-Trees and LSM-Trees”.
+- **DDIA** chapter 3, section "Data Structures That Power Your Database": subsections "Hash Indexes", "SSTables and LSM-Trees", "B-Trees" and "Comparing B-Trees and LSM-Trees".
 - **Jordan has no life** (YouTube): [How do Hash Indexes work?](https://www.youtube.com/watch?v=I1wQsY-Nh_k), [LSM Tree + SSTable Database Indexes](https://www.youtube.com/watch?v=ciGAVER_erw), [How do B-Tree Indexes work?](https://www.youtube.com/watch?v=Z2OaqmxiH20) and [Indexes Concluded](https://www.youtube.com/watch?v=QO7KTO-8RWM).
 - **AlgoMaster** System Design: [LSM Trees](https://algomaster.io/learn/system-design/lsm-trees), [B-Trees and B+ Trees](https://algomaster.io/learn/system-design/b-trees) and [Bloom Filters](https://algomaster.io/learn/system-design/bloom-filters). Operating Systems: [The Page Cache and Write-Back](https://algomaster.io/learn/operating-systems/the-page-cache) and [Durability and fsync](https://algomaster.io/learn/operating-systems/durability-and-fsync).
 - **Free:** [Bitcask: A Log-Structured Hash Table for Fast Key/Value Data](https://riak.com/assets/bitcask-intro.pdf), the six-page paper behind this lab.
 
 **Go deeper:**
 
-- **DDIA** chapter 3, sections “Other Indexing Structures” and “Column-Oriented Storage”.
+- **DDIA** chapter 3, sections "Other Indexing Structures" and "Column-Oriented Storage".
 - **Jordan has no life**: [Column Oriented Storage (with Parquet!)](https://www.youtube.com/watch?v=Zt7rqtJ3uWA), and [Bloom Filters](https://www.youtube.com/watch?v=a5pesP6ezRM) from his older series.
 - **AlgoMaster** Operating Systems: [Crash Consistency](https://algomaster.io/learn/operating-systems/crash-consistency). SQL: [MVCC: Multi-Version Concurrency Control](https://algomaster.io/learn/sql-interview/mvcc). System Design: [Indexing](https://algomaster.io/learn/system-design/indexing). Newsletter: [How Databases Guarantee Durability](https://blog.algomaster.io/p/how-databases-guarantee-durability), [What are Bloom Filters and Where are they Used?](https://blog.algomaster.io/p/bloom-filters) and [A detailed guide on Database Indexes](https://blog.algomaster.io/p/a-detailed-guide-on-database-indexes).
-- **Free:** LevelDB’s [implementation notes](https://github.com/google/leveldb/blob/main/doc/impl.md). Postgres on [Routine Vacuuming](https://www.postgresql.org/docs/16/routine-vacuuming.html), [Heap-Only Tuples](https://www.postgresql.org/docs/16/storage-hot.html) and [Write-Ahead Logging](https://www.postgresql.org/docs/16/wal-intro.html). SQLite’s [Atomic Commit In SQLite](https://www.sqlite.org/atomiccommit.html). Dan Luu’s [Files are hard](https://danluu.com/file-consistency/), and the paper it draws on, [All File Systems Are Not Created Equal](https://www.usenix.org/conference/osdi14/technical-sessions/presentation/pillai). The original [Log-Structured Merge-Tree paper](https://www.cs.umb.edu/~poneil/lsmtree.pdf), Google’s [Bigtable paper](https://research.google/pubs/bigtable-a-distributed-storage-system-for-structured-data/), and [WiscKey](https://www.usenix.org/conference/fast16/technical-sessions/presentation/lu), which keeps values out of the LSM-tree.
+- **Free:** LevelDB's [implementation notes](https://github.com/google/leveldb/blob/main/doc/impl.md). Postgres on [Routine Vacuuming](https://www.postgresql.org/docs/16/routine-vacuuming.html), [Heap-Only Tuples](https://www.postgresql.org/docs/16/storage-hot.html) and [Write-Ahead Logging](https://www.postgresql.org/docs/16/wal-intro.html). SQLite's [Atomic Commit In SQLite](https://www.sqlite.org/atomiccommit.html). Dan Luu's [Files are hard](https://danluu.com/file-consistency/), and the paper it draws on, [All File Systems Are Not Created Equal](https://www.usenix.org/conference/osdi14/technical-sessions/presentation/pillai). The original [Log-Structured Merge-Tree paper](https://www.cs.umb.edu/~poneil/lsmtree.pdf), Google's [Bigtable paper](https://research.google/pubs/bigtable-a-distributed-storage-system-for-structured-data/), and [WiscKey](https://www.usenix.org/conference/fast16/technical-sessions/presentation/lu), which keeps values out of the LSM-tree.
 
 ## Lab
 
@@ -146,15 +161,15 @@ const headerSize = 13
 
 ### Step 1: write, then read
 
-Write `writeBatch` and `Get` in `kv.go`. `writeBatch` gets a batch of records from the writer goroutine, appends them with one `Write`, fsyncs once if `Sync` is set, and only then updates the index. `Get` reads under the read lock. A new store needs nothing else, so the first two tests pass once these work. Your editor adds the imports you use; if it doesn’t, add them by hand.
+Write `writeBatch` and `Get` in `kv.go`. `writeBatch` gets a batch of records from the writer goroutine, appends them with one `Write`, fsyncs once if `Sync` is set, and only then updates the index. `Get` reads under the read lock. A new store needs nothing else, so five of the tests pass once these work. Your editor adds the imports you use; if it doesn't, add them by hand.
 
 ### Step 2: recovery
 
-Write `load`, which `Open` calls for each segment, oldest first. It replays records into the index, and handles the two ways a file can be bad: a torn write at the end of the newest segment, which it cuts off, and damage anywhere else, which it reports. Now the reopen, rollover, torn-write and corruption tests pass.
+Write `load`, which `Open` calls for each segment, oldest first. It replays records into the index, and handles the two ways a file can be bad. In the newest segment, the first bad record is taken to be what a crash left behind, and everything from it on is cut off. In an older segment, a bad record is damage, which it reports. The default recovery mode of RocksDB makes the same trade, and pays the same price: a bit flip in the newest segment silently drops every record after it, even fsynced ones. Now nine tests pass, including the reopen, rollover, torn-write and corruption tests.
 
 ### Step 3: compaction
 
-The starter’s `compact` lists the steps, in the order that keeps a crash harmless:
+The starter's `compact` lists the steps, in the order that keeps a crash harmless:
 
 ```go
 // compact rewrites every segment but the newest, keeping each key's latest record. It runs on the
@@ -183,7 +198,7 @@ The crash test runs the test binary again as a separate process, starts a compac
 
 ### Step 4: group commit
 
-You don’t write this part: read it. The writer goroutine is complete:
+You don't write this part: read it. The writer goroutine is complete:
 
 ```go
 // writer is the only goroutine that writes to the files. One writer means records never interleave,
@@ -227,7 +242,7 @@ func (db *DB) writer() {
 }
 ```
 
-`db.requests` is unbuffered, so each `Put` blocks until the writer takes its request. While the writer is busy with one batch, more `Put`s pile up on the channel, and the `default` case collects every one that’s already waiting into the next batch. Run the fsync test, then the benchmarks, and compare the three numbers:
+`db.requests` is unbuffered, so each `Put` blocks until the writer takes its request. While the writer is busy with one batch, more `Put`s pile up on the channel, and the `default` case collects every one that's already waiting into the next batch. Run the fsync test, then the benchmarks, and compare the three numbers:
 
 ```bash
 go test -run Fsync -v ./...
@@ -245,13 +260,13 @@ All 12 tests pass.
 
 <details><summary>Hint 1: where a record starts</summary>
 
-Before the write, `db.activeSize` is the newest segment’s size, so the first record of the batch starts there. Add each encoded record’s length as you go, and you have every record’s offset before anything is written.
+Before the write, `db.activeSize` is the newest segment's size, so the first record of the batch starts there. Add each encoded record's length as you go, and you have every record's offset before anything is written.
 
 </details>
 
 <details><summary>Hint 2: what load returns</summary>
 
-`load` returns the offset just past the last good record. In the newest segment that’s where `Open` will append next, so after cutting off a torn tail, return the offset you cut at. `readRecord` tells you which case you’re in: `io.EOF` at a clean end, `io.ErrUnexpectedEOF` for a record cut short, and `ErrCorrupt` for a bad checksum.
+`load` returns the offset just past the last good record. In the newest segment that's where `Open` will append next, so after cutting off a torn tail, return the offset you cut at. `readRecord` tells you which case you're in: `io.EOF` at a clean end, `io.ErrUnexpectedEOF` for a record cut short, and `ErrCorrupt` for a bad checksum.
 
 </details>
 
@@ -263,10 +278,10 @@ Compaction runs on the writer goroutine, after rolling to an empty segment, so n
 
 ## Break it
 
-1. **Skip the checksum.** In `record.go`, delete the three lines that compare the checksum. Three tests fail. The corruption test fails with `Get of a damaged record: got "\x89alue-of-k05-...`, and then `want an error matching ErrCorrupt`: the test flipped every bit of the `v` in `value`, and `Get` returned the damaged bytes as if they were fine.
-2. **Drop tombstones in compaction.** Skip tombstones when writing the compacted file: nothing older seems left to delete. The crash test fails at one step only: `after a crash at compact-renamed, "gone-0" came back as "v1", though it was deleted`. The old segment that still held `gone-0`’s value outlived the crash.
+1. **Skip the checksum.** In `record.go`, delete the four lines that compute and compare the checksum. Three tests fail. The corruption test fails with `Get of a damaged record: got "\x89alue-of-k05-...`, and then `want an error matching ErrCorrupt`: the test flipped every bit of the `v` in `value`, and `Get` returned the damaged bytes as if they were fine.
+2. **Drop tombstones in compaction.** Skip tombstones when writing the compacted file: nothing older seems left to delete. The crash test fails at one step only: `after a crash at compact-renamed, "gone-0" came back as "v1", though it was deleted`. The old segment that still held `gone-0`'s value outlived the crash.
 3. **One write per fsync.** In `writer`, change the batch limit from `1000` to `1`. Everything still works, but the fsync test fails with `1,280 Puts from 64 goroutines made 1280 fsyncs: writes that are waiting at the same time should share one write and one fsync`. Run the benchmarks to see what that costs.
-4. **Crash without fsync.** Run `go run ./cmd/demo write /tmp/kv-demo 100000`, which writes 100,000 keys with `Sync` off, prints its process id, and waits. In another terminal, `kill -9` that id, then run `go run ./cmd/demo count /tmp/kv-demo`. The count is 100,000: the page cache kept everything, because only the process died. To lose those writes, the machine itself must stop before the kernel flushes them, which a laptop can do in a power cut or a kernel panic. That’s the case fsync exists for.
+4. **Crash without fsync.** Run `go run ./cmd/demo write /tmp/kv-demo 100000`, which writes 100,000 keys with `Sync` off, into one segment that is never fsynced, prints its process id, and waits. In another terminal, `kill -9` that id, then run `go run ./cmd/demo count /tmp/kv-demo`. The count is 100,000: the page cache kept everything, because only the process died. To lose those writes, the machine itself must stop before the kernel flushes them, which a laptop can do in a power cut or a kernel panic. That's the case fsync exists for.
 
 ## Check
 
@@ -274,7 +289,7 @@ Compaction runs on the writer goroutine, after rolling to an empty segment, so n
 
 <details><summary>Answer</summary>
 
-Appending is sequential, which is the fastest way to write to any disk. A crash can only damage the end of the newest file, which a checksum finds and recovery cuts off. And records never change once written, so readers can read old segments without locks against the writer. The price is dead records, which compaction removes.
+Appending is sequential, which is the fastest way to write to any disk. A crash can only damage the end of the newest file, which a checksum finds and recovery cuts off. And records never change once written, so readers share a read lock, which the writer takes only for moments: to update the index, or to swap files after a compaction. The price is dead records, which compaction removes.
 
 </details>
 
@@ -282,7 +297,7 @@ Appending is sequential, which is the fastest way to write to any disk. A crash 
 
 <details><summary>Answer</summary>
 
-When the machine stops before the kernel writes its page cache to disk: a power cut, a kernel panic, or a virtual machine that is destroyed. On Linux, dirty pages are written after about 30 seconds by default, so the window is that long. A process crash doesn’t open the window, because the page cache belongs to the kernel.
+When the machine stops before the kernel writes its page cache to disk: a power cut, a kernel panic, or a virtual machine that is destroyed. On Linux, dirty pages are written after about 30 seconds by default, so the window is that long. A process crash doesn't open the window, because the page cache belongs to the kernel.
 
 </details>
 
@@ -290,7 +305,7 @@ When the machine stops before the kernel writes its page cache to disk: a power 
 
 <details><summary>Answer</summary>
 
-Old segments can outlive a crash that happens between the rename and the deletes. `Open` replays them, oldest first, and then the compacted file. A tombstone in the compacted file overrides the deleted key’s value in the old segments. Without it, the value from the old segment would be the latest record of that key, and the deleted key would come back.
+Old segments can outlive a crash that happens between the rename and the deletes. `Open` replays them, oldest first, and then the compacted file. A tombstone in the compacted file overrides the deleted key's value in the old segments. Without it, the value from the old segment would be the latest record of that key, and the deleted key would come back.
 
 </details>
 
@@ -298,25 +313,25 @@ Old segments can outlive a crash that happens between the rename and the deletes
 
 <details><summary>Answer</summary>
 
-Its segments are sorted by key, so its index only needs one key for every few kilobytes of each file. To find a key, it jumps to the nearest indexed key before it and scans forward a little. A Bloom filter per file skips most files that don’t hold the key at all.
+Its segments are sorted by key, so its index only needs one key for every few kilobytes of each file. To find a key, it jumps to the nearest indexed key before it and scans forward a little. A Bloom filter per file skips most files that don't hold the key at all.
 
 </details>
 
-**5. After VACUUM, the Postgres table still took 286,720 bytes. Why didn’t it shrink, and when does that matter?**
+**5. After VACUUM, the Postgres table still took about 290 KB. Why didn't it shrink, and when does that matter?**
 
 <details><summary>Answer</summary>
 
-Plain VACUUM marks dead rows’ space as free inside the table’s pages, so later inserts and updates reuse it, but it doesn’t give the space back to the file system. That only matters when a table shrank for good, such as after deleting most of its rows. `VACUUM FULL` rewrites the table into a new file, which is compaction, but it locks the table while it runs, so production systems avoid it.
+Plain VACUUM marks dead rows' space as free inside the table's pages, so later inserts and updates reuse it. But it gives space back to the file system only from empty pages at the very end of the table, and the live row was in the last page. That only matters when a table shrank for good, such as after deleting most of its rows. `VACUUM FULL` rewrites the table into a new file, which is compaction, but it locks the table while it runs, so production systems avoid it.
 
 </details>
 
 ## Hard problems
 
-**1. Hint files.** Bitcask makes restarts fast by writing a hint file next to each compacted segment: each key and its offset, without the values. Write one during compaction, and make `Open` read it instead of the whole segment. Done when `Open` of a store with 1 GB of values is at least 10 times faster, and a crash while the hint file is written leaves a store that still opens correctly.
+**1. Hint files.** Bitcask makes restarts fast by writing a hint file next to each compacted segment: each key and its offset, without the values. Write one during compaction, and make `Open` read it instead of the whole segment. Done when `Open` of a store holding 1 GB of 4 KB values, with its files already in the page cache, is at least 10 times faster, and a crash while the hint file is written leaves a store that still opens correctly.
 
-**2. An LSM-tree.** Turn the store into an LSM-tree: a sorted memtable in memory, with a log on disk; SSTables flushed in key order, each with a sparse index; and a compaction that merges sorted files. Add `Scan(start, end)`, which returns keys in order. Done when the lab’s tests pass against it, with the crash test adapted, and a test shows `Scan` returning keys in order across the memtable and several SSTables.
+**2. An LSM-tree.** Turn the store into an LSM-tree: a sorted memtable in memory, with a log on disk; SSTables flushed in key order, each with a sparse index; and a compaction that merges sorted files. Add `Scan(start, end)`, which returns keys in order. Done when the lab's tests pass against it, with the tests that read segment files adapted, and a test shows `Scan` returning keys in order across the memtable and several SSTables.
 
-**3. A Bloom filter.** Give each segment a Bloom filter of its keys, kept in memory. Done when 10,000 `Get`s of keys that don’t exist read no segment at all in at least 99% of cases, counted with a hook, and your write-up gives the filter’s size per key.
+**3. A Bloom filter.** This store's hash index already answers a missing key without reading a file, so build this on Hard problem 2's LSM-tree, whose sparse indexes can't. Give each SSTable a Bloom filter of its keys, kept in memory. Done when 10,000 `Get`s of keys that don't exist read no SSTable at all in at least 99% of cases, counted with a hook, and your write-up gives the filter's size per key.
 
 **4. Write amplification.** Count every byte the store writes to disk, compaction included, and divide by the bytes of keys and values that `Put` was given. Done when your write-up shows the ratio for a workload that overwrites each key 1, 10 and 100 times, with compaction after every 10,000 writes.
 
@@ -324,7 +339,7 @@ Plain VACUUM marks dead rows’ space as free inside the table’s pages, so lat
 
 <details><summary>Answer</summary>
 
-Between the lookup and the read, a compaction could swap the index and close the old segment’s file. The read would then use a closed file, and fail with Go’s `file already closed` error, or, if the segment’s file had already been deleted and replaced, read a different record at that offset. The checksum and the key check would catch a wrong record as `ErrCorrupt`, but a correct store shouldn’t return errors at all. Holding the read lock until the read is done keeps compaction from swapping files under it.
+Between the lookup and the read, a compaction could swap the index and close the old segment's file. The read would then use a closed file, and fail with Go's `file already closed` error. An open file keeps reading its old bytes even after the file is deleted, so a wrong record needs worse code. A `Get` that also looked up the reader outside the lock could find none, crash with `concurrent map read and map write`, or find the compacted file under the same number and read the wrong record, which the key check reports as `ErrCorrupt`. A correct store returns none of these. Holding the read lock until the read is done keeps compaction from swapping files under it.
 
 </details>
 
@@ -339,7 +354,7 @@ In `notes/ch16.md`, draw your store: the index, the segments and the writer goro
 For a datastore your team uses:
 
 1. Find its storage engine: a B-tree, an LSM-tree, or something else, and where its docs say so.
-2. Find what makes a write durable: an fsync, a write to several machines, or both, and what a client waits for before it hears “done”.
+2. Find what makes a write durable: an fsync, a write to several machines, or both, and what a client waits for before it hears "done".
 3. Find how it reclaims space: compaction, vacuuming or garbage collection, and whether that ever shows up in latency.
 4. Ask its owners whether compaction or vacuuming has ever caused an incident, and what they changed.
 

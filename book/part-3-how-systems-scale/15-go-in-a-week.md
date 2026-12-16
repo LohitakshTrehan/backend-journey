@@ -1,10 +1,10 @@
 # 15 · Go in a week
 
-You’ll learn Go by porting one endpoint of your notes app, `GET /notes/{id}`, to a Go service that reads the same database and answers with the same JSON. On the way you’ll meet goroutines, the race detector and a semaphore made of a channel, and you’ll cap how much work the service accepts at once.
+You'll learn Go by porting one endpoint of your notes app, `GET /notes/{id}`, to a Go service that reads the same database and answers with the same JSON. On the way you'll meet goroutines, the race detector and a semaphore made of a channel, and you'll cap how much work the service accepts at once.
 
 ## Why Go, and what changes from Node
 
-Go was designed at Google from 2007, and released as open source in 2009. It’s built for network services: a fast compiler, one static binary to deploy, a standard library with a production HTTP server, and concurrency in the language itself. Kubernetes and Docker are written in it, and so are many backends you call.
+Go was designed at Google from 2007, and released as open source in 2009. It's built for network services: a fast compiler, one static binary to deploy, a standard library with a production HTTP server, and concurrency in the language itself. Kubernetes and Docker are written in it, and so are many backends you call.
 
 Most of what you know carries over. These are the differences that bite first:
 
@@ -15,23 +15,23 @@ Most of what you know carries over. These are the differences that bite first:
 | Types | TypeScript, optional, checked before you run | Static and enforced by the compiler; an interface is satisfied without saying so |
 | Missing values | `undefined` and `null` | Zero values: `""`, `0`, `false`, `nil` |
 | Dependencies | `package.json`, `npm install` | `go.mod`, `go get` |
-| JSON | `JSON.stringify` of any object | A struct with tags; fields come out in the struct’s order |
+| JSON | `JSON.stringify` of any object | A struct with tags; fields come out in the struct's order |
 | An HTTP server | Express | `net/http`, in the standard library |
 | Tests | `node --test` | `go test`, and `go test -race` to catch data races |
 
 ## Goroutines, and why Go needs locks
 
-A goroutine is a function running at the same time as others, started with `go f()`. It starts with a stack of a few kilobytes, so a program can run many thousands at once. Go’s scheduler spreads them over as many threads as `GOMAXPROCS`, which defaults to your number of CPUs; since Go 1.25 it also respects a container’s CPU limit. `net/http` serves each connection in its own goroutine, so requests on different connections run in parallel.
+A goroutine is a function running at the same time as others, started with `go f()`. It starts with a stack of a few kilobytes, so a program can run many thousands at once. Go's scheduler spreads them over as many threads as `GOMAXPROCS`, which defaults to your number of CPUs; since Go 1.25 it also respects a container's CPU limit. `net/http` serves each connection in its own goroutine, so requests on different connections run in parallel.
 
-That’s the difference from Chapter 14’s event loop. Two goroutines can touch the same memory at the same instant, so `n++` on a shared counter is a data race: both read 5, both write 6. Go gives you three tools:
+That's the difference from Chapter 14's event loop. Two goroutines can touch the same memory at the same instant, so `n++` on a shared counter is a data race: both read 5, both write 6. Go gives you three tools:
 
 - **A mutex**, `sync.Mutex` or `sync.RWMutex`, which lets one goroutine at a time, or many readers, into a section of code.
-- **Channels**, which pass values between goroutines. Go’s own advice is “Do not communicate by sharing memory; instead, share memory by communicating.”
+- **Channels**, which pass values between goroutines. Go's own advice is "Do not communicate by sharing memory; instead, share memory by communicating."
 - **Atomics**, in `sync/atomic`, for a single counter or flag.
 
-The **race detector** finds what you missed. Build or test with `-race`, and Go watches every memory access, then prints `WARNING: DATA RACE` with both goroutines’ stacks when two touch the same memory without order. It only sees races that happen during the run, so it needs tests that run goroutines at once.
+The **race detector** finds what you missed. Build or test with `-race`, and Go watches every memory access, then prints `WARNING: DATA RACE` with both goroutines' stacks when two touch the same memory without order, and at least one of them writes. It only sees races that happen during the run, so it needs tests that run goroutines at once.
 
-A **deadlock** is goroutines waiting for each other forever. Go detects it only when every goroutine is stuck: a two-line program that sends on a channel nobody reads dies with `fatal error: all goroutines are asleep - deadlock!`. A server always has goroutines waiting for connections, so its deadlocks are never reported. Its requests just hang, and that’s Break it 4.
+A **deadlock** is goroutines waiting for each other forever. Go detects it only when every goroutine is stuck: a two-line program that sends on a channel nobody reads dies with `fatal error: all goroutines are asleep - deadlock!`. A server always has goroutines waiting for connections, so its deadlocks are never reported. Its requests just hang, and that's Break it 4.
 
 ## Two limits between a request and Postgres
 
@@ -39,12 +39,12 @@ The service has two semaphores, and both are counted resources:
 
 ![Two limits stand between a request and Postgres](../images/ch15-two-limits.png)
 
-- **The connection pool.** `pgxpool` opens at most 4 connections, or one per CPU if that’s more. A request that needs one while all are busy waits in line. Chapter 12 found the Node app’s 10 connections were where its load piled up.
-- **The in-flight limit.** You’ll build it this chapter, in `limit.go`. At most `MAX_IN_FLIGHT` requests, 64 by default, get past it at once. A request that finds every slot taken waits up to 100 ms, then gets a 503 with `Retry-After: 1`.
+- **The connection pool.** `pgxpool` opens at most 4 connections, or one per CPU if that's more. A request that needs one while all are busy waits in line. Chapter 12 found the Node app's 10 connections were where its load piled up.
+- **The in-flight limit.** You'll build it this chapter, in `limit.go`. At most `MAX_IN_FLIGHT` requests, 64 by default, get past it at once. A request that finds every slot taken waits up to 100 ms, then gets a 503 with `Retry-After: 1`.
 
-Why turn requests away? Chapter 12’s knee showed that past saturation, a queue grows and every request in it gets slower. A request that waits 2 seconds has usually been abandoned by its user, and the server still does all its work. Refusing quickly, which is called load shedding, keeps the requests it accepts fast, and tells the client when to retry. It’s different from Chapter 27’s rate limiter, which counts each client’s requests over time; an in-flight limit counts work in progress, whoever sent it. `/health` skips the limit, so a load balancer doesn’t take a busy copy for a dead one.
+Why turn requests away? Chapter 12's knee showed that past saturation, a queue grows and every request in it gets slower. A request that waits 2 seconds has usually been abandoned by its user, and the server still does all its work. Refusing quickly, which is called load shedding, keeps the requests it accepts fast, and tells the client when to retry. It's different from Chapter 27's rate limiter, which counts each client's requests over time; an in-flight limit counts work in progress, whoever sent it. `/health` skips the limit, so a load balancer doesn't take a busy copy for a dead one.
 
-The limit is a buffered channel of `max` slots: sending takes a slot, receiving gives one back. Go’s `select` waits on several channel operations at once, and that’s how a request waits for “a slot, or the timer, or the client giving up”, whichever comes first. One detail: when more than one case is ready, `select` picks one at random. So the limiter first tries for a free slot without waiting, and only then starts the timer.
+The limit is a buffered channel of `max` slots: sending takes a slot, receiving gives one back. Go's `select` waits on several channel operations at once, and that's how a request waits for "a slot, or the timer, or the client giving up", whichever comes first. One detail: when more than one case is ready, `select` picks one at random. So the limiter first tries for a free slot without waiting, and only then starts the timer.
 
 ## Porting without surprises
 
@@ -52,30 +52,30 @@ The Go service must give the same answers as the Node app. Most differences are 
 
 |  | The Node app does | A first Go version does | The fix |
 | --- | --- | --- | --- |
-| A note without tags | `"tags": []` | `"tags": null`, because a nil slice encodes as null | Make the slice empty, not nil |
+| A note without tags | `"tags": []` | `"tags": null` if it appends the tags to a nil slice, which encodes as null | Make the slice empty, not nil |
 | Times | `toISOString()`: UTC, 3 digits, `Z` | `time.RFC3339Nano`: up to 9 digits | `t.UTC().Format("2006-01-02T15:04:05.000Z07:00")` |
 | A note with no owner | `"ownerId": null` | A scan error, or `""` | Scan into a `*string` |
-| `/notes/not-a-uuid` | 404 | 500, because Postgres rejects the value | Check the id’s shape first |
-| `<`, `>` and `&` in a body | Sent as they are | Sent as `\u003c`, `\u003e`, `\u0026` | Nothing: it’s the same JSON value |
+| `/notes/not-a-uuid` | 404 | 500, because Postgres rejects the value | Check the id's shape first |
+| `<`, `>` and `&` in a body | Sent as they are | Sent as `\u003c`, `\u003e`, `\u0026` | Nothing: it's the same JSON value |
 
-The last row is worth knowing, not fixing. Go’s JSON encoder escapes those characters so its output is safe to paste into HTML. A client that parses JSON sees the same string. A test that compares bytes would see a difference, which is why this lab’s parity test compares parsed JSON.
+The last row is worth knowing, not fixing. Go's JSON encoder escapes those characters so its output is safe to embed in an HTML script tag. A client that parses JSON sees the same string. A test that compares bytes would see a difference, which is why this lab's parity test compares parsed JSON.
 
-Times have a trap of their own. Postgres stores microseconds, and JavaScript’s `Date` keeps milliseconds. The Node app prints a note created at `.123987` seconds as `.123Z`, cutting the extra digits. Go’s `.000` layout also cuts, but `t.Round(time.Millisecond)` would print `.124Z`.
+Times have a trap of their own. Postgres stores microseconds, and JavaScript's `Date` keeps milliseconds. The Node app prints a note created at `.123987` seconds as `.123Z`, cutting the extra digits. Go's `.000` layout also cuts, but `t.Round(time.Millisecond)` would print `.124Z`.
 
 ## Read alongside
 
 **Core, this week:**
 
 - **[A Tour of Go](https://go.dev/tour)**: Basics, Methods and interfaces, and Concurrency. Skip Generics for now.
-- **DDIA** chapter 4, section “Modes of Dataflow”, subsection “Dataflow Through Services: REST and RPC”: a service is a contract that clients depend on, whatever language is behind it.
+- **DDIA** chapter 4, section "Modes of Dataflow", subsection "Dataflow Through Services: REST and RPC": a service is a contract that clients depend on, whatever language is behind it.
 - **AlgoMaster** Go: [Goroutine Basics](https://algomaster.io/learn/go/goroutine-basics), [Goroutines vs Threads](https://algomaster.io/learn/go/goroutine-vs-threads), [Channel Basics](https://algomaster.io/learn/go/channel-basics), [Buffered Channels](https://algomaster.io/learn/go/buffered-channels), [Select Statement](https://algomaster.io/learn/go/select-statement), [Mutex](https://algomaster.io/learn/go/mutex), [Race Detector](https://algomaster.io/learn/go/race-detector), [Context Basics](https://algomaster.io/learn/go/context-basics), [HTTP Middleware](https://algomaster.io/learn/go/http-middleware) and [Enhanced ServeMux](https://algomaster.io/learn/go/enhanced-servemux).
-- **Free:** [Effective Go](https://go.dev/doc/effective_go), the Go blog’s [Share Memory By Communicating](https://go.dev/blog/codelab-share), and the [Data Race Detector](https://go.dev/doc/articles/race_detector) docs.
+- **Free:** [Effective Go](https://go.dev/doc/effective_go), the Go blog's [Share Memory By Communicating](https://go.dev/blog/codelab-share), and the [Data Race Detector](https://go.dev/doc/articles/race_detector) docs.
 
 **Go deeper:**
 
-- **DDIA** chapter 4, “Modes of Dataflow”, subsection “Dataflow Through Databases”: two programs that share one database share its schema too.
+- **DDIA** chapter 4, "Modes of Dataflow", subsection "Dataflow Through Databases": two programs that share one database share its schema too.
 - **AlgoMaster** Go: [errors.Is & errors.As](https://algomaster.io/learn/go/errors-is-as), [Nil vs Empty Slices](https://algomaster.io/learn/go/nil-vs-empty-slices), [defer](https://algomaster.io/learn/go/defer), [Goroutine Leaks](https://algomaster.io/learn/go/goroutine-leaks), [GMP Scheduler](https://algomaster.io/learn/go/gmp-scheduler), [Request Context](https://algomaster.io/learn/go/request-context), [Graceful Shutdown](https://algomaster.io/learn/go/graceful-shutdown), [httptest](https://algomaster.io/learn/go/httptest), [Table-Driven Tests](https://algomaster.io/learn/go/table-driven-tests), [Connection Pooling](https://algomaster.io/learn/go/connection-pooling), [Worker Pools](https://algomaster.io/learn/go/worker-pools) and [Common Mistakes](https://algomaster.io/learn/go/common-mistakes). Operating Systems: [Processes vs Threads](https://algomaster.io/learn/operating-systems/processes-vs-threads), [Deadlock: Conditions, Detection, and Prevention](https://algomaster.io/learn/operating-systems/deadlock) and [Buffering and Backpressure](https://algomaster.io/learn/operating-systems/buffering-and-backpressure). System Design: [Circuit Breaker Pattern](https://algomaster.io/learn/system-design/circuit-breaker-pattern).
-- **Free:** the Go blog on [Context](https://go.dev/blog/context), [Pipelines and cancellation](https://go.dev/blog/pipelines), [Routing Enhancements for Go 1.22](https://go.dev/blog/routing-enhancements) and [Structured Logging with slog](https://go.dev/blog/slog). Rob Pike’s talk [Go Concurrency Patterns](https://go.dev/talks/2012/concurrency.slide). [The Go Memory Model](https://go.dev/ref/mem). The docs for [net/http](https://pkg.go.dev/net/http) and [pgxpool](https://pkg.go.dev/github.com/jackc/pgx/v5/pgxpool). The SRE book’s [Handling Overload](https://sre.google/sre-book/handling-overload/), on why a server should refuse work it can’t finish in time.
+- **Free:** the Go blog on [Context](https://go.dev/blog/context), [Pipelines and cancellation](https://go.dev/blog/pipelines), [Routing Enhancements for Go 1.22](https://go.dev/blog/routing-enhancements) and [Structured Logging with slog](https://go.dev/blog/slog). Rob Pike's talk [Go Concurrency Patterns](https://go.dev/talks/2012/concurrency.slide). [The Go Memory Model](https://go.dev/ref/mem). The docs for [net/http](https://pkg.go.dev/net/http) and [pgxpool](https://pkg.go.dev/github.com/jackc/pgx/v5/pgxpool). The SRE book's [Handling Overload](https://sre.google/sre-book/handling-overload/), on why a server should refuse work it can't finish in time.
 
 ## Lab
 
@@ -91,14 +91,14 @@ The first run downloads pgx, the Postgres driver, into Go's module cache. The co
 
 - `main.go` and `server.go`, which are complete: the server, its middleware, and a graceful shutdown like Chapter 5's
 - `auth.go`, `notes.go` and `limit.go`, the starters
-- `helpers_test.go`, `notes_test.go`, `limit_test.go` and `parity_test.go`, the 15 tests, and `testdata/node-server.mjs`
+- `helpers_test.go`, `notes_test.go`, `limit_test.go` and `parity_test.go`, the 18 tests, and `testdata/node-server.mjs`
 - `go.mod` and `go.sum`, which pin pgx
 
-The tests use `TEST_DATABASE_URL`, as the Node tests do, and make their own database, `notes_test_ch15_go`. The parity test starts your Node app from Chapters 3 to 13 against that database, so `node` must be on your PATH, and `npm ci` must have run in `notes-app/`. All 15 tests fail.
+The tests use `TEST_DATABASE_URL`, as the Node tests do, and make their own database, `notes_test_ch15_go`. The parity test starts your Node app from Chapters 3 to 13 against that database, so `node` must be on your PATH, and `npm ci` must have run in `notes-app/`. All 18 tests fail.
 
 ### Step 1: who is asking
 
-In `auth.go`, write `userForToken` and `requireUser`. They do what Chapter 6's `userForToken` and `requireUser` do: read the `sid` cookie, hash it with SHA-256, and find a live session. Each request runs this as its own goroutine, and `r.Context()` carries the request's lifetime: pass it to every query, so a request whose client hangs up stops its queries too. `requireUser` stores the user in the request's context, where `userFrom` reads it back.
+In `auth.go`, write `userForToken` and `requireUser`. They do what the Node app's `userForToken` and `requireUser` do: read the `sid` cookie, hash it with SHA-256, and find a live session. Each connection gets its own goroutine, which runs its requests one after another, and `r.Context()` carries the request's lifetime: pass it to every query, so a request whose client hangs up stops its queries too. `requireUser` stores the user in the request's context, where `userFrom` reads it back. `QueryRow(...).Scan(...)` reads one row into your variables, in order, and returns `pgx.ErrNoRows` when there is none; `errors.Is` checks for it.
 
 ### Step 2: the note
 
@@ -136,14 +136,14 @@ type note struct {
 //   - An unexpected database error: s.fail(w, r, err).
 //
 // TODO: write it. userFrom(r.Context()) is the user, and r.PathValue("id") is the id. Take the query
-// from get() in store-pg.mjs, with the tags aggregated in it, and cast the uuid columns to text so they
-// scan into strings. Tags must be [] in the JSON when a note has none, never null.
+// from store-pg.mjs: SELECT_NOTES, which aggregates the tags, with getWith()'s WHERE clause. Tags must
+// be [] in the JSON when a note has none, never null.
 func (s *server) getNote(w http.ResponseWriter, r *http.Request) {
 	writeError(w, http.StatusNotImplemented, "not_implemented", "getNote is not written yet")
 }
 ```
 
-Take the SQL from `get()` in `store-pg.mjs`. `QueryRow(...).Scan(...)` scans one row into your variables, in order, and returns `pgx.ErrNoRows` when there's none; `errors.Is` checks for it. Run `go test -skip Limit ./...` as you go: it runs every test but the limiter's.
+Take the SQL from `store-pg.mjs`: `SELECT_NOTES`, with the `WHERE` clause of `getWith()`. Run `go test -skip Limit ./...` as you go: it runs every test but the limiter's.
 
 ### Step 3: both services, side by side
 
@@ -165,7 +165,7 @@ curl -s -b "sid=$SID" localhost:8080/notes/$ID
 curl -s -b "sid=$SID" localhost:8090/notes/$ID
 ```
 
-The two answers are the same JSON, apart from Go's `\u003cb\u003e` for `<b>`. Each request also prints a JSON log line in the Go service's terminal. If the email is taken, sign in at `/auth/login` instead.
+The two answers are the same JSON, apart from Go's `\u003cb\u003e` for `<b>`, and `\u0026` for `&`. Each request also prints a JSON log line in the Go service's terminal. If the email is taken, sign in at `/auth/login` instead.
 
 ### Step 4: the in-flight limit
 
@@ -200,7 +200,7 @@ func limitInFlight(max int, maxWait time.Duration) func(http.Handler) http.Handl
 }
 ```
 
-`newServer` wraps the note route in your limiter, and `main.go` gives it `MAX_IN_FLIGHT` slots, 64 unless you set it. The limiter's tests use a handler that holds requests until the test lets them go, so they check exactly when a request is let in, turned away, or never run.
+`newServer` wraps the note route in your limiter, and `main.go` gives it `MAX_IN_FLIGHT` slots, 64 unless you set it, and 0 turns the limit off. The limiter's tests use a handler that holds requests until the test lets them go, so they check exactly when a request is let in, turned away, or never run.
 
 ### Step 5: the race detector
 
@@ -211,7 +211,7 @@ go vet ./...
 go test -race ./...
 ```
 
-All 15 tests pass. `-race` makes them slower, so most teams run it in CI rather than on every save.
+All 18 tests pass. `-race` makes them slower, so most teams run it in CI rather than on every save.
 
 <details><summary>Hint 1: a pointer for "no filter"</summary>
 
@@ -239,8 +239,8 @@ It prints both answers. If the Node app didn't start, it prints the Node app's e
 
 1. **No id check.** Remove the `uuidPattern` check from `getNote`. The malformed-id test fails with `GET /notes/not-a-uuid: got 500, want 404`. Run the service and request that path: its log line shows the cause, `ERROR: invalid input syntax for type uuid: "not-a-uuid" (SQLSTATE 22P02)`.
 2. **Give the slot back without `defer`.** In `limitInFlight`, call `next.ServeHTTP(w, r)` and then take from the channel on the next line. The panic test fails with `after a handler panicked, the next request got 503: the panic skipped the code that gives the slot back. Use defer`. With a limit of 1, one crash makes the service refuse everything.
-3. **Count with a plain `int`.** Replace the channel with an `inFlight` counter that each request checks, increments and decrements. Without `-race`, only the gave-up test fails. With `go test -race`, the output shows `WARNING: DATA RACE` five times, and three more tests fail with `race detected during execution of test`.
-4. **A deadlock nobody reports.** In `requireUser`, take a connection with `s.db.Acquire(r.Context())`, and keep it, with a deferred `Release`, while `next.ServeHTTP` runs. Start the service with a pool of one connection, `DATABASE_URL='postgres://localhost/notes_dev?pool_max_conns=1'`, and request a note. The request holds the only connection and waits for a second one. In this book’s sandbox, `curl -m 5` gave up with `curl: (28) Operation timed out after 5002 milliseconds with 0 bytes received`, and the service logged `context canceled` 5 seconds later, when curl hung up. Go reported nothing, because the server’s other goroutines were still alive.
+3. **Count with a plain `int`.** Replace the channel with an `inFlight` counter that each request checks, increments and decrements. Without `-race`, usually only the gave-up test fails. With `go test -race`, the output shows `WARNING: DATA RACE` four to eight times, and three more tests fail with `race detected during execution of test`.
+4. **A deadlock nobody reports.** In `requireUser`, take a connection with `s.db.Acquire(r.Context())`, and keep it, with a deferred `Release`, while `next.ServeHTTP` runs. Start the service with a pool of one connection, `DATABASE_URL='postgres://localhost/notes_dev?pool_max_conns=1'`, and request a note. The request holds the only connection and waits for a second one. In this book's sandbox, `curl -m 5` gave up with `curl: (28) Operation timed out after 5002 milliseconds with 0 bytes received`, and the service logged `context canceled` when curl hung up, 5 seconds after the request began. Go reported nothing, because the server's other goroutines were still alive.
 
 ## Check
 
@@ -248,7 +248,7 @@ It prints both answers. If the Node app didn't start, it prints the Node app's e
 
 <details><summary>Answer</summary>
 
-`n++` is three steps: read `n`, add 1, write it back. Two goroutines can both read 5 and both write 6, losing an increment. On Node this can’t happen, because no other code runs in the middle of a synchronous step. In Go, guard the counter with a mutex, or use `atomic.Int64`.
+`n++` is three steps: read `n`, add 1, write it back. Two goroutines can both read 5 and both write 6, losing an increment. On Node this can't happen, because no other code runs in the middle of a synchronous step. In Go, guard the counter with a mutex, or use `atomic.Int64`.
 
 </details>
 
@@ -264,7 +264,7 @@ Clients parse JSON, so the contract is the value, not the bytes. Go escapes `<`,
 
 <details><summary>Answer</summary>
 
-Otherwise it takes the next free slot and does all the work for a response nobody will read, while a live request waits behind it. Under overload that’s exactly the wrong trade. Waiting on `r.Context().Done()` in the same `select` drops the request the moment the server notices the hang-up.
+Otherwise it takes the next free slot and does all the work for a response nobody will read, while a live request waits behind it. Under overload that's exactly the wrong trade. Waiting on `r.Context().Done()` in the same `select` drops the request the moment the server notices the hang-up.
 
 </details>
 
@@ -272,27 +272,27 @@ Otherwise it takes the next free slot and does all the work for a response nobod
 
 <details><summary>Answer</summary>
 
-When several cases of a `select` are ready, Go picks one at random. With a very short `maxWait`, the timer can already have fired when a slot is free too, and the request would be refused half the time for no reason. The first, non-blocking try takes any free slot, and the timer only matters when there’s none.
+When several cases of a `select` are ready, Go picks one at random. With a very short `maxWait`, the timer can already have fired when a slot is free too, and the request would be refused half the time for no reason. The first, non-blocking try takes any free slot, and the timer only matters when there's none.
 
 </details>
 
-**5. Go detects some deadlocks and crashes the program. Why didn’t it detect Break it 4’s?**
+**5. Go detects some deadlocks and crashes the program. Why didn't it detect Break it 4's?**
 
 <details><summary>Answer</summary>
 
-The runtime reports a deadlock only when every goroutine is blocked. In a server, goroutines waiting on the network, for new connections or for the timer that ends a request, are still alive, so the program as a whole isn’t stuck. The stuck request just hangs. Timeouts, and metrics such as the pool’s wait count, are how you find these in production.
+The runtime reports a deadlock only when every goroutine is blocked. In a server, goroutines waiting on the network, for new connections or for the timer that ends a request, are still alive, so the program as a whole isn't stuck. The stuck request just hangs. Timeouts, and metrics such as the pool's wait count, are how you find these in production.
 
 </details>
 
 ## Hard problems
 
-**1. Port the list, with shared cursors.** Port `GET /notes` with `limit`, `cursor` and `tag`, as in Chapter 10. A cursor is a contract too: a cursor that the Node app made must work in the Go service, and the other way round. Done when the parity test covers the first page, the next page by each service’s cursor, a tag filter, and a cursor used with the wrong tag.
+**1. Port the list, with shared cursors.** Port `GET /notes` with `limit`, `cursor` and `tag`, as in Chapter 10. A cursor is a contract too: a cursor that the Node app made must work in the Go service, and the other way round. Done when the parity test covers the first page, the next page by each service's cursor, a tag filter, and a cursor used with the wrong tag.
 
-**2. Strangle one route.** Put the Go service in Chapter 13’s `compose.yaml`, with a multi-stage `Dockerfile` that builds a static binary and copies it into a small image. Then route only `GET /notes/{id}` to it in `deploy/nginx.conf`, and everything else to the Node copies, which is how a strangler-fig migration starts. Done when Chapter 12’s load test passes through nginx, and the Go service’s logs show it served the single-note reads.
+**2. Strangle one route.** Put the Go service in Chapter 13's `compose.yaml`, with a multi-stage `Dockerfile` that builds a static binary and copies it into a small image. Then route only `GET /notes/{id}` to it in `deploy/nginx.conf`, and everything else to the Node copies, which is how a strangler-fig migration starts. First list what else differs: Express also sends a weak `ETag` and answers 304 to `If-None-Match`, and it accepts a trailing slash, which the Go mux answers with a plain-text 404. Done when Chapter 12's load test passes through nginx, and the Go service's logs show it served the single-note reads.
 
-**3. Node or Go, measured.** Run Chapter 12’s k6 test against `GET /notes/{id}` alone, at the same rates, once against the Node app and once against the Go service, on the same database. Done when your write-up gives both knees, both p99s below the knee, and the CPU each used, and explains the difference by where each spends its time.
+**3. Node or Go, measured.** Run Chapter 12's k6 test against `GET /notes/{id}` alone, at the same rates, once against the Node app and once against the Go service, on the same database. Done when your write-up gives both knees, both p99s below the knee, and the CPU each used, and explains the difference by where each spends its time.
 
-**4. Shed load, and prove it.** Start the Go service with `MAX_IN_FLIGHT=4`, and drive it past its knee with k6. Done when your write-up compares the p99 of the requests that got a 200, with the limit and without it, at the same rate, and says how many got a 503.
+**4. Shed load, and prove it.** Start the Go service with `MAX_IN_FLIGHT=4`, and drive it past its knee with k6. Done when your write-up compares the p99 of the requests that got a 200, with the limit and without it (`MAX_IN_FLIGHT=0`), at the same rate, and says how many got a 503.
 
 **5. A goroutine leak.** This handler is meant to give up after one second:
 
@@ -313,7 +313,7 @@ What happens to each goroutine it starts when the timeout wins, and how do you f
 
 <details><summary>Answer</summary>
 
-When the timeout wins, nobody ever receives from `result`. The goroutine finishes `expensiveCall()` after 5 seconds, then blocks forever on `result <- ...`, because an unbuffered send waits for a receiver. Every timed-out request leaks one goroutine, and its memory, until the process restarts. Make the channel buffered, `make(chan string, 1)`, so the send always completes. Better still, pass `r.Context()` to `expensiveCall`, so it stops working when nobody wants the answer.
+When the timeout wins, nobody ever receives from `result`. The goroutine finishes `expensiveCall()` after 5 seconds, then blocks forever on `result <- ...`, because an unbuffered send waits for a receiver. Every timed-out request leaks one goroutine, and its memory, until the process restarts. Make the channel buffered, `make(chan string, 1)`, so the send always completes. Also pass `r.Context()` to `expensiveCall`, so it stops working when nobody wants the answer. The context alone is not enough: the goroutine would still block forever on its send.
 
 </details>
 
@@ -323,9 +323,9 @@ In `notes/ch15.md`, compare the Node and Go versions of the endpoint, line by li
 
 ## At work
 
-For a service you work with that’s written in Go, Java or C++, or for any you can read:
+For a service you work with that's written in Go, Java or C++, or for any you can read:
 
-1. Find how it limits work in flight: a semaphore, a bounded queue, a thread pool’s size, or nothing.
+1. Find how it limits work in flight: a semaphore, a bounded queue, a thread pool's size, or nothing.
 2. Find what it does when that limit is reached: wait, reject, or fall over. Look for the status code it returns.
 3. Find how its tests catch data races, if they do.
 4. Ask its owner what happened the last time a dependency got slow, and whether requests piled up.

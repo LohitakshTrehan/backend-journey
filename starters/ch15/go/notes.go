@@ -29,8 +29,8 @@ type note struct {
 //   - An unexpected database error: s.fail(w, r, err).
 //
 // TODO: write it. userFrom(r.Context()) is the user, and r.PathValue("id") is the id. Take the query
-// from get() in store-pg.mjs, with the tags aggregated in it, and cast the uuid columns to text so they
-// scan into strings. Tags must be [] in the JSON when a note has none, never null.
+// from store-pg.mjs: SELECT_NOTES, which aggregates the tags, with getWith()'s WHERE clause. Tags must
+// be [] in the JSON when a note has none, never null.
 func (s *server) getNote(w http.ResponseWriter, r *http.Request) {
 	writeError(w, http.StatusNotImplemented, "not_implemented", "getNote is not written yet")
 }
