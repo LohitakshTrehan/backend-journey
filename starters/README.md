@@ -53,7 +53,7 @@ npm install @grpc/grpc-js @grpc/proto-loader
 npm install --save-dev @apidevtools/swagger-parser ajv ajv-formats
 ```
 
-**Chapter 11** adds the `telemetry.mjs` starter, `otel.mjs`, which starts OpenTelemetry, and the tests with their in-memory helper. It needs Docker, for Grafana's stack, and these packages, pinned to the versions the chapter was tested with:
+**Chapter 11** adds the `telemetry.mjs` starter, `otel.mjs`, which starts OpenTelemetry, and the tests with their in-memory helper. It needs Docker, for Grafana's stack (with Colima, also Homebrew's Compose and Buildx plugins: the chapter's Lab says how), and these packages, pinned to the versions the chapter was tested with:
 
 ```bash
 cp -R starters/ch11/. notes-app/

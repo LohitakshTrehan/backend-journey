@@ -60,7 +60,7 @@ Chapter 3 promised this: because the app keeps nothing between requests, any cop
 
 In `compose.yaml`, `deploy.replicas: 3` starts three copies of the app, and Docker's own DNS answers the name `app` with all three addresses. The nginx container takes requests on port 8080 and hands them to the copies in turn, which is called round robin. In the lab, 9 requests went 3 to each copy.
 
-When a copy dies, nginx tries the next one, but only when that's safe. If it can't connect to a copy, it sends the request to the next, whatever the method. If it had already sent the request when the copy died, it tries again only for a GET or another safe method. It won't resend a POST that it already sent, because the dead copy may have created the note before it died. That's the retry problem from Chapter 10, and an idempotency key is what makes a client's own retry safe. In the lab, 3,000 GETs ran while one copy was killed, and all 3,000 got a 200.
+When a copy dies, nginx tries the next one, but only when that's safe. If it can't connect to a copy, it sends the request to the next, whatever the method. If it had already sent the request when the copy died, it tries again for any method except POST, PATCH and LOCK, the ones nginx treats as not idempotent. It won't resend a POST that it already sent, because the dead copy may have created the note before it died. A resent DELETE does no harm, though it can answer 404 if the dying copy had already deleted the note. That's the retry problem from Chapter 10, and an idempotency key is what makes a client's own retry safe. In the lab, 3,000 GETs ran while one copy was killed, and all 3,000 got a 200.
 
 Running copies changes a few things that earlier chapters promised:
 
@@ -102,7 +102,7 @@ Kubernetes grew out of lessons from Borg, which runs Google's services, as the p
 
 ## Lab
 
-You installed Docker in Chapter 11. From the repo root:
+You installed Docker in Chapter 11. This lab also needs Compose: check that `docker compose version` prints a version. If Docker says `compose` isn't a docker command, go back to Chapter 11's install step for the Compose and Buildx plugins. Then, from the repo root:
 
 ```bash
 cp -R starters/ch13/. notes-app/
@@ -115,10 +115,10 @@ The copy adds these files and replaces none:
 - `supervisor.mjs`, the starter, and `fixtures/supervised-child.mjs`, a stand-in server for its tests
 - `Dockerfile`, a starter, and `.dockerignore`, which is complete
 - `compose.yaml` and `deploy/nginx.conf`, which are complete
-- `test/ch13.test.mjs`, the 6 supervisor tests
+- `test/ch13.test.mjs`, the 8 supervisor tests
 - `test/ch13-docker.test.mjs`, 4 tests that build the image and start `compose.yaml`. They take a minute or two, so they run only when you ask.
 
-All 100 earlier tests still pass. The 6 supervisor tests fail, and the 4 Docker tests are reported as skipped.
+All 100 earlier tests still pass. The 8 supervisor tests fail, and the 4 Docker tests are reported as skipped.
 
 ### Step 1: the supervisor
 
@@ -178,7 +178,7 @@ if (import.meta.filename === process.argv[1]) {
 }
 ```
 
-The tests run the fixture in four moods: steady, crashing once, crashing every time, and ignoring SIGTERM. When they pass, run three copies of the real server on ports 8081 to 8083, with your usual `DATABASE_URL` and `REDIS_URL` set:
+The tests run the fixture in four moods: steady, crashing once, crashing every time, and ignoring SIGTERM. When they pass, run three copies of the real server on ports 8081 to 8083, with your usual `DATABASE_URL` and `REDIS_URL` set, but not `GRPC_PORT`: three copies can't share one gRPC port, so two of them would crash at start until the supervisor gave up on them.
 
 ```bash
 COPIES=3 BASE_PORT=8081 node supervisor.mjs server.mjs
@@ -210,13 +210,15 @@ Finish it, then build and try it. `/health` needs no database, so any well-forme
 docker build -t notes-app .
 docker run --rm notes-app id -u
 docker run -d --name notes-try -p 8080:8080 -e DATABASE_URL=postgres://nobody@localhost/none notes-app
-curl localhost:8080/health
+until curl -sf localhost:8080/health; do sleep 0.2; done
 docker stop notes-try
 docker logs notes-try
 docker rm notes-try
 ```
 
 `id -u` prints 1000, not 0. `docker stop` returns in well under a second, and the log ends with `shutdown complete`.
+
+The `until` loop waits for the server to answer before anything stops it. A container takes a moment to start, and until `server.mjs` has set up its SIGTERM handler, Node, as PID 1, ignores SIGTERM. Stop it in that moment, and `docker stop` waits 10 seconds and kills it, just like Break it 1, even with a correct Dockerfile.
 
 ### Step 3: three copies behind nginx
 
@@ -254,7 +256,7 @@ docker compose ps
 for i in 1 2 3 4 5 6 7 8 9; do curl -s -o /dev/null -D - localhost:8080/health | grep -i x-upstream; done
 ```
 
-nginx adds an `X-Upstream` header that names the copy that answered, so you can watch it take turns. Sign up at `http://localhost:8080` and use the app, then open Grafana on port 3000: the metrics now come from three instances.
+nginx adds an `X-Upstream` header with the address of the copy that answered, so you can watch it take turns; a request it retried lists two addresses. Sign up at `http://localhost:8080` and use the app, then open Grafana on port 3000: the metrics now come from three instances. If nginx fails to start, complaining about `resolve`, your `nginx:alpine` image is older than nginx 1.27.3: run `docker compose pull`, and start again.
 
 Now run the Docker tests:
 
@@ -262,7 +264,7 @@ Now run the Docker tests:
 DOCKER_TESTS=1 node --test test/ch13-docker.test.mjs
 ```
 
-They build the image, check it as you did by hand, start their own copy of the stack under the project name `notes-test`, and remove it when they finish. Stop your own stack first, with `docker compose down`, because both use port 8080.
+They build the image, check it as you did by hand, start their own copy of the stack under the project name `notes-test`, and remove its containers and volumes when they finish. The images stay, so the next run is faster. Stop your own stack first, with `docker compose down`, because both use port 8080.
 
 ### Step 4: crash a copy
 
@@ -331,7 +333,7 @@ Docker treats `docker stop` and `docker kill` as a person stopping the container
 
 <details><summary>Answer</summary>
 
-nginx can't know whether the dead copy acted on the POST before it died. Resending it might create the note twice. A GET changes nothing, so trying it again is safe. Making a POST safe to repeat is the client's job, with an idempotency key, as in Chapter 10.
+nginx can't know whether the dead copy acted on the POST before it died. Resending it might create the note twice. A GET changes nothing, so trying it again is safe. Making a POST safe to repeat is the client's job, with an idempotency key, as in Chapter 10. nginx does resend the other methods, DELETE and PUT included, because HTTP defines them as idempotent; only POST, PATCH and LOCK are held back.
 
 </details>
 
@@ -339,13 +341,13 @@ nginx can't know whether the dead copy acted on the POST before it died. Resendi
 
 <details><summary>Answer</summary>
 
-The guard is a map of promises in one process's memory. Each copy has its own map, so each lets one load through for the same key. Guarding across processes needs something they all share, such as a lock or a lease in Redis, as Chapter 8's Hard problems describe.
+The guard is a map of promises in one process's memory. Each copy has its own map, so each lets one load through for the same key. Guarding across processes needs something they all share, such as a lock or a lease in Redis, as Chapter 8 mentioned.
 
 </details>
 
 ## Hard problems
 
-**1. A load balancer of your own.** Write `balancer.mjs`: an HTTP proxy that sends requests to the supervisor's copies in turn. If connecting to a copy fails, skip that copy for 10 seconds, and retry the request on the next copy, but only for GET and HEAD. Done when a test kills one copy during 300 GETs and all 300 succeed, while a POST that was in flight to the dead copy gets a 502.
+**1. A load balancer of your own.** Write `balancer.mjs`: an HTTP proxy that sends requests to the supervisor's copies in turn. If connecting to a copy fails, skip that copy for 10 seconds, and retry the request on the next copy, whatever its method, because the dead copy never saw it. If a copy dies after it received a request, retry only a GET or a HEAD. Done when a test kills one copy during 300 GETs and all 300 succeed, while a POST that was in flight to the dead copy gets a 502.
 
 **2. A rolling deploy.** Replace the app's three copies with a new image, one at a time, so that no request fails: start a new copy, wait until it's healthy, then stop an old one. Compose won't do that for you, so write a script around `docker compose`. Done when Chapter 12's load test, running at 100 requests a second through the whole deploy, reports 0 failed requests.
 

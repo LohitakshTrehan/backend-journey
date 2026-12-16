@@ -100,7 +100,22 @@ At Google, tracing began with Dapper, whose 2010 paper is in the reading below, 
 
 ## Lab
 
-This chapter needs Docker, to run Grafana's stack, so install it now (`brew install colima docker && colima start`, or Docker Desktop). Chapter 13 explains what a container is. Then, from the repo root:
+This chapter needs Docker, to run Grafana's stack, so install it now: Docker Desktop, which comes with everything, or Colima with Homebrew's Docker tools. Chapter 13 explains what a container is. With Colima:
+
+```bash
+brew install colima docker docker-compose docker-buildx
+colima start
+```
+
+Homebrew installs Compose and Buildx as plugins, and Chapter 13 needs both. Tell Docker where they are: add `cliPluginsExtraDirs` to `~/.docker/config.json`, or create the file with just this, using the folder that `brew --prefix` prints (`/opt/homebrew` on Apple silicon, `/usr/local` on Intel Macs):
+
+```json
+{
+  "cliPluginsExtraDirs": ["/opt/homebrew/lib/docker/cli-plugins"]
+}
+```
+
+Then `docker compose version` prints a version. From the repo root:
 
 ```bash
 cp -R starters/ch11/. notes-app/

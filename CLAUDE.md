@@ -40,8 +40,8 @@ Style: plain words, and try for one idea per sentence. Sentence length is a soft
 - Fact-check claims against primary sources: RFCs, official docs, the DDIA table of contents. Label estimates as approximate.
 - Before publishing a part, have a fresh reviewer (a subagent) read each chapter adversarially for technical errors, then fix what it finds.
 - Record anything not verified in `book/ERRATA.md`, and log every correction there.
-- **Fresh reviews:** run one reviewer subagent per one or two chapters, in parallel. Give each the chapter, its starters, the reference solutions, and a scratch folder; reviewers report and never edit. Reproduce every finding yourself before fixing it.
-- **Starting states:** a chapter starts from the reference app at the end of the previous chapter (from `reference-solutions`, with `earlier-versions/chNN-*` swapped in) plus `starters/chNN/`. Recount whenever a test changes. Current counts: Chapter 1's lab fails 5 of 5, Chapter 2's 4 of 4; Chapter 3 passes 1 of 12; Chapter 4 fails 8 of its 10 new tests; Chapter 5 fails 6 of 28; Chapter 6 fails 26 of 48; Chapter 7 fails 6 of its 7; Chapter 8 5 of 7; Chapter 9 all 8; Chapter 10 14 of 15; Chapter 11 all 11; Chapter 12 3 of 4; Chapter 13 all 6, with its 4 Docker tests skipped (all 4 fail with `DOCKER_TESTS=1` and the starter `Dockerfile`).
+- **Fresh reviews:** run one reviewer subagent per one or two chapters, in parallel. Give each the chapter, its starters, the reference solutions, and a scratch folder; reviewers report and never edit. Reproduce every finding yourself before fixing it. Give each reviewer its own base database (`TEST_DATABASE_URL=postgres://postgres@127.0.0.1/review11_base`, created first): `freshDatabase` names each test file's database after the base, and two runs on the same base drop each other's databases. Ask reviewers to write mutants (wrong implementations) and report any the tests accept.
+- **Starting states:** a chapter starts from the reference app at the end of the previous chapter (from `reference-solutions`, with `earlier-versions/chNN-*` swapped in) plus `starters/chNN/`. `tools/build_state.sh N DEST` rebuilds Chapter 6 to 13 starting states (its header says how). Recount whenever a test changes. Current counts: Chapter 1's lab fails 5 of 5, Chapter 2's 4 of 4; Chapter 3 passes 1 of 12; Chapter 4 fails 8 of its 10 new tests; Chapter 5 fails 6 of 28; Chapter 6 fails 26 of 48; Chapter 7 fails 6 of its 7; Chapter 8 5 of 7; Chapter 9 all 8; Chapter 10 14 of 15; Chapter 11 all 11; Chapter 12 3 of 4; Chapter 13 all 8, with its 4 Docker tests skipped (all 4 fail with `DOCKER_TESTS=1` and the starter `Dockerfile`).
 - **Tests that spawn processes or open sockets** get a `{ timeout }` and close their sockets in `after`, so a learner's bug fails with a message instead of hanging.
 - **Sentence length:** `python3 tools/sentence_lengths.py` lists any sentence over 50 words.
 
@@ -65,6 +65,7 @@ Verified on 2026-12-15: containers run, user-defined networks work, and publishe
     Never put this workaround in the book's Dockerfiles: the owner's laptop doesn't need it.
 4. **Chapter 13's Docker tests** in the sandbox: work in a throwaway copy of the reference app, build `notes-app:test` with `Dockerfile.sandbox`, change the test's `docker('build', ...)` line to build that way, and replace each `build: .` in `compose.yaml` with `image: notes-app:test`. Tag mirrored images under their normal names first (`docker tag mirror.gcr.io/library/node:22-slim node:22-slim`, and the same for `postgres:16-alpine`, `redis:7-alpine`, `nginx:alpine` and `grafana/otel-lgtm`), so the book's files work unchanged.
 5. **Chapter 11's Grafana stack:** `mirror.gcr.io/grafana/otel-lgtm` (about 1 GB to download, 3.8 GB on disk). Prometheus inside it answers on port 9090 only inside the container: query it with `docker exec <container> curl -s http://127.0.0.1:9090/api/v1/query ...`, and Tempo with port 3200. Its Pyroscope component once failed to start; a restart fixed it.
+6. **For the learner's Mac**, which the book targets: Homebrew's `docker` formula is only the client. Chapter 11 installs `docker-compose` and `docker-buildx` too, and adds `cliPluginsExtraDirs` to `~/.docker/config.json`; later chapters can rely on `docker compose`. Any snippet that starts a container and then stops or signals it must first wait for it to answer (`until curl -sf ...`): a SIGTERM that arrives before Node has its handler is ignored by PID 1.
 
 ## Decisions
 
@@ -164,7 +165,7 @@ Keep these when writing those chapters:
 
 ## Repo layout and sync
 
-- `tools/` holds `postprocess_book.py` (doc export to `book/`), `check_quotes.py`, `doc_code_ops.py` and `sentence_lengths.py`. Each script's docstring explains its use.
+- `tools/` holds `postprocess_book.py` (doc export to `book/`), `check_quotes.py`, `doc_code_ops.py`, `sentence_lengths.py` and `build_state.sh` (rebuilds a chapter's starting state). Each script's docstring explains its use.
 - `book/` is the Markdown export of the doc. After any doc edit:
   1. Export each changed tab with the Claude Docs `export` tool, as markdown. It saves a file.
   2. Run `python3 tools/postprocess_book.py EXPORTED.md book/<path>.md`. It turns toggle bullets back into `<details>` blocks and swaps `*Diagram: ...*` placeholders for images.
@@ -176,8 +177,8 @@ Keep these when writing those chapters:
 
 ## Progress
 
-- Written: Start here, Part I (Chapters 1 to 5), and Part II (Chapters 6 to 13). 106 tests pass with the reference solutions: Part I 28, Ch 6 20, Ch 7 7, Ch 8 7, Ch 9 8, Ch 10 15, Ch 11 11, Ch 12 4, Ch 13 6, plus Ch 13's 4 Docker tests with `DOCKER_TESTS=1`.
-- **Pending: the fresh adversarial review of Chapters 11 to 13.** Three reviewers started on 2026-12-16 and all stopped at the account's usage limit before reporting. Run it next: one reviewer per chapter, with the workspaces described under Verification standard, then reproduce and fix each finding, re-export, and update ERRATA.
+- Written: Start here, Part I (Chapters 1 to 5), and Part II (Chapters 6 to 13). 108 tests pass with the reference solutions: Part I 28, Ch 6 20, Ch 7 7, Ch 8 7, Ch 9 8, Ch 10 15, Ch 11 11, Ch 12 4, Ch 13 8, plus Ch 13's 4 Docker tests with `DOCKER_TESTS=1`.
+- Chapters 11 to 13 had their fresh review on 2026-12-16 (one reviewer per chapter); every finding was reproduced and fixed, as logged in ERRATA. Part II is complete and reviewed.
 - Part I had a fresh review on 2026-12-16 (three parallel reviewers); every finding was reproduced and fixed, as logged in ERRATA. Chapter 1's lab now has 5 tests, Chapter 2's 4.
 - Next, after that review: Part III, from Chapter 14 (Go in a week). Every Part III chapter cites DDIA, so ask the owner to upload the PDF again. Part V (AI) comes after Part IV.
 - Chapter 6 changed the app's contract: `createApp({ store, auth, ... })` requires `auth`, and tests that aren't about sign-in pass `fakeAuth()` from `test/helpers.mjs`. Store methods take `{ ownerId }`. Keep this in every later chapter's tests.
@@ -190,7 +191,7 @@ Keep these when writing those chapters:
   - Test helpers: `test/db.mjs` gives each Postgres test file its own database (Ch 4); `test/redis.mjs` gives each Redis test file its own key prefix (Ch 8).
   - From Chapter 8 on, chapters ship no replacement `server.mjs`; each chapter shows the lines to add.
 - Chapters 11 to 13 added to the contract:
-  - `createApp` takes an optional `telemetry` option, `{ tracer, meter, logger }` (Ch 11). Without it, the request log is Chapter 3's text line, exactly as before; with it, the same text is the JSON line's `message`, and the error handler calls `reportError`.
+  - `createApp` takes an optional `telemetry` option, `{ tracer, meter, logger }` (Ch 11). Without it, the request log is Chapter 3's text line, exactly as before; with it, the same text is the JSON line's `message`, and the error handler calls `reportError`. `requestTelemetry` works on `res` `close`, not `finish`, so a request the client abandons still gets a span (`error.type: aborted`), a histogram point and a WARNING line.
   - `telemetry.mjs` (Ch 11) exports `createLogger`, `requestTelemetry`, `reportError`, `traceCalls`, `registerAppMetrics` and `DURATION_BUCKETS`; `otel.mjs` exports `startTelemetry({ serviceName, otlpEndpoint })`. Tests use `testTelemetry()` from `test/telemetry.mjs`, with in-memory exporters.
   - `queue.depth()` returns `{ waiting, pending, retrying, dead }` (Ch 11). `loadConfig` gained optional `otlpEndpoint`, from `OTEL_EXPORTER_OTLP_ENDPOINT` (Ch 11).
   - Migration `004_note_tags_by_tag.sql` adds an index on `note_tags (tag_id, note_id)`, and `listPage`'s SQL was rewritten, with the owner's approval (Ch 12). `load/` holds the seed script, the tag list and the k6 script.
