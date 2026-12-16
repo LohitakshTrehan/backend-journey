@@ -4,7 +4,10 @@ Working solutions for every lab, so Claude can check each new chapter. `main` st
 
 | Path | What it is |
 | --- | --- |
-| `labs/ch01-raw-http/server.mjs`, `labs/ch02-timed-get/timed-get.mjs` | Solutions to the standalone labs |
+| `labs/ch01-raw-http/server.mjs`, `labs/ch02-timed-get/timed-get.mjs` | Solutions to the standalone labs of Chapters 1 and 2 |
+| `labs/ch14-machine-coding/lru-cache.mjs`, `task-pool.mjs` | Chapter 14's standalone lab: an LRU cache (a `Map` plus a doubly linked list) and a task pool |
+| `labs/ch16-kv/` | Chapter 16's standalone lab, the whole Go module: a Bitcask-style key-value store with its 12 tests |
+| `notes-app/go/` | Chapter 15's Go service, which ports `GET /notes/{id}` and adds an in-flight limit. It is a separate Go module inside the app; it changes no Node file |
 | `notes-app/` | The complete app at the end of Chapter 13: every starter from Chapters 3 to 13 applied and finished, with all 108 tests (plus 4 Docker tests that run only with `DOCKER_TESTS=1`), `worker.mjs`, the gRPC service, telemetry, the load test, migration 004, the supervisor, the Dockerfile and `compose.yaml` |
 | `earlier-versions/ch05-*.mjs` | The app, Postgres store and config at the end of Chapter 5, for checking Chapter 6's starting state |
 | `earlier-versions/ch06-app.mjs` | The app at the end of Chapter 6, before Chapter 7's security changes, for checking Chapter 7's starting state |
@@ -27,11 +30,25 @@ TEST_DATABASE_URL=postgres://postgres@127.0.0.1/notes_test node --test --test-co
 
 The Docker tests build the image and start `compose.yaml`: `DOCKER_TESTS=1 node --test test/ch13-docker.test.mjs`, with Docker running and port 8080 free. In the Claude sandbox, `npm ci` can't reach the registry from a build, so run them from a throwaway copy that builds with `Dockerfile.sandbox` and points compose at that image, as CLAUDE.md describes.
 
-For a lab: copy the starter's test file next to the solution, then run `node --test` there. Chapter 1's lab has 5 tests and Chapter 2's has 4.
+For a lab: copy the starter's test file next to the solution, then run `node --test` there. Chapter 1's lab has 5 tests, Chapter 2's has 4 and Chapter 14's has 18 (copy `lru-cache.test.mjs`, `task-pool.test.mjs` and `event-loop-demo.mjs` from `labs/ch14-machine-coding/` on `main`).
+
+The Go code needs Go 1.25 or later; in the Claude sandbox, prefix each command with `GOTOOLCHAIN=go1.27.5`. Chapter 16's module is complete here, tests included:
+
+```bash
+cp -R solutions/labs/ch16-kv /tmp/kv-check && cd /tmp/kv-check
+go vet ./... && go test -race -count=3 ./...   # expect 12 passing
+```
+
+Chapter 15's service lives in `notes-app/go/`, and its parity test starts the Node app from `..`, so run it inside the copied app, after `npm ci`:
+
+```bash
+cd /tmp/notes-check/go
+go vet ./... && TEST_DATABASE_URL=postgres://postgres@127.0.0.1/notes_test go test -race -count=3 ./...   # expect 15 passing; it makes notes_test_ch15_go
+```
 
 ## Rebuilding a starting state
 
-`tools/build_state.sh` on `main` rebuilds the starting state of Chapters 6 to 13 from this folder and `main`'s starters. Its header explains the `REF` and `MODULES` settings.
+`tools/build_state.sh` on `main` rebuilds the starting state of Chapters 6 to 13 from this folder and `main`'s starters. Its header explains the `REF` and `MODULES` settings. Chapter 15's starting state is this folder's `notes-app/` without `go/`, plus `starters/ch15/`. Chapters 14 and 16 are standalone labs whose starting state is their folder under `labs/` on `main`.
 
 ## Adding a chapter
 
