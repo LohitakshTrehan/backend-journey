@@ -13,7 +13,7 @@ This repo pairs the book *From the Browser Down* with the owner's labs and notes
 ## Sources of truth
 
 - **The living book** is a Claude Doc: https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD (doc id `3b674196-58d5-43f7-9959-ec5bbd267c54`). Write and edit content there with the Claude Docs connector, then re-export to `book/`. Never edit `book/` by hand only.
-- Tab ids: Start here `5c684b03-a4dd` (body `84f201bc-58c4`), Part I `7b27aaed-1359` (body `b7eec7d9-facb`), Ch 1 `72fd0619-646a`, Ch 2 `e33dd85e-4e7b`, Ch 3 `a7096bcd-61cb`, Ch 4 `8eb90f07-c6cc`, Ch 5 `c729c047-14d5`, Part II `2209e4e2-00b1` (body `9888bd2a-42c8`), Ch 6 `9f6eef19-7fc6` (body `2da68612-f653`), Ch 7 `d465a765-3a53` (body `5fa842f4-f209`), Ch 8 `112a4618-f6b4` (body `7a69a92b-613a`), Ch 9 `20c43646-50ca` (body `888fec7d-ea44`), Ch 10 `47066fe5-80ba` (body `87bfa2d2-27dc`), Ch 11 `a3d4119d-a853` (body `83502faa-d81a`), Ch 12 `8f8dba8f-715d` (body `58dca962-4d53`), Ch 13 `5345c507-42ce` (body `76f298d4-37bd`). The Status dropdown enum is `1f5c225b-2075`. Each chapter tab nests under its Part tab, with orders `b01`, `b02` and so on. Each new Part tab gets the next order (`b2`, `b3`).
+- Tab ids: Start here `5c684b03-a4dd` (body `84f201bc-58c4`), Part I `7b27aaed-1359` (body `b7eec7d9-facb`), Ch 1 `72fd0619-646a`, Ch 2 `e33dd85e-4e7b`, Ch 3 `a7096bcd-61cb`, Ch 4 `8eb90f07-c6cc`, Ch 5 `c729c047-14d5`, Part II `2209e4e2-00b1` (body `9888bd2a-42c8`), Ch 6 `9f6eef19-7fc6` (body `2da68612-f653`), Ch 7 `d465a765-3a53` (body `5fa842f4-f209`), Ch 8 `112a4618-f6b4` (body `7a69a92b-613a`), Ch 9 `20c43646-50ca` (body `888fec7d-ea44`), Ch 10 `47066fe5-80ba` (body `87bfa2d2-27dc`), Ch 11 `a3d4119d-a853` (body `83502faa-d81a`), Ch 12 `8f8dba8f-715d` (body `58dca962-4d53`), Ch 13 `5345c507-42ce` (body `76f298d4-37bd`), Ch 14 `8eec59cd-71a2` (body `ce4f374a-f407`), Part III `374d736b-1f38` (body `3dec6507-6c62`), Ch 15 `b8253e66-0510` (body `f1cc5caa-aa78`), Ch 16 `0bb0aa6c-51d7` (body `dabebc93-d794`). The Status dropdown enum is `1f5c225b-2075`. Each chapter tab nests under its Part tab, with orders `b01`, `b02` and so on. Each new Part tab gets the next order (`b2`, `b3`).
 - The full 50-chapter plan, timeline, lab setup and companions live in `book/00-start-here.md`.
 
 ## What every chapter contains, in this order
@@ -30,7 +30,7 @@ This repo pairs the book *From the Browser Down* with the owner's labs and notes
 7. **Hard problems.** Four or five genuinely hard builds or puzzles, each with "done when" criteria. Reasoning answers go in toggles. Add AlgoMaster interview-question sets where they fit.
 8. **Write-up** (`notes/chNN.md`) and **At work**: a task in the owner's real job, logged in `notes/work-log.md`.
 
-Style: plain words, and try for one idea per sentence. Sentence length is a soft target: aim for 30 words, and allow up to 50. Specifics over adjectives, no filler.
+Style: plain words, and try for one idea per sentence. Sentence length is a soft target: aim for 30 words, and allow up to 50. Specifics over adjectives, no filler. US spelling.
 
 ## Verification standard: nothing ships unverified
 
@@ -41,8 +41,10 @@ Style: plain words, and try for one idea per sentence. Sentence length is a soft
 - Before publishing a part, have a fresh reviewer (a subagent) read each chapter adversarially for technical errors, then fix what it finds.
 - Record anything not verified in `book/ERRATA.md`, and log every correction there.
 - **Fresh reviews:** run one reviewer subagent per one or two chapters, in parallel. Give each the chapter, its starters, the reference solutions, and a scratch folder; reviewers report and never edit. Reproduce every finding yourself before fixing it. Give each reviewer its own base database (`TEST_DATABASE_URL=postgres://postgres@127.0.0.1/review11_base`, created first): `freshDatabase` names each test file's database after the base, and two runs on the same base drop each other's databases. Ask reviewers to write mutants (wrong implementations) and report any the tests accept.
-- **Starting states:** a chapter starts from the reference app at the end of the previous chapter (from `reference-solutions`, with `earlier-versions/chNN-*` swapped in) plus `starters/chNN/`. `tools/build_state.sh N DEST` rebuilds Chapter 6 to 13 starting states (its header says how). Recount whenever a test changes. Current counts: Chapter 1's lab fails 5 of 5, Chapter 2's 4 of 4; Chapter 3 passes 1 of 12; Chapter 4 fails 8 of its 10 new tests; Chapter 5 fails 6 of 28; Chapter 6 fails 26 of 48; Chapter 7 fails 6 of its 7; Chapter 8 5 of 7; Chapter 9 all 8; Chapter 10 14 of 15; Chapter 11 all 11; Chapter 12 3 of 4; Chapter 13 all 8, with its 4 Docker tests skipped (all 4 fail with `DOCKER_TESTS=1` and the starter `Dockerfile`).
+- **Starting states:** a chapter starts from the reference app at the end of the previous chapter (from `reference-solutions`, with `earlier-versions/chNN-*` swapped in) plus `starters/chNN/`. `tools/build_state.sh N DEST` rebuilds Chapter 6 to 13 starting states (its header says how). Recount whenever a test changes. Current counts: Chapter 1's lab fails 5 of 5, Chapter 2's 4 of 4; Chapter 3 passes 1 of 12; Chapter 4 fails 8 of its 10 new tests; Chapter 5 fails 6 of 28; Chapter 6 fails 26 of 48; Chapter 7 fails 6 of its 7; Chapter 8 5 of 7; Chapter 9 all 8; Chapter 10 14 of 15; Chapter 11 all 11; Chapter 12 3 of 4; Chapter 13 all 8, with its 4 Docker tests skipped (all 4 fail with `DOCKER_TESTS=1` and the starter `Dockerfile`); Chapter 14's standalone lab all 18; Chapter 15 all 15 (Go, in `notes-app/go/`); Chapter 16's standalone Go lab all 12. Chapter 15 starts from the end-of-Chapter-13 app plus `starters/ch15/`; Chapters 14 and 16 start from their `labs/` folders, so `build_state.sh` doesn't cover them.
 - **Tests that spawn processes or open sockets** get a `{ timeout }` and close their sockets in `after`, so a learner's bug fails with a message instead of hanging.
+- **Go labs** (Chapter 15 on): run `go vet ./...` and `go test -race -count=3 ./...`, and also `-count=3 -parallel 8`; both must pass. Each Go test file that needs Postgres makes its own database from `TEST_DATABASE_URL`'s name, as `freshDatabase` does (`notes_test_ch15_go`). A test that crashes on purpose re-runs the test binary as a helper process (`TestMain`), with a timeout.
+- **Links:** check each page's title as well as its status. The owner has seen AlgoMaster 404 pages that answer 200 with the title "404 - Page Not Found" (on 2026-12-16 a bad lesson URL answered a real 404).
 - **Sentence length:** `python3 tools/sentence_lengths.py` lists any sentence over 50 words.
 
 ## Running Docker in this sandbox (Chapter 11 and later)
@@ -132,6 +134,8 @@ Keep these when writing those chapters:
   - Transaction isolation goes in Chapter 21. Chapter 10's concurrent idempotency keys rely on `INSERT ... ON CONFLICT` and only mention isolation.
   - Protobuf schema evolution goes in Chapter 18. Chapter 10 introduces protobuf and field numbers only.
   - Replicas under a supervisor go in Chapter 13. Chapter 8's stampede guard works within one process, and Chapter 9's worker is a second process. Chapter 13 runs both under a supervisor, with several copies.
+- **Chapter 8** says guarding a stampede across processes needs a lock or a lease in Redis, and cites the memcache paper's leases. Chapters 22 and 23 build distributed locks, leases and fencing tokens; mention the stampede guard there.
+- **Chapter 15** says rate limiting is Chapter 27, as distinct from its in-flight limit. Chapter 16 keeps Chapter 4's promise to return to SSTables and LSM-trees.
   - Structured logs and metrics go in Chapter 11. Chapter 8's cache stats and Chapter 9's queue depth become metrics there.
 - **Kept in Chapters 11 to 13** (2026-12-16): every promise above that names Chapters 11 to 13. Chapter 11 builds structured logs with a `message` field, traces and metrics, with the cache stats and queue depth as metrics. Chapter 12 delivers the Part II milestone. Chapter 13 adds the supervisor and three copies behind nginx, and runs two workers.
 
@@ -153,6 +157,8 @@ Keep these when writing those chapters:
 - **A diagram drawn from rows** (`claude.Visualize`, such as a chart or a waterfall placed by data) exports as `*Chart: <title> (...)*`, not `*Diagram: ...*`; `postprocess_book.py` handles both.
 - **Long chapters:** the connector imports only Word files and Google Docs, not Markdown. Write a chapter's draft in the scratchpad first, with `@@QUOTE path@@` lines for whole starter files, render it, then send it one or two sections per `update`. The export then diffs cleanly against the rendered draft.
 
+- **Backslash escapes are decoded.** The connector turns a backslash-u escape (such as the one Go prints for `<`) into the character itself, in markdown and in `"as":"text"` alike, code included. The fix: send the escape with a placeholder letter after the `u` (or `x`), then remove the letter with a plain-text `find` op that carries no backslash; the scratchpad's `fillpayload.py` did this automatically for batch 1. Diff every export against its draft to catch it.
+- **An update takes at most 64 ops.** Split longer cleanups (such as one op per curly quote) into several updates.
 - **Curly quotes creep in.** Text inserted through the connector (a table row as blocks, a cell, sometimes markdown) can come back from the export with `’` or `“ ”` where you typed straight quotes. The book uses straight ones. After every export, run `git diff -U0 book | grep '^+' | grep "[’“”‘]"`, and fix any hit in the doc with a `find` on the curly text.
 
 ## Sandbox notes
@@ -176,6 +182,7 @@ Keep these when writing those chapters:
 - **YouTube** answers this sandbox with 429 and a CAPTCHA page after about 40 quick page loads (2026-12-16), and the block lasted at least 15 minutes. Don't try to get around it. To check that a video link works, the owner allowed the web fetcher to read YouTube's oEmbed endpoint, `https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=<id>&format=json`, which returns the title and channel for a public video. Watch pages give the fetcher only a footer, and answer 200 even for removed videos, so they prove nothing. Ask the owner before each new batch of YouTube checks.
 - **Never `rm -rf` a path built from a shell variable.** A safety check blocks it. Use fresh directory names instead.
 - **A session restart stops Postgres and Redis.** Start them again with the commands above.
+- **Go:** prefix every Go command with `GOTOOLCHAIN=go1.27.5`; the toolchain and modules download from `proxy.golang.org` through the sandbox proxy with no workaround. gcc is installed, so `-race` works. The book targets Go 1.25 or later, which pgx v5.13 needs; the Chapter 15 reference also passes with Go 1.25.0.
 
 ## Jordan has no life: videos for later chapters
 
@@ -223,10 +230,11 @@ Chosen by title and playlist on 2026-12-16 (not watched). Check each with oEmbed
 
 ## Progress
 
-- Written: Start here, Part I (Chapters 1 to 5), and Part II (Chapters 6 to 13). 108 tests pass with the reference solutions: Part I 28, Ch 6 20, Ch 7 7, Ch 8 7, Ch 9 8, Ch 10 15, Ch 11 11, Ch 12 4, Ch 13 8, plus Ch 13's 4 Docker tests with `DOCKER_TESTS=1`.
+- Written: Start here, Part I (Chapters 1 to 5), Part II (Chapters 6 to 14) and Part III's Chapters 15 and 16. The Node app's 108 tests pass with the reference solutions: Part I 28, Ch 6 20, Ch 7 7, Ch 8 7, Ch 9 8, Ch 10 15, Ch 11 11, Ch 12 4, Ch 13 8, plus Ch 13's 4 Docker tests with `DOCKER_TESTS=1`. Chapter 14's lab has 18 tests, Chapter 15's Go service 15, and Chapter 16's Go lab 12.
 - Chapters 11 to 13 had their fresh review on 2026-12-16 (one reviewer per chapter); every finding was reproduced and fixed, as logged in ERRATA. Part II is complete and reviewed.
 - Part I had a fresh review on 2026-12-16 (three parallel reviewers); every finding was reproduced and fixed, as logged in ERRATA. Chapter 1's lab now has 5 tests, Chapter 2's 4.
-- Next: batch 1 is Chapters 14 to 16 (the LLD chapter in Node, Go in a week, Storage engines), then Part III in batches of 2 or 3. Every Part III chapter cites DDIA, so ask the owner to upload the PDF again. Part V (AI) comes after Part IV.
+- Batch 1 (Chapters 14 to 16) had its fresh review on 2026-12-16, one reviewer per chapter; see ERRATA.
+- Next: batch 2 is Chapters 17 to 19 (Data models, Encoding, Replication), then the rest of Part III in batches of 2 or 3. Every Part III chapter cites DDIA, so ask the owner to upload the PDF again in each new session. Chapter 19's lab needs Java (Start here's Lab setup). Part V (AI) comes after Part IV.
 - Chapter 6 changed the app's contract: `createApp({ store, auth, ... })` requires `auth`, and tests that aren't about sign-in pass `fakeAuth()` from `test/helpers.mjs`. Store methods take `{ ownerId }`. Keep this in every later chapter's tests.
 - Chapters 8 to 10 only added to the contract:
   - `createApp` takes optional `queue` (Ch 9) and `idempotency` (Ch 10) options. Without them, behavior is as before.
@@ -242,3 +250,7 @@ Chosen by title and playlist on 2026-12-16 (not watched). Check each with oEmbed
   - `queue.depth()` returns `{ waiting, pending, retrying, dead }` (Ch 11). `loadConfig` gained optional `otlpEndpoint`, from `OTEL_EXPORTER_OTLP_ENDPOINT` (Ch 11).
   - Migration `004_note_tags_by_tag.sql` adds an index on `note_tags (tag_id, note_id)`, and `listPage`'s SQL was rewritten, with the owner's approval (Ch 12). `load/` holds the seed script, the tag list and the k6 script.
   - `supervisor.mjs` (Ch 13) exports `supervise(...)` and runs as a program; `Dockerfile`, `.dockerignore`, `compose.yaml` and `deploy/nginx.conf` are new files. Chapter 13 changes no existing file.
+- Chapters 14 to 16 changed nothing in the Node app:
+  - Chapter 14 is a standalone Node lab in `labs/ch14-machine-coding/`.
+  - Chapter 15 adds a Go module, `notes-app/go/` (module `notesgo`, pgx v5.13), which serves `GET /notes/{id}` from the same database, with an in-flight limit (`MAX_IN_FLIGHT`, default 64; 503 with `Retry-After: 1` after 100 ms). Its parity test starts the Node app through `go/testdata/node-server.mjs`. `npm test` and its 108 tests are unchanged.
+  - Chapter 16 is a standalone Go lab in `labs/ch16-kv/` (module `kv`, no dependencies).
