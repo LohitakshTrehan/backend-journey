@@ -34,7 +34,7 @@ Style: plain words, sentences under 25 words, specifics over adjectives, no fill
 
 ## Verification standard: nothing ships unverified
 
-- Run every lab: the starter fails and the reference solution passes. Run the suite with `--test-concurrency=7` too: test files that share `notes_test` must still pass (the `npm test` script runs one file at a time). For Postgres tests, run `initdb` under `/var/lib/postgresql`, because the `postgres` user can't read the scratchpad.
+- Run every lab: the starter fails and the reference solution passes. Run the suite with `--test-concurrency=7` too, and it must pass: every Postgres test file gets its own database from `freshDatabase('chNN')` in `test/db.mjs` (added in Chapter 4), and every Redis test uses its own random key prefix. The `npm test` script still runs one file at a time. For Postgres tests, run `initdb` under `/var/lib/postgresql`, because the `postgres` user can't read the scratchpad.
 - Reproduce every Break it error and every number quoted, such as `EXPLAIN` timings and race outcomes.
 - Check that every external link loads.
 - Fact-check claims against primary sources: RFCs, official docs, the DDIA table of contents. Label estimates as approximate.
@@ -73,6 +73,7 @@ Verified on 2026-12-15: containers run, user-defined networks work, and publishe
 - Be honest about what wasn't verified. Never say a step works unless it has run.
 - Ask before anything destructive. This session's GitHub connection can't delete remote branches (it answers 403), so ask the owner to delete them.
 - Hard problems and the Read alongside sections are mandatory. The owner chose them explicitly.
+- **Chapters are independent** (owner, 2026-12-16). A new chapter adds new files, routes, store methods or optional parameters. It doesn't change an earlier route's behavior or response, an earlier store method, or an earlier test, and it doesn't replace earlier files. If a change to earlier work seems unavoidable, explain why and ask first.
 
 ## Git workflow
 
@@ -99,6 +100,12 @@ Keep these when writing those chapters:
   - 11, Observability: structured logs, metrics and traces with OpenTelemetry.
   - 12, Load testing: a k6 load test, then finding and fixing the slowest query.
   - 13, Containers: Dockerize the app and run three instances behind a load balancer.
+- **Deferred by Chapters 8 to 10** (agreed 2026-12-16). Keep these out of Chapters 8 to 10, and pick them up in the chapter named:
+  - Rate limiting goes in Chapter 26. Chapter 8 introduces Redis but builds no rate limiter.
+  - Transaction isolation goes in Chapter 20. Chapter 10's concurrent idempotency keys rely on `INSERT ... ON CONFLICT` and only mention isolation.
+  - Protobuf schema evolution goes in Chapter 17. Chapter 10 introduces protobuf and field numbers only.
+  - Replicas under a supervisor go in Chapter 13. Chapter 8's stampede guard works within one process, and Chapter 9's worker is a second process. Chapter 13 runs both under a supervisor, with several copies.
+  - Structured logs and metrics go in Chapter 11. Chapter 8's cache stats and Chapter 9's queue depth become metrics there.
 
 ## Editing the doc with the Claude Docs connector: pitfalls already hit
 
@@ -120,7 +127,7 @@ Keep these when writing those chapters:
     sudo -u postgres /usr/lib/postgresql/16/bin/pg_ctl -D /var/lib/postgresql/lab-data -o "-p 5432 -k /var/lib/postgresql" -l /var/lib/postgresql/lab-data/log start
     ```
 
-    Then create the `notes_test` database and use `TEST_DATABASE_URL=postgres://postgres@127.0.0.1/notes_test`.
+    Then create the `notes_test` database and use `TEST_DATABASE_URL=postgres://postgres@127.0.0.1/notes_test`. Tests never write to `notes_test` itself: each test file creates `notes_test_<name>` from it.
 - **Redis 7** (`redis-server`) is installed, for Chapter 8.
 - **k6** is not installed. Chapter 12 needs it, so find an install route first.
 - **Never `rm -rf` a path built from a shell variable.** A safety check blocks it. Use fresh directory names instead.

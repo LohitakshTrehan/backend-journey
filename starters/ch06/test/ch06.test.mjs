@@ -7,17 +7,15 @@ import { createPgStore } from '../store-pg.mjs';
 import { createAuth } from '../auth.mjs';
 import { hashPassword, verifyPassword } from '../passwords.mjs';
 import { migrate } from '../migrate.mjs';
+import { freshDatabase } from './db.mjs';
 import { createMemoryStore } from '../store-memory.mjs';
 import { linkGoogleAccount } from '../google.mjs';
 
-const DATABASE_URL = process.env.TEST_DATABASE_URL ?? 'postgres://localhost/notes_test';
-let pool, server, base;
+// This file's own throwaway database, notes_test_ch06. See test/db.mjs.
+let DATABASE_URL, pool, server, base;
 
 before(async () => {
-  const admin = new pg.Client({ connectionString: DATABASE_URL });
-  await admin.connect();
-  await admin.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public');
-  await admin.end();
+  DATABASE_URL = await freshDatabase('ch06');
   await migrate(DATABASE_URL, { log: () => {} });
   pool = new pg.Pool({ connectionString: DATABASE_URL });
   const auth = createAuth({ pool, secureCookies: false });

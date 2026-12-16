@@ -11,7 +11,7 @@
 
 ### Part II, Chapters 6 and 7
 
-- All 55 tests pass with the reference solutions: 28 from Part I, 20 from Chapter 6 and 7 from Chapter 7. They also pass three runs in a row one file at a time. Each chapter's starting point fails only where the chapter says it will.
+- All 55 tests pass with the reference solutions: 28 from Part I, 20 from Chapter 6 and 7 from Chapter 7. They pass three runs in a row one file at a time, and, since 2026-12-16, three runs in a row with `--test-concurrency=7`. Each chapter's starting point fails only where the chapter says it will.
 - The naive import really fetches an internal page (an SSRF), and the `net.BlockList` trap in Chapter 7's Break it really blocks `8.8.8.8`.
 - Every reading link loads. OWASP's #1 risks, its scrypt settings, and Google's ID-token issuers were checked against their sources.
 - An independent reviewer read both chapters and the lab code, and every finding was fixed (see Corrections).
@@ -30,4 +30,5 @@
 
 | Date | Where | What changed |
 | --- | --- | --- |
+| 2026-12-16 | Chapters 4 and 6 tests | The Postgres test files shared `notes_test` and wiped each other's tables when run in parallel: three runs at `--test-concurrency=7` gave 7, 6 and 2 failures. Each Postgres test file now creates its own database (`notes_test_ch04`, `notes_test_ch06`) through a new complete helper, `test/db.mjs`, added in Chapter 4. Chapter 4's text and its quoted test changed to match. All 55 tests now pass in three parallel runs. The Chapter 4 and Chapter 6 starting states were rechecked test by test and are unchanged: 7 of Chapter 4's 10 tests fail at first, and 26 of 48 at the start of Chapter 6. |
 | 2026-12-15 | Chapters 6 and 7 | Fixed before publishing, from an independent review. `google.mjs` could hand a password account to whoever registered the email first; it now links by Google's `sub`, and switches off an unproven password. The `notes_test` database is shared, so tests now run one file at a time (`--test-concurrency=1`), after 6 failures at 8-way parallelism. Stores now refuse calls without an owner scope. The text on PKCE, `state`, SameSite and GET, CSP, and the curl CSRF demo was corrected. Hard problem 1 now raises scrypt's memory limit. `verifyPassword` and `parseCookies` were hardened. Chapter 6 gained a sign-in UI step. |
