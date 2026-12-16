@@ -68,6 +68,7 @@ Verified on 2026-12-15: containers run, user-defined networks work, and publishe
 
 ## Decisions
 
+- 2026-12-16: Cite AlgoMaster wherever it has relevant material, in any course or lesson, not only the ones the contents table names (owner). Start here's row 13 now also names its System Design Interviews lessons on Docker and Kubernetes.
 - 2026-12-16: Chapter 12 may change Chapter 10's `listPage` SQL to fix the slowest query (owner). Results and signature stay the same, and every earlier test still passes. It's the one approved exception to "chapters are independent" so far.
 - 2026-12-16: Docker is installed in Chapter 11, to run Grafana's `otel-lgtm` image, instead of Chapter 13 (owner). Chapter 13's Docker tests are opt-in, with `DOCKER_TESTS=1`, because they build an image (owner). Start here's contents row 13 now reads "AlgoMaster Operating Systems (containers); AlgoMaster System Design (load balancing)" (owner): AlgoMaster has no Docker or Kubernetes course, though its System Design Interviews course has "Docker Deep Dive" and "Kubernetes Deep Dive" lessons.
 

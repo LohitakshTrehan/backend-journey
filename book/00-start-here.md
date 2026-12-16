@@ -66,7 +66,7 @@ The book has 50 chapters in six parts. Part V, AI engineering, comes after Part 
 | 10 | II | API design: REST, gRPC, GraphQL and protobuf | Pagination, idempotency keys, an OpenAPI spec and a small gRPC service | [Google AIPs](https://google.aip.dev); AlgoMaster Backend: API Development | Not started |
 | 11 | II | Observability | Structured logs, metrics and traces with OpenTelemetry | SRE book: Monitoring Distributed Systems; AlgoMaster Backend: DevOps (monitoring) | Not started |
 | 12 | II | Load testing and finding bottlenecks | k6 load test; find and fix the slowest query | DDIA ch. 1 | Not started |
-| 13 | II | Containers, scaling and how services run | Dockerize the app; run three instances behind a load balancer | AlgoMaster Operating Systems (containers); AlgoMaster System Design (load balancing) | Not started |
+| 13 | II | Containers, scaling and how services run | Dockerize the app; run three instances behind a load balancer | AlgoMaster System Design Interviews: Docker, Kubernetes; AlgoMaster Operating Systems (containers); AlgoMaster System Design (load balancing) | Not started |
 | 14 | III | Go in a week | Port one endpoint of the notes API to Go | [A Tour of Go](https://go.dev/tour); AlgoMaster Go | Not started |
 | 15 | III | Storage engines | A log-structured key-value store with a hash index and compaction | DDIA ch. 3 | Not started |
 | 16 | III | Data models: relational, document and wide-column | Model one app three ways and compare the queries each makes easy or hard | DDIA ch. 2; AlgoMaster Backend: Databases (NoSQL) | Not started |
