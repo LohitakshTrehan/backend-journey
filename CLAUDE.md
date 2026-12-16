@@ -30,7 +30,7 @@ This repo pairs the book *From the Browser Down* with the owner's labs and notes
 7. **Hard problems.** Four or five genuinely hard builds or puzzles, each with "done when" criteria. Reasoning answers go in toggles. Add AlgoMaster interview-question sets where they fit.
 8. **Write-up** (`notes/chNN.md`) and **At work**: a task in the owner's real job, logged in `notes/work-log.md`.
 
-Style: plain words, sentences under 25 words, specifics over adjectives, no filler.
+Style: plain words, and try for one idea per sentence. Sentence length is a soft target: aim for 30 words, and allow up to 50. Specifics over adjectives, no filler.
 
 ## Verification standard: nothing ships unverified
 
@@ -62,6 +62,7 @@ Verified on 2026-12-15: containers run, user-defined networks work, and publishe
 
 ## Decisions
 
+- 2026-12-16: Sentence length is a soft target: aim for 30 words, allow up to 50 (owner). It replaces the old hard limit of 25. No sentence in the book was over 50 at the time.
 - 2026-12-16: The owner's personal details in this file and in the README stay as written, although the repo is public. The audit asked, and the owner chose to keep them.
 - 2026-12-16: The repo is **public**. Never commit the DDIA PDF or any other copyrighted material. Keep internal Google details (system names, dashboards, bugs, people) out of `notes/`, including the work log.
 - 2026-12-15: Part V (AI engineering, Chapters 36 to 43) comes **after** Part IV, not alongside Parts II to IV. The core plan is 44 weeks: Part V runs weeks 37 to 44, and the optional Part VI weeks 45 to 58. Done in the doc and in `book/`.
