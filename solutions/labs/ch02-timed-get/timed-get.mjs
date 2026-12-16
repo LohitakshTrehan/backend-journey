@@ -3,24 +3,32 @@ import net from 'node:net';
 import tls from 'node:tls';
 import { once } from 'node:events';
 import { performance } from 'node:perf_hooks';
-export async function timedGet(url, { ca, timeoutMs = 5000 } = {}) {
-  const { protocol, hostname, port, pathname, search } = new URL(url);
+export async function timedGet(url, { ca, timeoutMs = 5000, lookup = dns.lookup } = {}) {
+  const { protocol, hostname, host, port, pathname, search } = new URL(url);
   const isHttps = protocol === 'https:';
   const start = performance.now();
-  let socket;
-  const timer = setTimeout(() => socket?.destroy(Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' })), timeoutMs);
+  let socket, timer;
+  // One deadline for every stage. During DNS there's no socket to destroy, so each await races it.
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      const err = Object.assign(new Error(`timed out after ${timeoutMs} ms`), { code: 'ETIMEDOUT' });
+      socket?.destroy(err);
+      reject(err);
+    }, timeoutMs);
+  });
+  const step = (promise) => Promise.race([promise, deadline]);
   try {
-    const { address } = await dns.lookup(hostname);
+    const { address } = await step(lookup(hostname));
     const tDns = performance.now();
     socket = net.connect({ host: address, port: Number(port) || (isHttps ? 443 : 80) });
-    await once(socket, 'connect');
+    await step(once(socket, 'connect'));
     const tTcp = performance.now();
-    if (isHttps) { socket = tls.connect({ socket, servername: hostname, ca }); await once(socket, 'secureConnect'); }
+    if (isHttps) { socket = tls.connect({ socket, servername: hostname, ca }); await step(once(socket, 'secureConnect')); }
     const tTls = performance.now();
-    socket.write(`GET ${pathname}${search} HTTP/1.1\r\nHost: ${hostname}\r\nConnection: close\r\n\r\n`);
+    socket.write(`GET ${pathname}${search} HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`);
     const chunks = []; let tFirst;
     socket.on('data', (c) => { tFirst ??= performance.now(); chunks.push(c); });
-    await once(socket, 'end');
+    await step(once(socket, 'end'));
     const tEnd = performance.now();
     const raw = Buffer.concat(chunks).toString('utf8');
     const split = raw.indexOf('\r\n\r\n');
