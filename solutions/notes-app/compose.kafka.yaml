@@ -1,0 +1,13 @@
+# One Kafka broker for Chapter 26, in KRaft mode: it runs its own Raft quorum, with no ZooKeeper
+# (Chapter 23). From notes-app/:
+#   docker compose -f compose.kafka.yaml up -d --wait
+# It listens on localhost:9092. Stop it with: docker compose -f compose.kafka.yaml down
+services:
+  kafka:
+    image: apache/kafka:4.1.1
+    ports: ["9092:9092"]
+    healthcheck:
+      test: ["CMD", "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "localhost:9092", "--list"]
+      interval: 2s
+      timeout: 10s
+      retries: 30

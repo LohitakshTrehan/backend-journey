@@ -21,7 +21,7 @@ pool.on('error', (err) => logger.error('idle database client failed', { error: e
 const auth = createAuth({ pool, secureCookies: config.secureCookies });
 if (config.google) auth.router.use(googleSignIn({ auth, pool, secureCookies: config.secureCookies, ...config.google }));
 
-let store = traceCalls(createPgStore(pool), { tracer: otel.tracer, prefix: 'postgres' });
+let store = traceCalls(createPgStore(pool, { outbox: process.env.OUTBOX === 'true' }), { tracer: otel.tracer, prefix: 'postgres' });
 let redis = null;
 let cache = null;
 if (config.redisUrl) {

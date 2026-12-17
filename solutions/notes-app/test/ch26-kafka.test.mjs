@@ -1,0 +1,127 @@
+// Chapter 26, week 2: the bus on Kafka. These tests need a broker, from compose.kafka.yaml:
+//   docker compose -f compose.kafka.yaml up -d
+//   KAFKA_BROKERS=localhost:9092 node --test test/ch26-kafka.test.mjs
+// Without KAFKA_BROKERS they're skipped, so npm test keeps working without Docker.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import pg from 'pg';
+import { Kafka, logLevel } from 'kafkajs';
+import { createPgStore } from '../store-pg.mjs';
+import { migrate } from '../migrate.mjs';
+import { createPollingRelay } from '../relay.mjs';
+import { createKafkaBus } from '../bus-kafka.mjs';
+import { applyEvent, historyOf, migrateHistory } from '../history/store.mjs';
+import { TEST_USER } from './helpers.mjs';
+import { freshDatabase } from './db.mjs';
+
+const BROKERS = process.env.KAFKA_BROKERS?.split(',');
+const skip = BROKERS ? false : 'set KAFKA_BROKERS=localhost:9092 to run the Kafka tests (Chapter 26, Step 5)';
+const ADA = TEST_USER;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const run = randomUUID().slice(0, 8); // each run uses its own topics and groups
+const topics = [];
+const open = []; // buses and subscriptions to close in after(), even when a test fails partway
+let pool, historyPool;
+
+before(async () => {
+  if (skip) return;
+  const url = await freshDatabase('ch26_kafka');
+  await migrate(url, { log: () => {} });
+  pool = new pg.Pool({ connectionString: url });
+  await pool.query('INSERT INTO users (id, email) VALUES ($1, $2)', [ADA.id, ADA.email]);
+  historyPool = new pg.Pool({ connectionString: await freshDatabase('ch26_kafka_history') });
+  await migrateHistory(historyPool);
+});
+after(async () => {
+  if (skip) return;
+  for (const close of open.reverse()) await close().catch(() => {});
+  await pool.end();
+  await historyPool.end();
+  const admin = new Kafka({ clientId: 'ch26-test', brokers: BROKERS, logLevel: logLevel.NOTHING }).admin();
+  await admin.connect();
+  await admin.deleteTopics({ topics }).catch(() => {});
+  await admin.disconnect();
+});
+
+async function newBus() {
+  const topic = `ch26-${run}-${topics.length}`;
+  topics.push(topic);
+  const bus = createKafkaBus({ brokers: BROKERS, topic, log: () => {} });
+  open.push(() => bus.close());
+  await bus.setup();
+  return bus;
+}
+async function subscribe(bus, options) {
+  const sub = await bus.subscribe(options);
+  open.push(() => sub.stop());
+  return sub;
+}
+async function until(check, what, ms = 20_000) {
+  const end = Date.now() + ms;
+  while (!(await check())) {
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await sleep(50);
+  }
+}
+const ev = (id, noteId) => ({ v: 1, id: String(id), type: 'note.updated', noteId, ownerId: ADA.id, at: new Date().toISOString(), note: null });
+
+test('events keyed by note keep their order within each note', { skip, timeout: 60_000 }, async () => {
+  const bus = await newBus();
+  const notes = ['n-a', 'n-b', 'n-c', 'n-d'];
+  const sent = Array.from({ length: 40 }, (_, i) => ev(i + 1, notes[i % notes.length]));
+  await bus.publish(sent);
+  const got = [];
+  const sub = await subscribe(bus, { group: `g-${run}-order`, handler: async (e) => { got.push(e); } });
+  try {
+    await until(() => got.length >= sent.length, 'all 40 events');
+  } finally {
+    await sub.stop();
+    await bus.close();
+  }
+  assert.equal(got.length, 40, 'each event once');
+  for (const n of notes) {
+    const ids = got.filter((e) => e.noteId === n).map((e) => Number(e.id));
+    assert.deepEqual(ids, [...ids].sort((a, b) => a - b), `note ${n}'s events arrive in the order they were sent`);
+  }
+});
+
+test('a handler that fails commits nothing, and its event comes back after a restart', { skip, timeout: 90_000 }, async () => {
+  const bus = await newBus();
+  await bus.publish([ev(1, 'x'), ev(2, 'x'), ev(3, 'x')]);
+  const group = `g-${run}-retry`;
+  const got = [];
+  let sub = await subscribe(bus, { group, handler: async (e) => { if (e.id === '2') throw new Error('database is down'); got.push(e.id); } });
+  try {
+    await until(() => got.length >= 1, 'event 1');
+    await sleep(1000); // time enough for 3, if the partition hadn't stopped at 2
+  } finally {
+    await sub.stop();
+  }
+  assert.deepEqual(got, ['1'], 'event 3 waits behind event 2, on the same partition');
+  sub = await subscribe(bus, { group, handler: async (e) => { got.push(e.id); } });
+  try {
+    await until(() => got.length >= 3, 'events 2 and 3 again');
+  } finally {
+    await sub.stop();
+    await bus.close();
+  }
+  assert.deepEqual(got, ['1', '2', '3'], 'after a restart, 2 and 3 come back, in order, and 1 does not');
+});
+
+test('end to end on Kafka: outbox, relay, topic, history service', { skip, timeout: 90_000 }, async () => {
+  const bus = await newBus();
+  const store = createPgStore(pool, { outbox: true });
+  const relay = createPollingRelay({ pool, bus, log: () => {} });
+  const note = await store.create({ title: 'Draft', body: '', tags: ['kafka'], ownerId: ADA.id });
+  await store.update(note.id, { title: 'Final' }, { ownerId: ADA.id });
+  assert.equal(await relay.runOnce(), 2);
+  const sub = await subscribe(bus, { group: `g-${run}-history`, handler: (e) => applyEvent(historyPool, e) });
+  try {
+    await until(async () => (await historyOf(historyPool, note.id, ADA.id))?.length === 2, 'both versions in the history');
+  } finally {
+    await sub.stop();
+    await bus.close();
+  }
+  assert.deepEqual((await historyOf(historyPool, note.id, ADA.id)).map((v) => v.title), ['Draft', 'Final']);
+});

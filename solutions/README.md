@@ -17,12 +17,13 @@ Working solutions for every lab, so Claude can check each new chapter. `main` st
 | `labs/ch24-truetime/` | Chapter 24's standalone lab, the whole Go module: TrueTime's interval, `ReadAt`, and `Commit` and `Read` with commit wait, with its 9 tests |
 | `labs/ch25-estimation/estimate.mjs`, `check.mjs` | Chapter 25's standalone Node lab: the estimator and the estimate checker |
 | `notes-app/go/` | Chapter 15's Go service, which ports `GET /notes/{id}` and adds an in-flight limit. It is a separate Go module inside the app; it changes no Node file |
-| `notes-app/` | The complete app at the end of Chapter 13: every starter from Chapters 3 to 13 applied and finished, with all 108 tests (plus 4 Docker tests that run only with `DOCKER_TESTS=1`), `worker.mjs`, the gRPC service, telemetry, the load test, migration 004, the supervisor, the Dockerfile and `compose.yaml` |
+| `notes-app/` | The complete app at the end of Chapter 26: every starter from Chapters 3 to 13 and Chapter 26 applied and finished, with all 120 tests (plus 4 Docker tests that run only with `DOCKER_TESTS=1`, 3 Kafka tests with `KAFKA_BROKERS` and 3 CDC tests with `CDC_TESTS=1`), `worker.mjs`, the gRPC service, telemetry, the load test, migrations 004 and 005, the supervisor, the Dockerfile, `compose.yaml`, and Chapter 26's outbox, relays, buses and `history/` service |
 | `earlier-versions/ch05-*.mjs` | The app, Postgres store and config at the end of Chapter 5, for checking Chapter 6's starting state |
 | `earlier-versions/ch06-app.mjs` | The app at the end of Chapter 6, before Chapter 7's security changes, for checking Chapter 7's starting state |
 | `earlier-versions/ch07-*`, `ch08-*`, `ch09-*` | `app.mjs`, `config.mjs`, `server.mjs`, `store-pg.mjs` and `package.json` at the end of Chapters 7, 8 and 9, plus `ch09-auth.mjs` (before Chapter 10's `userForToken`). |
 | `earlier-versions/ch10-*` | `app.mjs`, `config.mjs`, `server.mjs`, `worker.mjs`, `queue.mjs` and `package.json` at the end of Chapter 10, before Chapter 11's telemetry. |
 | `earlier-versions/ch11-store-pg.mjs` | The Postgres store at the end of Chapter 11, before Chapter 12 rewrote `listPage`'s tag filter. Chapter 13 changes no existing file. |
+| `earlier-versions/ch25-*` | `store-pg.mjs`, `server.mjs` and `package.json` at the end of Chapter 25 (the same as at the end of Chapter 13), before Chapter 26's `outbox` option, `OUTBOX` line and new dependencies. |
 
 Together with `notes-app/`, the earlier versions rebuild any chapter's starting point: every other file is the same as in `notes-app/`, or is added by a later chapter. Use the earliest version of each file that is newer than the chapter you're rebuilding: for Chapter 11's start, the `ch10-*` files and Chapter 10's `store-pg.mjs`, which is `ch11-store-pg.mjs`.
 
@@ -33,9 +34,11 @@ Postgres and Redis must be running (see "Sandbox notes" in `CLAUDE.md` on `main`
 ```bash
 cp -R solutions/notes-app /tmp/notes-check && cd /tmp/notes-check
 npm ci
-TEST_DATABASE_URL=postgres://postgres@127.0.0.1/notes_test npm test   # expect 108 passing, 4 skipped (the Docker tests)
+TEST_DATABASE_URL=postgres://postgres@127.0.0.1/notes_test npm test   # expect 120 passing, 10 skipped (Docker, Kafka and CDC tests)
 TEST_DATABASE_URL=postgres://postgres@127.0.0.1/notes_test node --test --test-concurrency=7 "test/*.test.mjs"   # must pass too: each Postgres test file makes its own notes_test_<name> database, each Redis test file its own key prefix
 ```
+
+Chapter 26's Kafka tests need a broker (`docker compose -f compose.kafka.yaml up -d --wait`, then `KAFKA_BROKERS=localhost:9092`), and its CDC tests need Postgres with `wal_level = logical` (then `CDC_TESTS=1`); with both, the suite passes 126 with 4 skipped.
 
 The Docker tests build the image and start `compose.yaml`: `DOCKER_TESTS=1 node --test test/ch13-docker.test.mjs`, with Docker running and port 8080 free. In the Claude sandbox, `npm ci` can't reach the registry from a build, so run them from a throwaway copy that builds with `Dockerfile.sandbox` and points compose at that image, as CLAUDE.md describes.
 

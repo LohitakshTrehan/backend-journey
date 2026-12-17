@@ -26,7 +26,9 @@
     "@opentelemetry/sdk-metrics": "^3.1.2",
     "@opentelemetry/sdk-trace": "^3.1.2",
     "express": "^5.3.0",
+    "kafkajs": "^2.2.4",
     "pg": "^8.23.1",
+    "pg-logical-replication": "^2.7.0",
     "redis": "^6.4.0"
   },
   "devDependencies": {

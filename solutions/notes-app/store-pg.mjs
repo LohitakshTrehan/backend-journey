@@ -1,4 +1,5 @@
 import { encodeCursor, decodeCursor } from './cursor.mjs';
+import { recordEvent } from './outbox.mjs';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SELECT_NOTES = `
   SELECT n.id, n.title, n.body, n.owner_id, n.created_at, n.updated_at,
@@ -12,7 +13,7 @@ const ownerOf = (scope = {}) => {
   if (typeof scope.ownerId === 'string') return scope.ownerId;
   throw new Error('Store calls must pass { ownerId } or { allOwners: true }');
 };
-export function createPgStore(pool) {
+export function createPgStore(pool, { outbox = false } = {}) {
   async function inTransaction(fn) {
     const client = await pool.connect();
     try { await client.query('BEGIN'); const result = await fn(client); await client.query('COMMIT'); return result; }
@@ -86,7 +87,9 @@ export function createPgStore(pool) {
             'INSERT INTO notes (id, title, body, owner_id) VALUES (COALESCE($4::uuid, gen_random_uuid()), $1, $2, $3) RETURNING id',
             [title, body, ownerId, id ?? null]);
           await setTags(c, rows[0].id, tags);
-          return getWith(c, rows[0].id);
+          const note = await getWith(c, rows[0].id);
+          if (outbox) await recordEvent(c, 'note.created', note);
+          return note;
         });
       } catch (err) {
         if (err.code === '23505' && err.constraint === 'notes_pkey') {
@@ -104,14 +107,24 @@ export function createPgStore(pool) {
           [id, title ?? null, body ?? null, ownerId]);
         if (rowCount === 0) return null;
         if (tags) await setTags(c, id, tags);
-        return getWith(c, id);
+        const note = await getWith(c, id);
+        if (outbox) await recordEvent(c, 'note.updated', note);
+        return note;
       });
     },
     async remove(id, scope) {
       const ownerId = ownerOf(scope);
       if (!UUID.test(id)) return false;
-      const { rowCount } = await pool.query('DELETE FROM notes WHERE id = $1 AND ($2::uuid IS NULL OR owner_id = $2)', [id, ownerId]);
-      return rowCount === 1;
+      if (!outbox) {
+        const { rowCount } = await pool.query('DELETE FROM notes WHERE id = $1 AND ($2::uuid IS NULL OR owner_id = $2)', [id, ownerId]);
+        return rowCount === 1;
+      }
+      return inTransaction(async (c) => {
+        const { rows } = await c.query('DELETE FROM notes WHERE id = $1 AND ($2::uuid IS NULL OR owner_id = $2) RETURNING owner_id', [id, ownerId]);
+        if (rows.length === 0) return false;
+        await recordEvent(c, 'note.deleted', { id, ownerId: rows[0].owner_id });
+        return true;
+      });
     },
   };
 }
