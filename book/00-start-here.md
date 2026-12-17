@@ -51,7 +51,7 @@ The book has 60 chapters in seven parts. Part V, AI engineering, comes after Par
 **Tabs, in order:**
 
 1. Start here: this tab
-2. One tab per part, with its chapters nested under it. Written so far: [Part I · Behind the API](part-1-behind-the-api/README.md) (Chapters 1 to 5), [Part II · Backend toolkit](part-2-backend-toolkit/README.md) (Chapters 6 to 14) and [Part III · How systems scale](part-3-how-systems-scale/README.md) (Chapters 15 to 22 so far).
+2. One tab per part, with its chapters nested under it. Written so far: [Part I · Behind the API](part-1-behind-the-api/README.md) (Chapters 1 to 5), [Part II · Backend toolkit](part-2-backend-toolkit/README.md) (Chapters 6 to 14) and [Part III · How systems scale](part-3-how-systems-scale/README.md) (Chapters 15 to 24).
 
 | # | Part | Chapter | Lab | Read alongside | Status |
 | --- | --- | --- | --- | --- | --- |
@@ -77,8 +77,8 @@ The book has 60 chapters in seven parts. Part V, AI engineering, comes after Par
 | 20 | III | Partitioning and consistent hashing | A consistent-hash ring, fixed slots and key ranges; notes sharded across Postgres databases, found by tag two ways, and rebalanced | DDIA ch. 6, page 200-216 | Not started |
 | 21 | III | Transactions and isolation | Make five concurrency bugs happen in Postgres (a lost update, read skew, write skew, a phantom and a deadlock), then fix each | DDIA ch. 7, page 222-266; AlgoMaster SQL | Not started |
 | 22 | III | Faults, clocks and networks | Gossip Glomers 2, 3c, 3d and 3e: unique IDs, and broadcast through network partitions with few messages | DDIA ch. 8, page 274-310; Gossip Glomers | Not started |
-| 23 | III | Consistency and consensus | Gossip Glomers counters and log; Raft as a stretch goal | DDIA ch. 9, page 321-383; [MIT 6.5840](https://pdos.csail.mit.edu/6.824/) | Not started |
-| 24 | III | Reading the Google papers | One-page summaries of GFS, MapReduce, Bigtable, Chubby, Spanner and Dynamo | The papers themselves | Not started |
+| 23 | III | Consistency and consensus | Gossip Glomers 4 and 5b: a counter and a Kafka-style log; a lock service on Raft, with fencing tokens; Raft itself as a hard problem | DDIA ch. 9, page 322-373; [MIT 6.5840](https://pdos.csail.mit.edu/6.824/) | Not started |
+| 24 | III | Reading the Google papers | One-page summaries of GFS, MapReduce, Bigtable, Chubby, Spanner and Dynamo; Spanner's TrueTime and commit wait in Go | The papers themselves; DDIA ch. 3, page 76-79, ch. 5, page 177-192, ch. 6, page 202-203, ch. 8, page 291-295, ch. 9, page 370-373, and ch. 10, page 397-403 | Not started |
 | 25 | IV | A method for system design | Estimate traffic and storage for your own product | AlgoMaster Full-Stack: case studies | Not started |
 | 26 | IV | Service boundaries: monoliths, microservices and events | Split the notes app into two services that talk through events | AlgoMaster Backend: Scaling & Architecture | Not started |
 | 27 | IV | Rate limiter | Token bucket and sliding window in Redis | SRE book: Handling Overload; AlgoMaster Backend: API Development | Not started |

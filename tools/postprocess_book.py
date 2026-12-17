@@ -35,6 +35,8 @@ DIAGRAMS = {
     'A new node takes only the keys just before': 'ch20-ring.png',
     'Both check, then both write': 'ch21-write-skew.png',
     'The storage refuses a write with an older token': 'ch22-fencing.png',
+    'Only an entry a majority stores becomes a grant': 'ch23-raft-lock.png',
+    'Commit wait makes a later transaction get a larger timestamp': 'ch24-commit-wait.png',
 }
 
 
@@ -115,6 +117,8 @@ LINKS = {
             ('20 \u00b7 Partitioning and consistent hashing', '20-partitioning.md'),
             ('21 \u00b7 Transactions and isolation', '21-transactions-and-isolation.md'),
             ('22 \u00b7 Faults, clocks and networks', '22-faults-clocks-and-networks.md'),
+            ('23 \u00b7 Consistency and consensus', '23-consistency-and-consensus.md'),
+            ('24 \u00b7 Reading the Google papers', '24-reading-the-google-papers.md'),
         ]
     ],
 }

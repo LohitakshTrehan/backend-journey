@@ -12,5 +12,7 @@ Part III is about what happens under a data system's API: how it stores data, en
 | [20 · Partitioning and consistent hashing](20-partitioning.md) | 8–10 | 19 |
 | [21 · Transactions and isolation](21-transactions-and-isolation.md) | 7–9 | 20 |
 | [22 · Faults, clocks and networks](22-faults-clocks-and-networks.md) | 8–10 | 21–22 |
+| [23 · Consistency and consensus](23-consistency-and-consensus.md) | 10–12 | 23–24 |
+| [24 · Reading the Google papers](24-reading-the-google-papers.md) | 7–9 | 25 |
 
-Chapters 23 and 24 follow; Start here's contents table lists them. Chapters here take 7 to 9 hours, a little over a 6 to 8 hour week; Part III's two spare weeks absorb the difference, and Chapters 22 and 23 (Gossip Glomers) will likely need them. Chapter 15's Go service lives in `notes-app/go/`, next to the Node app it ports. The labs of Chapters 16 to 22 stand alone, in `labs/ch16-kv/`, `labs/ch17-data-models/`, `labs/ch18-schema-evolution/`, `labs/ch19-replication/`, `labs/ch20-partitioning/`, `labs/ch21-transactions/` and `labs/ch22-faults/`.
+Chapters here take 7 to 9 hours, a little over a 6 to 8 hour week; Part III's two spare weeks absorb the difference, and Chapters 22 and 23 (Gossip Glomers) take two weeks each. Chapter 15's Go service lives in `notes-app/go/`, next to the Node app it ports. The labs of Chapters 16 to 24 stand alone, in `labs/ch16-kv/`, `labs/ch17-data-models/`, `labs/ch18-schema-evolution/`, `labs/ch19-replication/`, `labs/ch20-partitioning/`, `labs/ch21-transactions/`, `labs/ch22-faults/`, `labs/ch23-consensus/` and `labs/ch24-truetime/`.
