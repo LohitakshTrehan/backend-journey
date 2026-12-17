@@ -6,5 +6,8 @@ Part III is about what happens under a data system's API: how it stores data, en
 | --- | --- | --- |
 | [15 · Go in a week](15-go-in-a-week.md) | 7–9 | 14 |
 | [16 · Storage engines](16-storage-engines.md) | 7–9 | 15 |
+| [17 · Data models](17-data-models.md) | 7–9 | 16 |
+| [18 · Encoding and schema evolution](18-encoding-and-schema-evolution.md) | 7–9 | 17 |
+| [19 · Replication](19-replication.md) | 7–9 | 18 |
 
-Chapters 17 to 24 follow; Start here's contents table lists them. Chapter 15's Go service lives in `notes-app/go/`, next to the Node app it ports. Chapter 16's lab stands alone, in `labs/ch16-kv/`.
+Chapters 20 to 24 follow; Start here's contents table lists them. Chapter 15's Go service lives in `notes-app/go/`, next to the Node app it ports. The labs of Chapters 16 to 19 stand alone, in `labs/ch16-kv/`, `labs/ch17-data-models/`, `labs/ch18-schema-evolution/` and `labs/ch19-replication/`.

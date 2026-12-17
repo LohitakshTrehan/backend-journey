@@ -31,6 +31,7 @@ DIAGRAMS = {
     'Writes append, the index finds': 'ch16-log-store.png',
     'The same notes, three shapes': 'ch17-data-shapes.png',
     'Binary keeps what an old client': 'ch18-round-trip.png',
+    'A read goes to a replica that has replayed': 'ch19-read-router.png',
 }
 
 

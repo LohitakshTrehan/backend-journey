@@ -51,7 +51,7 @@ The book has 60 chapters in seven parts. Part V, AI engineering, comes after Par
 **Tabs, in order:**
 
 1. Start here: this tab
-2. One tab per part, with its chapters nested under it. Written so far: [Part I · Behind the API](part-1-behind-the-api/README.md) (Chapters 1 to 5), [Part II · Backend toolkit](part-2-backend-toolkit/README.md) (Chapters 6 to 14) and [Part III · How systems scale](part-3-how-systems-scale/README.md) (Chapters 15 and 16 so far).
+2. One tab per part, with its chapters nested under it. Written so far: [Part I · Behind the API](part-1-behind-the-api/README.md) (Chapters 1 to 5), [Part II · Backend toolkit](part-2-backend-toolkit/README.md) (Chapters 6 to 14) and [Part III · How systems scale](part-3-how-systems-scale/README.md) (Chapters 15 to 19 so far).
 
 | # | Part | Chapter | Lab | Read alongside | Status |
 | --- | --- | --- | --- | --- | --- |
@@ -128,7 +128,7 @@ Labs run on a personal laptop under a personal GitHub account, not on a corp mac
 | Docker (Docker Desktop or Colima) | Chapter 11 | `brew install colima docker docker-compose docker-buildx && colima start`, then Chapter 11's plugin step |
 | k6 | Chapter 12 | `brew install k6` |
 | Go 1.25 or later | Chapter 15 | `brew install go` |
-| Java 21, Graphviz, gnuplot (for Gossip Glomers) | Chapter 19 | `brew install openjdk@21 graphviz gnuplot` |
+| Java 21, Graphviz, gnuplot (for Gossip Glomers) | Chapter 19 (Hard problems; labs from Chapter 22) | `brew install openjdk@21 graphviz gnuplot` |
 | Postgres with pgvector | Chapter 42 | `docker run -d -p 5433:5432 -e POSTGRES_PASSWORD=dev pgvector/pgvector:pg16` |
 | Python 3.12 and uv | Chapter 45 and Part VI | `brew install python@3.12 uv` |
 | A free GPU (Google Colab) | Chapters 45, 52 and 53 | Nothing to install; open [colab.research.google.com](https://colab.research.google.com) |
