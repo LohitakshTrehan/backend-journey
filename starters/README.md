@@ -86,4 +86,10 @@ cp -R starters/ch26/. notes-app/
 cd notes-app && npm install kafkajs@2.2.4 pg-logical-replication@2.7.0
 ```
 
+**Chapter 27** adds the rate limiter starter, a Compose override that turns the limits on in Chapter 13's stack, and the tests. You add an optional `rateLimit` option to `createApp` in `app.mjs`, and the limits to `server.mjs`, as the chapter shows. No new packages:
+
+```bash
+cp -R starters/ch27/. notes-app/
+```
+
 Each chapter in the book says which of these files are complete and which you finish.

@@ -1,0 +1,7 @@
+# Chapter 27: turns the rate limits on in Chapter 13's stack. From notes-app/:
+#   docker compose -f compose.yaml -f compose.ratelimit.yaml up -d --build
+services:
+  app:
+    environment:
+      RATE_LIMITS: "true"   # sign-in and per-user limits, counted in Redis, shared by every copy
+      TRUST_PROXY: "1"      # nginx is the one proxy in front: req.ip is the address nginx saw

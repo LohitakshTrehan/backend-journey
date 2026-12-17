@@ -39,6 +39,7 @@ DIAGRAMS = {
     'Commit wait makes a later transaction get a larger timestamp': 'ch24-commit-wait.png',
     'Latency climbed well before the estimated ceiling': 'ch25-knee.png',
     'Each service owns its database': 'ch26-split.png',
+    'A fixed window lets 20 through in 2 seconds': 'ch27-windows.png',
 }
 
 
@@ -128,6 +129,7 @@ LINKS = {
         (f'| {name} |', f'| [{name}]({file}) |') for name, file in [
             ('25 \u00b7 A method for system design', '25-a-method-for-system-design.md'),
             ('26 \u00b7 Service boundaries and events', '26-service-boundaries-and-events.md'),
+            ('27 \u00b7 Rate limiter', '27-rate-limiter.md'),
         ]
     ],
 }

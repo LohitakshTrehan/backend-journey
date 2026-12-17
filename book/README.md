@@ -37,7 +37,8 @@ This folder is a Markdown snapshot of the living book at https://claude.ai/artif
 - [Part IV · System design](part-4-system-design/README.md)
   25. [A method for system design](part-4-system-design/25-a-method-for-system-design.md)
   26. [Service boundaries: monoliths, microservices and events](part-4-system-design/26-service-boundaries-and-events.md)
+  27. [A rate limiter: buckets, windows and where the limit lives](part-4-system-design/27-rate-limiter.md)
 
-Chapters 27 to 39 of Part IV, and Parts V to VII, are not written yet.
+Chapters 28 to 39 of Part IV, and Parts V to VII, are not written yet.
 
 Known gaps and corrections: [ERRATA.md](ERRATA.md).
