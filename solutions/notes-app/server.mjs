@@ -12,6 +12,7 @@ import { createIdempotency } from './idempotency.mjs';
 import { createGrpcServer, startGrpcServer } from './grpc-server.mjs';
 import { startTelemetry } from './otel.mjs';
 import { createLogger, traceCalls, registerAppMetrics } from './telemetry.mjs';
+import { createLimiter, rateLimit } from './rate-limit.mjs';
 
 const config = loadConfig(); // crashes now, with a clear message, if the environment is wrong
 const otel = startTelemetry({ serviceName: 'notes-app', otlpEndpoint: config.otlpEndpoint });
@@ -40,11 +41,30 @@ if (config.grpcPort) {
   logger.info(`gRPC listening on port ${await startGrpcServer(grpcServer, { port: config.grpcPort, host: '0.0.0.0' })}`);
 }
 
+// Chapter 27: rate limits, shared by every copy of the app through Redis. Off unless RATE_LIMITS=true.
+let limits = null;
+if (redis && process.env.RATE_LIMITS === 'true') {
+  const log = (message) => logger.warn(message);
+  limits = {
+    // 5 sign-in attempts per email and address in 15 minutes. The email is cut to 254 characters,
+    // the longest an address can be, so a huge body can't make a huge key.
+    login: rateLimit({
+      limiter: createLimiter({ redis, name: 'login', algorithm: 'sliding-window', limit: 5, windowMs: 15 * 60_000 }),
+      key: (req) => `${String(req.body?.email ?? '').trim().toLowerCase().slice(0, 254)}|${req.ip}`, log,
+    }),
+    // Each signed-in user: bursts of up to 20 requests, 10 a second after that.
+    requests: rateLimit({ limiter: createLimiter({ redis, name: 'api', algorithm: 'token-bucket', limit: 20, refillPerSecond: 10 }), key: (req) => req.user.id, log }),
+  };
+}
+const app = createApp({
+  store, auth, allowedOrigins: [config.publicUrl], queue, idempotency: createIdempotency({ pool }),
+  log: (message) => logger.warn(message), telemetry: { tracer: otel.tracer, meter: otel.meter, logger }, rateLimit: limits,
+});
+// Chapter 27: behind nginx (Chapter 13), TRUST_PROXY=1 makes req.ip the address nginx saw, from X-Forwarded-For.
+if (process.env.TRUST_PROXY) app.set('trust proxy', Number(process.env.TRUST_PROXY));
+
 startServer({
-  app: createApp({
-    store, auth, allowedOrigins: [config.publicUrl], queue, idempotency: createIdempotency({ pool }),
-    log: (message) => logger.warn(message), telemetry: { tracer: otel.tracer, meter: otel.meter, logger },
-  }),
+  app,
   port: config.port,
   timeoutMs: config.shutdownTimeoutMs,
   log: (message) => logger.info(message),

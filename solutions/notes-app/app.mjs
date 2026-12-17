@@ -2,7 +2,7 @@ import express from 'express';
 import { fileURLToPath } from 'node:url';
 import { securityHeaders, csrfGuard, checkUrl } from './security.mjs';
 import { requestTelemetry, reportError } from './telemetry.mjs';
-export function createApp({ store, auth, log = console.log, allowedOrigins = [], queue = null, idempotency = null, telemetry = null }) {
+export function createApp({ store, auth, log = console.log, allowedOrigins = [], queue = null, idempotency = null, telemetry = null, rateLimit = null }) {
   if (!auth) throw new Error('createApp needs auth: createAuth(...) in production, fakeAuth() in tests');
   const app = express();
   app.disable('x-powered-by');
@@ -16,8 +16,10 @@ export function createApp({ store, auth, log = console.log, allowedOrigins = [],
   app.use(csrfGuard({ allowedOrigins }));
   app.use(express.json());
   app.get('/health', (req, res) => res.json({ ok: true }));
+  if (rateLimit?.login) app.post('/auth/login', rateLimit.login); // Chapter 27: before the password check
   app.use(auth.router);
   app.use('/notes', auth.requireUser);
+  if (rateLimit?.requests) app.use('/notes', rateLimit.requests); // Chapter 27: per user, after sign-in
   const mine = (req) => ({ ownerId: req.user.id });
   app.get('/notes', async (req, res) => {
     const tag = req.query.tag?.toLowerCase();
@@ -61,6 +63,7 @@ export function createApp({ store, auth, log = console.log, allowedOrigins = [],
     (await store.remove(req.params.id, mine(req))) ? res.status(204).end() : notFound(res);
   });
   app.use(['/imports', '/jobs'], auth.requireUser);
+  if (rateLimit?.requests) app.use(['/imports', '/jobs'], rateLimit.requests);
   // Chapter 9: the import as a background job. Chapter 7's POST /notes/import stays as it was.
   app.post('/imports', async (req, res) => {
     const { url } = await checkUrl(req.body?.url); // refuse a bad URL now, with a 400, not later in the worker
