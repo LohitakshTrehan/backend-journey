@@ -43,7 +43,7 @@ Chapter 15's service lives in `notes-app/go/`, and its parity test starts the No
 
 ```bash
 cd /tmp/notes-check/go
-go vet ./... && TEST_DATABASE_URL=postgres://postgres@127.0.0.1/notes_test go test -race -count=3 ./...   # expect 18 passing; it makes notes_test_ch15_go
+go vet ./... && TEST_DATABASE_URL=postgres://postgres@127.0.0.1/notes_test go test -race -count=3 ./...   # expect 19 passing; it makes notes_test_ch15_go
 ```
 
 ## Rebuilding a starting state

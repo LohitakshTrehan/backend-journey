@@ -43,8 +43,8 @@ type location struct {
 }
 
 // testHook lets the tests watch the store, and crash it at a chosen step. The store calls it with
-// "synced" after each fsync of a batch of writes, and with "compact-written", "compact-renamed" and
-// "compact-deleted" after each step of a compaction.
+// "synced" after each fsync of a batch of writes, with "compact-written", "compact-renamed" and
+// "compact-deleted" after each step of a compaction, and with "read" before each record it reads.
 var testHook = func(step string) {}
 
 // DB is an open store. Its methods are safe to call from many goroutines at once.
@@ -285,7 +285,7 @@ func (db *DB) writeBatch(batch []request) error {
 		return err
 	}
 	if db.opts.Sync {
-		if err := db.active.Sync(); err != nil {
+		if err := syncFile(db.active); err != nil {
 			return err
 		}
 		testHook("synced")
@@ -308,7 +308,7 @@ func (db *DB) writeBatch(batch []request) error {
 
 // roll closes the newest segment for writing and starts the next one.
 func (db *DB) roll() error {
-	if err := db.active.Sync(); err != nil { // a finished segment is never written again: make it durable
+	if err := syncFile(db.active); err != nil { // a finished segment is never written again: make it durable
 		return err
 	}
 	if err := db.active.Close(); err != nil {
@@ -409,7 +409,7 @@ func (db *DB) compact() error {
 		tmp.Close()
 		return err
 	}
-	if err := tmp.Sync(); err != nil {
+	if err := syncFile(tmp); err != nil {
 		tmp.Close()
 		return err
 	}
@@ -474,7 +474,7 @@ func (db *DB) Close() error {
 		db.closed.Store(true)
 		close(db.quit)
 		<-db.stopped
-		err = errors.Join(db.active.Sync(), db.active.Close())
+		err = errors.Join(syncFile(db.active), db.active.Close())
 		db.closeReaders()
 	})
 	return err

@@ -56,6 +56,7 @@ func encodeRecord(rec record) []byte {
 //
 // The last two are what a crash in the middle of a write leaves at the end of a file.
 func readRecord(r io.ReaderAt, offset int64) (record, int64, error) {
+	testHook("read") // lets a test pause a reader here, between finding a file and reading it
 	var hdr [headerSize]byte
 	n, err := r.ReadAt(hdr[:], offset)
 	if n == 0 && err == io.EOF {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -184,19 +185,81 @@ func TestManyReadsAtOnce(t *testing.T) {
 }
 
 func TestADatabaseErrorIsA500(t *testing.T) {
-	_, token := newUser(t, "user")
+	owner, token := newUser(t, "user")
+	endless := newNote(t, owner, "Endless", "", nil, "infinity", "infinity") // Postgres stores it; Go can't scan it
 	broken, err := pgxpool.New(context.Background(), testDBURL)
 	if err != nil {
 		t.Fatal(err)
 	}
 	broken.Close() // every query on a closed pool fails
-	srv := httptest.NewServer(newServer(broken, Options{}))
-	t.Cleanup(srv.Close)
-	r := get(t, srv.URL, "/notes/00000000-0000-0000-0000-000000000000", token)
-	if r.status != http.StatusInternalServerError {
-		t.Fatalf("with the database down: got %d, want 500. A database error is not \"no such session\" or \"no such note\": pass it to s.fail", r.status)
+	for _, c := range []struct {
+		name string
+		db   *pgxpool.Pool
+		path string
+	}{
+		{"with the database down", broken, "/notes/00000000-0000-0000-0000-000000000000"},
+		{"for a note whose time can't be read", testDB, "/notes/" + endless},
+	} {
+		var logs lockedBuffer
+		srv := httptest.NewServer(newServer(c.db, Options{Logger: slog.New(slog.NewJSONHandler(&logs, nil))}))
+		r := get(t, srv.URL, c.path, token)
+		srv.Close()
+		if r.status != http.StatusInternalServerError {
+			t.Fatalf("%s: got %d, want 500. A database error is not \"no such session\" or \"no such note\": pass it to s.fail", c.name, r.status)
+		}
+		assertJSON(t, c.name, r.body, `{"error":{"code":"internal","message":"Something went wrong"}}`)
+		if !strings.Contains(logs.String(), `"level":"ERROR"`) {
+			t.Fatalf("%s: a 500, but nothing logged at ERROR. Use s.fail, which logs the error, so someone can find out what broke", c.name)
+		}
 	}
-	assertJSON(t, "the 500", r.body, `{"error":{"code":"internal","message":"Something went wrong"}}`)
+}
+
+func TestTheLimitGuardsNotesButNotHealth(t *testing.T) {
+	srv := httptest.NewServer(newServer(testDB, Options{MaxInFlight: 1, MaxWait: 50 * time.Millisecond}))
+	t.Cleanup(srv.Close)
+	owner, token := newUser(t, "user")
+	id := newNote(t, owner, "Held", "", nil, "2026-12-01 10:00:00+00", "2026-12-01 10:00:00+00")
+	ctx := context.Background()
+	tx, err := testDB.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, "LOCK TABLE notes IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	first := make(chan reply, 1)
+	go func() {
+		r, err := fetch(srv.URL, "/notes/"+id, token)
+		if err != nil {
+			r = reply{status: -1, body: err.Error()}
+		}
+		first <- r
+	}()
+	waitFor(t, "the first note request to wait on the locked notes table", func() bool {
+		var waiting int
+		tx.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting)
+		return waiting > 0
+	})
+	if r := get(t, srv.URL, "/health", ""); r.status != http.StatusOK {
+		t.Fatalf("/health got %d while the only slot was taken: keep it outside the limit, so a load balancer doesn't take a busy copy for a dead one", r.status)
+	}
+	impatient := &http.Client{Timeout: time.Second}
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/notes/"+id, nil)
+	req.AddCookie(&http.Cookie{Name: "sid", Value: token})
+	res, err := impatient.Do(req)
+	if err != nil {
+		t.Fatalf("a second note request, with a limit of 1 and the slot taken, got no answer within 1 s: is newServer wrapping the note route in limitInFlight?")
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("a second note request, with a limit of 1 and the slot taken: got %d, want 503", res.StatusCode)
+	}
+	tx.Rollback(ctx)
+	if r := <-first; r.status != http.StatusOK {
+		t.Fatalf("the first note request, once the table was free: got %d %s, want 200", r.status, r.body)
+	}
 }
 
 func TestAQueryStopsWhenItsClientHangsUp(t *testing.T) {
