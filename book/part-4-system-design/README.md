@@ -8,7 +8,7 @@ Part IV is about designing whole systems: estimating the load, drawing service b
 | [26 · Service boundaries and events](26-service-boundaries-and-events.md) | 13–16 | 27–28 |
 | [27 · Rate limiter](27-rate-limiter.md) | 6–8 | 29 |
 | [28 · Traffic spikes and live events](28-traffic-spikes-and-live-events.md) | 8–10 | 30 |
-| 29 · IDs and a URL shortener | 6–8 | 31 |
+| [29 · IDs and a URL shortener](29-ids-and-a-url-shortener.md) | 6–8 | 31 |
 | 30 · News feed and fanout | 6–8 | 32 |
 | 31 · Chat and realtime | 6–8 | 33 |
 | 32 · Notifications | 6–8 | 34 |

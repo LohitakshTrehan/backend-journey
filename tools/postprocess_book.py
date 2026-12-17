@@ -41,6 +41,7 @@ DIAGRAMS = {
     'Each service owns its database': 'ch26-split.png',
     'A fixed window lets 20 through in 2 seconds': 'ch27-windows.png',
     'A scheduled match, a sudden drop': 'ch28-scaling.png',
+    'A Snowflake ID: 41 bits': 'ch29-layout.png',
 }
 
 
@@ -132,6 +133,7 @@ LINKS = {
             ('26 \u00b7 Service boundaries and events', '26-service-boundaries-and-events.md'),
             ('27 \u00b7 Rate limiter', '27-rate-limiter.md'),
             ('28 \u00b7 Traffic spikes and live events', '28-traffic-spikes-and-live-events.md'),
+            ('29 \u00b7 IDs and a URL shortener', '29-ids-and-a-url-shortener.md'),
         ]
     ],
 }

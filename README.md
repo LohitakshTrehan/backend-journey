@@ -62,3 +62,4 @@ notes/           your write-ups (ch01.md, ch02.md, ...) and your L6 work log
 - [ ] 26 · Service boundaries: monoliths, microservices and events
 - [ ] 27 · A rate limiter: buckets, windows and where the limit lives
 - [ ] 28 · Traffic spikes and live events: shedding, limits and scaling ahead
+- [ ] 29 · IDs and a URL shortener: Snowflake, UUIDs and short codes
