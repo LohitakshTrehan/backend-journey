@@ -284,7 +284,7 @@ Make `note_id` the partition key of a page table, and the comment's time and id 
 
 <details><summary>Answer</summary>
 
-Postgres stores the name once, and every read joins to it. MongoDB and Cassandra copied it into each note, comment and list row, so a rename must find and rewrite every copy. If a call fails halfway, some copies show the new name and some the old, and nothing in the database notices. In Cassandra, each logged batch eventually applies all its writes, but a big rename takes several batches, and a failure between them leaves a mix; running the rename again finishes it, since it only sets values. MongoDB's separate `updateMany` calls need a multi-document transaction, which MongoDB supports on a replica set but not on this lab's single server, or a job that repairs copies later.
+Postgres stores the name once, and every read joins to it. MongoDB and Cassandra copied it into each note, comment and list row, so a rename must find and rewrite every copy. If a call fails halfway, some copies show the new name and some the old, and nothing in the database notices. In Cassandra, each logged batch eventually applies all its writes, but a big rename takes several batches, and a failure between them leaves a mix; running the rename again finishes it, since it only sets values. MongoDB's separate `updateMany` calls need a multi-document transaction, which MongoDB supports on a replica set (a primary and its copies) but not on this lab's single server, or a job that repairs copies later.
 
 </details>
 
@@ -316,13 +316,13 @@ Cassandra refuses to mix counter updates with other writes in one batch: `Counte
 
 <details><summary>Answer</summary>
 
-Notes and tags. Postgres keeps a link table, `note_tags`, and joins it either way. MongoDB keeps an array of tags in each note, with a multikey index that makes "notes with this tag" one indexed query; that works because each note has few tags. Cassandra keeps `notes_by_tag`, a copy of each note per tag. Each works because a note has only a few tags.
+Notes and tags. Postgres keeps a link table, `note_tags`, and joins it either way. MongoDB keeps an array of tags in each note, with a multikey index that makes "notes with this tag" one indexed query. Cassandra keeps `notes_by_tag`, a copy of each note per tag. Each works because a note has only a few tags.
 
 </details>
 
 ## Hard problems
 
-**1. Documents in Postgres.** Write a fourth store, `JSONBStore`, that keeps each note as one `jsonb` document in Postgres, with a GIN index for the tags. Add it to the tests' stores. Done when all 11 tests pass for four stores, and your write-up compares its calls with MongoDB's, and says what Postgres still gives you that MongoDB didn't.
+**1. Documents in Postgres.** Write a fourth store, `JSONBStore`, that keeps each note as one `jsonb` document in Postgres, with a GIN index for the tags (an inverted index: for each tag, the rows that hold it). Add it to the tests' stores. Done when all 11 tests pass for four stores, and your write-up compares its calls with MongoDB's, and says what Postgres still gives you that MongoDB didn't.
 
 **2. A note that never stops growing.** MongoDB's documents stop at 16 MiB, and a Cassandra partition gets slow long before its limit of 2 billion cells. Change both stores so a note can have 100,000 comments: in MongoDB, comments in their own documents, in buckets of 100; in Cassandra, a partition per note and bucket, as Discord buckets messages by time. Done when adding 100,000 comments works in both, a new method returns the newest 50 comments in a fixed number of calls however many comments a note has, and your write-up says which of the 11 tests had to change, and why.
 

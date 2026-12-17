@@ -1,6 +1,6 @@
 # 6 · Authentication and authorization
 
-Your notes app gets users. You'll store passwords so that a stolen database doesn't reveal them, and keep people signed in with sessions. Then you'll add Sign in with Google, and make sure each person can touch only their own notes.
+Your notes app gets users: you'll store passwords so that a stolen database doesn't reveal them, and keep people signed in with sessions. Then you'll add Sign in with Google, and make sure each person can touch only their own notes.
 
 ## Who are you, and what may you do?
 
@@ -15,7 +15,7 @@ Never store a password, only a **slow, salted hash** of it. The two words do dif
 - **Slow.** A single GPU computes billions of SHA-256 hashes per second. Steal a table of SHA-256 password hashes and you can try every common password against every row in minutes. Password hashing functions such as scrypt, bcrypt and Argon2 are deliberately expensive in time and memory, so each guess costs the attacker the same delay your login does.
 - **Salted.** A random value, different for every user, is mixed in before hashing. Two people with the same password get different hashes, so one guess can't be tested against the whole table at once.
 
-Node has scrypt built in, so this chapter needs no new library. OWASP's Password Storage Cheat Sheet recommends Argon2id first, with scrypt as an alternative, and gives minimum cost settings. The lab uses lower settings so the tests stay fast, so check the cheat sheet before you ship. When you compare hashes, use a constant-time comparison, so response timing can't reveal how much of a guess was right.
+Node has scrypt built in, so this chapter needs no new library. OWASP's Password Storage Cheat Sheet recommends Argon2id first, with scrypt as an alternative, and gives minimum cost settings: Argon2id with 19 MiB of memory, 2 iterations and 1 degree of parallelism, or scrypt with N = 2^17, r = 8 and p = 1. The lab uses N = 2^15 so the tests stay fast, and Hard problem 1 raises it. scrypt needs about 128 × N × r bytes of memory, which is already more than Node's default limit of 32 MiB at the lab's N, so the starter sets `MAXMEM`. When you compare hashes, use a constant-time comparison, so response timing can't reveal how much of a guess was right.
 
 ## Sessions: how the server remembers you
 
@@ -23,9 +23,9 @@ HTTP forgets you between requests. After a successful login, the server creates 
 
 | Cookie setting | What it stops |
 | --- | --- |
-| `HttpOnly` | Page scripts can't read the cookie, so an XSS bug can't steal it |
+| `HttpOnly` | Page scripts can't read the cookie, so an XSS bug, an attacker's script running in your page, can't steal it |
 | `Secure` | The cookie is never sent over plain HTTP |
-| `SameSite=Lax` | The cookie isn't sent on POSTs from other sites, which blocks most CSRF (Chapter 7) |
+| `SameSite=Lax` | The cookie isn't sent on POSTs from other sites, which blocks most CSRF, another site making your browser send a request with your cookie (Chapter 7) |
 | `Max-Age` | Sessions end on their own, here after 7 days |
 
 Three more habits matter:
@@ -49,7 +49,7 @@ For a browser app and its own backend, use server sessions in `HttpOnly` cookies
 
 ## Sign in with Google: OAuth 2.0 and OpenID Connect
 
-**OAuth 2.0** lets an app act on your data at another service, such as reading your calendar. **OpenID Connect (OIDC)** builds on it to also tell the app *who you are*, with a signed **ID token**. "Sign in with Google" is OIDC. The diagram below walks through its flow, called the authorization code flow with PKCE. Each check in it stops a specific attack:
+**OAuth 2.0** lets an app act on your data at another service, such as reading your calendar. **OpenID Connect (OIDC)** builds on it to also tell the app *who you are*, with a signed **ID token**. "Sign in with Google" is OIDC. Your server sends three random values with the redirect to Google, and keeps them in a short-lived HttpOnly cookie. `state` comes back unchanged on the redirect, so the server knows the callback belongs to a sign-in this browser started. Google copies the `nonce` into the ID token, so the token belongs to this sign-in and no other. PKCE (Proof Key for Code Exchange) keeps a secret, the code verifier: the redirect carries only its SHA-256 hash, the code challenge, and the token exchange must send the verifier itself, which Google hashes and compares. Google signs each ID token with a private key that only it holds, and publishes the matching public keys as a JWKS (JSON Web Key Set); the token's header names the key (`kid`) and the algorithm (RS256, an RSA signature). The diagram in "Sign in with Google, step by step", below, walks through the whole flow, called the authorization code flow with PKCE. Each check in it stops a specific attack:
 
 | Check | The attack it stops |
 | --- | --- |
@@ -113,7 +113,7 @@ The copy adds:
 - the migration, `migrations/002_users_and_sessions.sql`
 - three starters for you to finish: `passwords.mjs`, `auth.mjs` and `oidc.mjs`
 - `google.mjs`, the Google sign-in routes, which are complete
-- a new `server.mjs` that wires sign-in into the app
+- a new `server.mjs`, which replaces Chapter 5's and wires sign-in into the app
 - `test/helpers.mjs`
 - the new tests
 
@@ -319,15 +319,15 @@ When the email doesn't exist, still run `hashPassword` once before answering 401
 
 ## Break it
 
-1. **Store the raw token.** In `startSession` and `requireUser`, use `Buffer.from(token)` instead of `sha256(token)`. The "stored only as hashes" test fails. Now play the attacker who stole a database backup:
+1. **Store the raw token.** In `startSession` and `requireUser`, use `Buffer.from(token)` instead of `sha256(token)`. The test "passwords and session tokens are stored only as hashes" fails with `43 !== 32`, and the logout test fails with `200 !== 401`. Now play the attacker who stole a database backup:
    1. In `psql`, run `DELETE FROM sessions;`, then sign in again. Older rows hold hash bytes that aren't text.
    2. Run `SELECT convert_from(token_hash, 'UTF8') FROM sessions;`.
    3. Run `curl -H 'Cookie: sid=<that value>' localhost:8080/auth/me`.
 
    You're signed in as that user. Restore the hash.
-2. **Opt out of the owner check.** In `GET /notes/:id`, pass `{ allOwners: true }` for everyone, as if every user were an admin. The ownership test fails, because Bob can now read Ada's note. This one-line slip is the number one API vulnerability on OWASP's list, and the explicit opt-out is what makes it easy to spot in review.
+2. **Opt out of the owner check.** In `GET /notes/:id`, pass `{ allOwners: true }` for everyone, as if every user were an admin. The ownership test fails with `200 !== 404`, because Bob can now read Ada's note. This one-line slip is the number one API vulnerability on OWASP's list, and the explicit opt-out is what makes it easy to spot in review.
 3. **Drop `HttpOnly`.** Remove it from `sessionCookie`, sign in through your UI, and run `document.cookie` in the browser console. The session token is there for any script to read, including one an attacker injects (Chapter 7). Restore it.
-4. **Skip the state check.** Delete the state comparison in `handleCallback`, and the wrong-state test fails. Now ask whether a real attacker would win. Their code was issued against *their* PKCE challenge and nonce, so your token exchange or nonce check would still refuse it. The standard (RFC 9700) accepts PKCE as protection against this attack. `state` is a second layer: remove one layer and the others still hold. Restore the check anyway.
+4. **Skip the state check.** Delete the state comparison in `handleCallback`, and the wrong-state test fails with `Missing expected rejection.` Now ask whether a real attacker would win. Their code was issued against *their* PKCE challenge and nonce, so your token exchange or nonce check would still refuse it. The standard (RFC 9700) accepts PKCE as protection against this attack. `state` is a second layer: remove one layer and the others still hold. Restore the check anyway.
 
 ## Check
 
@@ -373,13 +373,13 @@ When the token must be checked by services that can't reach your session store, 
 
 ## Hard problems
 
-**1. Upgrade hashes as people sign in.** OWASP asks for scrypt with N of at least 2^17, and the lab uses 2^15. Raise N, and raise MAXMEM to 256 MiB with it, because N = 2^17 with r = 8 needs 128 MiB or scrypt refuses the settings. Then make login rehash and save any older hash after a successful password check, which is the only moment you have the password. Done when old hashes still verify, and a test that seeds an old hash and logs in sees the stored N change.
+**1. Upgrade hashes as people sign in.** OWASP asks for scrypt with N of at least 2^17, and the lab uses 2^15. Raise N, and raise MAXMEM to 256 MiB with it, because N = 2^17 with r = 8 needs just over 128 MiB, or scrypt refuses the settings. Then make login rehash and save any older hash after a successful password check, which is the only moment you have the password. Done when old hashes still verify, and a test that seeds an old hash and logs in sees the stored N change.
 
-**2. Throttle guessing.** After 5 failed logins for one email within 15 minutes, answer 429 with a `Retry-After` header. Don't let an attacker lock the real owner out forever: key the limit on email and IP address, and back off exponentially. Done when tests show the 429, the header, and a successful login once the window has passed.
+**2. Throttle guessing.** After 5 failed logins for one email within 15 minutes, answer 429 with a `Retry-After` header. Don't let an attacker lock the real owner out forever: key the limit on email and IP address, and back off exponentially. Done when tests show the 429, the header, and a successful login once the window has passed. Rate limiting in general is Chapter 27.
 
 **3. Sign out everywhere.** Add `GET /auth/sessions`, listing each session's start time and browser and marking the current one. Add `DELETE /auth/sessions`, which ends every session except the current one. It's the same idea as the device list in your Google Account. Done when a test signs in from two browsers, ends the other session from the first, and the second then gets 401.
 
-**4. A token for another service.** Build a tiny stats service, a second Express app, that accepts only short-lived RS256 JWTs issued by the notes app. Tokens last 5 minutes, and the stats service checks them with a public key from a JWKS endpoint you add to the notes app. In your write-up, explain how you'd revoke a token early, and what that costs.
+**4. A token for another service.** Build a tiny stats service, a second Express app, that accepts only short-lived RS256 JWTs issued by the notes app. Tokens last 5 minutes, and the stats service checks them with a public key from a JWKS endpoint you add to the notes app. In your write-up, explain how you'd revoke a token early, and what that costs. Done when the stats service accepts a fresh token from the notes app, and refuses an expired token, a tampered one and one signed with another key, each with `401`.
 
 **5. Price a leak.** An attacker steals your users table: 1 million users, hashed with scrypt at 50 ms per guess on one CPU core. How long does it take to try the 10,000 most common passwords against every user? How long if you'd used salted SHA-256, at about 10 billion guesses a second on one GPU? What if the SHA-256 hashes had no salt?
 
@@ -402,4 +402,4 @@ Take the request you traced in Chapter 1, and answer four questions about it:
 3. Where exactly is the check that this caller may touch this object?
 4. What does the backend return when that check fails?
 
-Look for one weak spot: a check that relies on the UI hiding something, or a 403 that confirms an object exists. Log what you found, and ask your backend contact about it.
+Look for one weak spot: a check that relies on the UI hiding something, or a 403 that confirms an object exists. Report any weak spot through your team's usual channel, not in your notes, and ask your backend contact about it. In `notes/work-log.md`, log only the kind of task and who saw it, by role, with no system names or details of the gap.

@@ -1,6 +1,6 @@
 # 3 · Your first API server
 
-Your notes app gets a backend: a JSON API in Node with Express. You'll write the routes, validation, logging and error handling every API needs. The tests define the API, so you know exactly when you're done.
+Your notes app gets a backend: a JSON API in Node with Express, with the routes, validation, logging and error handling every API needs. The tests define the API, so you know exactly when you're done.
 
 ## The request pipeline
 
@@ -32,7 +32,7 @@ A REST API names things (resources) with URLs and actions with HTTP methods.
 | `PATCH /notes/:id` | Change some fields | 200 | Yes, for this API: the same patch gives the same result |
 | `DELETE /notes/:id` | Delete a note | 204 | Yes: a second call gets 404, but nothing changes |
 
-"Safe to retry" is called idempotent. Chapter 10 makes `POST` safe to retry with idempotency keys.
+A request is idempotent when sending it twice leaves the server as sending it once would, so it's safe to retry. HTTP's own word "safe" means more: a safe method, such as `GET`, changes nothing at all (RFC 9110, section 9.2.1). Retries matter because a network call isn't a function call. It can time out, and then you can't tell whether the server did the work and only the reply was lost, so a retry may run it twice (Ref: DDIA: chapter 4 page 134). Chapter 10 makes `POST` safe to retry with idempotency keys.
 
 Status codes say whose fault a failure is. A **4xx** means the client must change the request: 400 invalid input, 401 not signed in, 403 not allowed, 404 not found, 409 conflict. The exception is 429 too many requests: the same request can succeed later, so wait as long as its `Retry-After` header says, then retry. A **5xx** means the server failed, and retrying later may work: 500 for a bug, 502, 503 and 504 when something upstream failed or is overloaded.
 
@@ -374,7 +374,7 @@ So callers choose the store. Tests pass a broken store to check the 500 path, an
 
 ## Hard problems
 
-**1. Stop lost updates.** Two people open the same note, both edit it, and the second save silently overwrites the first. Fix it with conditional requests. Express already sends a weak `ETag` and answers 304 to a matching `If-None-Match`. But `If-Match` compares ETags strongly (RFC 9110, section 13.1.1), so a weak one never matches: set your own strong `ETag`, built from a version number that every change increments. `PATCH` and `DELETE` require `If-Match`, and answer 412 Precondition Failed when the note has changed since the client read it, or 428 when the header is missing. Check the 304 with `curl`: when you set `If-None-Match` yourself, `fetch` also sends `Cache-Control: no-cache`, and Express then answers 200. Done when a race between two clients always ends with one edit saved and the other answered 412. A `PATCH` without `If-Match` must get 428.
+**1. Stop lost updates.** Two people open the same note, both edit it, and the second save silently overwrites the first. Fix it with conditional requests. Express already sends a weak `ETag` and answers 304 to a matching `If-None-Match`. A strong ETag promises byte-for-byte identical content; a weak one, written `W/"..."`, promises only equivalent content. But `If-Match` compares ETags strongly (RFC 9110, section 13.1.1), so a weak one never matches: set your own strong `ETag`, built from a version number that every change increments. `PATCH` and `DELETE` require `If-Match`, and answer 412 Precondition Failed when the note has changed since the client read it, or 428 when the header is missing. Check the 304 with `curl`: when you set `If-None-Match` yourself, `fetch` also sends `Cache-Control: no-cache`, and Express then answers 200. Done when a race between two clients always ends with one edit saved and the other answered 412. A `PATCH` without `If-Match` must get 428.
 
 **2. Cursor pagination that never skips.** `GET /notes?limit=20` returns `{ notes, nextCursor }`, where the cursor is an opaque string encoding the last note's position. Done when a test that inserts notes between page requests sees none skipped or repeated, and the same test fails with `?offset=20`. Explain why in your write-up.
 
@@ -397,4 +397,4 @@ Open the handler you traced in Chapter 1 and find each piece of this chapter in 
 3. Every input it validates, and what it returns when validation fails.
 4. Its error codes, and whether any internal detail could reach a client.
 
-A gap you find here, such as a missing check or an error that leaks detail, makes a good first backend change. Log what you found.
+A gap you find here, such as a missing check or an error that leaks detail, makes a good first backend change. Report it through your team's usual channel, and log only the kind of work in general terms, as in Chapter 1.

@@ -6,11 +6,11 @@ You'll attack your own app the way a real attacker would: cross-site request for
 
 An attacker controls every byte of every request they send: headers, cookies, body, order and rate. They can also make *your users' browsers* send requests, with your users' cookies attached. Every defense in this chapter follows from those two facts.
 
-OWASP publishes the best-known list of web risks. In its 2025 edition, broken access control is at number one again, which is the bug Chapter 6 taught you to prevent. This chapter covers the next most important families.
+OWASP publishes the best-known list of web risks. In its 2025 edition, broken access control is number one again. That category covers the ownership bug Chapter 6 taught you to prevent, and two of this chapter's attacks, CSRF and SSRF. XSS and SQL injection sit under A05, Injection, and your dependencies under A03, Software Supply Chain Failures.
 
 ## Injection: never mix data into code
 
-Injection happens whenever input becomes part of something that gets *interpreted*: SQL, a shell command or HTML. Chapter 4 showed SQL injection. The fix is always the same idea: keep data separate from code.
+Injection happens whenever input becomes part of something that gets *interpreted*: SQL, a shell command or HTML. Chapter 4 showed SQL injection. The fix is always the same idea: keep data separate from code. Parameters carry only values, though. A table or column name, or a sort direction such as `?sort=title&dir=desc`, can't be a parameter, so map each allowed input to a fixed piece of SQL and refuse anything else.
 
 | Interpreter | Dangerous | Safe |
 | --- | --- | --- |
@@ -30,13 +30,13 @@ There are three layers of defense:
 
 ## Cross-site request forgery (CSRF)
 
-Browsers attach cookies automatically. A page on `evil.example` can submit a hidden form to your API, and the victim's browser sends it *with the victim's session cookie*. Your server sees a valid, signed-in request.
+Browsers attach cookies automatically. A page on `evil.example` can submit a hidden form to your API, and the victim's browser sends it *with the victim's session cookie*. Your server sees a valid, signed-in request. The classic defense, which Google's frameworks use, is a CSRF token, also called an XSRF token. The server gives the page a random value tied to the session, and every state-changing request must send it back in a header or form field. Another site can make the browser send your cookie, but it can't read your page, so it can't send the token.
 
-Three defenses stack up:
+This app stacks up three lighter defenses instead:
 
 - **`SameSite=Lax` cookies** (Chapter 6) aren't sent on cross-site POSTs.
-- **Check `Origin`** on every state-changing request, and refuse origins that aren't yours. This matters because "same-site" is wider than "same-origin": `evil.notes.example` counts as the same *site* as `notes.example`, so `SameSite` alone won't stop an attack from a compromised sibling subdomain.
-- **Accept only JSON bodies.** An HTML form can't send `application/json`, and a script that tries must first pass a CORS check, which your server never approves.
+- **Check `Origin`** on every state-changing request, and refuse origins that aren't yours. This matters because "same-site" is wider than "same-origin": `evil.notes.example` counts as the same *site* as `notes.example`, so `SameSite` alone won't stop an attack from a compromised sibling subdomain. Browsers also send `Sec-Fetch-Site` with each request: `same-origin`, `same-site`, `cross-site`, or `none` when the user typed the URL. Page scripts can't set it, and curl and server-to-server calls don't send it.
+- **Accept only JSON bodies.** An HTML form can't send `application/json`, and a script that tries must first pass a CORS check. A cross-site `fetch` that sets `Content-Type: application/json` makes the browser send an `OPTIONS` request first, the preflight, and send the real request only if your server answers with an `Access-Control-Allow-Origin` header that names that site, which yours never does.
 
 ## Server-side request forgery (SSRF)
 
@@ -49,7 +49,7 @@ Any feature that fetches a URL for the user is a door into your network. That in
 In 2019, an attacker used SSRF against a cloud metadata service in a breach of Capital One that exposed data on over 100 million people. The defenses:
 
 1. Allow only `http` and `https`.
-2. **Resolve the hostname yourself**, and refuse if *any* address is private, loopback or link-local. Checking the name alone isn't enough: anyone can point a DNS name at `127.0.0.1`.
+2. **Resolve the hostname yourself**, and refuse if *any* address is private, loopback or link-local. Checking the name alone isn't enough: anyone can point a DNS name at `127.0.0.1`. The ranges to refuse are wider than they look. Refuse loopback (127.0.0.0/8 and ::1), private networks (10/8, 172.16/12, 192.168/16 and fc00::/7) and link-local addresses (169.254/16, home of the cloud metadata server, and fe80::/10). Also refuse carrier-grade NAT (100.64/10, addresses inside a provider's network), the unspecified addresses 0.0.0.0 and ::, which reach this machine, and multicast and reserved ranges. An IPv4 address written as IPv6 (::ffff:0:0/96) needs its IPv4 part checked the same way.
 3. Don't follow redirects blindly. Each hop needs the same check.
 4. Set a timeout and a size limit.
 5. Beware **DNS rebinding**: a name that resolves to a public address when you check it, and a private one a moment later when you fetch. The real fix is to connect to the exact IP address you checked. That's Hard problem 1.
@@ -58,7 +58,7 @@ In 2019, an attacker used SSRF against a cloud metadata service in a breach of C
 
 | Header | What it does |
 | --- | --- |
-| `Content-Security-Policy` | Limits where scripts, styles and frames may come from. `frame-ancestors 'none'` also stops other sites from framing your pages (clickjacking). |
+| `Content-Security-Policy` | Limits where scripts, styles and frames may come from. `frame-ancestors 'none'` also stops other sites from framing your pages (clickjacking: another site loads yours in an invisible frame over its own button, so a click meant for it lands on yours). |
 | `X-Content-Type-Options: nosniff` | Stops browsers from guessing a file's type, so an uploaded "image" can't run as script |
 | `Referrer-Policy` | Keeps full URLs, which may hold ids or tokens, out of other sites' logs |
 | `Strict-Transport-Security` | Tells browsers to use HTTPS only for this site, from now on |
@@ -212,14 +212,14 @@ A request has a body when `Content-Length` is above 0, or when it sends `Transfe
 
 ## Break it
 
-1. **Switch off the Origin check.** Make `csrfGuard` call `next()` straight away, and run the tests: the forged cross-site request now creates a note. Then simulate the one attacker that SameSite can't stop: a page on a compromised sibling subdomain, which your browser treats as same-site, so it sends your cookie. (From a truly cross-site page, SameSite=Lax already drops the cookie.) With the server running and you signed in, copy your `sid` cookie from DevTools and run:
+1. **Switch off the Origin check.** Make `csrfGuard` call `next()` straight away, and run the tests: the forged cross-site request now creates a note, so "a state-changing request from another site is refused" fails with `201 !== 403`. The form-encoded test fails too, with `400 !== 415`. Then simulate the one attacker that SameSite can't stop: a page on a compromised sibling subdomain, which your browser treats as same-site, so it sends your cookie. (From a truly cross-site page, SameSite=Lax already drops the cookie.) With the server running and you signed in, copy your `sid` cookie from DevTools and run:
 
    ```bash
-   curl -X POST localhost:8080/notes -H 'Origin: https://evil.example' -H 'Content-Type: application/json' -H 'Cookie: sid=<yours>' -d '{"title":"forged"}'
+   curl -X POST localhost:8080/notes -H 'Origin: https://evil.notes.example' -H 'Content-Type: application/json' -H 'Cookie: sid=<yours>' -d '{"title":"forged"}'
    ```
 
    Restore the check, and the same command gets a 403.
-2. **Fall into the trap I fell into.** If your `isPrivateAddress` uses `net.BlockList`, "tidy it up" by blocking every IPv4 address written as IPv6: `blocked.addSubnet('::ffff:0:0', 96, 'ipv6')`. Run the tests, and now `8.8.8.8` counts as private, so every legitimate import would fail. `BlockList` also checks IPv4 addresses against IPv4-mapped IPv6 rules, so that one line blocks the whole IPv4 internet. This happened while I was writing this lab's reference solution, and the tests for addresses that must stay *allowed* caught it. Security code needs tests on both sides.
+2. **Fall into a real trap.** If your `isPrivateAddress` uses `net.BlockList`, "tidy it up" by blocking every IPv4 address written as IPv6: `blocked.addSubnet('::ffff:0:0', 96, 'ipv6')`. Run the tests, and now `8.8.8.8` counts as private: the `isPrivateAddress` test fails with `true !== false`, and every legitimate import would fail. `BlockList` also checks IPv4 addresses against IPv4-mapped IPv6 rules, so that one line blocks the whole IPv4 internet. This happened while this lab's reference solution was being written, and the tests for addresses that must stay *allowed* caught it. Security code needs tests on both sides.
 3. **Remove the CSP header** and reload your UI while the malicious note from Step 4 still renders through `innerHTML`. The alert fires. Restore the header, and the console reports a blocked inline handler instead.
 
 ## Check
@@ -266,15 +266,15 @@ All three happen when an interpreter receives one string in which your code and 
 
 ## Hard problems
 
-**1. Close DNS rebinding.** Make the import connect to the exact address `checkUrl` approved, while still sending the original `Host` header and TLS server name. Node's `http.request` accepts a `lookup` option, and undici's `Agent` passes its `connect` options down to `net.connect`, which accepts one too. Done when a test whose lookup answers a public address first and a private one second still never reaches the internal server.
+**1. Close DNS rebinding.** Make the import connect to the exact address `checkUrl` approved, while still sending the original `Host` header and TLS server name. Node's `http.request` accepts a `lookup` option, and undici's `Agent` (undici is the HTTP client inside Node's `fetch`) passes its `connect` options down to `net.connect`, which accepts one too. Done when a test whose lookup answers a public address first and a private one second still never reaches the internal server.
 
 **2. Safe redirects, bounded downloads.** Follow up to 3 redirects yourself, running `checkUrl` on every hop. Read the body as a stream and stop after 1 MB, instead of downloading everything and then cutting it. Done when tests show three things: a redirect to `127.0.0.1` refused, a 3-hop chain followed, and a 5 MB page stopped at 1 MB.
 
-**3. Attack practice.** In PortSwigger's Web Security Academy, solve the Apprentice labs for SQL injection, cross-site scripting, CSRF and SSRF. For each lab, write one sentence naming the defense from this chapter that would have stopped it.
+**3. Attack practice.** In PortSwigger's Web Security Academy, solve the Apprentice labs for SQL injection, cross-site scripting, CSRF and SSRF. For each lab, write one sentence naming the defense from this chapter that would have stopped it. Done when the Academy shows every Apprentice lab in those four topics as solved, and each has its sentence.
 
-**4. Security logging.** Log failed logins, refused origins and blocked URLs as structured events, each with user id, IP address and reason. Never log passwords, tokens or whole cookies. Done when a test triggers each event and checks that the log line holds the reason and no secret.
+**4. Security logging.** Log failed logins, refused origins and blocked URLs as structured events, each with user id, IP address and reason. Never log passwords, tokens or whole cookies. Done when a test triggers each event and checks that the log line holds the reason and no secret. Chapter 11 teaches structured logs properly.
 
-**5. A threat model.** On one page for the notes app, list what's valuable, every way in, and who might attack. Then rank the top 5 threats by likelihood and impact, with the defense you have or would add for each. Security reviews at work use this same shape.
+**5. A threat model.** On one page for the notes app, list what's valuable, every way in, and who might attack. Then rank the top 5 threats by likelihood and impact, with the defense you have or would add for each. Security reviews at work use this same shape. Done when each of the 5 names a defense, and each defense points to code in your app or to a specific change you'd make.
 
 ## Write-up
 
@@ -285,4 +285,4 @@ In `notes/ch07.md`, write each attack (XSS, CSRF and SSRF) as the attacker's ste
 1. Find your product's security review or launch checklist, and read the most recent review.
 2. For the request you traced in Chapter 1, check which defenses apply and where: output escaping in templates, XSRF tokens (Google often writes CSRF as XSRF), and the Content Security Policy.
 3. Find any feature that fetches a URL a user supplies, such as previews, imports or webhooks, and learn how it's protected.
-4. Log one gap or open question, and ask your backend contact about it.
+4. Report any gap through your team's usual channel, not in your notes, and ask your backend contact about it. In `notes/work-log.md`, log only the kind of task and who saw it, by role.

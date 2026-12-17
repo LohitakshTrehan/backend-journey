@@ -1,6 +1,6 @@
 # 16 · Storage engines
 
-You'll build the simplest storage engine that real systems use: an append-only log with a hash index (Ref: DDIA: chapter 3 page 72-76). It writes fast, reads with one seek, survives a crash in the middle of a write, and gets its space back by compaction. Then you'll see how LSM-trees and B-trees, the engines behind most databases, answer the same questions, including how Postgres reclaims the space its updates leave behind.
+You'll build the simplest storage engine real systems use, an append-only log with a hash index that writes fast, reads with one seek, survives a crash mid-write and reclaims space by compaction (Ref: DDIA: chapter 3 page 72-76). Then you'll see how LSM-trees and B-trees, the engines behind most databases, answer the same questions, including how Postgres reclaims the space its updates leave behind.
 
 ## You already use append-only logs
 
@@ -49,7 +49,7 @@ A laptop's disk will give different numbers, so run the benchmarks yourself. On 
 
 The last row is **group commit**. One goroutine does all the writing. While it waits for one fsync, other `Put`s queue up, and the next batch writes all of them at once and pays for one fsync. Every caller still waits until its own data is synced, so nothing is promised early. Postgres does the same when it flushes its write-ahead log, and its docs call it group commit too.
 
-Two more rules hide in the details. A new, renamed or deleted file is safe only once its directory is synced too, which is what `syncDir` does. And on journaling file systems such as ext4, XFS and APFS, a rename survives a crash whole, as long as the new file was fsynced first: the name points to the old file or the new one, never a mix. POSIX itself promises that only while the system is running.
+Two more rules hide in the details. A new, renamed or deleted file is safe only once its directory is synced too, which is what `syncDir` does. And on ext4 and XFS, which journal their metadata, and on APFS, which writes its metadata copy-on-write, a rename survives a crash whole, as long as the new file was fsynced first: the name points to the old file or the new one, never a mix. POSIX itself promises that only while the system is running.
 
 ## Compaction, and a crash in the middle
 
@@ -66,16 +66,16 @@ A crash before step 2 leaves the old segments whole, and `Open` deletes the temp
 Chapter 4 promised a return to SSTables. An SSTable, a sorted string table, is a segment whose records are sorted by key. Sorting buys three things a hash index can't give:
 
 - **Range queries.** Reading every key from `a` to `c` is one pass through sorted files.
-- **A small index.** The index needs one key every few kilobytes, not every key, because the rest are found by scanning a little way from the nearest entry.
+- **A small index**, called a sparse index. It needs one key every few kilobytes, not every key, because the rest are found by scanning a little way from the nearest entry.
 - **Cheap merging.** Merging sorted segments works like the merge step of mergesort, reading each file once.
 
-Writes can't arrive sorted, so they first go into a memtable, a sorted structure in memory, often a skip list, and also to a log on disk, for crash recovery. When the memtable is full, it's written out as a new SSTable, and its log is thrown away. A read checks the memtable, then the newest SSTable, then older ones. A Bloom filter per SSTable, a small structure that can say "this key is definitely not here", saves reading files for keys they don't hold.
+Writes can't arrive sorted, so they first go into a memtable, a sorted structure in memory, often a skip list (a sorted linked list with extra express links that skip ahead), and also to a log on disk, for crash recovery. When the memtable is full, it's written out as a new SSTable, and its log is thrown away. A read checks the memtable, then the newest SSTable, then older ones. A Bloom filter per SSTable, a small structure that can say "this key is definitely not here", saves reading files for keys they don't hold. The filter is an array of bits. Adding a key sets the bits at a few positions given by hashes of the key; a lookup checks those bits, and if any is 0, the key was never added. If all are 1, the key is probably there: about 10 bits per key gives roughly 1% false positives (Ref: DDIA: chapter 3 page 76-79).
 
-This design is the log-structured merge-tree, or LSM-tree. LevelDB and RocksDB use it, and so do Cassandra, HBase, and Google's Bigtable, whose paper introduced the terms SSTable and memtable. Engines differ mostly in how they compact. LevelDB and RocksDB use leveled compaction by default, which keeps disk use low; HBase uses size-tiered; RocksDB and Cassandra also offer size-tiered, and other strategies.
+This design is the log-structured merge-tree, or LSM-tree. LevelDB and RocksDB use it, and so do Cassandra, HBase, and Google's Bigtable, whose paper introduced the terms SSTable and memtable. Engines differ mostly in how they compact. LevelDB and RocksDB use leveled compaction by default, and Cassandra and HBase default to size-tiered; each offers other strategies too. Size-tiered compaction merges several SSTables of similar size into one bigger one, so files grow in tiers: cheap on writes, but the biggest merge needs as much free disk again. Leveled compaction splits the keys into small SSTables in levels, each level about 10 times bigger than the one above, and moves data down a level at a time, so it compacts in small steps and uses less disk (Ref: DDIA: chapter 3 page 79).
 
 ## B-trees: pages updated in place
 
-Postgres, MySQL and SQLite store their indexes as B-trees, and Chapter 4's indexes were B-trees. A B-tree splits the data into fixed-size pages, traditionally 4 KB; Postgres uses 8 KB, and InnoDB in MySQL uses 16 KB. Each inner page holds sorted keys and pointers to the pages below, and the leaf pages at the bottom hold the keys with their values or row pointers. Finding a key walks from the root down through a few pages, and changing it overwrites a page in place. A crash in the middle of overwriting a page could corrupt it, so every change is first written to a write-ahead log, Postgres's WAL, and replayed after a crash.
+Postgres, MySQL and SQLite store their indexes as B-trees, and Chapter 4's indexes were B-trees. A B-tree splits the data into fixed-size pages, traditionally 4 KB; Postgres uses 8 KB, and InnoDB in MySQL uses 16 KB. Each inner page holds sorted keys and pointers to the pages below, and the leaf pages at the bottom hold the keys with their values or row pointers. Finding a key walks from the root down through a few pages, and changing it overwrites a page in place. A crash in the middle of overwriting a page could corrupt it, so every change is first written to a write-ahead log, Postgres's WAL, and replayed after a crash (Ref: DDIA: chapter 3 page 79-83).
 
 Postgres's tables, as opposed to its indexes, add a twist that looks like this chapter's lab. An `UPDATE` doesn't change a row in place: it writes a new version of the row and marks the old one dead, so that other transactions can still read the old version. Dead rows pile up, and VACUUM reclaims them. Measured in the sandbox, on a one-row table with autovacuum off, with this psql script:
 
@@ -101,7 +101,7 @@ SELECT pg_relation_size('t');
 | Then `VACUUM` | The same |
 | Then `VACUUM FULL` | 8 KB |
 
-The first 10,000 were heap-only tuple updates: with no index on the changed column, Postgres keeps the new version on the same page, and prunes old versions as it goes. Indexing the column stopped that. Each new version then needs its own index entry. Pruning can still free the data of an old version, but must keep its 4-byte slot, a dead line pointer, until VACUUM removes the index entries that point to it. About 9,900 of them filled 35 to 37 pages. Plain VACUUM marks that space free for later rows, but gives it back to the file system only from empty pages at the very end of the table, and the one live row sat in the last page. `VACUUM FULL` rewrites the table, which is compaction, and locks it while it runs.
+The first 10,000 were heap-only tuple updates: with no index on the changed column, Postgres keeps the new version on the same page, and prunes old versions as it goes. Indexing the column stopped that. Each new version then needs its own index entry. Pruning can still free the data of an old version, but must keep its 4-byte slot, a dead line pointer, until VACUUM removes the index entries that point to it. A page holds at most 291 line pointers, used or dead, so about 9,900 dead ones filled 35 to 37 pages, though they take only about 40 KB. Plain VACUUM marks that space free for later rows, but gives it back to the file system only from empty pages at the very end of the table, and the one live row sat in the last page. `VACUUM FULL` rewrites the table, which is compaction, and locks it while it runs.
 
 |  | Log and hash index | LSM-tree | B-tree |
 | --- | --- | --- | --- |
@@ -111,7 +111,7 @@ The first 10,000 were heap-only tuple updates: with no index on the changed colu
 | Keys must fit in memory | Yes | No | No |
 | Used in | Bitcask | LevelDB, RocksDB, Cassandra, HBase, Bigtable | Postgres, MySQL's InnoDB, SQLite |
 
-As a rule of thumb, LSM-trees are typically faster for writes, while B-trees are thought to be faster for reads, but only a test with your own workload settles it (Ref: DDIA: chapter 3 page 83-85).
+Both engines write data more than once. A B-tree writes each change to the WAL and again to its page, rewriting a whole page for a few bytes; an LSM-tree rewrites records each time compaction merges them. One write from the app becoming several on disk is called write amplification, which Hard problem 4 measures. LSM-trees usually sustain more writes, because they write sorted files sequentially and often amplify less. B-trees usually read faster and more predictably, because each key lives in one place, while an LSM read may check several files and wait behind a compaction (Ref: DDIA: chapter 3 page 83-85). Only a test with your own workload settles it.
 
 ## Read alongside
 
@@ -281,7 +281,7 @@ Compaction runs on the writer goroutine, after rolling to an empty segment, so n
 1. **Skip the checksum.** In `record.go`, delete the four lines that compute and compare the checksum. Three tests fail. The corruption test fails with `Get of a damaged record: got "\x89alue-of-k05-...`, and then `want an error matching ErrCorrupt`: the test flipped every bit of the `v` in `value`, and `Get` returned the damaged bytes as if they were fine.
 2. **Drop tombstones in compaction.** Skip tombstones when writing the compacted file: nothing older seems left to delete. The crash test fails at one step only: `after a crash at compact-renamed, "gone-0" came back as "v1", though it was deleted`. The old segment that still held `gone-0`'s value outlived the crash.
 3. **One write per fsync.** In `writer`, change the batch limit from `1000` to `1`. Everything still works, but the fsync test fails with `1,280 Puts from 64 goroutines made 1280 fsyncs: writes that are waiting at the same time should share one write and one fsync`. Run the benchmarks to see what that costs.
-4. **Crash without fsync.** Run `go run ./cmd/demo write /tmp/kv-demo 100000`, which writes 100,000 keys with `Sync` off, into one segment that is never fsynced, prints its process id, and waits. In another terminal, `kill -9` that id, then run `go run ./cmd/demo count /tmp/kv-demo`. The count is 100,000: the page cache kept everything, because only the process died. To lose those writes, the machine itself must stop before the kernel flushes them, which a laptop can do in a power cut or a kernel panic. That's the case fsync exists for.
+4. **Crash without fsync.** Run `go run ./cmd/demo write /tmp/kv-demo 100000`, which writes 100,000 keys with `Sync` off, into one segment that is never fsynced, prints its process id, and waits. In another terminal, `kill -9` that id, then run `go run ./cmd/demo count /tmp/kv-demo`. It prints `a fresh Open found 100000 keys`: the page cache kept everything, because only the process died. To lose those writes, the machine itself must stop before the kernel flushes them, which a laptop can do in a power cut or a kernel panic. That's the case fsync exists for.
 
 ## Check
 

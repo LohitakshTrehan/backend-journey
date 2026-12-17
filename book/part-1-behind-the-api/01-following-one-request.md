@@ -1,6 +1,6 @@
 # 1 · Following one request, from click to database
 
-One `fetch()` call passes through nine stages before data comes back. This chapter names each stage. In the lab you measure them, then build the server end yourself on a raw TCP socket.
+One `fetch()` call passes through nine stages before data comes back, and this chapter names each one. In the lab you measure them, then build the server end yourself on a raw TCP socket.
 
 ## The journey
 
@@ -24,7 +24,7 @@ Stages 2 to 4 happen once per connection, not once per request. A reused connect
 
 ## Where the time goes
 
-Network round trips dominate: one California–Europe round trip costs as much as about a million memory reads. The figures below are approximate, in the spirit of the well-known "latency numbers every programmer should know" list. The last column rescales them to human time.
+Network round trips dominate: one California–Europe round trip costs as much as over a million memory reads. The figures below are approximate, in the spirit of the well-known "latency numbers every programmer should know" list. The last column rescales them to human time.
 
 | Operation | Approximate time | If 1 ns were 1 second |
 | --- | --- | --- |
@@ -35,7 +35,7 @@ Network round trips dominate: one California–Europe round trip costs as much a
 | Round trip from a user to a nearby data center | 10–50 ms | 4 months to 1.5 years |
 | Round trip from California to Europe | 150 ms | about 5 years |
 
-So designs that remove round trips usually win: reused connections, CDNs close to users, caches, and batching many requests into one. You already do this in the frontend with bundling, `preconnect` and avoiding request waterfalls. The backend version is avoiding chains of sequential calls, like one database query per item in a list (the "N+1 query" problem).
+So designs that remove round trips usually win: reused connections, CDNs close to users, caches, and batching many requests into one. You already do this in the frontend with bundling, `preconnect` and avoiding request waterfalls. The backend version is avoiding chains of sequential calls, like one database query per item in a list (the "N+1 query" problem). One request's time also says little on its own, because the same request takes a different time on every run. So teams sort a minute's response times and quote percentiles: the p50, or median, is the time that half the requests beat, and the p99 the time that 99% beat (Ref: DDIA: chapter 1 page 13-16). An average hides the slowest 1%, yet a page that makes many calls often waits on at least one slow one, which Hard problem 4 works out. Core Web Vitals judge your pages at the 75th percentile in the same way.
 
 ## Words to know
 
@@ -237,7 +237,7 @@ The first line of the request holds three parts separated by spaces: the method,
 
 </details>
 
-<details><summary>Hint 2: the last test still fails</summary>
+<details><summary>Hint 2: the Content-Length test still fails</summary>
 
 `body.length` counts UTF-16 code units, not bytes. The character é is one code unit but two bytes in UTF-8. Node's `Buffer` has a function that counts bytes.
 
@@ -275,7 +275,7 @@ TCP took 0.070s (0.090 − 0.020) and TLS took 0.110s (0.200 − 0.090). The ser
 
 <details><summary>Answer</summary>
 
-A new connection needs 300 ms: one round trip each for TCP, TLS and the request itself. A reused connection needs 100 ms, only the request's own round trip. A returning client can save one more round trip with TLS 1.3's 0-RTT resumption, which sends the request inside its first TLS message.
+A new connection needs 300 ms: one round trip each for TCP, TLS and the request itself. A reused connection needs 100 ms, only the request's own round trip. A returning client can save one more round trip with TLS 1.3's 0-RTT resumption, which sends the request in its first flight, along with its first TLS message.
 
 </details>
 
@@ -307,7 +307,7 @@ Optional, and harder than the lab. This is where depth comes from.
 
 <details><summary>Answer</summary>
 
-HTTP/1.1 needs 240 ms of setup (TCP and TLS, one round trip each), then 5 rounds of 6 calls at 160 ms each: about 1,040 ms. HTTP/2 needs the same 240 ms of setup, then one round of 160 ms with all 30 calls in flight: about 400 ms. Both ignore bandwidth and slow start. Without TLS, the HTTP/1.1 case drops to 120 + 5 × 160 = 920 ms, which is what your proxy should show.
+HTTP/1.1 needs 240 ms of setup (TCP and TLS, one round trip each), then 5 rounds of 6 calls at 160 ms each: about 1,040 ms. HTTP/2 needs the same 240 ms of setup, then one round of 160 ms with all 30 calls in flight: about 400 ms. Both ignore bandwidth and TCP slow start (Chapter 2). Without TLS, the HTTP/1.1 case drops to 120 + 5 × 160 = 920 ms, which is what your proxy should show.
 
 </details>
 
@@ -335,4 +335,4 @@ This is the first entry in your L6 work log, and it takes about two hours.
 2. Find what receives it in the backend: the service, then the handler function. Your team's request tracing and code search tools will get you there.
 3. List every service and datastore that handler calls, in order.
 4. Ask a backend teammate to check your list over 30 minutes. That conversation also starts the relationship you'll lean on from Chapter 3 onward.
-5. Log it: which request, which handler, which hops, and who reviewed it.
+5. Log it in `notes/work-log.md` in general terms, because the repo is public: the kind of work and your reviewer's role, such as "traced one UI request to its datastores; checked by a backend teammate". Keep the request, the handler and the hops in your own notes at work.

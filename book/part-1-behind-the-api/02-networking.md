@@ -1,6 +1,6 @@
 # 2 · Networking for people who know the Network tab
 
-Every slow request you've debugged in DevTools comes down to four protocols: DNS, TCP, TLS and HTTP. This chapter goes one level below the Network tab on each. Then you write a client that speaks all four by hand and times them.
+Every slow request you've debugged in DevTools comes down to four protocols: DNS, TCP, TLS and HTTP. This chapter goes one level below the Network tab on each, and you write a client that speaks all four by hand and times them.
 
 ## Addresses, ports and DNS
 
@@ -22,7 +22,7 @@ Every answer carries a TTL in seconds. The browser, the operating system and the
 The network drops, duplicates and reorders packets. TCP numbers every byte, resends what's lost, and hands your program an ordered stream. Three behaviors matter in practice:
 
 - **The handshake** costs one round trip before any data moves.
-- **Slow start.** A new connection may send only about 10 packets (roughly 14 KB) before waiting for acknowledgements. Each round trip, that limit roughly doubles. A warm, reused connection skips the ramp-up, which is one more reason reuse is fast.
+- **Slow start.** A new connection may send only about 10 packets (roughly 14 KB) before waiting for acknowledgments. Each round trip, that limit roughly doubles. A warm, reused connection skips the ramp-up, which is one more reason reuse is fast.
 - **Head-of-line blocking.** One lost packet stalls every byte behind it on that connection until the resend arrives.
 
 ## TLS: privacy and proof of identity
@@ -31,9 +31,9 @@ The server sends a certificate: a document that binds a domain name to a public 
 
 1. The signatures chain up to a CA in its built-in trusted list.
 2. The certificate hasn't expired.
-3. The name on it matches the host it asked for.
+3. The name on it matches the host it asked for. The client names that host in its very first message, the Server Name Indication (SNI), so one IP address can serve many sites, each with its own certificate.
 
-The server also signs the handshake with the certificate's private key. That proves it holds the key, because anyone can copy a certificate but not its key. In TLS 1.3 the two sides agree on keys first, so even the certificate travels encrypted, and the whole handshake takes one round trip. A returning client can sometimes send data in the very first flight. Most certificate errors you'll meet are one of those three checks failing. Others mean the two sides couldn't speak TLS at all: speak TLS to a plain-HTTP port and you get `ERR_SSL_WRONG_VERSION_NUMBER`.
+The certificate's public key comes with a private key that only the server holds: anything the private key signs, anyone can check with the public key, but nobody else can sign. The server signs the handshake with that private key. That proves it holds the key, because anyone can copy a certificate but not its key. In TLS 1.3 the two sides agree on keys first, so even the certificate travels encrypted, and the whole handshake takes one round trip. A returning client can sometimes send data in the very first flight. Most certificate errors you'll meet are one of those three checks failing. Others mean the two sides couldn't speak TLS at all: speak TLS to a plain-HTTP port and Node reports `ERR_SSL_WRONG_VERSION_NUMBER`.
 
 ## HTTP/1.1, HTTP/2 and HTTP/3
 
@@ -45,11 +45,11 @@ The server also signs the handshake with the certificate's private key. That pro
 | A lost packet stalls | That one connection | Every stream on the connection | Only the stream that lost it |
 | Setup on a new connection | 2 round trips (TCP, then TLS) | 2 round trips | 1 round trip |
 
-Domain sharding, sprite sheets and giant bundles were all workarounds for HTTP/1.1's one-request-at-a-time connections. HTTP/2 made most of them unnecessary. Sharding even hurts there, because it splits one warm connection into several cold ones.
+UDP, the internet's other transport, sends single packets with no connection, no ordering and no resends. QUIC builds reliable streams on top of it, one per request, so a lost packet stalls only its own stream, and it merges the TLS handshake into its own, which saves a round trip. Domain sharding, sprite sheets and giant bundles were all workarounds for HTTP/1.1's one-request-at-a-time connections. HTTP/2 made most of them unnecessary. Sharding even hurts there, because it splits one warm connection into several cold ones.
 
 ## Timeouts
 
-A request can fail fast or fail slow. Failing fast is a refused connection or a DNS error, and you know within milliseconds. Failing slow is a server that accepts the connection and never answers: without a timeout, you wait forever while holding memory and a connection. From now on, every network call you write gets a timeout. In the browser, `fetch` has none by default, and Node's gives up only after about 5 minutes without response headers. Pass `signal: AbortSignal.timeout(ms)` instead.
+A request can fail fast or fail slow. Failing fast is a refused connection or a DNS error, and you know within milliseconds. Failing slow is a server that accepts the connection and never answers: without a timeout, you wait forever while holding memory and a connection. From now on, every network call you write gets a timeout. In the browser, `fetch` has none by default, and Node's gives up only after about 5 minutes without response headers. Pass `signal: AbortSignal.timeout(ms)` instead. A timeout also can't tell you what happened. The request may be lost or still queued, the server may have crashed or paused, or it may have done the work while its reply was lost (Ref: DDIA: chapter 8 page 278-279). So after a timeout you don't know whether a write happened, which is why Chapter 3 asks which requests are safe to retry. Choosing the length is a trade: too short, and a server that is only slow is treated as dead, and retries pile onto it just when it's struggling; too long, and users wait (Ref: DDIA: chapter 8 page 281-282).
 
 ## Read alongside
 
@@ -248,7 +248,7 @@ Resolvers and browsers cached the old answer for up to an hour. Next time, lower
 
 <details><summary>Answer</summary>
 
-Slow start. A new connection sends only about 14 KB before waiting for acknowledgements, and grows that limit each round trip. A warm connection has already grown it, so it sends more per round trip.
+Slow start. A new connection sends only about 14 KB before waiting for acknowledgments, and grows that limit each round trip. A warm connection has already grown it, so it sends more per round trip.
 
 </details>
 
@@ -304,4 +304,4 @@ In `notes/ch02.md`, record `timedGet` timings for three sites: one near you, one
 2. List every origin the page connects to, its protocol, and how many connections it opens.
 3. Run `dig` on your product's API domain and note the record type and TTL.
 4. Look for one improvement: an origin on the critical path that costs a new connection (`preconnect` may help), or one still on HTTP/1.1.
-5. Log it, and share the finding with your team.
+5. Log it in general terms, as in Chapter 1, and share the finding with your team.

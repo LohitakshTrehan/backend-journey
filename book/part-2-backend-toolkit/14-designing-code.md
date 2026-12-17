@@ -10,7 +10,7 @@ A React component takes its dependencies as props, wraps other components, and c
 | --- | --- | --- |
 | A component gets what it needs as props | `createApp({ store, auth, queue })` takes its parts as arguments | Dependency injection |
 | A higher-order component wraps another and adds a behavior | `createCachedStore(store)` wraps any store and adds a cache (Chapter 8) | Decorator |
-| A data hook hides where data comes from | `store-memory.mjs` and `store-pg.mjs` offer the same methods | Repository |
+| A data hook hides where data comes from | `store-memory.mjs` and `store-pg.mjs` offer the same core methods: `list`, `get`, `create`, `update` and `remove` | Repository |
 | Redux middleware, each step passing to the next | `securityHeaders`, `csrfGuard`, `requireUser`, each calling `next()` | Chain of responsibility |
 | `addEventListener` | `res.on('close', ...)`, `pool.on('error', ...)` | Observer |
 | A comparator you pass to `sort` | `supervise({ backoffMs })` takes the backoff rule as a function (Chapter 13) | Strategy |
@@ -28,7 +28,7 @@ Lists of principles are long. Four of them explain most of the design decisions 
 | Compose, don't inherit | Build behavior by wrapping, not by subclassing | The cache wraps any store; a `CachedPgStore` subclass would work for Postgres alone |
 | Make the wrong thing hard | Refuse bad input at the boundary, with a clear error | `createApp` throws without `auth`; stores refuse calls without an owner scope |
 
-The other letters of SOLID matter too, but these four come up in nearly every review. When you write a design doc at work, naming the seam, the place where one implementation can replace another, is often the most useful sentence in it.
+The other three letters of SOLID matter too. O, open/closed: add behavior by adding code, such as a new store, rather than by editing code that works. L, Liskov substitution: anything that claims to be a store must behave like one; the memory store lacks `listPage`, which is why the Chapter 10 tests need Postgres. I, interface segregation: ask only for what you use, as `createGrpcServer` takes `authenticate`, not the whole auth object. Chapter 55 covers all five, but the four in the table come up in nearly every review. Each seam is an abstraction: it hides an implementation behind a small interface, which removes accidental complexity, the kind that comes from how the code is built rather than from the problem itself (Ref: DDIA: chapter 1 page 20-21). When you write a design doc at work, naming the seam, the place where one implementation can replace another, is often the most useful sentence in it.
 
 ## Machine coding: design under a clock
 
@@ -43,7 +43,7 @@ This chapter's lab is two such rounds. Try them against the clock first, then fi
 
 ## One thread, many requests
 
-Node runs all your JavaScript on one thread. It still serves thousands of requests at once, because almost all of a request's time is spent waiting, and waiting happens elsewhere. A socket read waits in the kernel. A file read, a DNS lookup or a password hash runs on libuv's thread pool, which has 4 threads unless `UV_THREADPOOL_SIZE` says otherwise. When the work is done, its callback joins a queue, and the event loop runs it when the thread is free.
+Node runs all your JavaScript on one thread. It still serves thousands of requests at once, because almost all of a request's time is spent waiting, and waiting happens elsewhere. A socket read waits in the kernel. A file read, a DNS lookup or a password hash runs on the thread pool of libuv (the C library under Node that runs its event loop), which has 4 threads unless `UV_THREADPOOL_SIZE` says otherwise. When the work is done, its callback joins a queue, and the event loop runs it when the thread is free.
 
 ![One thread runs your JavaScript; slow work must leave it](../images/ch14-event-loop.png)
 
@@ -56,7 +56,7 @@ The thread runs one callback at a time, to the end. Between callbacks, Node firs
 |  | Threads (Java, Go, C++) | Node's event loop |
 | --- | --- | --- |
 | When can other code run? | At any instruction | Only at an `await` or between callbacks |
-| A shared counter `n++` | A data race: needs a lock or an atomic | Safe: no other code runs in the middle |
+| A shared counter `n++` | A data race: `n++` reads, adds and writes, and two threads can interleave those steps, so it needs a lock or an atomic operation | Safe: no other code runs in the middle |
 | Check, then act across a wait | A race | A race |
 | CPU-heavy work | Uses one core, others keep serving | Stalls every request: move it to `worker_threads` |
 | Limiting work in flight | A semaphore | The same idea, with promises: this chapter's task pool |
@@ -273,7 +273,7 @@ CPU usage can be high with no blocking at all. In the demo, `scrypt` kept the th
 
 **1. A lock per key.** Write `createKeyedMutex()`, whose `lock(key)` resolves to a `release` function, so that callers asking for the same key take turns, and callers asking for different keys don't wait for each other. Use it to make a read-modify-write of one note's counter safe within one process. Done when 50 concurrent increments of one key end at exactly 50, and a test shows that a slow holder of key `a` doesn't delay key `b`. Across several processes, this needs a lock in a shared store, which Chapters 22 and 23 cover with leases and fencing tokens.
 
-**2. CPU work off the main thread.** Some work has no async version: parsing a 50 MB JSON export, rendering a large document. Build a pool of `worker_threads` that runs such a job and returns its result, using your task pool to cap how many run at once. Results come back as copies, which the main thread has to unpack, so return a summary, or transfer an `ArrayBuffer`. Done when `monitorEventLoopDelay` shows a max under 50 ms, not only a low p99, while 8 large parses run on workers, and your write-up compares it with the same 8 parses on the main thread.
+**2. CPU work off the main thread.** Some work has no async version: parsing a 50 MB JSON export, rendering a large document. Build a pool of `worker_threads` that runs such a job and returns its result, using your task pool to cap how many run at once. Results come back as copies, which the main thread has to unpack, so return a summary, or transfer an `ArrayBuffer`, which moves its memory to the other thread without copying, and leaves the sender without it. Done when `monitorEventLoopDelay` shows a max under 50 ms, not only a low p99, while 8 large parses run on workers, and your write-up compares it with the same 8 parses on the main thread.
 
 **3. Evict by size.** Change the LRU cache to limit total bytes instead of entries: each `set` takes a size, and eviction drops least recently used entries until the total fits. Done when tests show that one large entry can evict several small ones, an entry larger than the whole limit is refused, and the constant-time test still passes.
 

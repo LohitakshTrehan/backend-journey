@@ -39,8 +39,8 @@ notes/           your write-ups (ch01.md, ch02.md, ...) and your L6 work log
 - [ ] 9 · Background jobs and queues
 - [ ] 10 · API design
 - [ ] 11 · Observability
-- [ ] 12 · Load testing and finding bottlenecks
-- [ ] 13 · Containers, scaling and how services run: the app survives a load test with sign-in, a cache, a background worker and metrics
+- [ ] 12 · Load testing and finding bottlenecks: the app survives a load test with sign-in, a cache, a background worker and metrics
+- [ ] 13 · Containers, scaling and how services run
 - [ ] 14 · Designing code: interfaces, patterns and async concurrency
 
 ## Part III progress

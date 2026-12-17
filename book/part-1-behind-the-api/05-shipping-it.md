@@ -12,7 +12,7 @@ Passwords and API keys live in a secret manager, Google Cloud Secret Manager in 
 
 ## Graceful shutdown
 
-Platforms stop instances all the time: on every deploy, when scaling down, and when moving work between machines. They send `SIGTERM`, wait a grace period, then kill the process. Cloud Run, for example, waits 10 seconds. A graceful server uses that window to:
+Platforms stop instances all the time: on every deploy, when scaling down, and when moving work between machines. They send `SIGTERM`, wait a grace period, then kill the process. Pressing Ctrl-C sends `SIGINT`, which a server should treat the same way. Cloud Run, for example, waits 10 seconds. A graceful server uses that window to:
 
 1. stop accepting new connections,
 2. finish the requests already in flight, closing each keep-alive connection once it goes idle,
@@ -27,7 +27,7 @@ Platforms poll health endpoints, and the two kinds of failure do different thing
 
 ## Migrations at deploy time
 
-Run migrations as their own step, before new code takes traffic. Each migration must also work with the code that's still running, because old and new versions overlap during a rollout. To rename a column with no downtime, use expand and contract, one deploy per step:
+Run migrations as their own step, before new code takes traffic. Each migration must also work with the code that's still running, because old and new versions overlap during a rollout. New code must read rows that old code wrote, which is backward compatibility. Old code must keep working on rows that new code wrote, for example by ignoring a column it doesn't know, which is forward compatibility (Ref: DDIA: chapter 4 page 111-112). The data also outlives every version of the code: today's code still reads rows written years ago, unless a migration rewrites them (Ref: DDIA: chapter 4 page 129-131). To rename a column with no downtime, use expand and contract, one deploy per step:
 
 1. Add the new column.
 2. Write to both columns.
@@ -60,7 +60,7 @@ CI runs your tests on every push, on a clean machine with its own Postgres, so a
 
 **Go deeper:**
 
-- **DDIA** chapter 4: the opening pages, 111-112, "Formats for Encoding Data", page 112-128, and "Dataflow Through Databases", page 129-131, under "Modes of Dataflow". They cover backward and forward compatibility during rolling upgrades, and why data outlives code. That's the theory behind expand and contract.
+- **DDIA** chapter 4: the opening pages, 111-112, and "Dataflow Through Databases", page 129-131, under "Modes of Dataflow". They cover backward and forward compatibility during rolling upgrades, and why data outlives code. That's the theory behind expand and contract. Chapter 18 reads the encoding formats in between.
 - **AlgoMaster** System Design: [Blue-Green Deployments](https://algomaster.io/learn/system-design/blue-green-deployments), [Canary Releases](https://algomaster.io/learn/system-design/canary-releases), [Feature Flags](https://algomaster.io/learn/system-design/feature-flags), [Rollbacks & Immutable Infrastructure](https://algomaster.io/learn/system-design/rollbacks-and-immutable-infrastructure) and [Logging Best Practices](https://algomaster.io/learn/system-design/logging).
 - **AlgoMaster** Operating Systems: [Signals](https://algomaster.io/learn/operating-systems/signals), the mechanism behind `SIGTERM` and graceful shutdown. Microservices: [Metrics, Health Checks, and Monitoring](https://algomaster.io/learn/microservices/metrics-health-checks-monitoring) and [Configuration Management and Feature Flags](https://algomaster.io/learn/microservices/configuration-and-feature-flags). System Design: [Secrets Management](https://algomaster.io/learn/system-design/secrets-management).
 - **Free:** Google SRE workbook, [Canarying Releases](https://sre.google/workbook/canarying-releases/).
@@ -311,7 +311,7 @@ Push, then open the repo's **Actions** tab and watch all 28 tests run on a fresh
 
 This uses Cloud Run for the app and Neon for Postgres, because both have free tiers. Check their current limits before you start. Any platform that runs Node and offers Postgres works, such as Render, Fly.io or Railway.
 
-1. Create a free Postgres database at [neon.tech](https://neon.tech) and copy two connection strings: the pooled one, whose host contains `-pooler`, for the app, and the direct one, with pooling turned off, for migrations. Migrations need the direct one because `migrate.mjs` takes a session-level advisory lock, which Neon's pooler doesn't support. In both strings, change `sslmode=require` to `sslmode=verify-full`: pg already treats them the same, and prints a `SECURITY WARNING` for the first.
+1. Create a free Postgres database at [neon.tech](https://neon.tech) and copy two connection strings: the pooled one, whose host contains `-pooler`, for the app, and the direct one, with pooling turned off, for migrations. The pooled one goes through PgBouncer, which shares a few Postgres connections among many clients and lends one to each transaction in turn. Migrations need the direct one because `migrate.mjs` takes a session-level advisory lock, a lock on a number the app picks rather than on a row, which Neon's pooler doesn't support. In both strings, change `sslmode=require` to `sslmode=verify-full`: pg already treats them the same, and prints a `SECURITY WARNING` for the first.
 2. From `notes-app/`, migrate with the direct string. `read -rs` reads it without showing it, so the password stays off your screen and out of your shell history:
 
    ```bash
@@ -353,7 +353,7 @@ This uses Cloud Run for the app and Neon for Postgres, because both have free ti
 
 ## Break it
 
-1. **Start without config.** Unset `DATABASE_URL` and run `npm start`. It refuses to start, with `Error: Invalid configuration:` followed by `- DATABASE_URL is required`. Now temporarily replace `loadConfig()` with a plain read of `process.env.DATABASE_URL` and start again. The server starts happily, then `GET /notes` answers 500, and the log shows an error from pg's fallback settings, such as `no PostgreSQL user name specified in startup packet`. Restore `loadConfig()`.
+1. **Start without config.** Unset `DATABASE_URL` and run `npm start`. It refuses to start, with an error that names `DATABASE_URL` (the reference prints `Invalid configuration:` and `- DATABASE_URL is required`). Now temporarily replace `loadConfig()` with a plain read of `process.env.DATABASE_URL` and start again. The server starts happily, then `GET /notes` answers 500, and the log shows an error from pg's fallback settings. With no URL, pg signs in as your system user, to a database of the same name, so on a Mac you'll see `database "<your user name>" does not exist`. Restore `loadConfig()`.
 2. **Skip graceful shutdown.** Comment out your signal handlers and run the Chapter 5 tests. The in-flight request dies with `socket hang up`, which is what users see on every deploy of a server without them. The timeout test fails with `null !== 1`: the signal killed the process, so it has no exit code. Restore the handlers.
 3. **Leak a secret, locally only.** On a throwaway branch that you never push, commit a file such as `leak.txt` containing `FAKE_KEY=abc123`. Don't name it `.env`, because the repo's `.gitignore` already ignores that name. Then delete the file in a second commit. Run `git log -p -S abc123`: the value is still in the history. Delete the branch. That's why a leaked secret must be rotated, not just deleted.
 
@@ -425,7 +425,7 @@ Find out how your team's service ships, and draw its pipeline next to the seven 
 4. What the health checks test.
 5. What the server does on `SIGTERM`, and how long its grace period is.
 
-Pick one difference from this chapter's pipeline and ask your backend contact why it's there. Log the answer.
+Pick one difference from this chapter's pipeline and ask your backend contact why it's there. Log the work in general terms, as in Chapter 1.
 
 ## Part I milestone
 

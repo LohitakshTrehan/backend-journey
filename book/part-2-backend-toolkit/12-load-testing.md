@@ -1,6 +1,6 @@
 # 12 · Load testing and finding bottlenecks
 
-You'll send your app the traffic of many signed-in users at once, find the request rate where it breaks, and trace the break to one query. Fixing that query lets the app take about twice the load, and a second fix doubles it again. Along the way your app passes the Part II milestone: a load test with sign-in, a cache, a background worker and metrics in place.
+You'll send your app the traffic of many signed-in users at once, find the request rate where it breaks, and trace the break to one query, then make two fixes that each roughly double the load the app can take. Surviving that load test, with sign-in, a cache, a background worker and metrics in place, is the Part II milestone.
 
 ## You already measure performance
 
@@ -62,7 +62,7 @@ Each tool narrows the search:
 
 `pg_stat_statements` groups calls by statement, with their values taken out, so tag pages and plain pages share one row: a mean of 19 ms hid tag pages near 45 ms and plain pages near 1 ms. That's why step 4 runs the query with a real tag.
 
-There were two causes. First, no index starts with `tag_id`. The primary key, `(note_id, tag_id)`, is sorted by note, like a phone book sorted by last name: it can't find everyone named Ada without reading every page. Second, the query's shape hid the tag from the planner. The filter sat inside an `OR`, beside a test for a missing tag, and Postgres can't turn a subquery inside an `OR` into a join, so it ran the subquery once, in full, and hashed the result. The tag also arrived as a name, joined through `tags`, so the planner couldn't use that tag's own statistics.
+There were two causes. First, no index starts with `tag_id`. The primary key, `(note_id, tag_id)`, is sorted by note, like a phone book sorted by last name: it can't find everyone named Ada without reading every page. Second, the query's shape hid the tag from the planner. The filter sat inside an `OR`, beside a test for a missing tag, and Postgres can't turn a subquery inside an `OR` into a join, so it ran the subquery once, in full, and hashed the result. The tag also arrived as a name, joined through `tags`, so the planner couldn't use that tag's own statistics. The planner chooses a plan from statistics: `ANALYZE`, which autovacuum also runs, samples each column and stores its most common values with their frequencies, and a histogram of the rest. From those it estimates how many rows each step returns, and picks the plan with the lowest estimated cost. A tag that arrives as a name, joined through `tags`, hides which tag it is, so the planner guessed with the average.
 
 The fix takes two steps, and each helps a different case. These are `EXPLAIN ANALYZE` times for one user with 2,000 notes, over a few runs each:
 
@@ -82,7 +82,7 @@ Before the fixes, the app failed its thresholds from 200 requests a second. With
 
 Two things in this picture are worth knowing for any service:
 
-- **One slow query slows every route.** At 200 a second, before the fixes, single-note reads had a p99 of 173 ms, though they're cache hits taking about 2 ms. The tag query held Postgres's CPU and the pool's 10 connections, and everything else waited behind it.
+- **One slow query slows every route.** At 200 a second, before the fixes, single-note reads had a p99 of 173 ms, though they're cache hits taking about 2 ms. The tag query held Postgres's CPU and the pool's 10 connections, and everything else waited behind it. This is head-of-line blocking: a few slow requests hold the limited connections and CPU, and fast ones queue behind them (Ref: DDIA: chapter 1 page 15).
 - **Near the knee, results swing.** Two runs at 250 a second gave tag-page p99s of 212 ms and 707 ms. When a queue is barely keeping up, small differences decide how long it grows. Run the test more than once, and quote the range.
 
 ## The Part II milestone
@@ -207,7 +207,7 @@ Add `migrations/004_note_tags_by_tag.sql`, with an index on `note_tags` that sta
 Then change `listPage` in `store-pg.mjs`. Its results and its signature stay exactly the same, and every Chapter 10 test must still pass:
 
 - When there's a tag, look its id up first, in `tags` by name. No such tag means an empty page: `{ notes: [], nextCursor: null }`.
-- Add the tag filter to the query only when there's a tag, as `n.id IN (SELECT nt.note_id FROM note_tags nt WHERE nt.tag_id = ...)`, with the id as a parameter. No `OR`, and no join to `tags`.
+- Add the tag filter to the query only when there's a tag, as `n.id IN (SELECT nt.note_id FROM note_tags nt WHERE nt.tag_id = ...)`, with the id as a parameter. No `OR` around the tag filter, and no join to `tags`.
 
 Run the tests and the load test again. With both fixes, the reference passed at 400 requests a second, with a p99 of 8 ms for tag pages.
 

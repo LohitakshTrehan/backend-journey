@@ -4,7 +4,7 @@ Your notes app gets a Redis cache in front of Postgres. You'll measure what it b
 
 ## You already cache
 
-A server cache is the same idea as the caches you use every day, one layer further down. It keeps a copy of an expensive answer close to the code that needs it.
+A server cache is the same idea as the caches you use every day, one layer further down. It keeps a copy of an expensive answer close to the code that needs it. This chapter's cache is Redis, a separate server that keeps keys and values in memory. Every copy of your app talks to the same Redis over the network, which makes the cache shared. Looking up one key in memory skips the parsing, planning and page reads behind a Postgres query, so a `GET` usually answers in well under a millisecond. The lab needs three commands: `GET key`, `SET key value EX seconds` and `DEL key`.
 
 | You know | The server-side version | Who shares the copy |
 | --- | --- | --- |
@@ -26,7 +26,7 @@ The difference is that a server cache is shared by every user. In the browser, a
 
 Only the read path ever fills the cache; a write only empties it.
 
-Delete rather than overwrite. Two writers can race: A writes the database, B writes the database, B updates the cache, then A updates the cache. The cache now holds A's older version until its TTL ends. Deleting avoids that race: whichever write lands last, the next read loads it from Postgres. One rarer race remains, between a reader and a writer, and Hard problem 1 closes it.
+Delete rather than overwrite. Two writers can race: A writes the database, B writes the database, B updates the cache, then A updates the cache. The cache now holds A's older version until its TTL ends (Ref: DDIA: chapter 11 page 452-453). Deleting avoids that race: whichever write lands last, the next read loads it from Postgres. One rarer race remains, between a reader and a writer, and Hard problem 1 closes it.
 
 | Pattern | Who fills the cache | On a write | The risk |
 | --- | --- | --- | --- |
@@ -41,13 +41,13 @@ A **TTL** (time to live) caps how stale an entry can get. If an invalidation is 
 
 **Jitter** spreads expiry out. Notes cached in the same second would otherwise expire in the same second, and every one of those reads would miss at once. The lab adds a random 0 to 10% to each TTL.
 
-A **stampede**, or thundering herd, happens when a popular key expires. A thousand concurrent requests all miss, and all run the same query. The fix inside one process is a **single flight**: the first miss starts the database read, and every other miss for that key waits for the same promise. Chapter 13 runs several copies of the app, and each copy has its own guard, so a few loads can still happen at once. Guarding across processes needs a lock or a lease in Redis.
+A **stampede**, or thundering herd, happens when a popular key expires. A thousand concurrent requests all miss, and all run the same query. The fix inside one process is a **single flight**: the first miss starts the database read, and every other miss for that key waits for the same promise. Chapter 13 runs several copies of the app, and each copy has its own guard, so a few loads can still happen at once. Guarding across processes needs a lock or a lease in Redis. A lease is a lock that expires. The first process to miss runs `SET lock:note:<id> 1 NX EX 5`, which succeeds only if the key doesn't exist yet, then loads the note and fills the cache. The others see the lock, wait briefly and read the cache again, and the expiry stops a process that crashed mid-load from blocking the key forever. Chapters 22 and 23 build these properly.
 
 ## Hit rate and p99: what the cache buys
 
 **Hit rate** is hits divided by all reads. Every key's first read is a miss, so a cold cache starts at 0%.
 
-**p99** is the 99th percentile latency: 99% of requests are at least this fast. Averages hide the slow tail, and the tail is what users feel. A page that makes 100 backend calls waits for the slowest one. If each call has a 1% chance of being slow, 1 − 0.99^100 ≈ 63% of page loads include at least one slow call.
+**p99** is the 99th percentile latency: 99% of requests are at least this fast. Averages hide the slow tail, and the tail is what users feel. A page that makes 100 backend calls waits for the slowest one. If each call has a 1% chance of being slow, 1 − 0.99^100 ≈ 63% of page loads include at least one slow call (Ref: DDIA: chapter 1 page 14-16).
 
 The lab's bench reads 1,000 notes 20,000 times, with skewed popularity: the k-th most popular note gets reads in proportion to 1/k, like real traffic. These are three runs on a 4-core Linux sandbox. Your laptop will give different numbers, but the same shape:
 
@@ -61,7 +61,7 @@ The lab's bench reads 1,000 notes 20,000 times, with skewed popularity: the k-th
 
 The hit rate was 95% in every run. About 985 of the 1,000 notes get read at least once, and each first read is a miss.
 
-Look at the p99 with one read at a time: the cache didn't improve it. The slowest 1% of reads are misses, and a miss costs more than no cache at all: a Redis GET, the Postgres read, then a Redis SET. With 50 reads at a time, Postgres's pool of 10 connections makes requests queue. The cache takes 95% of reads off that queue, so the tail improves too.
+Look at the p99 with one read at a time: the cache didn't improve it. The slowest 1% of reads are misses, and a miss costs more than no cache at all: a Redis GET, the Postgres read, then a Redis SET. With 50 reads at a time, the app's pool of 10 Postgres connections, pg's default, makes requests queue: a query that finds all 10 busy waits for one to free up. The cache takes 95% of reads off that queue, so the tail improves too.
 
 ## When the cache is down, or wrong
 
@@ -309,13 +309,13 @@ The cache fails open: each Redis call errors or times out, and the read goes to 
 
 ## Hard problems
 
-**1. Close the stale-set race.** Cache-aside has one race left. A reader misses and reads the old note from Postgres. A writer saves a new version and deletes the key. Then the reader stores its old copy, which stays until the TTL ends. The single flight widens the window: a read that starts just after the write can join a load that began before it. Reproduce it with a fake store whose `get` waits until the test releases it. Then fix it with a version number per note: every write increments it, a reader notes the version before loading, and it stores only if the version hasn't changed. Use a Lua script or `WATCH` with `MULTI`. Done when your deterministic test never leaves a stale copy, and all 7 tests still pass. The Facebook memcache paper's "leases" are the production version.
+**1. Close the stale-set race.** Cache-aside has one race left. A reader misses and reads the old note from Postgres. A writer saves a new version and deletes the key. Then the reader stores its old copy, which stays until the TTL ends. The single flight widens the window: a read that starts just after the write can join a load that began before it. Reproduce it with a fake store whose `get` waits until the test releases it. Then fix it with a version number per note: every write increments it, a reader notes the version before loading, and it stores only if the version hasn't changed. Use a Lua script, which runs inside Redis with nothing interleaved, or `WATCH` with `MULTI`: `WATCH` makes the next `EXEC` fail if the key changed since. Done when your deterministic test never leaves a stale copy, and all 7 tests still pass. The Facebook memcache paper's "leases" are the production version.
 
 **2. Cache the list.** Cache `GET /notes` per user. Keep a generation number per owner and put it in the key, as in `notes:list:<owner>:<generation>`. Every write to that owner's notes increments the generation, so old list keys are never read again and their TTL cleans them up. Done when tests show a list read straight after a create includes the new note, and a second identical read skips Postgres.
 
 **3. A circuit breaker.** When Redis is down, every read still pays for a failed call. After 5 cache errors within 10 seconds, skip Redis for 30 seconds, then let one call through to test it. Done when tests with a failing fake Redis and an injected clock show calls stop after the fifth error, and resume after the cool-down.
 
-**4. A hot key.** When one note goes viral, every read lands on one Redis key, and in a Redis cluster on one shard. Add a tiny in-process cache in front of Redis: at most 100 notes, each kept for 1 second. Done when a test shows 1,000 reads of one note within a second make at most one Redis call per process. In your write-up, explain what staleness this adds, and why an extra second is acceptable here.
+**4. A hot key.** When one note goes viral, every read lands on one Redis key, and in a Redis cluster, which splits keys across servers by hashing them (Chapter 20), on one shard. Add a tiny in-process cache in front of Redis: at most 100 notes, each kept for 1 second. Done when a test shows 1,000 reads of one note within a second make at most one Redis call per process. In your write-up, explain what staleness this adds, and why an extra second is acceptable here.
 
 **5. When does a cache make reads slower?** From the single-request bench, take these approximate costs: a hit takes 0.05 ms, Postgres alone 0.25 ms, and a miss 0.35 ms (a GET, the Postgres read and a SET). What's the average read time at a 95% hit rate, and at 50%? Below what hit rate is the cache slower on average than no cache?
 
@@ -340,4 +340,4 @@ Take the request you traced in Chapter 1:
 3. For one cache, answer four questions: what is the key, what is the TTL, what removes an entry early, and is the caller's access checked on a hit?
 4. Ask your backend contact what happens to the request when that cache is down.
 
-Log what you found.
+Log the work in `notes/work-log.md` in general terms, without system names or dashboard links.

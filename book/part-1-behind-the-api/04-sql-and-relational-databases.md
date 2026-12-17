@@ -9,9 +9,21 @@ A table is like an array of objects with a fixed shape: every row has the same c
 - **Primary key.** One column, or a few, that uniquely identifies each row. Here it's a UUID.
 - **Foreign key.** A column that must match a primary key in another table. The database refuses rows that point at nothing.
 - **Constraints.** `NOT NULL`, `UNIQUE` and `CHECK` rules that the database enforces whatever code writes the row.
-- **Normalization.** Each fact lives in one place. A tag's name is stored once in `tags`, not copied onto every note.
+- **Normalization.** Each fact lives in one place. A tag's name is stored once in `tags`, not copied onto every note, so renaming a tag changes one row (Ref: DDIA: chapter 2 page 33-34).
 
 If you've normalized Redux state into entities by id, you already know this shape. Tables are the entities, and foreign keys are the ids that link them.
+
+Five statements do most of the work, and the lab uses each one. `RETURNING` hands back the row a statement wrote, such as its new id. The numbered placeholders are parameters, which "Parameters, never string building" below explains:
+
+```sql
+SELECT id, title FROM notes WHERE id = $1;                        -- the rows that match
+SELECT id, title FROM notes ORDER BY created_at DESC LIMIT 20;    -- sorted, the first 20
+INSERT INTO notes (title, body) VALUES ($1, $2) RETURNING id;     -- a new row
+UPDATE notes SET title = $1, updated_at = now() WHERE id = $2;    -- change rows that match
+DELETE FROM notes WHERE id = $1;                                  -- remove rows that match
+```
+
+If these are new to you, do [SQLBolt](https://sqlbolt.com/)'s lessons 1 to 18 before the lab.
 
 ## Relationships and joins
 
@@ -30,17 +42,21 @@ This returns one row per note-tag pair, so a note with three tags appears three 
 
 ## Transactions
 
-A transaction groups statements so that all of them happen or none do. Creating a note with two tags takes five statements: insert the note, then an upsert and a link for each tag. Without a transaction, a crash after the third leaves a note with half its tags. Wrap the group in `BEGIN` and `COMMIT`, and call `ROLLBACK` on error. Chapter 21 covers what happens when two transactions touch the same rows at once.
+A transaction groups statements so that all of them happen or none do. Creating a note with two tags takes five statements: insert the note, then an upsert (insert the tag, or reuse its row if the name exists) and a link for each tag. Without a transaction, a crash after the third leaves a note with half its tags. Wrap the group in `BEGIN` and `COMMIT`, and call `ROLLBACK` on error.
+
+Databases sum up a transaction's promises as ACID (Ref: DDIA: chapter 7 page 223-228). Atomicity is the all-or-nothing above. Consistency means your rules about the data hold, mostly through the constraints you declare. Isolation means transactions running at the same time don't see each other's half-done work. Postgres's default level, Read Committed, lets each statement see only data committed before it began, and makes a write to a row that another open transaction changed wait until that transaction ends (Ref: DDIA: chapter 7 page 234-237). Chapter 21 covers what else can happen when two transactions touch the same rows at once. Durability means that once `COMMIT` returns, the data survives a crash, because Postgres has written it to its log on disk.
+
+Opening a Postgres connection costs a TCP handshake, a sign-in and a new server process, because Postgres runs one process per connection. So apps keep a pool of open connections and lend one out per query: `pool.query` borrows a free connection and returns it when the query ends. A transaction's statements must all run on one connection, so a transaction takes one with `pool.connect()`, runs everything from `BEGIN` to `COMMIT` on it, and gives it back with `client.release()`.
 
 ## Indexes
 
-Without an index, finding rows means reading every row, a sequential scan. An index is a sorted structure (a B-tree) that finds a value in a few steps, like binary search over a sorted array. In this chapter's lab, on 200,000 notes in Postgres 16, finding a note by title took 17.5 ms without an index and 0.08 ms with one.
+Without an index, finding rows means reading every row, a sequential scan. An index is a sorted structure (a B-tree) that finds a value in a few steps, like binary search over a sorted array. A B-tree keeps its keys sorted in fixed-size pages. Each inner page holds hundreds of keys and points to the pages below, so a lookup reads one page per level, and three or four levels find any key among millions (Ref: DDIA: chapter 3 page 79-83). In this chapter's lab, on 200,000 notes in Postgres 16, finding a note by title took about 17.5 ms without an index and 0.08 ms with one; yours will differ.
 
 Indexes aren't free. Every insert and update must also update each index, and indexes use disk. Index the columns you filter, join or sort on, not every column. `EXPLAIN ANALYZE` shows the plan Postgres chose and how long each step took.
 
 ## Parameters, never string building
 
-Never build SQL by joining strings with input. A tag of `x' OR '1'='1` turns `WHERE name = '` + tag + `'` into a query that matches everything. Always pass values as parameters (`$1`, `$2`). The driver sends them separately from the SQL text, so they can never change the query's structure. Chapter 7 attacks this properly.
+Never build SQL by joining strings with input. A tag of `x' OR '1'='1` turns `WHERE name = '` + tag + `'` into a query that matches everything. Always pass values as parameters (`$1`, `$2`). The driver sends them separately from the SQL text, so they can never change the query's structure. Chapter 7 returns to injection, including what parameters can't protect.
 
 ## ORMs
 
@@ -87,7 +103,7 @@ The tests never write to `notes_test` itself. Each test file connects to it and 
 
 ### Step 1: add the schema and the migration runner
 
-Both files are complete. Read them: every line uses an idea from the lesson.
+Both files are complete. Read them: most lines use an idea from the lesson, and a few are new. `gen_random_uuid()` makes each note's id and `serial` numbers each tag. `ON DELETE CASCADE` deletes a note's tag links along with the note, instead of refusing the delete. The `DESC` index keeps notes newest first, the order `list()` reads them in, and `pg_advisory_lock` lets only one copy of the runner migrate at a time.
 
 `migrations/001_init.sql`:
 
@@ -382,7 +398,7 @@ Postgres rejects `'not-a-uuid'` for a `uuid` column with error `22P02`, which yo
    ```
 
    Every tagged note comes back, not just ones tagged `x`. The input rewrote your query. Put the `$1` parameter back and run it again.
-3. **Lose the index.** With the 200,000 notes from Step 5 loaded, run `DROP INDEX notes_created_at_idx;` and then `EXPLAIN ANALYZE SELECT id, title FROM notes ORDER BY created_at DESC LIMIT 20;`. Postgres must now read every row to find the newest 20. The plan shows a `Sort` using `top-N heapsort`: it keeps only the newest 20 as it goes, but it still reads all 200,000. Recreate the index with `CREATE INDEX notes_created_at_idx ON notes (created_at DESC);` and compare the plans. Then clear the rows with `TRUNCATE notes CASCADE;`.
+3. **Lose the index.** With the 200,000 notes from Step 5 loaded, run `DROP INDEX notes_created_at_idx;` and then `EXPLAIN ANALYZE SELECT id, title FROM notes ORDER BY created_at DESC LIMIT 20;`. Postgres must now read every row to find the newest 20. The plan shows a `Sort` using `top-N heapsort`: it keeps only the newest 20 as it goes, but it still reads all 200,000. Recreate the index with `CREATE INDEX notes_created_at_idx ON notes (created_at DESC);` and compare the plans. Then drop Step 5's index with `DROP INDEX notes_title_idx;`, because no migration creates it, and clear the rows with `TRUNCATE notes CASCADE;`.
 
 ## Check
 
@@ -428,7 +444,7 @@ The app check gives clients a helpful 400. The schema check protects the data fr
 
 ## Hard problems
 
-**1. SQL drills.** At [PostgreSQL Exercises](https://pgexercises.com/), finish the Joins and Subqueries, Aggregation and Recursive sections without looking up answers. Then work through the Interview Patterns section of AlgoMaster's [SQL Interview course](https://algomaster.io/learn/sql-interview/course-roadmap), which covers top-N per group, gaps in sequences, funnels and percentiles. Done when you've solved every exercise in those sections and every Interview Patterns problem before reading its solution.
+**1. SQL drills.** At [PostgreSQL Exercises](https://pgexercises.com/), finish the Joins and Subqueries, Aggregates and Recursive sections without looking up answers. Then work through the Interview Patterns section of AlgoMaster's [SQL Interview course](https://algomaster.io/learn/sql-interview/course-roadmap), which covers top-N per group, gaps in sequences, funnels and percentiles. Done when you've solved every exercise in those sections and every Interview Patterns problem before reading its solution.
 
 **2. Kill an N+1.** Write a naive `list()` that runs one query for notes, then one query per note for its tags. Seed 1,000 notes with 3 tags each, log every query, and time `GET /notes` for both versions. Done when the naive version logs 1,001 queries and the fixed one logs 1. In your write-up, report both times and explain the difference in round trips.
 
@@ -463,4 +479,4 @@ Go back to the request you traced in Chapter 1 and look at the datastore behind 
 1. Find the table, or tables, the handler reads, and their primary keys.
 2. Note how related tables connect. In Spanner, look for interleaved child tables, which store a parent's rows and its children's rows together.
 3. Find one query in the handler, and the index or key that serves it.
-4. Log what you found, with one question to ask your backend contact.
+4. Write down one question to ask your backend contact, and log the work in general terms, as in Chapter 1.

@@ -62,7 +62,7 @@ for i, e in enumerate(toc):
 def chapter_of(page):
     best = None
     for e in toc:
-        if re.match(r'^\d+\.\s', e['title']) and e['page'] <= page:
+        if re.match(r'^\d+\.\s', e['title']) and e['page'] is not None and e['page'] <= page:
             best = e['chapter']
     return best
 
@@ -83,7 +83,8 @@ elif cmd == 'phrase':
         flat = re.sub(r'\s+', ' ', p.lower().replace('\u2010\n', '').replace('-\n', ''))
         if want in flat and i > 20:
             pg = printed[i]
-            print(f'chapter {chapter_of(pg)} page {pg} (pdf page {i + 1})')
+            where = f'chapter {chapter_of(pg)} page {pg}' if pg is not None else 'an unnumbered page'
+            print(f'{where} (pdf page {i + 1})')
 elif cmd == 'toc':
     ch = int(sys.argv[2])
     for e in toc:

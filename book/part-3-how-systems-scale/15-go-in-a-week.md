@@ -26,7 +26,7 @@ A goroutine is a function running at the same time as others, started with `go f
 That's the difference from Chapter 14's event loop. Two goroutines can touch the same memory at the same instant, so `n++` on a shared counter is a data race: both read 5, both write 6. Go gives you three tools:
 
 - **A mutex**, `sync.Mutex` or `sync.RWMutex`, which lets one goroutine at a time, or many readers, into a section of code.
-- **Channels**, which pass values between goroutines. Go's own advice is "Do not communicate by sharing memory; instead, share memory by communicating."
+- **Channels**, which pass values between goroutines. Go's own advice is "Do not communicate by sharing memory; instead, share memory by communicating." Instead of several goroutines guarding one variable with a lock, one goroutine owns the value and the others send it messages.
 - **Atomics**, in `sync/atomic`, for a single counter or flag.
 
 The **race detector** finds what you missed. Build or test with `-race`, and Go watches every memory access, then prints `WARNING: DATA RACE` with both goroutines' stacks when two touch the same memory without order, and at least one of them writes. It only sees races that happen during the run, so it needs tests that run goroutines at once.
@@ -35,7 +35,7 @@ A **deadlock** is goroutines waiting for each other forever. Go detects it only 
 
 ## Two limits between a request and Postgres
 
-The service has two semaphores, and both are counted resources:
+A semaphore is a counter of permits: taking one waits while none is left, and finishing gives it back, so at most N callers are inside at once. The task pool in Chapter 14 was one, built from promises. The service has two semaphores, and both are counted resources:
 
 ![Two limits stand between a request and Postgres](../images/ch15-two-limits.png)
 
@@ -256,7 +256,7 @@ It prints both answers. If the Node app didn't start, it prints the Node app's e
 
 <details><summary>Answer</summary>
 
-Clients parse JSON, so the contract is the value, not the bytes. Go escapes `<`, `>` and `&` as `\u003c`, `\u003e` and `\u0026`, and both encoders may order or space things differently. A byte comparison would fail on differences no client can see, and pass nothing that a value comparison misses.
+Clients parse JSON, so the contract is the value, not the bytes. Go escapes `<`, `>` and `&` as `\u003c`, `\u003e` and `\u0026`, and both encoders may order or space things differently. A byte comparison would fail on differences no client can see, and it would catch no difference that a value comparison misses.
 
 </details>
 

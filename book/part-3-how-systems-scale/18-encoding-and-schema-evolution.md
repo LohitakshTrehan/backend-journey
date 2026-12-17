@@ -17,9 +17,9 @@ The last row lasts longest, because data outlives code (Ref: DDIA: chapter 4 pag
 
 ## Text formats and their quiet problems
 
-JSON is readable and everywhere, and that's why Chapter 10's REST API uses it. But it leaves out a lot (Ref: DDIA: chapter 4 page 114-115). JSON has numbers, but no integers: a parser that uses doubles, as JavaScript does, silently rounds many integers above 2^53. Twitter's API sent each tweet's 64-bit id twice, as a number and as a string, for that reason, and ProtoJSON writes every 64-bit integer as a string. JSON has no bytes either, so binary data goes in as Base64, a third bigger. And nothing in the data says what it should contain.
+JSON is readable and everywhere, and that's why Chapter 10's REST API uses it. But it leaves out a lot (Ref: DDIA: chapter 4 page 114-115). JSON has numbers, but no integers: a parser that uses doubles, as JavaScript does, silently rounds many integers above 2^53. Twitter's API sent each tweet's 64-bit id twice, as a number and as a string, for that reason, and ProtoJSON, the standard way to write a protobuf message as JSON, writes every 64-bit integer as a string. JSON has no bytes either, so binary data goes in as Base64, a third bigger. And nothing in the data says what it should contain.
 
-Language-specific formats, such as Java's serialization or Python's `pickle`, are worse: they tie the data to one language, and decoding them can run arbitrary code. Binary formats with a schema answer all of this, and they are smaller. Encoding one small record, a user with a name, a favorite number and a list of interests, in each format shows the difference (Ref: DDIA: chapter 4 page 115-122). Two of these numbers were reproduced for this chapter, the JSON and the Protocol Buffers sizes:
+Language-specific formats, such as Java's serialization or Python's `pickle`, are worse: they tie the data to one language, and decoding them can run arbitrary code (Ref: DDIA: chapter 4 page 113-114). Binary formats with a schema answer all of this, and they are smaller. Encoding one small record, a user with a name, a favorite number and a list of interests, in each format shows the difference (Ref: DDIA: chapter 4 page 115-122). Thrift, a format from Facebook much like protobuf, also numbers its fields; its BinaryProtocol writes fixed-size integers, and its CompactProtocol variable-length ones. Two of these numbers were reproduced for this chapter, the JSON and the Protocol Buffers sizes:
 
 | Format | Bytes for the same record |
 | --- | --- |
@@ -57,7 +57,7 @@ field 5, Len, 6 bytes, a message?
 
 `0a` is field 1 with wire type 2: `1 << 3 | 2` is 10. A repeated string or message is the same field number again, once per element, while repeated numbers are packed into one `LEN` field. A message inside a message, such as the `Timestamp` in field 5, is a `LEN` field whose bytes are another message. The field names, `name`, `title` and `tags`, appear nowhere. Compact JSON with the same fields takes 91 bytes.
 
-Two rules follow from the bytes. A name never travels, so renaming a field can't break a binary reader. A number is the only identity a field has, so changing it, or reusing a deleted one, makes old bytes mean something else.
+Two rules follow from the bytes. A name never travels, so renaming a field can't break a binary reader. A number is the only identity a field has, so changing it, or reusing a deleted one, makes old bytes mean something else (Ref: DDIA: chapter 4 page 120-122). JSON is different: in ProtoJSON the key of a field is its JSON name, by default its name in lowerCamelCase, so `tag_details` becomes `tagDetails`, unless `json_name` sets another.
 
 ## Rules for changing a schema
 
@@ -82,7 +82,7 @@ Adding a field is safe for an old reader, as long as that reader doesn't write t
 
 ![Binary keeps what an old client cannot read; JSON loses it](../images/ch18-round-trip.png)
 
-Protobuf's binary format avoids this by keeping unknown fields: Go's `proto.Unmarshal` stores the bytes of fields it doesn't know, and `proto.Marshal` writes them back. JSON can't. The protobuf docs say that serializing to JSON loses unknown fields, and Go's `protojson.Unmarshal` refuses a key it doesn't know unless you set `DiscardUnknown`. So the binary path survives an old client, and the JSON path either fails or loses data. Go's `protojson` also adds random spaces to its output on purpose, which can change from one build of your program to the next, so that nobody compares its bytes.
+Protobuf's binary format avoids this by keeping unknown fields: Go's `proto.Unmarshal` stores the bytes of fields it doesn't know, and `proto.Marshal` writes them back. JSON can't. A binary reader can keep an unknown field because its bytes carry a number and a wire type, so they can be written back exactly; an unknown JSON key has only a name, with no number or type to store it under. The protobuf docs say that serializing to JSON loses unknown fields, and Go's `protojson.Unmarshal` refuses a key it doesn't know unless you set `DiscardUnknown`. So the binary path survives an old client, and the JSON path either fails or loses data. Go's `protojson` also adds random spaces to its output on purpose, which can change from one build of your program to the next, so that nobody compares its bytes.
 
 ## Avro: names instead of numbers
 

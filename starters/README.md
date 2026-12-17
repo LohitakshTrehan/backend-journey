@@ -73,4 +73,10 @@ cp -R starters/ch12/. notes-app/
 cp -R starters/ch13/. notes-app/
 ```
 
+**Chapter 15** adds a Go module in `go/`: a second server for `GET /notes/{id}`, its starters and its tests. It needs Go 1.25 or later (`brew install go`), and changes no file you already have:
+
+```bash
+cp -R starters/ch15/. notes-app/
+```
+
 Each chapter in the book says which of these files are complete and which you finish.

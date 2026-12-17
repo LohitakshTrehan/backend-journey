@@ -1,6 +1,6 @@
 # 10 · API design: REST, gRPC, GraphQL and protobuf
 
-You'll make your API safe to page through and safe to retry, describe it in an OpenAPI contract that tests enforce, and serve the same notes over gRPC. Most choices follow Google's public API rules, the AIPs, and the chapter says where it doesn't.
+You'll make your API safe to page through and safe to retry, describe it in an OpenAPI contract that tests enforce, and serve the same notes over gRPC. Most choices follow Google's public API rules, the AIPs (API Improvement Proposals), and the chapter says where it doesn't.
 
 ## You've been the client all along
 
@@ -24,11 +24,11 @@ Now you're the one who decides how those things behave.
 
 The lab's cursor marks the last note of a page: its creation time, to the microsecond, and its id, which breaks ties. It's base64url JSON, and clients must treat it as **opaque**. Opaque isn't secret, though: anyone can decode and edit it. That's safe here only because the owner check is in the query, so an edited cursor can move you around your own notes, and nowhere else.
 
-The query asks for one row more than the page size. If that extra row exists, there's a next page. It also picks the page's notes before joining their tags. The first version of the lab's query joined first, and on 200,000 notes page 1 took 217 ms, because it gathered tags for every note before taking 21. Picking first, page 1 took about 1.5 ms, and a page 150,000 notes in about 1.3 ms.
+This is keyset pagination: the cursor holds the sort key of the last row, and the query asks for rows that sort after it. The query asks for one row more than the page size. If that extra row exists, there's a next page. It also picks the page's notes before joining their tags. The first version of the lab's query joined first, and on 200,000 notes page 1 took 217 ms, because it gathered tags for every note before taking 21. Picking first, page 1 took about 1.5 ms, and a page 150,000 notes in about 1.3 ms.
 
 **Adding pagination later is a breaking change.** Google's AIP-158 says so directly: "Adding pagination to an existing RPC is a backwards-incompatible change." A client that expected every note would silently get the first 20. So in this lab, paging is opt-in: `GET /notes` without `limit` or `cursor` answers exactly as before, and a new API should page from its first day.
 
-The rest follows AIP-158 too. A missing or zero `limit` means the default, 20. Anything above 100 shrinks to 100. A negative one is an error. And a cursor works only with the filters it was made for, so the lab's cursor remembers the `tag`.
+The rest follows AIP-158 too. A missing or zero `limit` means the default, 20. Anything above 100 shrinks to 100. A negative one is an error. And a cursor works only with the filters it was made for, so the lab's cursor remembers the `tag`. The REST API uses its own names, `limit`, `cursor` and `nextCursor`, where AIP-158 says `page_size`, `page_token` and `next_page_token`; the gRPC service uses the AIP names.
 
 One rule the lab bends: AIP-158 says page tokens "must not be user-parseable", because users who can take a token apart will, and then its format can never change. The lab's cursor is readable JSON, to keep the lab small. Hard problem 2 fixes that.
 
@@ -52,7 +52,7 @@ The claim is the only step that two requests can't both win, which is why everyt
 
 Four details make it correct:
 
-- **Claim the key in one statement.** `INSERT ... ON CONFLICT DO NOTHING` lets exactly one request insert the row. A "check, then insert" leaves a gap where two requests both see no key.
+- **Claim the key in one statement.** `INSERT ... ON CONFLICT DO NOTHING` lets exactly one request insert the row. A "check, then insert" leaves a gap where two requests both see no key. One statement closes the gap because the unique index on the primary key is checked as the row goes in: a second insert of the same key waits for the first to commit, then sees the conflict and does nothing. Two statements leave the gap, because under the default isolation level in Postgres, Read Committed, a `SELECT` cannot see a row that another request has not committed yet. Chapter 21 covers isolation levels.
 - **Keys belong to one user.** Otherwise Bob could send Ada's key and receive her saved response, note and all.
 - **Save before you send.** A fast retry must never find the key still "running" after the first response has gone out.
 - **Store the body as `json`, not `jsonb`.** `jsonb` reorders an object's keys, so the replay wouldn't be byte for byte the first response.
@@ -65,7 +65,7 @@ The header is being standardized by the IETF, and Stripe made it popular. Google
 
 A contract describes every path, parameter, request and response, in a file both sides read. From an **OpenAPI** document you can generate docs, a TypeScript client for your frontend, and a mock server. The lab's contract test sends real requests and checks each response against the document, so a renamed or missing field fails a test. It checks only the requests it sends, so a contract test is a net, not a proof.
 
-**Protocol Buffers** (protobuf) is the contract for gRPC. A `.proto` file defines messages and services, and code is generated or loaded from it. On the wire, a field is sent as its number, not its name, which makes messages small and quick to parse. It's also why you must never reuse a field number: Chapter 18 is about evolving these schemas safely.
+**Protocol Buffers** (protobuf) is the contract for gRPC, an RPC framework: you call a generated method, such as `client.GetNote(...)`, as if it were a local function, and gRPC sends it as an HTTP/2 request with a protobuf body. That convenience hides how different a network call is. It can time out with no answer, and a retry can run it twice unless the server deduplicates, which is the problem idempotency keys solve (Ref: DDIA: chapter 4 page 134-135). A `.proto` file defines messages and services, and code is generated or loaded from it. On the wire, a field is sent as its number, not its name, which makes messages small and quick to parse. It's also why you must never reuse a field number. Old code decodes by number, so if a new field reused number 3, old clients would read its value as the old field, or fail to parse it (Ref: DDIA: chapter 4 page 117-120). Chapter 18 is about evolving these schemas safely.
 
 ## REST, gRPC and GraphQL
 
@@ -75,8 +75,8 @@ A contract describes every path, parameter, request and response, in a file both
 | On the wire | JSON over HTTP/1.1 or HTTP/2 | Binary protobuf over HTTP/2 | JSON, usually POSTed to one endpoint |
 | Errors | HTTP status codes | gRPC status codes | An `errors` list, often with HTTP 200 |
 | Streaming | Server-sent events, WebSockets | Built in, in both directions | Subscriptions |
-| From a browser | Directly | Only through a proxy, gRPC-Web | Directly |
-| Best fit | Public APIs, and a browser talking to its backend | Calls between services inside a company | Many clients that need different shapes of one graph |
+| From a browser | Directly | Only through a proxy, gRPC-Web, because browsers cannot read the HTTP/2 trailers where gRPC puts its status | Directly |
+| Best fit | Public APIs, and a browser talking to its backend | Calls between services inside one organization (Ref: DDIA: chapter 4 page 135-136) | Many clients that need different shapes of one graph |
 
 gRPC has its own status codes. Google's `google/rpc/code.proto` maps each one to the HTTP status you already know:
 
@@ -91,7 +91,7 @@ gRPC has its own status codes. Google's `google/rpc/code.proto` maps each one to
 | 500 Internal Server Error | `INTERNAL` (13) |
 | 503 Service Unavailable | `UNAVAILABLE` (14) |
 
-Inside Google, most services talk to each other in protobuf, and public APIs follow the AIPs: resources with names like `notes/123`, and standard methods such as Get, List and Create. The gRPC service in this lab uses those names, so its `.proto` should look familiar at work.
+Inside Google, most services talk to each other in protobuf, and public APIs follow the AIPs: resources with names like `notes/123`, and standard methods such as Get, List and Create. The gRPC service in this lab uses those names, so its `.proto` should look familiar at work. When a change cannot be made compatible, you publish a new major version and run both. REST APIs usually put the version in the path, as in `/v1/notes`, and Google puts it in the proto package too, which is why `notes.proto` says `package notes.v1` (AIP-185). An optional new field or parameter needs no new version; removing or renaming one, or changing a default behavior, does (Ref: DDIA: chapter 4 page 136).
 
 ## Read alongside
 
@@ -347,7 +347,7 @@ gRPC fits calls between your own services: a required contract, small binary mes
 
 **3. A generated client.** Generate TypeScript types from `openapi.yaml`, with a tool such as `openapi-typescript`, and use them in your UI. Add a "Load more" button that pages with cursors. Done when the UI pages through 50 notes, and TypeScript refuses to compile if you misspell `nextCursor`.
 
-**4. GraphQL and the N+1 problem.** Add a `/graphql` endpoint with `notes(first, after)`, following the Relay connection spec, and give each note an `owner { email }`. Count the SQL queries for one page: you'll find one for the notes plus one per note. Then batch the owner lookups with a DataLoader. Done when a page of 20 notes takes 2 SQL queries instead of 21.
+**4. GraphQL and the N+1 problem.** Add a `/graphql` endpoint with `notes(first, after)`, following the Relay connection spec, and give each note an `owner { email }`. Count the SQL queries for one page: you'll find one for the notes plus one per note. Then batch the owner lookups with a DataLoader, which collects the owner ids asked for in one tick and loads them in one query. Done when a page of 20 notes takes 2 SQL queries instead of 21.
 
 **5. What does page 5,000 cost?** A table has 1 million notes, and the API shows 20 per page. To serve page 5,000 with `OFFSET`, how many rows does Postgres read? With a cursor and an index on the sort columns?
 
@@ -372,4 +372,4 @@ Open your team's API definitions: `.proto` files, or an OpenAPI document.
 3. Compare both with AIP-158 and AIP-155, and note any difference.
 4. Ask the API's owner why it differs. There's often a good reason, and it's worth knowing.
 
-Log what you found.
+Log the work in `notes/work-log.md` in general terms, without system names.

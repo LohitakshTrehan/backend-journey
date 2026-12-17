@@ -4,7 +4,7 @@ Your app starts reporting what it does: a structured log line, a trace and a set
 
 ## You already have DevTools
 
-In the browser, you open DevTools when something is slow. A server has no DevTools, and it serves thousands of people at once, so it has to record what you'll want to know before anyone asks. Those records come in three kinds, called signals, and you've used each of them from the browser side:
+In the browser, you open DevTools when something is slow. A server has no DevTools, and it serves thousands of people at once, so it has to record what you'll want to know before anyone asks (Ref: DDIA: chapter 1 page 10). Those records come in three kinds, called signals, and you've used each of them from the browser side:
 
 | In the browser | On the server | The question it answers |
 | --- | --- | --- |
@@ -40,7 +40,7 @@ A **span** is one timed step: a name, a start and an end, attributes such as the
 
 Inside one process, the hard part is knowing which span is current. JavaScript has no thread per request, so OpenTelemetry keeps the current span in Node's `AsyncLocalStorage`: whatever you start inside `context.with(...)` sees that context, through every `await` and callback. It works like React context, but for async calls instead of components. Call `next()` outside it, and every store call starts a trace of its own.
 
-Between processes, the trace travels in a header. The W3C Trace Context standard defines `traceparent`, as in `00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01`: a version, the trace id, the caller's span id, and a flag that says whether it's sampled. A server that receives one continues the caller's trace instead of starting a new one.
+Between processes, the trace travels in a header. The W3C Trace Context standard defines `traceparent`, as in `00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01`: a version, the trace id, the caller's span id, and a flag that says whether it's sampled. A busy service cannot keep every trace, so it samples: it keeps some traces and drops the rest. The decision is made once, where the trace starts, and this flag carries it, so every service keeps or drops its spans together. A server that receives one continues the caller's trace instead of starting a new one.
 
 This lab creates spans by hand: one for each request, from Express middleware, and one for each store call, from a wrapper like Chapter 8's cache. OpenTelemetry can also patch Express, pg and Redis for you, which is called auto-instrumentation. It needs a loader hook for ES modules, so it's Hard problem 2, after you know what a span is.
 
@@ -58,13 +58,13 @@ Google's SRE book names four signals to watch for any service, the **four golden
 
 **Histograms estimate percentiles.** In Chapter 8 you kept every latency and computed an exact p99. A histogram keeps only a count per bucket, so Prometheus estimates p99 by assuming values spread evenly inside the bucket where p99 falls. The buckets decide how good that guess is. OpenTelemetry's default buckets are 0, 5, 10, 25 and so on up to 10,000, which suits milliseconds. Record seconds with them, and every request lands in the first bucket. In this lab's sandbox, 300 reads that took about 2 ms each were reported with a p99 of 4.95 seconds. With OpenTelemetry's recommended HTTP buckets, starting at 5 ms, the same reads were reported at 5.0 ms: the right scale, though still a guess at the top of the first bucket, where nearly all of them fell. For an app this fast, buckets at 1 and 2.5 ms would sharpen it.
 
-**Histograms add up; percentiles don't.** You can't average the p99 of three copies of the app into one p99. You can add their bucket counts, then take the percentile of the sum, which is what the queries below do.
+**Histograms add up; percentiles don't.** You can't average the p99 of three copies of the app into one p99. You can add their bucket counts, then take the percentile of the sum, which is what the queries below do (Ref: DDIA: chapter 1 page 16).
 
 **Every label value makes a time series.** Prometheus stores each distinct combination of a metric's labels as its own series. Label by route, `/notes/:id`, and the duration histogram has a few dozen label combinations, each stored as 17 series: 15 bucket counts (the last is +Inf), a sum and a count. Label by URL, and every note id makes a new one, until the metrics store runs out of memory. Keep user ids, note ids and raw URLs out of metric labels; they belong in logs and spans.
 
 **Export counts, not ratios.** The cache exports hits and misses as counters. A dashboard divides them over any window it likes. A hit rate computed inside the app can't be summed across copies, or recomputed for the last 5 minutes.
 
-These are the queries you'll run in Grafana. Prometheus renames OpenTelemetry's metrics on the way in: dots become underscores, the unit is added (`_seconds`), and counters end in `_total`.
+These are the queries you'll run in Grafana. Prometheus renames OpenTelemetry's metrics on the way in: dots become underscores, the unit is added (`_seconds`), and counters end in `_total`. PromQL is the query language of Prometheus, the metrics database inside the Grafana stack. `rate(x[5m])` turns a counter, which only goes up, into its average increase per second over 5 minutes. A histogram is stored as one counter per bucket, labeled `le` with the upper bound of the bucket, so `sum by (le)` adds each bucket across copies, and `histogram_quantile` estimates the percentile from the summed buckets.
 
 | Question | PromQL |
 | --- | --- |
@@ -81,13 +81,13 @@ OpenTelemetry is a vendor-neutral standard: an API your code calls, an SDK that 
 
 On your laptop, one container plays the whole backend. Grafana's `otel-lgtm` image runs an OpenTelemetry Collector that receives OTLP on port 4318, Prometheus for metrics, Tempo for traces, Loki for logs, and Grafana to look at all three on port 3000. Your app sends spans in batches and metrics every 10 seconds.
 
-At Google, tracing began with Dapper, whose 2010 paper is in the reading below, and metrics live in Monarch. Your team's dashboards and traces come from systems built on the same ideas.
+At Google, tracing began with Dapper, whose 2010 paper is in the reading below. It introduced the model this chapter uses: one trace id for every span, a parent id on each span, and sampling to keep the cost low. Metrics live in Monarch. Your team's dashboards and traces come from systems built on the same ideas.
 
 ## Read alongside
 
 **Core, this week:**
 
-- **DDIA** chapter 1, section "Reliability", subsection "Human Errors", page 9-10, on detailed monitoring, which it calls telemetry. Then section "Maintainability", subsection "Operability: Making Life Easy for Operations", page 19-20.
+- **DDIA** chapter 1, section "Reliability", subsection "Human Errors", page 9-10, on detailed monitoring, which other fields of engineering call telemetry. Then section "Maintainability", subsection "Operability: Making Life Easy for Operations", page 19-20.
 - **The SRE book**: [Monitoring Distributed Systems](https://sre.google/sre-book/monitoring-distributed-systems/), which defines the four golden signals.
 - **AlgoMaster** System Design: [Three Pillars of Observability](https://algomaster.io/learn/system-design/three-pillars-observability), [Logging Best Practices](https://algomaster.io/learn/system-design/logging), [Metrics and Instrumentation](https://algomaster.io/learn/system-design/metrics-instrumentation) and [Distributed Tracing](https://algomaster.io/learn/system-design/distributed-tracing). API Design: [API Observability: Logs, Metrics, and Tracing](https://algomaster.io/learn/api-design/api-observability-logs-metrics-and-tracing).
 - **Free:** OpenTelemetry's [Observability primer](https://opentelemetry.io/docs/concepts/observability-primer/), and the W3C's [Trace Context](https://www.w3.org/TR/trace-context/) standard, which defines `traceparent`.

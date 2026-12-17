@@ -6,7 +6,7 @@ Slow work moves off the request path, into a worker process that takes jobs from
 
 The browser taught you to keep slow work off the main thread: `setTimeout`, Web Workers, and service-worker Background Sync, which queues a request while offline and retries it later. A server's job queue is the same move. The request answers at once, and a separate worker process does the slow part.
 
-Use a queue when work is slow, flaky or bursty. Chapter 7's import is all three: it fetches someone else's page, which can take seconds or fail. Here are the two versions of the import, timed against the same page on this lab's sandbox:
+Use a queue when work is slow, flaky or bursty (Ref: DDIA: chapter 4 page 136-137). Chapter 7's import is all three: it fetches someone else's page, which can take seconds or fail. Here are the two versions of the import, timed against the same page on this lab's sandbox:
 
 | Route | What the client waits for | Measured |
 | --- | --- | --- |
@@ -17,7 +17,7 @@ The client then asks `GET /jobs/:id` how the job is going. Google's API rules ca
 
 ## At most once, at least once, exactly once
 
-A worker takes a job, does it, and then tells the queue it's done. This is called acknowledging, or "acking". When it acks decides what a crash costs:
+A worker takes a job, does it, and then tells the queue it's done. This is called acknowledging, or "acking" (Ref: DDIA: chapter 11 page 445-446). When it acks decides what a crash costs:
 
 | Delivery | The worker acks | A crash in the middle |
 | --- | --- | --- |
@@ -25,13 +25,13 @@ A worker takes a job, does it, and then tells the queue it's done. This is calle
 | At least once | After doing the work | Runs the job again, so it may run twice |
 | Exactly-once effect | After, with a handler that's safe to repeat | Runs it again, and the second run changes nothing |
 
-Across a network, no queue can promise that a job is delivered exactly once. A crash can always land after the work but before the ack. What you can get is an exactly-once **effect**: deliver at least once, and make a repeat harmless. A handler that's safe to repeat is called **idempotent**.
+Across a network, no queue can promise that a job is delivered exactly once. A crash can always land after the work but before the ack. What you can get is an exactly-once **effect**: deliver at least once, and make a repeat harmless (Ref: DDIA: chapter 11 page 476-478). A handler that's safe to repeat is called **idempotent**.
 
 The lab's import job makes itself idempotent with one trick: the new note's id is the job's id. A second run tries to insert the same primary key, Postgres refuses, and the handler knows the work is done. The check and the effect are one atomic step, in the same database. A separate "done" flag in Redis would leave a gap: a crash between creating the note and setting the flag would still make two notes.
 
 ## Redis Streams in five commands
 
-A Redis stream is an append-only log of entries. A **consumer group** shares one stream among workers like a team shares an inbox: each entry goes to one worker, and stays assigned to that worker until it's acked.
+A Redis stream is an append-only log of entries. A **consumer group** shares one stream among workers like a team shares an inbox: each entry goes to one worker, and stays assigned to that worker until it's acked (Ref: DDIA: chapter 11 page 444-445).
 
 | Command | What it does |
 | --- | --- |
@@ -43,8 +43,8 @@ A Redis stream is an append-only log of entries. A **consumer group** shares one
 
 Three pieces sit beside the stream:
 
-- **Each job's record**, in a hash: its type, payload, owner, status and attempts. The stream carries only the job's id.
-- **Retries**, in a sorted set scored by when they're due. Streams can't delay an entry, so a short Lua script moves due retries back onto the stream. Lua runs atomically inside Redis, so two workers can't both move one job.
+- **Each job's record**, in a hash, one key holding a small map of fields to values, like a JS object: its type, payload, owner, status and attempts. The stream carries only the job's id.
+- **Retries**, in a sorted set, which keeps its members ordered by a number, the score. The score here is when each retry is due, so "every retry due by now" is one range query. Streams can't delay an entry, so a short Lua script moves due retries back onto the stream. Lua runs atomically inside Redis, so two workers can't both move one job.
 - **Dead letters**, in a second stream. A job lands there after its last attempt, or at once for an error that a retry can't fix, such as a 404. Someone has to look at it.
 
 Retries wait longer each time, with randomness, which is called **exponential backoff with jitter**. The lab waits a random time up to 2^(n−1) seconds before retry n, capped at 5 minutes. Without the randomness, every job that failed in the same second retries in the same second, and hits the recovering service all at once.
@@ -57,14 +57,14 @@ Every path out of the worker ends in an ack, except a crash, and a crash is exac
 
 In Chapter 8 the cache **failed open**: with Redis down, reads went to Postgres. The queue has no such fallback, so `POST /imports` **fails closed**: it answers `503` with `Retry-After: 5`. An error the client can see and retry beats a job that silently vanishes. With Redis stopped, the lab's server answered `POST /imports` with 503, while `GET /notes/:id` still answered 200 in 4 ms.
 
-Redis keeps everything in memory. Without persistence turned on, a restart loses every queued job, and that happened to three jobs while this lab was being tested. It also loses the consumer group, so the lab's worker watches for Redis's NOGROUP error and creates the group again. Append-only-file persistence with `appendfsync everysec` loses at most about one second of writes. Brokers built for queues, such as Kafka, Pub/Sub or SQS, store messages on disk, and copies of them on other machines.
+Redis keeps everything in memory. By default it also writes a snapshot to disk every few minutes, so a crash loses the jobs queued since the last snapshot. With persistence off, as it was while this lab was being tested, a restart loses every queued job, and that happened to three jobs. It also loses the consumer group, so the lab's worker watches for Redis's NOGROUP error and creates the group again. Append-only-file persistence, which appends every write to a file on disk, with `appendfsync everysec`, which forces that file to disk once a second, loses at most about one second of writes. Brokers built for queues, such as Kafka, Pub/Sub or SQS, store messages on disk, and copies of them on other machines.
 
 Two more limits to know:
 
-- **One write, two systems.** If a request had to save a Postgres row and queue a job, a crash between the two would lose one of them. The usual fix is the **outbox pattern**: write the job into a Postgres table in the same transaction, and let a relay move it to the queue. That's Hard problem 1.
+- **One write, two systems.** If a request had to save a Postgres row and queue a job, a crash between the two would lose one of them (Ref: DDIA: chapter 11 page 452-453). The usual fix is the **outbox pattern**: write the job into a Postgres table in the same transaction, and let a relay move it to the queue. That's Hard problem 1.
 - **Shutdown.** On SIGTERM, the worker finishes the job in hand, then exits (Chapter 5). An idle worker exits when its blocking read times out: 2.17 s after SIGTERM in this lab.
 
-Google Cloud offers this as Cloud Tasks and Pub/Sub. Pub/Sub even offers exactly-once delivery, but only within one cloud region and not for push subscriptions: read those conditions and you'll know why.
+Google Cloud offers this as Cloud Tasks and Pub/Sub. Pub/Sub even offers exactly-once delivery, with conditions. Once an ack succeeds, it won't redeliver the message, and it tells a pull subscriber whether each ack succeeded. A handler that crashes before acking still runs again, so it must still be idempotent. The guarantee also holds only within one cloud region, and not for push subscriptions, which ack through their HTTP response.
 
 ## Read alongside
 
@@ -79,7 +79,7 @@ Google Cloud offers this as Cloud Tasks and Pub/Sub. Pub/Sub even offers exactly
 - **DDIA** chapter 4, section "Modes of Dataflow", subsection "Message-Passing Dataflow", page 136-139, and chapter 11's "Partitioned Logs", page 446-451, the design behind Kafka.
 - **AlgoMaster** System Design: [Outbox Pattern](https://algomaster.io/learn/system-design/outbox-pattern). Kafka: [Message Delivery Guarantees](https://algomaster.io/learn/kafka/message-delivery-guarantees) and [Designing Idempotent Consumers](https://algomaster.io/learn/kafka/designing-idempotent-consumers). API Design: [Retryable vs Non-Retryable Errors](https://algomaster.io/learn/api-design/retryable-vs-non-retryable-errors) and [Timeouts, Retries, and Exponential Backoff](https://algomaster.io/learn/api-design/timeouts-retries-and-exponential-backoff). Newsletter: [What are Message Queues and When to Use Them?](https://blog.algomaster.io/p/message-queues) and [What is Idempotency in Distributed Systems?](https://blog.algomaster.io/p/idempotency-in-distributed-systems)
 - **AlgoMaster** System Design Interviews: [Preventing Duplicate Processing](https://algomaster.io/learn/system-design-interviews/deduplicating-data) and [Scheduling Delayed and Recurring Jobs](https://algomaster.io/learn/system-design-interviews/scheduling-delayed-and-recurring-jobs), the problems behind this chapter's idempotent handler and delayed retries. API Design: [Webhooks](https://algomaster.io/learn/api-design/webhooks), the push alternative to polling `GET /jobs/:id`. Newsletter: [Kafka vs RabbitMQ vs SQS](https://blog.algomaster.io/p/kafka-vs-rabbitmq-vs-sqs).
-- **Free:** Redis on [persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/). Google Cloud on [Pub/Sub's exactly-once delivery](https://cloud.google.com/pubsub/docs/exactly-once-delivery) and on [choosing Cloud Tasks or Pub/Sub](https://cloud.google.com/tasks/docs/dual-overview). The SRE book's [Addressing Cascading Failures](https://sre.google/sre-book/addressing-cascading-failures/), on how retries can turn a slowdown into an outage. Brandur Leach's [Transactionally Staged Job Drains in Postgres](https://brandur.org/job-drain), the outbox pattern in practice.
+- **Free:** Redis on [persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/). Google Cloud on [Pub/Sub's exactly-once delivery](https://cloud.google.com/pubsub/docs/exactly-once-delivery) and on [choosing Cloud Tasks or Pub/Sub](https://cloud.google.com/tasks/docs/comp-pub-sub). The SRE book's [Addressing Cascading Failures](https://sre.google/sre-book/addressing-cascading-failures/), on how retries can turn a slowdown into an outage. Brandur Leach's [Transactionally Staged Job Drains in Postgres](https://brandur.org/job-drain), the outbox pattern in practice.
 - **Jordan has no life** (YouTube): [Kafka vs. RabbitMQ](https://www.youtube.com/watch?v=_5mu7lZz5X4), [Kafka Consumer Groups](https://www.youtube.com/watch?v=ouVAhSpEdUM), the idea Kafka popularized and Redis Streams named theirs after, and [Durable Execution (Temporal/Inngest)](https://www.youtube.com/watch?v=GT9k8OSjzX8).
 
 ## Lab
@@ -156,7 +156,7 @@ First, let `store-pg.mjs` create a note with an id you choose. In `create`, acce
 - Throw if the id isn't a UUID.
 - Turn Postgres's duplicate-key error into one the job can recognize. That's `err.code === '23505'` with `err.constraint === 'notes_pkey'`. Throw an error with `code: 'already_exists'` and `status: 409`.
 
-Then write the handler in `jobs.mjs`. `fetchTitle` is complete: it runs Chapter 7's URL check again, because a DNS answer can change between queuing and running, and it marks errors that a retry can't fix as permanent.
+Then write the handler in `jobs.mjs`. `fetchTitle` is complete (the handler receives it as `fetchPage`, so tests can pass a fake): it runs Chapter 7's URL check again, because a DNS answer can change between queuing and running, and it marks errors that a retry can't fix as permanent.
 
 ```js
     // TODO: import({ id, payload, ownerId }) saves the page at payload.url as a note:
@@ -200,7 +200,7 @@ Sign in through your UI, then queue an import with `fetch('/imports', { method: 
 
 <details><summary>Hint 1: one MULTI per outcome</summary>
 
-`redis.multi().hSet(...).zAdd(...).xAck(...).exec()` sends the commands as one transaction, so Redis runs all of them or none. Without it, a crash between the `ZADD` and the `XACK` could schedule a retry and also leave the entry pending, so the job would run twice.
+`redis.multi().hSet(...).zAdd(...).xAck(...).exec()` sends the commands as one transaction: Redis runs them back to back with nothing in between, and runs none of them if the client dies before `EXEC`. Without it, a crash between the `ZADD` and the `XACK` could schedule a retry and also leave the entry pending, so the job would run twice.
 
 </details>
 
@@ -275,7 +275,7 @@ The cache holds copies: Postgres has the truth, so skipping the cache only costs
 
 **1. The outbox.** Add a store method, `createWithJob`, that saves a note and queues a "suggest tags" job for it, so a note never exists without its job, or a job without its note. Use it from a new route, so `POST /notes` stays as it is. Write the job into an `outbox` table in the same transaction as the note. A relay loop moves rows to the stream, then deletes them. Done when a test that kills the relay between its `XADD` and its delete still ends with the job handled exactly once, thanks to an idempotent handler.
 
-**2. Trim the stream.** Acknowledged entries stay in the stream forever. Add trimming that never removes an entry still pending, using `XTRIM` with `MINID` set to the oldest pending id. Done when a test runs 1,000 jobs and the stream ends below 100 entries, with no job lost.
+**2. Trim the stream.** Acknowledged entries stay in the stream forever. Add trimming that never removes an entry still pending, using `XTRIM` with `MINID` set to the oldest pending id or, when nothing is pending, just past the group's last-delivered id. Done when a test runs 1,000 jobs and the stream ends below 100 entries, with no job lost.
 
 **3. Keep a long job's claim.** With `claimIdleMs` at 60 seconds, an import that takes 90 seconds gets taken over while it's still running. Make the worker renew its claim while a job runs: `XCLAIM` with `JUSTID` resets the idle time. Renewed jobs stay on the pending list, so this is where carrying `claimFrom` between calls matters: without it, a crashed job behind them is never reached. Done when a test with a handler that runs for three times `claimIdleMs` runs it exactly once with two workers.
 
@@ -304,4 +304,4 @@ Find a background job system your team uses, such as Cloud Tasks, Pub/Sub or an 
 3. What happens after the last retry: a dead-letter queue, an alert, or nothing?
 4. Who looks at failed jobs, and how often?
 
-Log what you found, and ask about any answer that's "nothing".
+Log the work in `notes/work-log.md` in general terms, without system names, and ask about any answer that's "nothing".

@@ -38,7 +38,7 @@ The lab's image is 408 MB, most of it the `node:22-slim` base it starts from.
 
 The shell ignores SIGTERM, because a process that is PID 1 only receives the signals it has handlers for. npm passes SIGTERM to its shell, which dies of it, and Node goes down with the container, mid-request. Only the exec form lets your shutdown code run.
 
-PID 1 has a second job: collecting the exit status of finished child processes, which Unix calls reaping zombies. Node doesn't do that. `init: true` in `compose.yaml` puts a tiny init process in front of Node, which passes signals on and reaps zombies.
+PID 1 has a second job. When a parent process exits before its children, Linux makes PID 1 their new parent, and PID 1 must collect each exit status, which Unix calls reaping zombies. Node reaps only the children it started itself, so orphans would pile up. `init: true` in `compose.yaml` puts a tiny init process in front of Node, which passes signals on and reaps zombies.
 
 ## Supervisors and restart policies
 
@@ -54,13 +54,13 @@ Health checks are a separate question. In `compose.yaml`, a copy's health check 
 
 ## Many copies behind a load balancer
 
-Chapter 3 promised this: because the app keeps nothing between requests, any copy can serve any request. Notes and sessions live in Postgres, and the cache and the queue live in Redis. So you can run three copies, and put a load balancer in front of them.
+Chapter 3 promised this: because the app keeps nothing between requests, any copy can serve any request. Notes and sessions live in Postgres, and the cache and the queue live in Redis. So you can run three copies, and put a load balancer in front of them. Running more copies is scaling out, or horizontal scaling; a bigger machine is scaling up, or vertical scaling. Scaling out is easy for a stateless service like this app, because any copy can answer any request. It is hard for a stateful system like Postgres, which is why every copy still shares one database (Ref: DDIA: chapter 1 page 17-18).
 
 ![Three copies behind one door, restarted when they crash](../images/ch13-compose.png)
 
-In `compose.yaml`, `deploy.replicas: 3` starts three copies of the app, and Docker's own DNS answers the name `app` with all three addresses. The nginx container takes requests on port 8080 and hands them to the copies in turn, which is called round robin. In the lab, 9 requests went 3 to each copy.
+In `compose.yaml`, `deploy.replicas: 3` starts three copies of the app, and Docker's own DNS answers the name `app` with all three addresses, which is a simple form of service discovery. The nginx container takes requests on port 8080 and hands them to the copies in turn, which is called round robin. In the lab, 9 requests went 3 to each copy.
 
-When a copy dies, nginx tries the next one, but only when that's safe. If it can't connect to a copy, it sends the request to the next, whatever the method. If it had already sent the request when the copy died, it tries again for any method except POST, PATCH and LOCK, the ones nginx treats as not idempotent. It won't resend a POST that it already sent, because the dead copy may have created the note before it died. A resent DELETE does no harm, though it can answer 404 if the dying copy had already deleted the note. That's the retry problem from Chapter 10, and an idempotency key is what makes a client's own retry safe. In the lab, 3,000 GETs ran while one copy was killed, and all 3,000 got a 200.
+When a copy dies, nginx tries the next one, but only when that's safe. If it can't connect to a copy, it sends the request to the next, whatever the method. If it had already sent the request when the copy died, it tries again for any method except POST, PATCH and LOCK, the ones nginx treats as not idempotent. It won't resend a POST that it already sent, because the dead copy may have created the note before it died. A resent DELETE does no harm, though it can answer 404 if the dying copy had already deleted the note. That's the retry problem from Chapter 10, and an idempotency key is what makes a client's own retry safe. In the lab, In one measured run, 3,000 GETs ran while one copy was killed, and all 3,000 got a 200; the Docker test and Hard problem 1 use 300.
 
 Running copies changes a few things that earlier chapters promised:
 
@@ -84,7 +84,7 @@ Running copies changes a few things that earlier chapters promised:
 | `restart: unless-stopped` | A restart policy, and `CrashLoopBackOff` | Restarts a failed instance |
 | The `/health` check | Liveness and readiness probes | Its own health checks |
 
-Kubernetes grew out of lessons from Borg, which runs Google's services, as the paper "Borg, Omega, and Kubernetes" describes. Your team's service runs on systems built on the same ideas: an image, a number of copies, a health check, and a supervisor that restarts what fails.
+Kubernetes grew out of lessons from Borg, which runs Google's services, as the paper "Borg, Omega, and Kubernetes" describes. For example, Kubernetes gives each pod, a group of containers that run together, its own IP address, because on Borg the jobs on a machine shared its address and needed unique ports. Your team's service runs on systems built on the same ideas: an image, a number of copies, a health check, and a supervisor that restarts what fails.
 
 ## Read alongside
 
@@ -342,7 +342,7 @@ nginx can't know whether the dead copy acted on the POST before it died. Resendi
 
 <details><summary>Answer</summary>
 
-The guard is a map of promises in one process's memory. Each copy has its own map, so each lets one load through for the same key. Guarding across processes needs something they all share, such as a lock or a lease in Redis, as Chapter 8 mentioned.
+The guard is a map of promises in one process's memory. Each copy has its own map, so each lets one load through for the same key. Guarding across processes needs something they all share, such as a lock or a lease in Redis, as Chapter 8 mentioned. Chapters 22 and 23 build one with leases and fencing tokens.
 
 </details>
 
