@@ -57,7 +57,8 @@ var cassandraSchema = []string{
 	   comment_created timestamp,
 	   comment_id text,
 	   PRIMARY KEY (author_id, note_id, comment_created, comment_id))`,
-	// Every tag's count, in one partition, so TagCounts reads one partition too.
+	// Every tag's count, in one partition, so TagCounts reads one partition too. The price: every
+	// CreateNote with tags writes to that one partition, a hot spot once notes arrive quickly.
 	`CREATE TABLE IF NOT EXISTS tag_counts (
 	   scope text,
 	   tag text,
@@ -170,23 +171,33 @@ func (s *CassandraStore) NotesByTag(ctx context.Context, tag string, limit int) 
 	return notes, iter.Close()
 }
 
+// renameBatch is how many statements RenameAuthor sends in one batch. By default Cassandra warns
+// about a batch over 5 KiB and refuses one over 50 KiB, and 100 of these statements made 6.6 KiB.
+const renameBatch = 50
+
 // RenameAuthor finds every row that copied the name, through the two lookup tables, and rewrites
-// them all in one logged batch.
+// them in logged batches of renameBatch statements. Each batch is applied whole, eventually, but a
+// rename that fails between batches leaves some copies old: it returns the error, and running it
+// again finishes the job, since every statement only sets a value.
 func (s *CassandraStore) RenameAuthor(ctx context.Context, authorID, name string) error {
 	if _, err := s.authorName(ctx, authorID); err != nil {
 		return err // an UPDATE is an upsert: without this check, it would create the author
 	}
-	b := s.s.Batch(gocql.LoggedBatch)
-	b.Query(`UPDATE authors SET name = ? WHERE id = ?`, name, authorID)
+	type stmt struct {
+		cql  string
+		args []any
+	}
+	stmts := []stmt{{`UPDATE authors SET name = ? WHERE id = ?`, []any{name, authorID}}}
 
 	notes := s.s.Query(`SELECT note_id, created, tags FROM notes_by_author WHERE author_id = ?`, authorID).IterContext(ctx)
 	var noteID string
 	var created time.Time
 	var tags []string
 	for notes.Scan(&noteID, &created, &tags) {
-		b.Query(`UPDATE note_pages SET author_name = ? WHERE note_id = ?`, name, noteID)
+		stmts = append(stmts, stmt{`UPDATE note_pages SET author_name = ? WHERE note_id = ?`, []any{name, noteID}})
 		for _, tag := range tags {
-			b.Query(`UPDATE notes_by_tag SET author_name = ? WHERE tag = ? AND created = ? AND note_id = ?`, name, tag, created, noteID)
+			stmts = append(stmts, stmt{`UPDATE notes_by_tag SET author_name = ? WHERE tag = ? AND created = ? AND note_id = ?`,
+				[]any{name, tag, created, noteID}})
 		}
 		tags = nil
 	}
@@ -197,13 +208,23 @@ func (s *CassandraStore) RenameAuthor(ctx context.Context, authorID, name string
 	comments := s.s.Query(`SELECT note_id, comment_created, comment_id FROM comments_by_author WHERE author_id = ?`, authorID).IterContext(ctx)
 	var commentID string
 	for comments.Scan(&noteID, &created, &commentID) {
-		b.Query(`UPDATE note_pages SET comment_author_name = ? WHERE note_id = ? AND comment_created = ? AND comment_id = ?`,
-			name, noteID, created, commentID)
+		stmts = append(stmts, stmt{`UPDATE note_pages SET comment_author_name = ? WHERE note_id = ? AND comment_created = ? AND comment_id = ?`,
+			[]any{name, noteID, created, commentID}})
 	}
 	if err := comments.Close(); err != nil {
 		return err
 	}
-	return b.ExecContext(ctx)
+
+	for start := 0; start < len(stmts); start += renameBatch {
+		b := s.s.Batch(gocql.LoggedBatch)
+		for _, st := range stmts[start:min(start+renameBatch, len(stmts))] {
+			b.Query(st.cql, st.args...)
+		}
+		if err := b.ExecContext(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *CassandraStore) TagCounts(ctx context.Context) (map[string]int, error) {

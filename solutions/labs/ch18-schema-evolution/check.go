@@ -63,7 +63,7 @@ func Check(old, new protoreflect.FileDescriptor) []Problem {
 				}
 			case wireGroup(of) != wireGroup(nf):
 				p.Rule = ChangedType
-			case of.IsList() != nf.IsList() || of.IsMap() != nf.IsMap():
+			case of.IsList() != nf.IsList():
 				p.Rule = ChangedCardinality
 			case of.JSONName() != nf.JSONName():
 				p.Rule = ChangedJSONName
@@ -77,12 +77,15 @@ func Check(old, new protoreflect.FileDescriptor) []Problem {
 }
 
 // wireGroup names the group of types a field's type belongs to. Types in the same group read each
-// other's values the same way, in binary and in JSON. The binary rules come from the protobuf docs'
-// "Updating A Message Type"; the ProtoJSON docs add that string and bytes differ.
+// other's values, in binary and in JSON, as long as each value fits. The binary rules come from the
+// protobuf docs' "Updating A Message Type", and the ProtoJSON docs' "ProtoJSON Wire Safety" splits
+// off bool, enums and bytes, which binary readers would accept.
 func wireGroup(f protoreflect.FieldDescriptor) string {
+	if f.IsMap() {
+		return "map<" + wireGroup(f.MapKey()) + ", " + wireGroup(f.MapValue()) + ">"
+	}
 	switch f.Kind() {
-	case protoreflect.Int32Kind, protoreflect.Int64Kind, protoreflect.Uint32Kind, protoreflect.Uint64Kind,
-		protoreflect.BoolKind, protoreflect.EnumKind:
+	case protoreflect.Int32Kind, protoreflect.Int64Kind, protoreflect.Uint32Kind, protoreflect.Uint64Kind:
 		return "varint"
 	case protoreflect.Sint32Kind, protoreflect.Sint64Kind:
 		return "zigzag varint"
@@ -90,22 +93,26 @@ func wireGroup(f protoreflect.FieldDescriptor) string {
 		return "fixed32"
 	case protoreflect.Fixed64Kind, protoreflect.Sfixed64Kind:
 		return "fixed64"
-	case protoreflect.StringKind:
-		return "string"
-	case protoreflect.BytesKind:
-		return "bytes" // binary reads valid UTF-8 bytes as a string, but JSON sends bytes as base64
+	case protoreflect.EnumKind:
+		return "enum " + string(f.Enum().FullName()) // JSON sends an enum's value by name
 	case protoreflect.MessageKind, protoreflect.GroupKind:
 		return "message " + string(f.Message().FullName())
 	}
-	return f.Kind().String() // float and double: each only with itself
+	// bool (JSON sends true and false, not numbers), string, bytes (JSON sends Base64), float and
+	// double: each only with itself.
+	return f.Kind().String()
 }
 
-// messages returns every message a file declares, nested ones included, in declaration order.
+// messages returns every message a file declares, nested ones included, in declaration order. It
+// leaves out the hidden entry message behind each map field.
 func messages(fd protoreflect.FileDescriptor) []protoreflect.MessageDescriptor {
 	var all []protoreflect.MessageDescriptor
 	var walk func(ms protoreflect.MessageDescriptors)
 	walk = func(ms protoreflect.MessageDescriptors) {
 		for i := 0; i < ms.Len(); i++ {
+			if ms.Get(i).IsMapEntry() {
+				continue // the hidden message behind a map field: the field itself is checked
+			}
 			all = append(all, ms.Get(i))
 			walk(ms.Get(i).Messages())
 		}

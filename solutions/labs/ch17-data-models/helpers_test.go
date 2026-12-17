@@ -29,11 +29,13 @@ type subject struct {
 }
 
 // callLog counts what a store sends: a query, a command or a batch counts as one call. It also counts
-// the rows or documents that the calls wrote. allMongo keeps MongoDB's commands whole, for explain.
+// the rows or documents that the calls wrote, and those they read back. allMongo keeps MongoDB's
+// commands whole, for explain.
 type callLog struct {
 	mu       sync.Mutex
 	stmts    []string
 	written  int
+	read     int
 	commands []bson.Raw
 }
 
@@ -61,6 +63,18 @@ func (c *callLog) writes() int {
 	return c.written
 }
 
+func (c *callLog) readBack(n int) {
+	c.mu.Lock()
+	c.read += n
+	c.mu.Unlock()
+}
+
+func (c *callLog) reads() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.read
+}
+
 func (c *callLog) add(stmt string) {
 	c.mu.Lock()
 	c.stmts = append(c.stmts, stmt)
@@ -71,6 +85,7 @@ func (c *callLog) reset() {
 	c.mu.Lock()
 	c.stmts = nil
 	c.written = 0
+	c.read = 0
 	c.mu.Unlock()
 }
 
@@ -161,6 +176,9 @@ func (p pgTracer) TraceQueryEnd(_ context.Context, _ *pgx.Conn, d pgx.TraceQuery
 	if d.CommandTag.Insert() || d.CommandTag.Update() || d.CommandTag.Delete() {
 		p.calls.wrote(int(d.CommandTag.RowsAffected()))
 	}
+	if d.CommandTag.Select() {
+		p.calls.readBack(int(d.CommandTag.RowsAffected()))
+	}
 }
 func (p pgTracer) TraceBatchStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceBatchStartData) context.Context {
 	p.calls.add("batch")
@@ -213,6 +231,13 @@ func setupMongo(ctx context.Context, name string) (subject, error) {
 					calls.wrote(int(e.Reply.Lookup("n").AsInt64()))
 				case "update":
 					calls.wrote(int(e.Reply.Lookup("nModified").AsInt64()))
+				case "find", "aggregate", "getMore":
+					for _, batch := range []string{"firstBatch", "nextBatch"} {
+						if docs, err := e.Reply.LookupErr("cursor", batch); err == nil {
+							n, _ := docs.Array().Values()
+							calls.readBack(len(n))
+						}
+					}
 				}
 			},
 		}))
@@ -236,6 +261,7 @@ func (o cqlObserver) ObserveQuery(_ context.Context, q gocql.ObservedQuery) {
 	if isWrite(q.Statement) {
 		o.calls.wrote(1)
 	}
+	o.calls.readBack(q.Rows)
 }
 
 func (o cqlObserver) ObserveBatch(_ context.Context, b gocql.ObservedBatch) {
@@ -308,8 +334,8 @@ func newIDs() ids { return ids(fmt.Sprintf("r%d-", runs.Add(1))) }
 
 func (p ids) id(name string) string { return string(p) + name }
 
-// t0 is a fixed moment; tests make every time from it, to the millisecond.
-var t0 = time.Date(2027, 5, 1, 12, 0, 0, 0, time.UTC)
+// t0 is a fixed moment, with milliseconds; tests make every time from it, to the millisecond.
+var t0 = time.Date(2027, 5, 1, 12, 0, 0, 123_000_000, time.UTC)
 
 func at(minutes int) time.Time { return t0.Add(time.Duration(minutes) * time.Minute) }
 

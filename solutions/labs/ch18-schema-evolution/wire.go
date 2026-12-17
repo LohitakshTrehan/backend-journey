@@ -27,8 +27,8 @@ type Field struct {
 var (
 	// ErrTruncated means the input ends in the middle of a field.
 	ErrTruncated = errors.New("truncated field")
-	// ErrInvalid means the input can't be protobuf: a field number of 0, a wire type that isn't one of
-	// the four above, or a varint longer than 10 bytes.
+	// ErrInvalid means the input can't be protobuf: a field number of 0 or above 2^29-1, a wire type
+	// that isn't one of the four above, or a varint longer than 10 bytes or above 64 bits.
 	ErrInvalid = errors.New("invalid wire format")
 )
 
