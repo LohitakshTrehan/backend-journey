@@ -1,0 +1,49 @@
+// Retrying politely (Chapter 28). When a server sheds load, its clients decide what happens next. If
+// each retries at once, or all wait the same fixed time, the refused requests come back in one wave
+// and knock the server over again. Exponential backoff waits longer after each failure; full jitter
+// picks a random wait below that, so a crowd refused together comes back spread out.
+
+// Full jitter: a random wait from 0 up to min(capMs, baseMs × 2^attempt), attempt counting from 0.
+export function backoffDelay(attempt, { baseMs = 200, capMs = 20_000, random = Math.random } = {}) {
+  return Math.floor(random() * Math.min(capMs, baseMs * 2 ** attempt));
+}
+
+// Retry-After, in milliseconds: either a number of seconds, or an HTTP date (RFC 9110). Null if the
+// header is missing or unreadable.
+export function retryAfterMs(value, now = Date.now()) {
+  if (value === null || value === undefined) return null;
+  const text = String(value).trim();
+  if (/^\d+$/.test(text)) return Number(text) * 1000;
+  const at = Date.parse(text);
+  return Number.isNaN(at) ? null : Math.max(0, at - now);
+}
+
+const RETRY_STATUSES = new Set([429, 502, 503, 504]);
+// Methods that RFC 9110 defines as idempotent: sending one twice has the effect of sending it once.
+const IDEMPOTENT = new Set(['GET', 'HEAD', 'OPTIONS', 'PUT', 'DELETE']);
+
+// fetch, retried up to `retries` times on 429, 502, 503, 504 or a network error. Only an idempotent
+// request is retried, or one with an Idempotency-Key header (Chapter 10), because a POST that failed
+// with no answer may already have run. Each wait is the server's Retry-After, if it sent one, plus
+// full jitter. Returns the last response, or throws the last network error.
+export async function fetchWithRetry(url, init = {}, { retries = 3, baseMs = 200, capMs = 20_000, random = Math.random, now = Date.now, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), fetch: send = fetch } = {}) {
+  const method = (init.method ?? 'GET').toUpperCase();
+  const retryable = IDEMPOTENT.has(method) || new Headers(init.headers).has('idempotency-key');
+  for (let attempt = 0; ; attempt++) {
+    let res = null;
+    let error = null;
+    try {
+      res = await send(url, init);
+    } catch (err) {
+      error = err;
+    }
+    const failed = error !== null || RETRY_STATUSES.has(res.status);
+    if (!failed || !retryable || attempt >= retries) {
+      if (error) throw error;
+      return res;
+    }
+    const asked = res ? retryAfterMs(res.headers.get('retry-after'), now()) : null;
+    await res?.body?.cancel(); // free the connection: this answer won't be read
+    await sleep((asked ?? 0) + backoffDelay(attempt, { baseMs, capMs, random }));
+  }
+}

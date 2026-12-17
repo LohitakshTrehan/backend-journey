@@ -2,7 +2,7 @@ import express from 'express';
 import { fileURLToPath } from 'node:url';
 import { securityHeaders, csrfGuard, checkUrl } from './security.mjs';
 import { requestTelemetry, reportError } from './telemetry.mjs';
-export function createApp({ store, auth, log = console.log, allowedOrigins = [], queue = null, idempotency = null, telemetry = null, rateLimit = null }) {
+export function createApp({ store, auth, log = console.log, allowedOrigins = [], queue = null, idempotency = null, telemetry = null, rateLimit = null, concurrency = null }) {
   if (!auth) throw new Error('createApp needs auth: createAuth(...) in production, fakeAuth() in tests');
   const app = express();
   app.disable('x-powered-by');
@@ -16,6 +16,7 @@ export function createApp({ store, auth, log = console.log, allowedOrigins = [],
   app.use(csrfGuard({ allowedOrigins }));
   app.use(express.json());
   app.get('/health', (req, res) => res.json({ ok: true }));
+  if (concurrency) app.use(concurrency); // Chapter 28: shed load before doing any work for it
   if (rateLimit?.login) app.post('/auth/login', rateLimit.login); // Chapter 27: before the password check
   app.use(auth.router);
   app.use('/notes', auth.requireUser);

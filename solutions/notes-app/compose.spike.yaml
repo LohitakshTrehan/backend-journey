@@ -1,0 +1,16 @@
+# Chapter 28: Chapter 13's stack, set up for the spike test. From notes-app/:
+#   docker compose -f compose.yaml -f compose.spike.yaml up -d --build --wait nginx
+services:
+  postgres:
+    ports: ["127.0.0.1:5439:5432"]   # so load/seed.mjs can fill the database from your machine
+  app:
+    environment:
+      CONCURRENCY_LIMIT: ${CONCURRENCY_LIMIT:-0}   # 0 turns the limit off; CONCURRENCY_LIMIT=16 turns it on
+      OTEL_EXPORTER_OTLP_ENDPOINT: ""              # no telemetry export, so its cost doesn't blur the comparison
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"   # each copy gets half a core, as if each had a small machine of its own
+  nginx:
+    ports: ["127.0.0.1:8081:8081"]   # nginx's status page, for scale.mjs
+    volumes: ["./deploy/nginx-spike.conf:/etc/nginx/nginx.conf:ro"]

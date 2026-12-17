@@ -13,6 +13,7 @@ import { createGrpcServer, startGrpcServer } from './grpc-server.mjs';
 import { startTelemetry } from './otel.mjs';
 import { createLogger, traceCalls, registerAppMetrics } from './telemetry.mjs';
 import { createLimiter, rateLimit } from './rate-limit.mjs';
+import { createConcurrencyLimit, concurrencyLimit } from './concurrency-limit.mjs';
 
 const config = loadConfig(); // crashes now, with a clear message, if the environment is wrong
 const otel = startTelemetry({ serviceName: 'notes-app', otlpEndpoint: config.otlpEndpoint });
@@ -56,9 +57,13 @@ if (redis && process.env.RATE_LIMITS === 'true') {
     requests: rateLimit({ limiter: createLimiter({ redis, name: 'api', algorithm: 'token-bucket', limit: 20, refillPerSecond: 10 }), key: (req) => req.user.id, log }),
   };
 }
+// Chapter 28: at most CONCURRENCY_LIMIT requests at once in this copy, a quarter of them kept for critical
+// requests; the rest wait up to 100 ms by priority, or are shed with 503. Off when unset or 0.
+const inFlight = Number(process.env.CONCURRENCY_LIMIT ?? 0);
+const concurrency = inFlight > 0 ? concurrencyLimit({ limiter: createConcurrencyLimit({ limit: inFlight, reserved: Math.floor(inFlight / 4), maxWaitMs: 100 }) }) : null;
 const app = createApp({
   store, auth, allowedOrigins: [config.publicUrl], queue, idempotency: createIdempotency({ pool }),
-  log: (message) => logger.warn(message), telemetry: { tracer: otel.tracer, meter: otel.meter, logger }, rateLimit: limits,
+  log: (message) => logger.warn(message), telemetry: { tracer: otel.tracer, meter: otel.meter, logger }, rateLimit: limits, concurrency,
 });
 // Chapter 27: behind nginx (Chapter 13), TRUST_PROXY=1 makes req.ip the address nginx saw, from X-Forwarded-For.
 if (process.env.TRUST_PROXY) app.set('trust proxy', Number(process.env.TRUST_PROXY));
