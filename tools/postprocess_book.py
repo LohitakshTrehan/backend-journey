@@ -40,6 +40,7 @@ DIAGRAMS = {
     'Latency climbed well before the estimated ceiling': 'ch25-knee.png',
     'Each service owns its database': 'ch26-split.png',
     'A fixed window lets 20 through in 2 seconds': 'ch27-windows.png',
+    'A scheduled match, a sudden drop': 'ch28-scaling.png',
 }
 
 
@@ -130,6 +131,7 @@ LINKS = {
             ('25 \u00b7 A method for system design', '25-a-method-for-system-design.md'),
             ('26 \u00b7 Service boundaries and events', '26-service-boundaries-and-events.md'),
             ('27 \u00b7 Rate limiter', '27-rate-limiter.md'),
+            ('28 \u00b7 Traffic spikes and live events', '28-traffic-spikes-and-live-events.md'),
         ]
     ],
 }

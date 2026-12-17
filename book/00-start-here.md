@@ -51,7 +51,7 @@ The book has 60 chapters in seven parts. Part V, AI engineering, comes after Par
 **Tabs, in order:**
 
 1. Start here: this tab
-2. One tab per part, with its chapters nested under it. Written so far: [Part I · Behind the API](part-1-behind-the-api/README.md) (Chapters 1 to 5), [Part II · Backend toolkit](part-2-backend-toolkit/README.md) (Chapters 6 to 14), [Part III · How systems scale](part-3-how-systems-scale/README.md) (Chapters 15 to 24) and [Part IV · System design](part-4-system-design/README.md) (Chapters 25 to 27 so far).
+2. One tab per part, with its chapters nested under it. Written so far: [Part I · Behind the API](part-1-behind-the-api/README.md) (Chapters 1 to 5), [Part II · Backend toolkit](part-2-backend-toolkit/README.md) (Chapters 6 to 14), [Part III · How systems scale](part-3-how-systems-scale/README.md) (Chapters 15 to 24) and [Part IV · System design](part-4-system-design/README.md) (Chapters 25 to 28 so far).
 
 | # | Part | Chapter | Lab | Read alongside | Status |
 | --- | --- | --- | --- | --- | --- |
@@ -82,7 +82,7 @@ The book has 60 chapters in seven parts. Part V, AI engineering, comes after Par
 | 25 | IV | A method for system design | A tested estimator for traffic, storage and servers, checked against Chapter 12's k6 numbers; a worked estimate for your own product | DDIA ch. 1, page 10-18; AlgoMaster System Design Interviews: answering framework, capacity estimation | Not started |
 | 26 | IV | Service boundaries: monoliths, microservices and events | Split the notes app with an outbox, a relay and a history service: on Redis Streams, then Kafka, then change data capture | DDIA ch. 4, page 131-139, and ch. 11, page 441-457; AlgoMaster Microservices and Kafka | Not started |
 | 27 | IV | Rate limiter | A token bucket and a sliding-window counter as Redis Lua scripts, in middleware that three app copies share | DDIA ch. 7, page 242-246 and 252-256; SRE book: Handling Overload; AlgoMaster System Design and API Design: Rate Limiting | Not started |
-| 28 | IV | Traffic spikes and live events | Spike-test the Chapter 13 stack, then add a concurrency limit with priorities, and a scaler that scales up before a scheduled match and down after it | SRE book: Addressing Cascading Failures; AlgoMaster System Design Interviews: traffic spikes, live comments | Not started |
+| 28 | IV | Traffic spikes and live events | Spike-test the Chapter 13 stack, then add a concurrency limit with priorities, and a scaler that scales up before a scheduled match and down after it | DDIA ch. 1, page 13-18; SRE book: Handling Overload, Addressing Cascading Failures; AlgoMaster System Design Interviews: traffic spikes, live comments | Not started |
 | 29 | IV | IDs and a URL shortener | A Snowflake-style ID generator in Go, with worker IDs leased from Redis | DDIA ch. 9 ("Noncausal sequence number generators", page 344-345) and ch. 6, page 199-219 | Not started |
 | 30 | IV | News feed and fanout | Fanout-on-write vs fanout-on-read, measured | DDIA ch. 1 (the Twitter example, page 11-13) | Not started |
 | 31 | IV | Chat and realtime | WebSocket chat with presence across two servers | HPBN ch. 17; AlgoMaster Backend: Projects (chat) | Not started |

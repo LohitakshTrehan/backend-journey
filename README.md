@@ -11,7 +11,7 @@ My path from frontend engineer to owning features across the whole stack: backen
 book/            the book, one Markdown file per chapter, plus its diagrams
 labs/            standalone labs, one folder per chapter (Chapters 1, 2, 14, 16 to 25)
 notes-app/       the app that grows from Chapter 3 on, starting at Chapter 3
-starters/        files to add to notes-app when you reach Chapters 4 to 13, 15, 26 and 27
+starters/        files to add to notes-app when you reach Chapters 4 to 13, 15 and 26 to 28
 notes/           your write-ups (ch01.md, ch02.md, ...) and your L6 work log
 ```
 
@@ -61,3 +61,4 @@ notes/           your write-ups (ch01.md, ch02.md, ...) and your L6 work log
 - [ ] 25 · A method for system design
 - [ ] 26 · Service boundaries: monoliths, microservices and events
 - [ ] 27 · A rate limiter: buckets, windows and where the limit lives
+- [ ] 28 · Traffic spikes and live events: shedding, limits and scaling ahead

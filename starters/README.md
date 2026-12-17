@@ -92,4 +92,10 @@ cd notes-app && npm install kafkajs@2.2.4 pg-logical-replication@2.7.0
 cp -R starters/ch27/. notes-app/
 ```
 
+**Chapter 28** adds the concurrency limit, backoff and scaler starters, the scaler's runner `scale.mjs`, a k6 spike script, a Compose override and nginx config for the spike, and the tests. You add an optional `concurrency` option to `createApp`, and the limit to `server.mjs`, as the chapter shows. No new packages; the spike needs Docker and k6:
+
+```bash
+cp -R starters/ch28/. notes-app/
+```
+
 Each chapter in the book says which of these files are complete and which you finish.

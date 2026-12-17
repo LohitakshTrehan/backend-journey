@@ -7,7 +7,7 @@ Part IV is about designing whole systems: estimating the load, drawing service b
 | [25 · A method for system design](25-a-method-for-system-design.md) | 7–9 | 26 |
 | [26 · Service boundaries and events](26-service-boundaries-and-events.md) | 13–16 | 27–28 |
 | [27 · Rate limiter](27-rate-limiter.md) | 6–8 | 29 |
-| 28 · Traffic spikes and live events | 8–10 | 30 |
+| [28 · Traffic spikes and live events](28-traffic-spikes-and-live-events.md) | 8–10 | 30 |
 | 29 · IDs and a URL shortener | 6–8 | 31 |
 | 30 · News feed and fanout | 6–8 | 32 |
 | 31 · Chat and realtime | 6–8 | 33 |
