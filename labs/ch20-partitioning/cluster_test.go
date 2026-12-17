@@ -264,38 +264,61 @@ func TestRebalanceFailure(t *testing.T) {
 	checkQueries(t, ctx, c, expectedByTag(notes))
 }
 
-// Puts run at once, as a web service's requests do. Two first Puts of one new note must leave the
-// global index agreeing with the note, and many Puts at once must all finish.
+// Puts run at once, as a web service's requests do. A second Put of a new note must wait for the
+// first one's row lock, the global index must agree with the note afterwards, and many Puts at once
+// must all finish.
 func TestConcurrentPuts(t *testing.T) {
 	emptyShards(t)
 	ctx := testCtx(t)
 	c := NewCluster(pools, ring("s0", "s1", "s2"))
 
-	for i := range 50 {
-		id := fmt.Sprintf("race-%03d", i)
-		var wg sync.WaitGroup
-		for _, tag := range []string{"x", "y"} {
-			wg.Go(func() {
-				if err := c.Put(ctx, Note{ID: id, Body: tag, Tags: []string{tag}}); err != nil {
-					t.Errorf("Put(%s), at the same time as another first Put of it: %v", id, err)
-				}
-			})
-		}
-		wg.Wait()
-		n, err := c.Get(ctx, id)
+	// Two Puts of one new note: the second starts while the first is paused just before it writes
+	// the global index. The first must still hold the note's row lock there, so the second waits.
+	g := newGate("x")
+	pauseAt.Store(g)
+	t.Cleanup(func() { pauseAt.Store(nil) })
+	var once sync.Once
+	release := func() { once.Do(func() { close(g.open) }) }
+	defer release()
+	id := "race-note"
+	first, second := make(chan error, 1), make(chan error, 1)
+	go func() { first <- c.Put(ctx, Note{ID: id, Body: "x", Tags: []string{"x"}}) }()
+	select {
+	case <-g.reached:
+	case err := <-first:
+		t.Fatalf("Put(%s) with tags [x] returned %v without writing the global index for x", id, err)
+	case <-ctx.Done():
+		t.Fatalf("Put(%s) with tags [x] never wrote the global index for x", id)
+	}
+	go func() { second <- c.Put(ctx, Note{ID: id, Body: "y", Tags: []string{"y"}}) }()
+	select {
+	case err := <-second:
+		release()
+		<-first
+		t.Fatalf("a second Put of %s finished (error: %v) while the first was paused just before writing the global index. "+
+			"The first must hold the note's row lock until its global index writes are done: make them inside its transaction.", id, err)
+	case <-time.After(500 * time.Millisecond):
+	}
+	release()
+	if err := <-first; err != nil {
+		t.Fatalf("Put(%s) with tags [x]: %v", id, err)
+	}
+	if err := <-second; err != nil {
+		t.Fatalf("Put(%s) with tags [y], after another Put of it: %v", id, err)
+	}
+	n, err := c.Get(ctx, id)
+	if err != nil {
+		t.Fatalf("Get(%s): %v", id, err)
+	}
+	for _, tag := range []string{"x", "y"} {
+		ids, err := c.ByTagGlobal(ctx, tag)
 		if err != nil {
-			t.Fatalf("Get(%s): %v", id, err)
+			t.Fatalf("ByTagGlobal(%q): %v", tag, err)
 		}
-		for _, tag := range []string{"x", "y"} {
-			ids, err := c.ByTagGlobal(ctx, tag)
-			if err != nil {
-				t.Fatalf("ByTagGlobal(%q): %v", tag, err)
-			}
-			if listed, has := slices.Contains(ids, id), slices.Contains(n.Tags, tag); listed != has {
-				t.Fatalf("two first Puts of %s ran at once, one with tags [x] and one with [y]. The note has tags %v, "+
-					"but the global index lists it under %s: %v. Did the second Put read no old tags? A new note has no row to lock yet.",
-					id, n.Tags, tag, listed)
-			}
+		if listed, has := slices.Contains(ids, id), slices.Contains(n.Tags, tag); listed != has {
+			t.Fatalf("two first Puts of %s ran at once, one with tags [x] and then one with [y]. The note has tags %v, "+
+				"but the global index lists it under %s: %v. Did the second Put read no old tags? A new note has no row to lock yet.",
+				id, n.Tags, tag, listed)
 		}
 	}
 
@@ -326,8 +349,28 @@ func TestConcurrentPuts(t *testing.T) {
 func TestErrors(t *testing.T) {
 	emptyShards(t)
 	ctx := testCtx(t)
-	c := NewCluster(pools, ring("s0", "s1", "s2"))
+	route := ring("s0", "s1", "s2")
+	c := NewCluster(pools, route)
 	putAll(t, ctx, c, sampleNotes(20))
+
+	// The shard that owns the tag "refused" refuses to index it, so Put must fail, and keep nothing.
+	owner := route.Owner(tagKey("refused"))
+	refuse := `CREATE FUNCTION refuse_tag() RETURNS trigger AS $$ BEGIN
+		IF NEW.tag = 'refused' THEN RAISE EXCEPTION 'the test makes this shard refuse the tag %', NEW.tag; END IF;
+		RETURN NEW; END $$ LANGUAGE plpgsql;
+		CREATE TRIGGER refuse_tag BEFORE INSERT ON global_tags FOR EACH ROW EXECUTE FUNCTION refuse_tag()`
+	if _, err := pools[owner].Exec(ctx, refuse); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		pools[owner].Exec(context.Background(), `DROP TRIGGER IF EXISTS refuse_tag ON global_tags; DROP FUNCTION IF EXISTS refuse_tag()`)
+	})
+	if err := c.Put(ctx, Note{ID: "note-refused", Body: "x", Tags: []string{"refused"}}); err == nil {
+		t.Errorf("shard %s refused to index the tag \"refused\", but Put returned no error: check every global index write's error", owner)
+	} else if _, err := c.Get(ctx, "note-refused"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a Put whose global index write failed kept its note (Get: %v): return the error from inside the note's transaction, so it rolls back", err)
+	}
+
 	done, cancel := context.WithCancel(ctx)
 	cancel()
 	if err := c.Put(done, Note{ID: "note-001", Body: "x", Tags: []string{"go"}}); err == nil {

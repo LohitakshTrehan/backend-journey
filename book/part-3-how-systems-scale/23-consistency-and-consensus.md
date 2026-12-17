@@ -112,7 +112,7 @@ Raft, the algorithm in the lab, in a few steps:
 3. The leader appends each command to its log and sends it to the followers. Once a majority has stored an entry from the leader's own term, it's committed, with every entry before it, and every node applies them to its state machine, in log order.
 4. A leader cut off from the majority can still append entries, but can never commit them. When it hears from a higher term, it steps down, and the new leader's log replaces its uncommitted entries.
 
-The lab's lock runs on hashicorp/raft, the Go library that HashiCorp's Consul uses. The diagram leaves out one entry: a new leader first appends an empty one, a no-op, so that an entry from its own term commits soon and takes every earlier one with it. In the lab, b's acquire would get index 9, not 8:
+The lab's lock runs on hashicorp/raft, the Go library that HashiCorp's Consul uses. Like every Raft, it starts each term with an empty entry, a no-op, so that an entry from the new leader's own term commits soon and takes every earlier one with it:
 
 ![Only an entry a majority stores becomes a grant](../images/ch23-raft-lock.png)
 
