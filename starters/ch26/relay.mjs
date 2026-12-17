@@ -1,0 +1,71 @@
+// The polling relay (Chapter 26): it reads unpublished outbox rows, publishes them to the bus in id
+// order, and marks them published. Run it as its own process next to the app:
+//   DATABASE_URL=... REDIS_URL=... node relay.mjs
+// or, in week 2, with KAFKA_BROKERS=localhost:9092 to publish to Kafka instead.
+import pg from 'pg';
+import { toEvent } from './outbox.mjs';
+
+const RELAY_LOCK = 26_026; // an advisory lock id: one relay publishes at a time, so events keep their order
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+export function createPollingRelay({ pool, bus, batchSize = 100, intervalMs = 100, log = console.log }) {
+  // Publishes one batch and returns how many events it published: 0 when there was nothing to do,
+  // or when another relay holds the lock. The batch is published before the rows are marked, in
+  // one transaction: a crash in between publishes the batch again (at-least-once), never loses it.
+  async function runOnce() {
+    // TODO, all in one transaction on a client from pool.connect():
+    // 1. BEGIN, then SELECT pg_try_advisory_xact_lock(RELAY_LOCK). If it returns false, another
+    //    relay is at work: ROLLBACK and return 0. (The lock ends with the transaction.)
+    // 2. Read up to batchSize rows WHERE published_at IS NULL, ORDER BY id.
+    // 3. Publish them with bus.publish(rows.map(toEvent)), then set published_at = now() on them
+    //    (WHERE id = ANY($1) takes an array), and COMMIT. Return how many you published.
+    // On any error, ROLLBACK and throw it. Always release the client.
+    throw new Error('TODO: runOnce');
+  }
+
+
+  let running = false;
+  let loop = null;
+  // Polls until stop(): straight away while there's a backlog, every intervalMs when there isn't.
+  function start() {
+    running = true;
+    loop = (async () => {
+      while (running) {
+        let published = 0;
+        try {
+          published = await runOnce();
+        } catch (err) {
+          log(`relay: ${err.message}`);
+        }
+        if (published < batchSize) await sleep(intervalMs);
+      }
+    })();
+  }
+  async function stop() {
+    running = false;
+    await loop;
+  }
+  return { runOnce, start, stop };
+}
+
+// Run directly: picks Kafka when KAFKA_BROKERS is set, Redis otherwise. With --cdc, it streams
+// the outbox from the write-ahead log instead of polling (relay-cdc.mjs).
+if (import.meta.filename === process.argv[1]) {
+  const { busFromEnv } = await import('./buses.mjs');
+  const bus = await busFromEnv(process.env);
+  if (process.argv.includes('--cdc')) {
+    const { createCdcRelay } = await import('./relay-cdc.mjs');
+    const relay = createCdcRelay({ connectionString: process.env.DATABASE_URL, bus });
+    await relay.setup();
+    await relay.start();
+    process.once('SIGTERM', () => relay.stop().then(() => bus.close()));
+    process.once('SIGINT', () => relay.stop().then(() => bus.close()));
+  } else {
+    const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+    const relay = createPollingRelay({ pool, bus });
+    relay.start();
+    const shutdown = async () => { await relay.stop(); await pool.end(); await bus.close(); };
+    process.once('SIGTERM', shutdown);
+    process.once('SIGINT', shutdown);
+  }
+}

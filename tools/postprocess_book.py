@@ -38,6 +38,7 @@ DIAGRAMS = {
     'Only an entry a majority stores becomes a grant': 'ch23-raft-lock.png',
     'Commit wait makes a later transaction get a larger timestamp': 'ch24-commit-wait.png',
     'Latency climbed well before the estimated ceiling': 'ch25-knee.png',
+    'Each service owns its database': 'ch26-split.png',
 }
 
 
@@ -126,6 +127,7 @@ LINKS = {
     'part-4-system-design/README.md': [
         (f'| {name} |', f'| [{name}]({file}) |') for name, file in [
             ('25 \u00b7 A method for system design', '25-a-method-for-system-design.md'),
+            ('26 \u00b7 Service boundaries and events', '26-service-boundaries-and-events.md'),
         ]
     ],
 }

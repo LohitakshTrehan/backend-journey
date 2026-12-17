@@ -1,0 +1,46 @@
+// The history service's store (Chapter 26): it applies note events to its own database, and answers
+// the history service's routes. The service never reads the notes app's database.
+import { readFile } from 'node:fs/promises';
+
+export async function migrateHistory(pool) {
+  await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'));
+}
+
+const KNOWN = new Set(['note.created', 'note.updated', 'note.deleted']);
+
+// Applies one event in one transaction, and returns what happened: 'applied', 'duplicate' (this
+// event was applied before), 'stale' (a newer event for this note was applied first: the version is
+// kept, the current state isn't changed) or 'ignored' (a type this version doesn't know).
+// `hook(stage)` is for tests: it's called after the event's version row is in, and after the note's
+// current state is read.
+export async function applyEvent(pool, event, { hook = async () => {} } = {}) {
+  if (!KNOWN.has(event.type)) return 'ignored';
+  // TODO, in one transaction on a client from pool.connect():
+  // 1. Insert the event's version into note_versions, ON CONFLICT DO NOTHING. The event id is the
+  //    idempotency key: if no row was inserted, this event was applied before. Call
+  //    await hook('versioned') here, then ROLLBACK and return 'duplicate' if nothing was inserted.
+  // 2. Lock the note's row in notes_current: insert it first if it's missing (ON CONFLICT DO
+  //    NOTHING), then SELECT ... FOR UPDATE. Call await hook('read') after the SELECT.
+  // 3. If its last_event_id is greater than this event's id, a newer event got here first:
+  //    COMMIT (the version stays in the history) and return 'stale'.
+  // 4. Otherwise, work out the tags before (none if the note was deleted) and after (none for
+  //    'note.deleted'), add 1 to tag_counts for each tag added, take 1 away for each tag removed
+  //    (delete the row when its count would reach 0), update notes_current, COMMIT, and return
+  //    'applied'. Compare ids as BigInt: event.id is a string, and last_event_id a bigint.
+  // On any error, ROLLBACK and throw it. Always release the client.
+  throw new Error('TODO: applyEvent');
+}
+
+// A note's versions, oldest first, or null when the note isn't ownerId's (or was never seen).
+export async function historyOf(pool, noteId, ownerId) {
+  const owner = await pool.query('SELECT 1 FROM notes_current WHERE note_id = $1 AND owner_id = $2', [noteId, ownerId]);
+  if (owner.rowCount === 0) return null;
+  const { rows } = await pool.query('SELECT event_id, type, title, body, tags, at FROM note_versions WHERE note_id = $1 ORDER BY event_id', [noteId]);
+  return rows.map((r) => ({ eventId: r.event_id, type: r.type, title: r.title, body: r.body, tags: r.tags, at: r.at.toISOString() }));
+}
+
+// The owner's tags, most used first.
+export async function tagCounts(pool, ownerId) {
+  const { rows } = await pool.query('SELECT tag, count FROM tag_counts WHERE owner_id = $1 ORDER BY count DESC, tag', [ownerId]);
+  return rows;
+}

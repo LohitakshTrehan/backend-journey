@@ -1,0 +1,287 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { randomUUID } from 'node:crypto';
+import pg from 'pg';
+import { createPgStore } from '../store-pg.mjs';
+import { migrate } from '../migrate.mjs';
+import { toEvent } from '../outbox.mjs';
+import { createPollingRelay } from '../relay.mjs';
+import { createRedisBus } from '../bus-redis.mjs';
+import { applyEvent, historyOf, migrateHistory, tagCounts } from '../history/store.mjs';
+import { createHistoryApp } from '../history/app.mjs';
+import { TEST_USER } from './helpers.mjs';
+import { freshDatabase } from './db.mjs';
+import { testRedis } from './redis.mjs';
+
+const ADA = TEST_USER;
+const BOB = Object.freeze({ id: '00000000-0000-4000-8000-000000000002', email: 'bob@example.com' });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let pool, historyPool, redis, prefix, cleanup;
+
+before(async () => {
+  ({ redis, prefix, cleanup } = await testRedis());
+  const url = await freshDatabase('ch26');
+  await migrate(url, { log: () => {} });
+  pool = new pg.Pool({ connectionString: url });
+  for (const user of [ADA, BOB]) await pool.query('INSERT INTO users (id, email) VALUES ($1, $2)', [user.id, user.email]);
+  historyPool = new pg.Pool({ connectionString: await freshDatabase('ch26_history') });
+  await migrateHistory(historyPool);
+});
+after(async () => {
+  await cleanup();
+  await pool.end();
+  await historyPool.end();
+});
+
+// Each test starts with an empty outbox and an empty history.
+async function reset() {
+  await pool.query('TRUNCATE outbox, notes CASCADE');
+  await historyPool.query('TRUNCATE note_versions, notes_current, tag_counts');
+}
+const outboxRows = async () => (await pool.query('SELECT * FROM outbox ORDER BY id')).rows;
+
+// A bus that keeps what it's given. failNext makes the next publish throw.
+function memoryBus() {
+  const events = [];
+  return {
+    events,
+    failNext: false,
+    async publish(batch) {
+      if (this.failNext) { this.failNext = false; throw new Error('bus is down'); }
+      events.push(...batch);
+    },
+  };
+}
+
+// Lines up two concurrent calls at one stage of applyEvent: each waits there for the other, for up
+// to waitMs. Code that locks correctly never lets the second one reach the stage while the first
+// is there, so the first goes on alone once waitMs has passed.
+function pairUp(stage, waitMs = 300) {
+  let arrived = 0;
+  let release;
+  const both = new Promise((r) => { release = r; });
+  return async (s) => {
+    if (s !== stage) return;
+    arrived += 1;
+    if (arrived === 2) release();
+    await Promise.race([both, sleep(waitMs)]);
+  };
+}
+
+const event = (id, type, noteId, tags, extra = {}) => ({
+  v: 1, id: String(id), type, noteId, ownerId: ADA.id, at: new Date(Date.UTC(2027, 6, 1, 0, 0, id)).toISOString(),
+  note: type === 'note.deleted' ? null : { id: noteId, title: `v${id}`, body: '', tags, ownerId: ADA.id },
+  ...extra,
+});
+
+test('with the outbox on, each write adds one outbox row, with the note as it was written; without it, none', async () => {
+  await reset();
+  const store = createPgStore(pool, { outbox: true });
+  const note = await store.create({ title: 'Plan', body: 'b', tags: ['work', 'ideas'], ownerId: ADA.id });
+  const updated = await store.update(note.id, { tags: ['work'] }, { ownerId: ADA.id });
+  assert.equal(await store.remove(note.id, { ownerId: ADA.id }), true);
+  const rows = await outboxRows();
+  assert.deepEqual(rows.map((r) => r.type), ['note.created', 'note.updated', 'note.deleted']);
+  assert.ok(rows.every((r) => r.note_id === note.id && r.owner_id === ADA.id));
+  assert.deepEqual(rows[0].payload, note, 'note.created carries the note the store returned');
+  assert.deepEqual(rows[1].payload, updated, 'note.updated carries the note after the update');
+  assert.equal(rows[2].payload, null, 'note.deleted carries no note');
+  assert.ok(BigInt(rows[0].id) < BigInt(rows[1].id) && BigInt(rows[1].id) < BigInt(rows[2].id), 'ids grow in write order');
+
+  // Without the option, the store writes no outbox rows, as before Chapter 26.
+  const plain = createPgStore(pool);
+  const quiet = await plain.create({ body: '', title: 'Quiet', tags: ['a'], ownerId: ADA.id });
+  await plain.update(quiet.id, { title: 'Still quiet' }, { ownerId: ADA.id });
+  await plain.remove(quiet.id, { ownerId: ADA.id });
+  assert.equal((await outboxRows()).length, 3, 'still only the three rows from the store with the outbox on');
+});
+
+test('a write that fails or finds nothing adds no outbox row', async () => {
+  await reset();
+  const store = createPgStore(pool, { outbox: true });
+  const note = await store.create({ body: '', title: 'Once', ownerId: ADA.id });
+  await assert.rejects(store.create({ body: '', id: note.id, title: 'Twice', ownerId: ADA.id }), { code: 'already_exists' });
+  assert.equal(await store.update(randomUUID(), { title: 'x' }, { ownerId: ADA.id }), null);
+  assert.equal(await store.update(note.id, { title: 'x' }, { ownerId: BOB.id }), null, "Bob can't update Ada's note");
+  assert.equal(await store.remove(randomUUID(), { ownerId: ADA.id }), false);
+  assert.equal(await store.remove(note.id, { ownerId: BOB.id }), false);
+  assert.deepEqual((await outboxRows()).map((r) => r.type), ['note.created'], 'only the one write that happened');
+});
+
+test('the relay publishes unpublished rows in id order, in batches, and each once', async () => {
+  await reset();
+  const store = createPgStore(pool, { outbox: true });
+  const a = await store.create({ body: '', title: 'A', tags: ['x'], ownerId: ADA.id });
+  await store.create({ body: '', title: 'B', ownerId: BOB.id });
+  await store.update(a.id, { title: 'A2' }, { ownerId: ADA.id });
+  const rows = await outboxRows();
+  const bus = memoryBus();
+  const relay = createPollingRelay({ pool, bus, batchSize: 2, log: () => {} });
+  assert.equal(await relay.runOnce(), 2, 'a full batch of 2');
+  assert.equal(await relay.runOnce(), 1, 'then the last one');
+  assert.equal(await relay.runOnce(), 0, 'then nothing');
+  assert.deepEqual(bus.events, rows.map(toEvent), 'every row once, in id order, as toEvent builds it');
+  assert.equal(bus.events[0].id, String(rows[0].id));
+  assert.equal(bus.events[0].v, 1);
+  assert.ok((await outboxRows()).every((r) => r.published_at !== null), 'every row is marked published');
+});
+
+test('a failed publish marks nothing, and the next run publishes the same events', async () => {
+  await reset();
+  const store = createPgStore(pool, { outbox: true });
+  await store.create({ body: '', title: 'One', ownerId: ADA.id });
+  await store.create({ body: '', title: 'Two', ownerId: ADA.id });
+  const bus = memoryBus();
+  const relay = createPollingRelay({ pool, bus, log: () => {} });
+  bus.failNext = true;
+  await assert.rejects(relay.runOnce(), /bus is down/);
+  assert.ok((await outboxRows()).every((r) => r.published_at === null), 'nothing marked after the failure');
+  assert.equal(await relay.runOnce(), 2);
+  assert.deepEqual(bus.events.map((e) => e.note.title), ['One', 'Two']);
+});
+
+test('one relay publishes at a time, so two relays never send the same rows', { timeout: 10_000 }, async () => {
+  await reset();
+  const store = createPgStore(pool, { outbox: true });
+  await store.create({ body: '', title: 'Only once', ownerId: ADA.id });
+  let entered;
+  const inPublish = new Promise((r) => { entered = r; });
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const slowBus = { events: [], async publish(batch) { entered(); await gate; this.events.push(...batch); } };
+  const fastBus = memoryBus();
+  const first = createPollingRelay({ pool, bus: slowBus, log: () => {} });
+  const second = createPollingRelay({ pool, bus: fastBus, log: () => {} });
+  const firstRun = first.runOnce();
+  try {
+    await inPublish; // the first relay has read its batch, and is publishing it
+    assert.equal(await second.runOnce(), 0, 'the second relay publishes nothing while the first is at work');
+  } finally {
+    release(); // even when the check fails, so the first relay gives its connection back
+  }
+  assert.equal(await firstRun, 1);
+  assert.equal(await second.runOnce(), 0, 'and nothing afterwards: the row is marked');
+  assert.equal(slowBus.events.length, 1);
+  assert.equal(fastBus.events.length, 0);
+});
+
+test('applyEvent keeps every version, and tag counts for the live notes', async () => {
+  await reset();
+  const n1 = randomUUID();
+  const n2 = randomUUID();
+  assert.equal(await applyEvent(historyPool, event(1, 'note.created', n1, ['work', 'ideas'])), 'applied');
+  assert.equal(await applyEvent(historyPool, event(2, 'note.created', n2, ['work'])), 'applied');
+  assert.equal(await applyEvent(historyPool, event(3, 'note.updated', n1, ['work', 'home'])), 'applied');
+  assert.deepEqual(await tagCounts(historyPool, ADA.id), [{ tag: 'work', count: 2 }, { tag: 'home', count: 1 }]);
+  assert.equal(await applyEvent(historyPool, event(4, 'note.deleted', n1)), 'applied');
+  assert.deepEqual(await tagCounts(historyPool, ADA.id), [{ tag: 'work', count: 1 }]);
+  const versions = await historyOf(historyPool, n1, ADA.id);
+  assert.deepEqual(versions.map((v) => [v.eventId, v.type, v.title]), [['1', 'note.created', 'v1'], ['3', 'note.updated', 'v3'], ['4', 'note.deleted', null]]);
+  assert.deepEqual(versions[1].tags, ['work', 'home']);
+  assert.equal(await historyOf(historyPool, n1, BOB.id), null, "Bob can't read the history of Ada's note");
+});
+
+test('applyEvent applies each event once, however often it arrives', async () => {
+  await reset();
+  const n = randomUUID();
+  const e = event(10, 'note.created', n, ['a', 'b']);
+  assert.equal(await applyEvent(historyPool, e), 'applied');
+  assert.equal(await applyEvent(historyPool, e), 'duplicate');
+  assert.equal(await applyEvent(historyPool, { ...e }), 'duplicate');
+  assert.deepEqual(await tagCounts(historyPool, ADA.id), [{ tag: 'a', count: 1 }, { tag: 'b', count: 1 }]);
+  assert.equal((await historyOf(historyPool, n, ADA.id)).length, 1);
+});
+
+test('an older event that arrives late joins the history, but leaves the newer state alone', async () => {
+  await reset();
+  const n = randomUUID();
+  assert.equal(await applyEvent(historyPool, event(1, 'note.created', n, ['a'])), 'applied');
+  assert.equal(await applyEvent(historyPool, event(3, 'note.updated', n, ['c'])), 'applied');
+  assert.equal(await applyEvent(historyPool, event(2, 'note.updated', n, ['b'])), 'stale', 'event 2 arrives after event 3');
+  assert.deepEqual(await tagCounts(historyPool, ADA.id), [{ tag: 'c', count: 1 }]);
+  assert.deepEqual((await historyOf(historyPool, n, ADA.id)).map((v) => v.eventId), ['1', '2', '3'], 'the history is in event order');
+  assert.equal(await applyEvent(historyPool, event(4, 'note.deleted', n)), 'applied');
+  assert.equal(await applyEvent(historyPool, event(2, 'note.updated', n, ['b'])), 'duplicate');
+  assert.deepEqual(await tagCounts(historyPool, ADA.id), [], 'a deleted note counts no tags');
+});
+
+test('two copies of one event applied at the same moment apply once', { timeout: 10_000 }, async () => {
+  await reset();
+  const n = randomUUID();
+  const e = event(5, 'note.created', n, ['x']);
+  const hook = pairUp('versioned');
+  const results = await Promise.all([applyEvent(historyPool, e, { hook }), applyEvent(historyPool, e, { hook })]);
+  assert.deepEqual(results.sort(), ['applied', 'duplicate']);
+  assert.deepEqual(await tagCounts(historyPool, ADA.id), [{ tag: 'x', count: 1 }]);
+});
+
+test('two events for one note applied at the same moment leave the right tag counts', { timeout: 10_000 }, async () => {
+  await reset();
+  const n = randomUUID();
+  await applyEvent(historyPool, event(1, 'note.created', n, ['a']));
+  const hook = pairUp('read');
+  const results = await Promise.all([
+    applyEvent(historyPool, event(2, 'note.updated', n, ['a', 'b']), { hook }),
+    applyEvent(historyPool, event(3, 'note.updated', n, ['a', 'c']), { hook }),
+  ]);
+  assert.ok(results.every((r) => r === 'applied' || r === 'stale'), `got ${results}`);
+  assert.deepEqual(await tagCounts(historyPool, ADA.id), [{ tag: 'a', count: 1 }, { tag: 'c', count: 1 }],
+    "the note ends with event 3's tags, counted once each");
+});
+
+test('an event with a field this version doesn\'t know still applies; an unknown type is ignored', async () => {
+  await reset();
+  const n = randomUUID();
+  assert.equal(await applyEvent(historyPool, event(1, 'note.created', n, ['a'], { color: 'blue', note: { id: n, title: 'v1', body: '', tags: ['a'], pinned: true } })), 'applied');
+  assert.equal(await applyEvent(historyPool, event(2, 'note.archived', n, ['a'])), 'ignored');
+  assert.deepEqual((await historyOf(historyPool, n, ADA.id)).map((v) => v.type), ['note.created']);
+});
+
+test('end to end on a Redis stream: outbox, relay, bus, history service', { timeout: 20_000 }, async () => {
+  await reset();
+  const store = createPgStore(pool, { outbox: true });
+  const bus = createRedisBus({ redis, stream: `${prefix}notes.events`, log: () => {} });
+  const relay = createPollingRelay({ pool, bus, log: () => {} });
+  const note = await store.create({ body: '', title: 'Trip', tags: ['travel'], ownerId: ADA.id });
+  await store.update(note.id, { title: 'Trip to Pune', tags: ['travel', 'family'] }, { ownerId: ADA.id });
+  const other = await store.create({ body: '', title: 'Bob\'s', tags: ['travel'], ownerId: BOB.id });
+  assert.equal(await relay.runOnce(), 3);
+
+  // The first consumer fails on the update, so it stays pending in the stream.
+  const seen = [];
+  let failed = false;
+  let sub = await bus.subscribe({
+    group: 'history',
+    handler: async (e) => {
+      if (e.type === 'note.updated' && !failed) { failed = true; throw new Error('database is down'); }
+      seen.push(e.id);
+      await applyEvent(historyPool, e);
+    },
+  });
+  while (seen.length < 2) await sleep(20);
+  await sub.stop();
+  assert.equal((await historyOf(historyPool, note.id, ADA.id)).length, 1, 'the update is still missing');
+
+  // A restarted consumer reads its pending event first.
+  sub = await bus.subscribe({ group: 'history', handler: (e) => applyEvent(historyPool, e) });
+  while ((await historyOf(historyPool, note.id, ADA.id)).length < 2) await sleep(20);
+  await sub.stop();
+
+  const server = createHistoryApp({ pool: historyPool }).listen(0);
+  await once(server, 'listening');
+  const base = `http://localhost:${server.address().port}`;
+  try {
+    const res = await fetch(`${base}/notes/${note.id}/history`, { headers: { 'x-user-id': ADA.id } });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.deepEqual(body.versions.map((v) => v.title), ['Trip', 'Trip to Pune']);
+    assert.equal((await fetch(`${base}/notes/${note.id}/history`, { headers: { 'x-user-id': BOB.id } })).status, 404);
+    assert.equal((await fetch(`${base}/notes/${note.id}/history`)).status, 401);
+    const tags = await (await fetch(`${base}/tags`, { headers: { 'x-user-id': ADA.id } })).json();
+    assert.deepEqual(tags.tags, [{ tag: 'family', count: 1 }, { tag: 'travel', count: 1 }]);
+    assert.ok(await historyOf(historyPool, other.id, BOB.id));
+  } finally {
+    server.close();
+  }
+});

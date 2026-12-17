@@ -36,7 +36,8 @@ This folder is a Markdown snapshot of the living book at https://claude.ai/artif
   24. [Reading the Google papers](part-3-how-systems-scale/24-reading-the-google-papers.md)
 - [Part IV · System design](part-4-system-design/README.md)
   25. [A method for system design](part-4-system-design/25-a-method-for-system-design.md)
+  26. [Service boundaries: monoliths, microservices and events](part-4-system-design/26-service-boundaries-and-events.md)
 
-Chapters 26 to 39 of Part IV, and Parts V to VII, are not written yet.
+Chapters 27 to 39 of Part IV, and Parts V to VII, are not written yet.
 
 Known gaps and corrections: [ERRATA.md](ERRATA.md).
