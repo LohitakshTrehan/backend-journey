@@ -97,7 +97,7 @@ Inside Google, most services talk to each other in protobuf, and public APIs fol
 
 **Core, this week:**
 
-- **DDIA** chapter 4, section "Formats for Encoding Data", subsection "Thrift and Protocol Buffers". Then section "Modes of Dataflow", subsection "Dataflow Through Services: REST and RPC".
+- **DDIA** chapter 4, section "Formats for Encoding Data", subsection "Thrift and Protocol Buffers", page 117-122. Then section "Modes of Dataflow", subsection "Dataflow Through Services: REST and RPC", page 131-136.
 - **AlgoMaster** API Design: [API Pagination](https://algomaster.io/learn/api-design/api-pagination), [Idempotency Keys](https://algomaster.io/learn/api-design/idempotency-keys), [Introduction to OpenAPI](https://algomaster.io/learn/api-design/introduction-to-openapi), [Introduction to gRPC](https://algomaster.io/learn/api-design/introduction-to-grpc) and [Protocol Buffers](https://algomaster.io/learn/api-design/protocol-buffers). If you skipped it in Chapter 3, read [Offset vs Cursor Pagination](https://algomaster.io/learn/api-design/offset-vs-cursor-pagination) too.
 - **Free:** Google's [AIP-158: Pagination](https://google.aip.dev/158) and [AIP-155: Request identification](https://google.aip.dev/155), and the IETF draft [The Idempotency-Key HTTP Header Field](https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/).
 

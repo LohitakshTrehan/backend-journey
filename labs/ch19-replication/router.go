@@ -40,7 +40,9 @@ type Session struct {
 func (r *Router) Session() *Session { return &Session{r: r} }
 
 // Exec runs a write on the primary. Once it has committed, it records the primary's WAL position,
-// which is at or past the write's commit record.
+// which is at or past the write's commit record as long as synchronous_commit is on, its default.
+// With it off, a commit can return while its record is still in memory, and the position can fall
+// short of it.
 //
 // TODO: run the write, then read pg_current_wal_lsn() with walPosition, and keep the larger of it and
 // s.lastWrite.

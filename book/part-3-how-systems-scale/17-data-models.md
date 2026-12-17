@@ -16,7 +16,7 @@ Normalized state is easy to update and awkward to render, and a nested blob is t
 
 ## Three kinds of relationship decide it
 
-DDIA frames the choice through the relationships in your data. This chapter's app has all three:
+The choice turns on the relationships in your data, which come in three kinds (Ref: DDIA: chapter 2 page 33-36). This chapter's app has all three:
 
 - **One-to-many:** a note has many comments. They form a tree under the note, and a page loads the tree whole.
 - **Many-to-one:** many notes and comments share one author. The author's name lives in one place, and everything that shows it points there.
@@ -28,11 +28,11 @@ DDIA frames the choice through the relationships in your data. This chapter's ap
 | An author's name | Stored once; joined on read | Copied into every note and comment | Copied into every row that shows it |
 | Notes and tags | A link table, joined both ways | An array of tags in each note, with an index on it | A table keyed by tag, kept beside the notes |
 
-The document and wide-column columns copy data, and DDIA calls that denormalizing. Copies make reads cheap: the name is already there. They make changes expensive: every copy has to be found and rewritten, and a copy that's missed stays wrong.
+The document and wide-column columns copy data: the same fact is stored in several places, which is called denormalizing (Ref: DDIA: chapter 2 page 34). Copies make reads cheap: the name is already there. They make changes expensive: every copy has to be found and rewritten, and a copy that's missed stays wrong.
 
 ## Relational: each fact once
 
-E. F. Codd's 1970 paper proposed keeping data as plain tables of rows, with no fixed paths through it. You ask for what you want in a declarative language, and a query planner picks how to fetch it, as `EXPLAIN` showed you in Chapter 4. DDIA's point is that the planner is written once and every application benefits. Add an index, and the queries that can use it speed up without changing.
+E. F. Codd's 1970 paper proposed keeping data as plain tables of rows, with no fixed paths through it. You ask for what you want in a declarative language, and a query planner picks how to fetch it, as `EXPLAIN` showed you in Chapter 4. The planner is written once, by the database's authors, and every application benefits. Before the relational model, each program chose its own path through the data, and had to be rewritten when the paths changed (Ref: DDIA: chapter 2 page 36-38). Add an index, and the queries that can use it speed up without changing.
 
 The lab's Postgres store, `pg.go`, is complete: it's the baseline. Four tables hold each fact once, and its `RenameAuthor` shows what that buys:
 
@@ -50,11 +50,11 @@ func (s *PgStore) RenameAuthor(ctx context.Context, authorID, name string) error
 }
 ```
 
-The price is paid on reads. A note's page joins four tables in two queries: the note with its author and tags, then the comments with their authors. Postgres also checks the shape of every row you write, which DDIA calls schema-on-write, and a foreign key refuses a comment on a note that doesn't exist.
+The price is paid on reads. A note's page joins four tables in two queries: the note with its author and tags, then the comments with their authors. Postgres also checks the shape of every row you write, which is called schema-on-write, since the schema is enforced as data is written (Ref: DDIA: chapter 2 page 39-40), and a foreign key refuses a comment on a note that doesn't exist.
 
 ## Documents: the page in one read
 
-A document database stores each record as one JSON-like document, in MongoDB's case a binary form called BSON. A note's document can hold its comments, its tags and a copy of its author's name, so a page is one read of one document. DDIA calls this locality, and it's the document model's real strength. There's no fixed schema either: each document carries its own field names, and the code that reads them assumes a shape, which DDIA calls schema-on-read.
+A document database stores each record as one JSON-like document, in MongoDB's case a binary form called BSON. A note's document can hold its comments, its tags and a copy of its author's name, so a page is one read of one document. This is called locality: what one page needs is stored together, so it comes back in one read, and it's the document model's real strength (Ref: DDIA: chapter 2 page 41). There's no fixed schema either: each document carries its own field names, and the code that reads them assumes a shape, which is called schema-on-read, since the structure is only interpreted when the data is read (Ref: DDIA: chapter 2 page 39-40).
 
 Three limits come with it:
 
@@ -62,7 +62,7 @@ Three limits come with it:
 - **Copies must be kept in step.** Renaming an author means updating every note and every comment that copied the name. MongoDB can do it with `updateMany` and an array filter, but it's work the database used to do for you.
 - **Many-to-many is where documents strain.** Tags work here, because a note's tags are a short array and MongoDB can index each element. A deeper web of links, such as users who follow users, brings back the joins, and documents handle those badly.
 
-DDIA notes that this isn't new. IBM's IMS, first sold in 1968, stored records as trees too. It made many-to-many relationships hard, and the fixes people proposed for that were the relational model and its rival, the network model.
+This isn't new. IBM's IMS, first sold in 1968, stored records as trees too. It made many-to-many relationships hard, and the fixes people proposed for that were the relational model and its rival, the network model, in which records pointed at each other and each program followed those pointers by hand (Ref: DDIA: chapter 2 page 36-38).
 
 ## Wide-column: one table per query
 
@@ -87,14 +87,14 @@ CREATE TABLE notes_by_tag (
 
 ![The same notes, three shapes: joined when read, nested, or copied per query](../images/ch17-data-shapes.png)
 
-`CreateNote` then writes the note once more for each of its tags, which looks wasteful until you remember Chapter 16. Cassandra stores each table as an LSM-tree, so a write is an append to a log and a memtable, and writing many rows is cheap. DDIA's chapter 2 has a footnote that fits: in CODASYL, a database before the relational model, "the join was effectively done at insert time". A wide-column design brings that back on purpose.
+`CreateNote` then writes the note once more for each of its tags, which looks wasteful until you remember Chapter 16. Cassandra stores each table as an LSM-tree, so a write is an append to a log and a memtable, and writing many rows is cheap. The idea is old: in the network model, standardized as CODASYL, the links between records were made when a record was inserted, so "the join was effectively done at insert time" (Ref: DDIA: chapter 2 page 37). A wide-column design brings that back on purpose.
 
 Two Cassandra rules surprise people from SQL:
 
 - **Every write is an upsert.** An `INSERT` of a key that exists overwrites it silently; Cassandra's docs say there is "no means of knowing which action occurred". `IF NOT EXISTS` checks first, using Paxos, a consensus protocol (Chapter 23), and costs extra round trips between the replicas.
 - **A batch is not a transaction.** A logged batch makes sure all its writes eventually happen, and isolates them only within one partition. By default Cassandra refuses a batch over 50 KiB, so a big change takes several batches. Counters, the one kind of column you can increment, can't share a batch with other writes, and an increment that is retried counts twice.
 
-One name trips people up: wide-column is not column-oriented. DDIA points out that Bigtable, HBase and Cassandra keep a row's columns together, so they're still row stores. The column stores of DDIA's chapter 3, built for analytics, keep each column apart.
+One name trips people up: wide-column is not column-oriented. Bigtable, HBase and Cassandra keep all of a row's columns together on disk, so they're still row stores. Column stores, built for analytics, keep each column in a file of its own, so a query that needs 3 columns of 100 reads only those 3 (Ref: DDIA: chapter 3 page 95-99).
 
 ## What the lab measured
 
@@ -113,11 +113,11 @@ Reads are one call wherever the model fits, and the cost moves to writes. Postgr
 
 ## Graphs, briefly
 
-DDIA's chapter 2 ends with a fourth model. When almost everything connects to everything, such as people, places and events, a graph database stores vertices and edges, and its query languages, Cypher or SPARQL, follow paths of any length. Postgres can follow paths too, with a recursive query (`WITH RECURSIVE`), which Hard problem 4 uses. Facebook's TAO is a well-known middle way: a social graph kept in MySQL, behind a cache that speaks in objects and associations.
+One more model is worth knowing (Ref: DDIA: chapter 2 page 49-63). When almost everything connects to everything, such as people, places and events, a graph database stores vertices and edges, and its query languages, Cypher or SPARQL, follow paths of any length. Postgres can follow paths too, with a recursive query (`WITH RECURSIVE`), which Hard problem 4 uses. Facebook's TAO is a well-known middle way: a social graph kept in MySQL, behind a cache that speaks in objects and associations.
 
 ## Choosing
 
-DDIA's own conclusion is that no model is simplest in general; it depends on the relationships in your data. A rough guide:
+No model is simplest in general: it depends on the relationships in your data (Ref: DDIA: chapter 2 page 38-39). A rough guide:
 
 | Your data and queries | A good fit |
 | --- | --- |
@@ -126,20 +126,20 @@ DDIA's own conclusion is that no model is simplest in general; it depends on the
 | Huge write rates, queries known in advance, many machines: messages, events, time series | Wide-column |
 | Paths of any length through many connections | A graph database, or recursive SQL |
 
-Real systems move between them. Discord stored its messages in MongoDB in 2015, moved them to Cassandra by 2017, keyed by channel and a 10-day bucket, and moved again in 2022 to ScyllaDB, a Cassandra-compatible database. Inside Google, Bigtable keeps rows sorted by key, and Spanner, a relational database, can interleave a child table's rows with their parent's, which gives SQL the locality of a document. DDIA calls that convergence: relational databases now store JSON, and document databases have learned joins.
+Real systems move between them. Discord stored its messages in MongoDB in 2015, moved them to Cassandra by 2017, keyed by channel and a 10-day bucket, and moved again in 2022 to ScyllaDB, a Cassandra-compatible database. Inside Google, Bigtable keeps rows sorted by key, and Spanner, a relational database, can interleave a child table's rows with their parent's, which gives SQL the locality of a document. The models are converging: relational databases now store JSON, and document databases have learned joins (Ref: DDIA: chapter 2 page 41-42).
 
 ## Read alongside
 
 **Core, this week:**
 
-- **DDIA** chapter 2, section "Relational Model Versus Document Model", with all its subsections: "The Birth of NoSQL", "The Object-Relational Mismatch", "Many-to-One and Many-to-Many Relationships", "Are Document Databases Repeating History?" and "Relational Versus Document Databases Today".
+- **DDIA** chapter 2, section "Relational Model Versus Document Model", page 28-42, with all its subsections: "The Birth of NoSQL", "The Object-Relational Mismatch", "Many-to-One and Many-to-Many Relationships", "Are Document Databases Repeating History?" and "Relational Versus Document Databases Today".
 - **Jordan has no life** (YouTube): [SQL vs NoSQL](https://www.youtube.com/watch?v=YgTLqO54UOA), [MongoDB vs. Apache Cassandra](https://www.youtube.com/watch?v=6bxin9cZL_w) and [Apache Cassandra](https://www.youtube.com/watch?v=ddw7_fp05pU), from the channel's Deep Dives. DDIA says little about wide-column stores; these fill that gap.
 - **AlgoMaster** System Design: [SQL vs NoSQL](https://algomaster.io/learn/system-design/sql-vs-nosql), [Relational Databases](https://algomaster.io/learn/system-design/relational-databases), [Document Databases](https://algomaster.io/learn/system-design/document-databases), [Wide Column Databases](https://algomaster.io/learn/system-design/wide-column-databases) and [Denormalization](https://algomaster.io/learn/system-design/denormalization). System Design Interviews: [MongoDB](https://algomaster.io/learn/system-design-interviews/mongodb) and [Cassandra](https://algomaster.io/learn/system-design-interviews/cassandra).
 - **Free:** MongoDB's [Data Modeling](https://www.mongodb.com/docs/manual/data-modeling/) and Cassandra's [Data Modeling](https://cassandra.apache.org/doc/5.0/cassandra/developing/data-modeling/index.html) guides.
 
 **Go deeper:**
 
-- **DDIA** chapter 2, sections "Query Languages for Data" and "Graph-Like Data Models". Chapter 3, section "Column-Oriented Storage", subsection "Column Compression": its box "Column-oriented storage and column families" says why wide-column isn't column-oriented.
+- **DDIA** chapter 2, sections "Query Languages for Data", page 42-49, and "Graph-Like Data Models", page 49-63. Chapter 3, section "Column-Oriented Storage", page 95-103, subsection "Column Compression": its box "Column-oriented storage and column families", page 99, says why wide-column isn't column-oriented.
 - **Jordan has no life**: [What's HBase and how does it compare to Cassandra?](https://www.youtube.com/watch?v=ouxCE6ViVpw), [BigTable](https://www.youtube.com/watch?v=x2MdvCTWh3o), [Amazon DynamoDB](https://www.youtube.com/watch?v=FeFYLKJQxTs), [How are Graph Databases So Fast??](https://www.youtube.com/watch?v=Sdw_D-Gllac) and [Facebook TAO](https://www.youtube.com/watch?v=O3gv5eYfaWU).
 - **AlgoMaster** System Design: [Key-Value Stores](https://algomaster.io/learn/system-design/key-value-stores), [Graph Databases](https://algomaster.io/learn/system-design/graph-databases) and [Common Database Types](https://algomaster.io/learn/system-design/database-types). SQL: [The Relational Model](https://algomaster.io/learn/sql-interview/relational-model), [Normalization](https://algomaster.io/learn/sql-interview/normalization), [Denormalization](https://algomaster.io/learn/sql-interview/denormalization) and [Working with JSON Data](https://algomaster.io/learn/sql-interview/working-with-json-data). System Design Interviews: [DynamoDB](https://algomaster.io/learn/system-design-interviews/dynamodb), [PostgreSQL](https://algomaster.io/learn/system-design-interviews/postgresql) and [Database Design](https://algomaster.io/learn/system-design-interviews/database-design). Newsletter: [SQL vs NoSQL: 7 Key Differences](https://blog.algomaster.io/p/sql-vs-nosql-7-key-differences), [15 Types of Databases](https://blog.algomaster.io/p/15-types-of-databases) and [How to Choose the Right Database](https://blog.algomaster.io/p/how-to-choose-the-right-database).
 - **Free:** Codd's [A Relational Model of Data for Large Shared Data Banks](https://www.seas.upenn.edu/~zives/03f/cis550/codd.pdf). Redux on [Normalizing State Shape](https://redux.js.org/usage/structuring-reducers/normalizing-state-shape). MongoDB on [embedding or referencing](https://www.mongodb.com/docs/manual/data-modeling/best-practices/#link-related-data), [multikey indexes](https://www.mongodb.com/docs/manual/core/indexes/index-types/index-multikey/), [the ESR guideline](https://www.mongodb.com/docs/manual/tutorial/equality-sort-range-guideline/) and [its limits](https://www.mongodb.com/docs/manual/reference/limits/). Cassandra's CQL [data definition](https://cassandra.apache.org/doc/5.0/cassandra/developing/cql/ddl.html), with static columns, and [data manipulation](https://cassandra.apache.org/doc/5.0/cassandra/developing/cql/dml.html), with batches and counters. Postgres's [JSON types](https://www.postgresql.org/docs/16/datatype-json.html). Google Cloud's [Bigtable overview](https://cloud.google.com/bigtable/docs/overview), its [schema design best practices](https://cloud.google.com/bigtable/docs/schema-design), and Spanner's [schemas overview](https://cloud.google.com/spanner/docs/schema-and-data-model), on interleaved tables. Discord's [How Discord Stores Billions of Messages](https://discord.com/blog/how-discord-stores-billions-of-messages) and [How Discord Stores Trillions of Messages](https://discord.com/blog/how-discord-stores-trillions-of-messages).
@@ -312,7 +312,7 @@ Cassandra refuses to mix counter updates with other writes in one batch: `Counte
 
 </details>
 
-**5. DDIA says the document model is awkward for many-to-many relationships. The notes app has one. Which is it, and how does each store handle it?**
+**5. The document model is awkward for many-to-many relationships, because a document can't nest something that many other documents share (Ref: DDIA: chapter 2 page 38). The notes app has one. Which is it, and how does each store handle it?**
 
 <details><summary>Answer</summary>
 

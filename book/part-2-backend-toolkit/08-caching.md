@@ -81,17 +81,17 @@ At Google, caches sit in most serving paths, and dashboards show p50, p99 and hi
 
 ## Read alongside
 
-DDIA has no chapter on caching. Its first chapter explains percentiles, and its stream-processing chapter explains why keeping a copy in step with a database is hard.
+DDIA has no chapter on caching. Its first chapter explains percentiles (Ref: DDIA: chapter 1 page 13-17), and its stream-processing chapter explains why keeping a copy in step with a database is hard (Ref: DDIA: chapter 11 page 452-454).
 
 **Core, this week:**
 
-- **DDIA** chapter 1, section "Scalability", subsection "Describing Performance": percentiles, p99, and why the tail gets amplified when one request fans out to many.
+- **DDIA** chapter 1, section "Scalability", subsection "Describing Performance", page 13-17: percentiles, p99, and why the tail gets amplified when one request fans out to many.
 - **AlgoMaster** System Design: [What is Caching?](https://algomaster.io/learn/system-design/what-is-caching), [Caching Strategies](https://algomaster.io/learn/system-design/caching-strategies), [Cache Invalidation](https://algomaster.io/learn/system-design/cache-invalidation) and [Cache Stampede](https://algomaster.io/learn/system-design/cache-stampede). API Design: [Latency Budgets and Tail Latency](https://algomaster.io/learn/api-design/latency-budgets-and-tail-latency).
 - **Free:** the Redis docs for [EXPIRE](https://redis.io/docs/latest/commands/expire/), and node-redis's [Production usage](https://redis.io/docs/latest/develop/clients/nodejs/produsage/) page, which covers the error listener and the offline queue.
 
 **Go deeper:**
 
-- **DDIA** chapter 11, section "Databases and Streams", subsection "Keeping Systems in Sync": the race when one change has to reach two systems.
+- **DDIA** chapter 11, section "Databases and Streams", subsection "Keeping Systems in Sync", page 452-454: the race when one change has to reach two systems.
 - **AlgoMaster** System Design: [Cache Eviction Policies](https://algomaster.io/learn/system-design/cache-eviction-policies) and [Cache Warming](https://algomaster.io/learn/system-design/cache-warming). API Design: [Production API Caching Strategies](https://algomaster.io/learn/api-design/production-api-caching-strategies). Newsletter: [Top 5 Caching Strategies Explained](https://blog.algomaster.io/p/top-5-caching-strategies-explained) and [Why is Redis so Fast and Efficient?](https://blog.algomaster.io/p/why-is-redis-so-fast-and-efficient)
 - **AlgoMaster** System Design Interviews: [Redis](https://algomaster.io/learn/system-design-interviews/redis). API Design: [CDN and Edge Caching for APIs](https://algomaster.io/learn/api-design/cdn-and-edge-caching-for-apis), the cache layer in front of your server. Newsletter: [What is Distributed Caching?](https://blog.algomaster.io/p/distributed-caching)
 - **Free:** [The Tail at Scale](https://research.google/pubs/the-tail-at-scale/), by Jeff Dean and Luiz André Barroso of Google. [Scaling Memcache at Facebook](https://www.usenix.org/conference/nsdi13/technical-sessions/presentation/nishtala) (NSDI 2013), whose "leases" fix both stale sets and stampedes. Redis on [key eviction](https://redis.io/docs/latest/develop/reference/eviction/), and MDN on [HTTP caching](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching), the browser side you know.

@@ -1,6 +1,6 @@
 # 16 · Storage engines
 
-You'll build the storage engine DDIA starts with: an append-only log with a hash index. It writes fast, reads with one seek, survives a crash in the middle of a write, and gets its space back by compaction. Then you'll see how LSM-trees and B-trees, the engines behind most databases, answer the same questions, including how Postgres reclaims the space its updates leave behind.
+You'll build the simplest storage engine that real systems use: an append-only log with a hash index (Ref: DDIA: chapter 3 page 72-76). It writes fast, reads with one seek, survives a crash in the middle of a write, and gets its space back by compaction. Then you'll see how LSM-trees and B-trees, the engines behind most databases, answer the same questions, including how Postgres reclaims the space its updates leave behind.
 
 ## You already use append-only logs
 
@@ -19,7 +19,7 @@ Every `Put` appends a record to the end of the newest file, called a segment. An
 
 ![Writes append, the index finds, compaction reclaims](../images/ch16-log-store.png)
 
-DDIA's section "Hash Indexes" lists what makes this simple idea work in practice. Each one has its place in this chapter's lab:
+Five problems stand between this simple idea and an engine you can trust, and each has its place in this chapter's lab (Ref: DDIA: chapter 3 page 74-75):
 
 | Problem | The answer | In the lab |
 | --- | --- | --- |
@@ -29,7 +29,7 @@ DDIA's section "Hash Indexes" lists what makes this simple idea work in practice
 | Partially written records | A checksum on every record finds a torn write at the end of the newest segment, which is cut off | The torn-write tests |
 | Concurrency control | One writer goroutine; readers share a read lock | The race test, under `-race` |
 
-The catch is memory. The index holds every key, so the keys must fit in RAM. Bitcask, the engine DDIA describes, accepts that in return for one seek per read.
+The catch is memory. The index holds every key, so the keys must fit in RAM. Bitcask, the default storage engine of the Riak database and the model for this lab, accepts that in return for one seek per read (Ref: DDIA: chapter 3 page 72-73).
 
 ## Durability: write, the page cache and fsync
 
@@ -111,21 +111,21 @@ The first 10,000 were heap-only tuple updates: with no index on the changed colu
 | Keys must fit in memory | Yes | No | No |
 | Used in | Bitcask | LevelDB, RocksDB, Cassandra, HBase, Bigtable | Postgres, MySQL's InnoDB, SQLite |
 
-DDIA's rule of thumb is that LSM-trees are typically faster for writes, while B-trees are thought to be faster for reads, and that only a test with your own workload settles it.
+As a rule of thumb, LSM-trees are typically faster for writes, while B-trees are thought to be faster for reads, but only a test with your own workload settles it (Ref: DDIA: chapter 3 page 83-85).
 
 ## Read alongside
 
 **Core, this week:**
 
-- **DDIA** chapter 3, section "Data Structures That Power Your Database": subsections "Hash Indexes", "SSTables and LSM-Trees", "B-Trees" and "Comparing B-Trees and LSM-Trees".
+- **DDIA** chapter 3, section "Data Structures That Power Your Database", page 70-85: subsections "Hash Indexes", page 72-76, "SSTables and LSM-Trees", page 76-79, "B-Trees", page 79-83, and "Comparing B-Trees and LSM-Trees", page 83-85.
 - **Jordan has no life** (YouTube): [How do Hash Indexes work?](https://www.youtube.com/watch?v=I1wQsY-Nh_k), [LSM Tree + SSTable Database Indexes](https://www.youtube.com/watch?v=ciGAVER_erw), [How do B-Tree Indexes work?](https://www.youtube.com/watch?v=Z2OaqmxiH20) and [Indexes Concluded](https://www.youtube.com/watch?v=QO7KTO-8RWM).
 - **AlgoMaster** System Design: [LSM Trees](https://algomaster.io/learn/system-design/lsm-trees), [B-Trees and B+ Trees](https://algomaster.io/learn/system-design/b-trees) and [Bloom Filters](https://algomaster.io/learn/system-design/bloom-filters). Operating Systems: [The Page Cache and Write-Back](https://algomaster.io/learn/operating-systems/the-page-cache) and [Durability and fsync](https://algomaster.io/learn/operating-systems/durability-and-fsync).
 - **Free:** [Bitcask: A Log-Structured Hash Table for Fast Key/Value Data](https://riak.com/assets/bitcask-intro.pdf), the six-page paper behind this lab.
 
 **Go deeper:**
 
-- **DDIA** chapter 3, sections "Other Indexing Structures" and "Column-Oriented Storage".
-- **Jordan has no life**: [Column Oriented Storage (with Parquet!)](https://www.youtube.com/watch?v=Zt7rqtJ3uWA), and [Bloom Filters](https://www.youtube.com/watch?v=a5pesP6ezRM) from his older series.
+- **DDIA** chapter 3, sections "Other Indexing Structures", page 85-90, and "Column-Oriented Storage", page 95-103.
+- **Jordan has no life**: [Column Oriented Storage (with Parquet!)](https://www.youtube.com/watch?v=Zt7rqtJ3uWA), and [Bloom Filters](https://www.youtube.com/watch?v=a5pesP6ezRM) from the channel's older series.
 - **AlgoMaster** Operating Systems: [Crash Consistency](https://algomaster.io/learn/operating-systems/crash-consistency). SQL: [MVCC: Multi-Version Concurrency Control](https://algomaster.io/learn/sql-interview/mvcc). System Design: [Indexing](https://algomaster.io/learn/system-design/indexing). Newsletter: [How Databases Guarantee Durability](https://blog.algomaster.io/p/how-databases-guarantee-durability), [What are Bloom Filters and Where are they Used?](https://blog.algomaster.io/p/bloom-filters) and [A detailed guide on Database Indexes](https://blog.algomaster.io/p/a-detailed-guide-on-database-indexes).
 - **Free:** LevelDB's [implementation notes](https://github.com/google/leveldb/blob/main/doc/impl.md). Postgres on [Routine Vacuuming](https://www.postgresql.org/docs/16/routine-vacuuming.html), [Heap-Only Tuples](https://www.postgresql.org/docs/16/storage-hot.html) and [Write-Ahead Logging](https://www.postgresql.org/docs/16/wal-intro.html). SQLite's [Atomic Commit In SQLite](https://www.sqlite.org/atomiccommit.html). Dan Luu's [Files are hard](https://danluu.com/file-consistency/), and the paper it draws on, [All File Systems Are Not Created Equal](https://www.usenix.org/conference/osdi14/technical-sessions/presentation/pillai). The original [Log-Structured Merge-Tree paper](https://www.cs.umb.edu/~poneil/lsmtree.pdf), Google's [Bigtable paper](https://research.google/pubs/bigtable-a-distributed-storage-system-for-structured-data/), and [WiscKey](https://www.usenix.org/conference/fast16/technical-sessions/presentation/lu), which keeps values out of the LSM-tree.
 

@@ -54,9 +54,9 @@ Schema changes are code. Each change is a numbered SQL file, applied once in ord
 
 **Core, this week:**
 
-- **DDIA** chapter 2, section "Relational Model Versus Document Model", including many-to-one and many-to-many relationships: why tags want a join table.
-- **DDIA** chapter 3, section "Data Structures That Power Your Database": hash indexes, then B-trees. Skim the parts on SSTables and LSM-trees; Chapter 16 returns to them.
-- **DDIA** chapter 7, section "The Slippery Concept of a Transaction": what ACID really promises.
+- **DDIA** chapter 2, section "Relational Model Versus Document Model", page 28-42, including many-to-one and many-to-many relationships: why tags want a join table.
+- **DDIA** chapter 3, section "Data Structures That Power Your Database", page 70-90: hash indexes, page 72-76, then B-trees, page 79-83. Skim the parts on SSTables and LSM-trees; Chapter 16 returns to them.
+- **DDIA** chapter 7, section "The Slippery Concept of a Transaction", page 222-233: what ACID really promises.
 - **AlgoMaster** SQL Interview: [Introduction to Joins](https://algomaster.io/learn/sql-interview/introduction-to-joins), [LEFT JOIN](https://algomaster.io/learn/sql-interview/left-join), [GROUP BY and HAVING](https://algomaster.io/learn/sql-interview/group-by-and-having), [How Indexes Work](https://algomaster.io/learn/sql-interview/how-indexes-work), [EXPLAIN and Reading Execution Plans](https://algomaster.io/learn/sql-interview/explain-and-execution-plans) and [What is a Transaction?](https://algomaster.io/learn/sql-interview/what-is-a-transaction).
 - **Free:** [Use The Index, Luke](https://use-the-index-luke.com/), chapters 1 and 2: the best short explanation of how indexes serve queries.
 

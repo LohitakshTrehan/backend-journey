@@ -55,7 +55,7 @@ So designs that remove round trips usually win: reused connections, CDNs close t
 
 **Core, this week:**
 
-- **DDIA** chapter 1, section "Describing Performance": why averages hide slow requests, and how percentiles such as p99 work.
+- **DDIA** chapter 1, section "Describing Performance", page 13-17: why averages hide slow requests, and how percentiles such as p99 work.
 - **AlgoMaster** Computer Networks: [What Happens When You Type a URL](https://algomaster.io/learn/computer-networks/what-happens-when-you-type-a-url), the same journey in more detail.
 - **AlgoMaster** Computer Networks: [20 Must-Know Networking Concepts](https://algomaster.io/learn/computer-networks/20-must-know-networking-concepts), a video overview of the vocabulary.
 - **Free:** [High Performance Browser Networking, chapter 1](https://hpbn.co/primer-on-latency-and-bandwidth/), on where latency comes from physically.

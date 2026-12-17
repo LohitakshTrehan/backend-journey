@@ -4,30 +4,30 @@ A replica is a copy of the database that follows the primary's log, and every co
 
 ## Three ways to scale a database
 
-You've met copies that lag before: a CDN serves your static files from edge servers all over the world, and an edge can serve yesterday's bundle until its cache expires. A database that outgrows one machine faces the same trade, with data that changes every second. DDIA's introduction to its Part II names three ways to grow:
+You've met copies that lag before: a CDN serves your static files from edge servers all over the world, and an edge can serve yesterday's bundle until its cache expires. A database that outgrows one machine faces the same trade, with data that changes every second. There are three ways to give a database more hardware, and they differ in what the machines share (Ref: DDIA: Part II introduction page 146-147):
 
 | Architecture | What the machines share | Its limit | An example |
 | --- | --- | --- | --- |
 | Shared-memory | Everything: one big machine | Cost grows faster than capacity, and it lives in one place | A single larger Postgres server |
-| Shared-disk | Storage, over a fast network; each machine has its own CPUs and memory | Contention and locking, DDIA says, limit how far it scales | Amazon Aurora, whose replicas read one shared storage service |
+| Shared-disk | Storage, over a fast network; each machine has its own CPUs and memory | The machines contend for the same disks, and the locking that keeps them apart limits how far it scales | Amazon Aurora, whose replicas read one shared storage service |
 | Shared-nothing | Nothing but the network: each node has its own CPUs, memory and disks | The application has to live with what the network does | Postgres with replicas, Cassandra, most distributed databases |
 
-Chapter 13 ran three copies of a stateless server, which is the easy case: any copy can answer any request. A database is the hard case, because each copy holds data. A shared-nothing database spreads data in two ways. Replication keeps a full copy on several nodes, which is this chapter. Partitioning splits the data so each node holds a part, which is Chapter 20, and most systems do both.
+Shared-nothing needs no special hardware, and its nodes can sit in different regions, closer to their users and safe from the loss of one data center, which is why most systems you'll meet use it. Chapter 13 ran three copies of a stateless server, which is the easy case: any copy can answer any request. A database is the hard case, because each copy holds data. A shared-nothing database spreads data in two ways. Replication keeps a full copy on several nodes, which is this chapter. Partitioning splits the data so each node holds a part, which is Chapter 20, and most systems do both.
 
 ## Leaders and followers
 
 The common design has one leader, Postgres's primary, which takes every write. Each follower, a replica or standby in Postgres's words, receives the leader's log and applies it in the same order. Reads can go to any of them, which is the point: a read-heavy app adds replicas to add read capacity.
 
-Postgres ships its write-ahead log, the WAL from Chapter 16, byte for byte. That's physical replication: a replica is an exact copy, down to the page layout, so it must run the same major version. DDIA lists the other ways a log can travel:
+Postgres ships its write-ahead log, the WAL from Chapter 16, byte for byte. That's physical replication: a replica is an exact copy, down to the page layout, so it must run the same major version. Shipping the WAL is one of four ways a leader can send its changes, and they trade exactness against independence from the storage engine (Ref: DDIA: chapter 5 page 158-161):
 
 | Log | What it sends | Trade-off |
 | --- | --- | --- |
 | Statement-based | Each SQL statement | `now()` or `random()` gives a different answer on each replica |
-| Write-ahead log shipping | Bytes of disk pages | Exact, but tied to one storage engine and version: Postgres's streaming replication |
-| Logical, row-based | Each changed row, before and after | Readable by other systems, so it feeds change data capture: Postgres's logical replication |
+| Write-ahead log shipping | Changes to bytes in disk pages | Exact, but tied to one storage engine and version: Postgres's streaming replication |
+| Logical, row-based | Each changed row: its key and its new values | Readable by other systems, so it feeds change data capture: Postgres's logical replication |
 | Trigger-based | Whatever your trigger code writes | Flexible, and slower |
 
-When a write commits, the leader can wait for followers or not. Waiting for one follower is what DDIA calls semi-synchronous, and it's what Postgres does with one name in `synchronous_standby_names`. The setting `synchronous_commit` decides how far a commit waits:
+When a write commits, the leader can wait for followers or not. Waiting for every follower would stop all writes whenever any one of them was down. So a system usually waits for one follower, and makes another one synchronous if that one fails, which is called semi-synchronous replication (Ref: DDIA: chapter 5 page 153-155). Postgres does that with `synchronous_standby_names = 'FIRST 1 (replica1, replica2)'`; one name alone means one synchronous standby and no stand-in, as Break it 3 shows. The setting `synchronous_commit` decides how far a commit waits:
 
 | `synchronous_commit` | A commit returns once the WAL is | If the primary dies right after |
 | --- | --- | --- |
@@ -37,7 +37,7 @@ When a write commits, the leader can wait for followers or not. Waiting for one 
 | `on`, the default | Also flushed to the synchronous standby's disk | Safe on two disks |
 | `remote_apply` | Also applied on the standby, so its queries see it | Safe, and readers of that standby see the write at once |
 
-With no synchronous standby named, everything above `local` behaves like `local`: replication is asynchronous, and that's how this chapter's cluster runs. A synchronous standby has a cost of its own, which Break it 3 shows: when it stops, commits on the primary wait for it.
+With no synchronous standby named, every level stronger than `local` behaves like `local`: replication is asynchronous, and that's how this chapter's cluster runs. A synchronous standby has a cost of its own, which Break it 3 shows: when it stops, commits on the primary wait for it.
 
 ## Replication lag
 
@@ -45,12 +45,12 @@ An asynchronous replica is behind by however long the WAL takes to arrive and be
 
 | Load on the primary | `replica1` replay lag | `replica1`, a heartbeat's trip | `replica2`, bytes behind | `replica2`, a heartbeat's trip |
 | --- | --- | --- | --- | --- |
-| 100 one-row inserts a second | 0.3 to 0.4 ms | 1.6 to 2.7 ms | 27 to 55 KB | 2.0 s |
-| One 200,000-row insert a second | 84 to 98 ms | 2.9 to 18 ms | 48 to 95 MB | 2.0 s |
+| 100 one-row inserts a second | 0.2 to 0.7 ms | 0.8 to 2.7 ms | 27 to 57 KB | 2.0 s |
+| One 200,000-row insert a second | 77 to 155 ms | 1.9 to 108 ms | 47 to 95 MB | 2.0 s |
 
-The figures come from one run of each on a 4-core sandbox, so read them as approximate. The first row shows the normal case: a replica on the same machine is about a millisecond behind. Under heavy writes, replay itself takes time, and `replica1` falls further behind. The bytes column hides a trap. At rest, `replica2` showed as little as 176 bytes behind while its data was 2 seconds old, because Postgres delays only the commit records: everything before them is replayed, and is invisible until its commit arrives. Measure lag in time, not only in bytes.
+The figures come from three runs of the first kind and two of the second on a 4-core sandbox, so read them as approximate. The first row shows the normal case: a replica on the same machine is about a millisecond behind. Under heavy writes, replay itself takes time, and `replica1` falls further behind. The bytes column hides a trap. Just after one small write, `replica2` showed only about 100 bytes behind while its data was 2 seconds old, because Postgres delays only the commit records: everything before them is replayed, and is invisible until its commit arrives. Measure lag in time, not only in bytes. Even `replay_lag` is an estimate: in the batch runs, `replica2`'s read as low as 1.26 s while every heartbeat took 2.0 s.
 
-DDIA names three ways lag shows up in an app:
+Lag shows up in an app in three ways, and each has a guarantee that rules it out. Reading your own writes promises that users always see what they submitted themselves, though not always what others did. Monotonic reads promise that one user's reads never go back in time. Consistent prefix reads promise that writes made in an order are read in that order (Ref: DDIA: chapter 5 page 161-167):
 
 | Anomaly | What the user sees | A fix |
 | --- | --- | --- |
@@ -64,10 +64,10 @@ Postgres names every position in its WAL with a log sequence number, an LSN, wri
 
 ## Failover
 
-When the leader dies, a follower must become the leader: something detects the failure, picks the most up-to-date follower, promotes it, and moves every client to it. Postgres does the promoting, with `pg_promote()`, but leaves the rest to other tools: its docs say it "does not provide the system software required to identify a failure on the primary". DDIA lists what goes wrong:
+When the leader dies, a follower must become the leader: something detects the failure, picks the most up-to-date follower, promotes it, and moves every client to it. Postgres does the promoting, with `pg_promote()`, but leaves the rest to other tools: its docs say it "does not provide the system software required to identify a failure on the primary". Each of those steps can go wrong (Ref: DDIA: chapter 5 page 156-158):
 
-- **Lost writes.** With asynchronous replication, the new leader may lack the old leader's last commits. DDIA tells of a GitHub incident in which a lagging MySQL follower was promoted and reused primary keys that a Redis store already held, which showed some private data to the wrong users.
-- **Split brain.** Two nodes both believe they lead, both take writes, and the writes conflict. In 2018, GitHub lost connectivity to its main East Coast data center for 43 seconds. Its failover tool promoted primaries on the West Coast, writes landed on both sides, and the site was degraded for 24 hours and 11 minutes while the two were reconciled.
+- **Lost writes.** With asynchronous replication, the new leader may lack the old leader's last commits. When the old leader returns, its extra writes are usually thrown away, though their clients were told they had succeeded. In one GitHub incident, a lagging MySQL follower was promoted and reused primary keys that a Redis store already held, which showed some private data to the wrong users (Ref: DDIA: chapter 5 page 157).
+- **Split brain.** Two nodes both believe they lead, both take writes, and the writes conflict. In 2018, GitHub lost connectivity to its main East Coast data center for 43 seconds. Its failover tool promoted primaries on the West Coast, writes landed on both sides, and the site was degraded for 24 hours and 11 minutes while databases were restored and caught up. Reconciling the East Coast writes that never reached the West Coast took longer still: one busy cluster alone had 954.
 - **The wrong timeout.** Too short, and a slow moment causes a failover that a busy system can't afford. Too long, and the outage lasts longer. Chapter 22 is about why "slow" and "dead" look the same over a network.
 
 ## Many leaders, or none
@@ -79,25 +79,25 @@ Two other designs drop the single leader:
 | Who takes writes | One node | One leader per region, or per device | Any replica; the client, or a coordinator, sends to several |
 | Good for | Most apps: one order for all writes | Several regions, offline clients, collaborative editing | Staying writable through node failures |
 | The hard part | Failover | Two leaders change the same data: conflicts | Reads that see an old value |
-| Examples | Postgres, MySQL, MongoDB | Clients that sync, such as a calendar; multi-region setups | Dynamo, Cassandra from Chapter 17, Riak |
+| Examples | Postgres, MySQL, MongoDB | Clients that sync, such as a calendar; multi-region setups | Amazon's Dynamo, from its 2007 paper; Cassandra from Chapter 17; Riak |
 
-Conflicts are the price of many leaders. "Last write wins" keeps the write with the latest timestamp and silently drops the other; DDIA calls it "dangerously prone to data loss". CRDTs, data types that merge concurrent edits, keep both, and collaborative editors use them, which Chapter 31 returns to.
+Conflicts are the price of many leaders: two leaders accept different changes to the same data, and the replicas must still end up agreeing. The simplest rule, last write wins, stamps each write with a time and keeps the latest. It silently drops the others, though each was reported to its client as a success, and with clocks that drift, the "latest" may not be the last write at all (Ref: DDIA: chapter 5 page 173 and 186). CRDTs, data types that merge concurrent edits, keep both, and collaborative editors use them, which Chapter 31 returns to (Ref: DDIA: chapter 5 page 174).
 
-A leaderless store writes to `w` of its `n` replicas and reads from `r`. If `w + r > n`, every read overlaps every write in at least one replica, so a read can see the latest value: with `n = 3`, `w = 2` and `r = 2` tolerate one node down. Replicas that missed a write catch up by read repair, when a read finds a stale copy, and by anti-entropy, a background process that compares replicas, often with Merkle trees. DDIA spends pages on why quorums are still not a guarantee of fresh reads, and Hard problem 2 has you see it.
+A leaderless store writes to `w` of its `n` replicas and reads from `r`. If `w + r > n`, every read overlaps every write in at least one replica, so a read can see the latest value: with `n = 3`, `w = 2` and `r = 2` tolerate one node down (Ref: DDIA: chapter 5 page 179-181). Replicas that missed a write catch up by read repair, when a read finds a stale copy, and by anti-entropy, a background process that compares replicas (Ref: DDIA: chapter 5 page 178), often with Merkle trees. Even with `w + r > n`, a read can return an old value at the edges. Two writes can be concurrent, a write can succeed on fewer than `w` replicas without being rolled back, a read can run while a write is still spreading, or a sloppy quorum can let writes land outside the usual `n` nodes (Ref: DDIA: chapter 5 page 181-183). Hard problem 2 has you see why `w + r > n` matters in the first place.
 
 ## Read alongside
 
 **Core, this week:**
 
-- **DDIA** the introduction to Part II, "Distributed Data": sections "Scaling to Higher Load", with "Shared-Nothing Architectures", and "Replication Versus Partitioning". Then chapter 5, sections "Leaders and Followers" and "Problems with Replication Lag".
+- **DDIA** the introduction to Part II, "Distributed Data", page 145-148: sections "Scaling to Higher Load", with "Shared-Nothing Architectures", and "Replication Versus Partitioning". Then chapter 5, sections "Leaders and Followers", page 152-161, and "Problems with Replication Lag", page 161-168.
 - **Jordan has no life** (YouTube): [Intro to Replication](https://www.youtube.com/watch?v=FIPCDRRBGz4), [Single Leader Replication](https://www.youtube.com/watch?v=8h-a7TsXw28) and [Dealing with Stale Reads](https://www.youtube.com/watch?v=Y29yuEoBmjM).
 - **AlgoMaster** System Design: [Replication](https://algomaster.io/learn/system-design/database-replication) and [Consistency Models](https://algomaster.io/learn/system-design/consistency-models). System Design Interviews: [Scaling Read Traffic](https://algomaster.io/learn/system-design-interviews/high-read-traffic). Newsletter: [Strong vs. Eventual Consistency](https://blog.algomaster.io/p/strong-vs-eventual-consistency).
 - **Free:** Postgres's [Log-Shipping Standby Servers](https://www.postgresql.org/docs/16/warm-standby.html), [Hot Standby](https://www.postgresql.org/docs/16/hot-standby.html) and the [`pg_stat_replication` view](https://www.postgresql.org/docs/16/monitoring-stats.html). Jepsen's pages on [read your writes](https://jepsen.io/consistency/models/read-your-writes) and [monotonic reads](https://jepsen.io/consistency/models/monotonic-reads).
 
 **Go deeper:**
 
-- **DDIA** chapter 5, sections "Multi-Leader Replication" and "Leaderless Replication".
-- **Jordan has no life**: [Multi Leader Replication](https://www.youtube.com/watch?v=tffuvQtiTwY), [Dealing with Write Conflicts](https://www.youtube.com/watch?v=sa4BJAFT8sU), [CRDTs](https://www.youtube.com/watch?v=FG5Varj1Ows), [Leaderless Replication Introduction](https://www.youtube.com/watch?v=Jy4Cm2WEZVg), [Quorums](https://www.youtube.com/watch?v=DAONthD50g0) and [Replication Summarized in 9 Minutes](https://www.youtube.com/watch?v=uvRcYQ8fdMs). From his Deep Dives, [Amazon Aurora](https://www.youtube.com/watch?v=AeZcCcc9bis). From his older series, [Chain Replication](https://www.youtube.com/watch?v=fQvSKpeABxQ) and [Merkle Trees](https://www.youtube.com/watch?v=FaTB91EQGzM).
+- **DDIA** chapter 5, sections "Multi-Leader Replication", page 168-177, and "Leaderless Replication", page 177-192.
+- **Jordan has no life**: [Multi Leader Replication](https://www.youtube.com/watch?v=tffuvQtiTwY), [Dealing with Write Conflicts](https://www.youtube.com/watch?v=sa4BJAFT8sU), [CRDTs](https://www.youtube.com/watch?v=FG5Varj1Ows), [Leaderless Replication Introduction](https://www.youtube.com/watch?v=Jy4Cm2WEZVg), [Quorums](https://www.youtube.com/watch?v=DAONthD50g0) and [Replication Summarized in 9 Minutes](https://www.youtube.com/watch?v=uvRcYQ8fdMs). From the channel's Deep Dives, [Amazon Aurora](https://www.youtube.com/watch?v=AeZcCcc9bis). From the channel's older series, [Chain Replication](https://www.youtube.com/watch?v=fQvSKpeABxQ) and [Merkle Trees](https://www.youtube.com/watch?v=FaTB91EQGzM).
 - **AlgoMaster** System Design: [Leader Election](https://algomaster.io/learn/system-design/leader-election), [Split Brain Problem](https://algomaster.io/learn/system-design/split-brain-problem), [Heartbeats](https://algomaster.io/learn/system-design/heartbeats), [Handling Failures in Distributed Systems](https://algomaster.io/learn/system-design/handling-failures-in-distributed-systems), [CRDTs](https://algomaster.io/learn/system-design/crdts), [Merkle Trees](https://algomaster.io/learn/system-design/merkle-trees), [Gossip Protocol](https://algomaster.io/learn/system-design/gossip-protocol), [Vector Clocks](https://algomaster.io/learn/system-design/vector-clocks), [CAP Theorem](https://algomaster.io/learn/system-design/cap-theorem) and [Change Data Capture (CDC)](https://algomaster.io/learn/system-design/change-data-capture-cdc). System Design Interviews: [PostgreSQL](https://algomaster.io/learn/system-design-interviews/postgresql), [Keeping Data in Sync](https://algomaster.io/learn/system-design-interviews/keeping-data-in-sync), [Running Across Multiple Regions](https://algomaster.io/learn/system-design-interviews/multi-region-architecture) and [Surviving Component Failures](https://algomaster.io/learn/system-design-interviews/surviving-component-failures). Kafka: [Partition Leaders and Followers](https://algomaster.io/learn/kafka/partition-leaders-and-followers), [Replication Factor](https://algomaster.io/learn/kafka/replication-factor) and [In-Sync Replicas](https://algomaster.io/learn/kafka/in-sync-replicas). Computer Networks: [Failure Modes: Timeouts, Partial Failures, Partitions](https://algomaster.io/learn/computer-networks/failure-modes-and-partitions). Newsletter: [CAP Theorem Explained](https://blog.algomaster.io/p/cap-theorem-explained), [System Design: How to Scale a Database](https://blog.algomaster.io/p/system-design-how-to-scale-a-database) and [How PostgreSQL Works: Internal Architecture Explained](https://blog.algomaster.io/p/postgresql-internal-architecture).
 - **Free:** Postgres on [replication settings](https://www.postgresql.org/docs/16/runtime-config-replication.html), [`synchronous_commit`](https://www.postgresql.org/docs/16/runtime-config-wal.html), [failover](https://www.postgresql.org/docs/16/warm-standby-failover.html), [`pg_basebackup`](https://www.postgresql.org/docs/16/app-pgbasebackup.html), the [WAL functions](https://www.postgresql.org/docs/16/functions-admin.html) and [logical replication](https://www.postgresql.org/docs/16/logical-replication.html). GitHub's [October 21 post-incident analysis](https://github.blog/news-insights/company-news/oct21-post-incident-analysis/). The [Amazon Aurora paper](https://www.amazon.science/publications/amazon-aurora-design-considerations-for-high-throughput-cloud-native-relational-databases) and the [Dynamo paper](https://www.allthingsdistributed.com/files/amazon-dynamo-sosp2007.pdf). Fly.io's [Gossip Glomers](https://fly.io/dist-sys/), for Hard problem 3.
 
@@ -118,7 +118,7 @@ go test ./...
 - `helpers_test.go`, `lag_test.go` and `router_test.go`, the 11 tests
 - `cmd/lagmeter`, which writes to the primary and prints each replica's lag
 
-All 11 tests fail. Each run makes its own database on the primary, `ch19_test_` and a number, and waits for both replicas to have it; `replica2` takes 2 seconds. The tests take about 12 seconds, because some wait out `replica2`'s delay on purpose.
+All 11 tests fail. Each run makes its own database on the primary, `ch19_test_` and a number, and waits for both replicas to have it; `replica2` takes 2 seconds. The tests take about 14 seconds, because some wait out `replica2`'s delay on purpose.
 
 ### Step 1: lag, as the primary sees it
 
@@ -201,23 +201,25 @@ Between checking a replica's LSN and running your query, the replica keeps repla
    psql -h 127.0.0.1 -p 5433 -U postgres -c "INSERT INTO orders VALUES (1)"
    ```
 
-   The insert hangs, and `SET statement_timeout` doesn't help, because Postgres turns the timeout off before a commit. Cancel it with Ctrl-C, and Postgres answers `WARNING:  canceling wait for synchronous replication due to user request`, then `DETAIL:  The transaction has already committed locally, but might not have been replicated to the standby.`, then `INSERT 0 1`. The row is there, on the primary only. In this book's sandbox the cancel was sent with `pg_cancel_backend`, which is what Ctrl-C asks for. Undo it with `ALTER SYSTEM RESET synchronous_standby_names`, `SELECT pg_reload_conf()` and `./cluster.sh start replica1`.
-4. **A slot that keeps WAL.** Each replica has a replication slot on the primary, so the primary keeps every WAL record the replica hasn't received. Run `./cluster.sh stop replica2`, then insert 2,000,000 rows of 100 bytes on the primary, and ask the primary what its slots hold:
+   The insert hangs, and `SET statement_timeout` doesn't help, because Postgres turns the timeout off before a commit. Cancel it with Ctrl-C, and Postgres answers `WARNING:  canceling wait for synchronous replication due to user request`, then `DETAIL:  The transaction has already committed locally, but might not have been replicated to the standby.`, then `INSERT 0 1`. The row is now on the primary and on `replica2`, and `replica1` gets it when it starts again. Before the cancel, `replica2`, which is asynchronous, already showed the row, while other sessions on the primary didn't. In this book's sandbox the cancel was sent with `pg_cancel_backend`, which is what Ctrl-C asks for. Undo it with `ALTER SYSTEM RESET synchronous_standby_names`, `SELECT pg_reload_conf()` and `./cluster.sh start replica1`.
+4. **A slot that keeps WAL.** Each replica has a replication slot on the primary, so the primary keeps every WAL record the replica hasn't received. Run `./cluster.sh stop replica2`, then write 2,000,000 rows of 100 bytes on the primary, and ask it what its slots hold:
 
    ```sql
+   CREATE TABLE big (payload text NOT NULL);
+   INSERT INTO big SELECT repeat('x', 100) FROM generate_series(1, 2000000);
    SELECT slot_name, active, pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn))
    FROM pg_replication_slots;
    ```
 
-   In this book's sandbox, `replica2`'s slot was inactive and held 321 MB. With `max_slot_wal_keep_size` at its default, -1, there's no limit: a replica that stays down fills the primary's disk. `./cluster.sh start replica2` lets it catch up, and the slot holds 0 bytes again within seconds.
+   In this book's sandbox, `replica2`'s slot was inactive and held 306 MB, and `replica1`'s, still catching up, showed 279 MB for a moment. With `max_slot_wal_keep_size` at its default, -1, there's no limit: a replica that stays down fills the primary's disk. `./cluster.sh start replica2` lets it catch up, and the slot holds 0 bytes again within seconds.
 
 ## Check
 
-**1. `replica2`'s data was 2 seconds old while the primary showed it as little as 176 bytes behind. How can both be true?**
+**1. `replica2`'s data was 2 seconds old while the primary showed it only about 100 bytes behind. How can both be true?**
 
 <details><summary>Answer</summary>
 
-Bytes behind counts WAL the replica hasn't replayed, and `recovery_min_apply_delay` holds back only commit records. Everything before a commit is replayed at once, but stays invisible until its commit is applied, 2 seconds later. So a few bytes can hide seconds of staleness. Users feel time, so alert on time-based lag, `replay_lag` or a heartbeat, and use bytes for disk and network planning.
+Bytes behind counts WAL the replica hasn't replayed, and `recovery_min_apply_delay` holds back only commit records. Everything before a commit is replayed at once, but stays invisible until its commit is applied, 2 seconds later. So a few bytes can hide seconds of staleness. Users feel time, so alert on a heartbeat, which measures what they see; `replay_lag` only approximates it and can understate it. Bytes are for disk and network planning.
 
 </details>
 
@@ -233,7 +235,7 @@ It waits until the standby has flushed the commit's WAL to its own disk. When th
 
 <details><summary>Answer</summary>
 
-It works, and DDIA suggests a version of it: read from the leader for a minute after a user's last write. But the primary already takes every write, and reads are why you added replicas. Tracking LSNs sends a read to the primary only when no replica has the data yet, which here was almost never: `replica1` caught up within milliseconds.
+It works, and it's a common technique: read from the leader for a minute after a user's last write (Ref: DDIA: chapter 5 page 163). But the primary already takes every write, and reads are why you added replicas. Tracking LSNs sends a read to the primary only when no replica has the data yet, which here was almost never: `replica1` caught up within milliseconds.
 
 </details>
 
@@ -249,19 +251,19 @@ The promoted replica may lack the old leader's last commits, which are then lost
 
 <details><summary>Answer</summary>
 
-With `w = 1` and `r = 1`, yes: the write may have reached one replica and the read asked another. With `w = 2` and `r = 2`, `w + r > n`, so the replicas read and the replicas written overlap in at least one, which holds the new value. DDIA lists the edge cases where even that fails, such as concurrent writes, a write that failed on some replicas, or a sloppy quorum.
+With `w = 1` and `r = 1`, yes: the write may have reached one replica and the read asked another. With `w = 2` and `r = 2`, `w + r > n`, so the replicas read and the replicas written overlap in at least one, which holds the new value. Even that fails at the edges, such as concurrent writes, a write that failed on some replicas and wasn't rolled back, or a sloppy quorum (Ref: DDIA: chapter 5 page 181-183).
 
 </details>
 
 ## Hard problems
 
-**1. Fail over by hand.** Promote `replica1` with `SELECT pg_promote()` while the old primary still runs, write to both, then bring the old primary back as a replica of the new one with `pg_rewind`. `pg_rewind` needs `wal_log_hints = on` or data checksums, so add one to `cluster.sh` first. Done when a script runs the whole failover, and your write-up says what happened to the rows written to the old primary after the promotion.
+**1. Fail over by hand.** Promote `replica1` with `SELECT pg_promote()` while the old primary still runs, write to both, then bring the old primary back as a replica of the new one with `pg_rewind`. `pg_rewind` needs `wal_log_hints = on` or data checksums, so add one to `cluster.sh` first. It also copies the new primary's configuration files, so set the rewound server's `port`, `cluster_name` and slot back afterwards, and point `replica2` at the new primary. Done when a script runs the whole failover, and your write-up says what happened to the rows written to the old primary after the promotion.
 
-**2. A leaderless store.** In Go, build a key-value store over 3 in-memory replicas, behind a fake network that delays and drops messages. Writes carry a version and go to `w` replicas; reads ask `r` and return the newest version, with read repair. Done when a test with one replica down at a time runs 10,000 random operations and never reads a stale value with `w = 2, r = 2`, does read stale values with `w = 1, r = 1`, and shows read repair updating a stale replica.
+**2. A leaderless store.** In Go, build a key-value store over 3 in-memory replicas, behind a fake network that delays and drops messages. Writes carry a version and go to `w` replicas; reads ask `r` and return the newest version, with read repair. Run operations one at a time, and call a value stale if it's older than the last write that reached `w` replicas. Done when a test with one replica down at a time runs 10,000 random operations and never reads a stale value with `w = 2, r = 2`, does read stale values with `w = 1, r = 1`, and shows read repair updating a stale replica.
 
-**3. Gossip Glomers: echo and broadcast.** Fly.io's Gossip Glomers are distributed systems challenges, checked by Maelstrom, which runs your nodes over a simulated network. Install Java 21, Graphviz and gnuplot, as Start here's Lab setup lists, download Maelstrom from its GitHub releases, and solve challenges 1 (Echo), 3a and 3b (Broadcast) in Go, with Maelstrom's Go library. Broadcast is replication by gossip: every node must end up with every value, and no node leads. Done when `./maelstrom test -w broadcast --bin <your binary> --node-count 5 --time-limit 20 --rate 10` prints `Everything looks good!`. Chapter 22 continues with 3c to 3e, under network partitions.
+**3. Gossip Glomers: echo and broadcast.** Fly.io's Gossip Glomers are distributed systems challenges, checked by Maelstrom, which runs your nodes over a simulated network. Install Java 21, Graphviz and gnuplot, as Start here's Lab setup lists, download Maelstrom from its GitHub releases, and solve challenges 1 (Echo), 3a and 3b (Broadcast) in Go, with Maelstrom's Go library. Broadcast is replication by gossip: every node must end up with every value, and no node leads. Done when `./maelstrom test -w broadcast --bin <your binary> --node-count 5 --time-limit 20 --rate 10` prints `Everything looks good!`. Chapter 22 continues with 3c, under network partitions, and 3d and 3e, which make broadcast efficient.
 
-**4. Questions and answers.** DDIA's consistent-prefix example has an answer arrive before its question. In this chapter's cluster, can a reader of one replica see an answer before the question it answers, if the question was written first? Can a reader who switches between replicas?
+**4. Questions and answers.** Consistent prefix reads rule out seeing writes out of order, such as an answer that arrives before its question (Ref: DDIA: chapter 5 page 165-167). In this chapter's cluster, can a reader of one replica see an answer before the question it answers, if the question was written first? Can a reader who switches between replicas?
 
 <details><summary>Answer</summary>
 

@@ -23,7 +23,7 @@ k6 sends requests from virtual users. How it starts them decides whether the tes
 | Closed (`constant-vus`) | Each virtual user sends its next request after the last one answers | The test sends fewer requests, so the queue never grows, and latency looks better than it is |
 | Open (`constant-arrival-rate`) | Requests start at a fixed rate, whatever happened to earlier ones | Requests keep arriving, as real users do, and the queue shows |
 
-DDIA makes the same point: the load generator must keep sending requests independently of the response time, or the test keeps the queues artificially short. Testing literature calls the error coordinated omission. In this lab's sandbox, against the unfixed app, 100 closed-model users with half a second between requests were meant to send 200 reads a second. They sent about 166, and reported a p99 of 241 ms for tag pages. The open model at 200 a second reported 306 ms. The closed test backed off exactly when the server struggled.
+So the load generator must keep sending requests independently of the response time, or the test keeps the queues artificially short (Ref: DDIA: chapter 1 page 16). Testing literature calls the error coordinated omission. In this lab's sandbox, against the unfixed app, 100 closed-model users with half a second between requests were meant to send 200 reads a second. They sent about 166, and reported a p99 of 241 ms for tag pages. The open model at 200 a second reported 306 ms. The closed test backed off exactly when the server struggled.
 
 ## What the load test does
 
@@ -95,7 +95,7 @@ Production services plan capacity from numbers like these: how much traffic one 
 
 **Core, this week:**
 
-- **DDIA** chapter 1, section "Scalability", subsections "Describing Load" and "Describing Performance". The second includes the point about load generators that keep sending whatever the response time.
+- **DDIA** chapter 1, section "Scalability", subsections "Describing Load", page 11-13, and "Describing Performance", page 13-17. The second includes the point about load generators that keep sending whatever the response time.
 - **AlgoMaster** System Design: [Latency vs Throughput vs Bandwidth](https://algomaster.io/learn/system-design/latency-vs-throughput) and [Scalability](https://algomaster.io/learn/system-design/scalability). SQL: [EXPLAIN and Reading Execution Plans](https://algomaster.io/learn/sql-interview/explain-and-execution-plans) and [How Indexes Work](https://algomaster.io/learn/sql-interview/how-indexes-work).
 - **Free:** k6's pages on [open and closed models](https://grafana.com/docs/k6/latest/using-k6/scenarios/concepts/open-vs-closed/) and [thresholds](https://grafana.com/docs/k6/latest/using-k6/thresholds/), and Postgres's [Using EXPLAIN](https://www.postgresql.org/docs/16/using-explain.html).
 

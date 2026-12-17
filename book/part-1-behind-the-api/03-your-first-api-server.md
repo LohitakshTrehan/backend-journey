@@ -61,7 +61,7 @@ This chapter's server keeps notes in memory, which breaks two rules of productio
 
 **Go deeper:**
 
-- **DDIA** chapter 4, section "Dataflow Through Services: REST and RPC": the trade-offs between REST and RPC, and why a network call isn't a function call.
+- **DDIA** chapter 4, section "Dataflow Through Services: REST and RPC", page 131-136: the trade-offs between REST and RPC, and why a network call isn't a function call.
 - **AlgoMaster** API Design, collections: [PUT vs PATCH](https://algomaster.io/learn/api-design/put-vs-patch), [Partial Updates and Field Masks](https://algomaster.io/learn/api-design/partial-updates-and-field-masks) (Google APIs use field masks everywhere), [Offset vs Cursor Pagination](https://algomaster.io/learn/api-design/offset-vs-cursor-pagination) and [Cursor Design](https://algomaster.io/learn/api-design/cursor-design).
 - **AlgoMaster** API Design, concurrency: [HTTP Caching Semantics and Conditional Requests](https://algomaster.io/learn/api-design/http-caching-semantics-and-conditional-requests), [Idempotency Keys](https://algomaster.io/learn/api-design/idempotency-keys) and [Optimistic Concurrency Control](https://algomaster.io/learn/api-design/optimistic-concurrency-control). Read these before the hard problems.
 - **AlgoMaster** newsletter: [Master the Art of REST API Design](https://blog.algomaster.io/p/master-the-art-of-rest-api-design).

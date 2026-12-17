@@ -87,7 +87,7 @@ At Google, tracing began with Dapper, whose 2010 paper is in the reading below, 
 
 **Core, this week:**
 
-- **DDIA** chapter 1, section "Reliability", subsection "Human Errors", on detailed monitoring, which it calls telemetry. Then section "Maintainability", subsection "Operability: Making Life Easy for Operations".
+- **DDIA** chapter 1, section "Reliability", subsection "Human Errors", page 9-10, on detailed monitoring, which it calls telemetry. Then section "Maintainability", subsection "Operability: Making Life Easy for Operations", page 19-20.
 - **The SRE book**: [Monitoring Distributed Systems](https://sre.google/sre-book/monitoring-distributed-systems/), which defines the four golden signals.
 - **AlgoMaster** System Design: [Three Pillars of Observability](https://algomaster.io/learn/system-design/three-pillars-observability), [Logging Best Practices](https://algomaster.io/learn/system-design/logging), [Metrics and Instrumentation](https://algomaster.io/learn/system-design/metrics-instrumentation) and [Distributed Tracing](https://algomaster.io/learn/system-design/distributed-tracing). API Design: [API Observability: Logs, Metrics, and Tracing](https://algomaster.io/learn/api-design/api-observability-logs-metrics-and-tracing).
 - **Free:** OpenTelemetry's [Observability primer](https://opentelemetry.io/docs/concepts/observability-primer/), and the W3C's [Trace Context](https://www.w3.org/TR/trace-context/) standard, which defines `traceparent`.

@@ -4,7 +4,7 @@ Every message your code writes will be read by code written before it or after i
 
 ## You already ship to old clients
 
-A single-page app stays open in a browser tab for days. When you deploy a new API, yesterday's JavaScript calls it, and when you deploy new JavaScript, it may meet yesterday's API on a server that hasn't been updated yet. The backend has the same problem everywhere, and DDIA names its two halves: backward compatibility, where new code reads what old code wrote, and forward compatibility, where old code reads what new code wrote.
+A single-page app stays open in a browser tab for days. When you deploy a new API, yesterday's JavaScript calls it, and when you deploy new JavaScript, it may meet yesterday's API on a server that hasn't been updated yet. The backend has the same problem everywhere, and it has two halves: backward compatibility, where new code reads what old code wrote, and forward compatibility, where old code reads what new code wrote (Ref: DDIA: chapter 4 page 112). Backward compatibility is usually the easy half, since new code knows every older format; forward compatibility asks old code to cope with fields it has never seen.
 
 | Where it happens | Old writer, new reader | New writer, old reader |
 | --- | --- | --- |
@@ -13,15 +13,15 @@ A single-page app stays open in a browser tab for days. When you deploy a new AP
 | A job queue, as in Chapter 9 | A job queued before the deploy, run after it | A job queued by a new copy, run by an old worker |
 | A database | A row written years ago, read today | A row written by new code, read and rewritten by old code still running |
 
-DDIA sums up the last row as "data outlives code". You can replace every server in minutes; the bytes already stored stay in their old shape until something rewrites them.
+The last row lasts longest, because data outlives code (Ref: DDIA: chapter 4 page 130). You can replace every server in minutes; the bytes already stored stay in their old shape until something rewrites them.
 
 ## Text formats and their quiet problems
 
-JSON is readable and everywhere, and that's why Chapter 10's REST API uses it. DDIA lists what it leaves out. JSON has numbers, but no integers: a parser that uses doubles, as JavaScript does, silently rounds many integers above 2^53. Twitter's API sent each tweet's 64-bit id twice, as a number and as a string, for that reason, and ProtoJSON writes every 64-bit integer as a string. JSON has no bytes either, so binary data goes in as Base64, a third bigger. And nothing in the data says what it should contain.
+JSON is readable and everywhere, and that's why Chapter 10's REST API uses it. But it leaves out a lot (Ref: DDIA: chapter 4 page 114-115). JSON has numbers, but no integers: a parser that uses doubles, as JavaScript does, silently rounds many integers above 2^53. Twitter's API sent each tweet's 64-bit id twice, as a number and as a string, for that reason, and ProtoJSON writes every 64-bit integer as a string. JSON has no bytes either, so binary data goes in as Base64, a third bigger. And nothing in the data says what it should contain.
 
-Language-specific formats, such as Java's serialization or Python's `pickle`, are worse: they tie the data to one language, and decoding them can run arbitrary code. Binary formats with a schema answer all of this, and they are smaller. DDIA encodes one small record in each format. Two of its numbers were reproduced for this chapter, the JSON and the Protocol Buffers sizes:
+Language-specific formats, such as Java's serialization or Python's `pickle`, are worse: they tie the data to one language, and decoding them can run arbitrary code. Binary formats with a schema answer all of this, and they are smaller. Encoding one small record, a user with a name, a favorite number and a list of interests, in each format shows the difference (Ref: DDIA: chapter 4 page 115-122). Two of these numbers were reproduced for this chapter, the JSON and the Protocol Buffers sizes:
 
-| Format | Bytes for DDIA's example record |
+| Format | Bytes for the same record |
 | --- | --- |
 | JSON, without whitespace | 81 |
 | MessagePack, a binary JSON | 66 |
@@ -78,7 +78,7 @@ The tool most teams use to check this is `buf breaking`, which compares a schema
 
 ## The round trip through old code
 
-Adding a field is safe for an old reader, as long as that reader doesn't write the message back. DDIA's Figure 4-7 shows the trap. Old code reads a record that new code wrote, changes one field, and writes it back. If the old code decoded into its own objects and encoded those, every field it didn't know is gone.
+Adding a field is safe for an old reader, as long as that reader doesn't write the message back. If it does, there's a trap (Ref: DDIA: chapter 4 page 129-130, Figure 4-7). Old code reads a record that new code wrote, changes one field, and writes it back. If the old code decoded into its own objects and encoded those, every field it didn't know is gone.
 
 ![Binary keeps what an old client cannot read; JSON loses it](../images/ch18-round-trip.png)
 
@@ -86,13 +86,13 @@ Protobuf's binary format avoids this by keeping unknown fields: Go's `proto.Unma
 
 ## Avro: names instead of numbers
 
-Avro, from the Hadoop world, has no field numbers at all. A record is just its values, in the schema's order, with nothing to mark where a field starts. That's why it's the smallest in DDIA's table, and why a reader needs the exact schema the data was written with. Avro calls it the writer's schema, and the code reading it has its own, the reader's schema. Avro resolves the two by field name: a field only the reader knows takes its default, and a field only the writer knows is skipped. So in Avro, a field you add or remove must have a default value.
+Avro, from the Hadoop world, has no field numbers at all. A record is just its values, in the schema's order, with nothing to mark where a field starts. That's why it's the smallest in the table above, and why a reader needs the exact schema the data was written with (Ref: DDIA: chapter 4 page 122-127). Avro calls it the writer's schema, and the code reading it has its own, the reader's schema. Avro resolves the two by field name: a field only the reader knows takes its default, and a field only the writer knows is skipped. So in Avro, a field you add or remove must have a default value.
 
 The writer's schema has to reach the reader somehow. A file stores it once at the start. A Kafka topic usually stores a small schema id in each message, and a schema registry maps the id to the schema. Protobuf needs none of this, because each field carries its number and wire type, and that is the trade: a few bytes per field, against a registry to run.
 
 ## Three ways data flows
 
-DDIA ends the chapter with the three ways data moves between processes, and each has met you already:
+Data moves between processes in three ways, and each has met you already (Ref: DDIA: chapter 4 page 128-139):
 
 | Dataflow | Who must stay compatible | In this book |
 | --- | --- | --- |
@@ -106,14 +106,14 @@ A major version, such as `v1` becoming `v2`, is the escape hatch when a change c
 
 **Core, this week:**
 
-- **DDIA** chapter 4, section "Formats for Encoding Data": "Language-Specific Formats", "JSON, XML, and Binary Variants", "Thrift and Protocol Buffers", "Avro" and "The Merits of Schemas". Then section "Modes of Dataflow", subsection "Dataflow Through Databases".
+- **DDIA** chapter 4, section "Formats for Encoding Data", page 112-128: "Language-Specific Formats", "JSON, XML, and Binary Variants", "Thrift and Protocol Buffers", "Avro" and "The Merits of Schemas". Then section "Modes of Dataflow", subsection "Dataflow Through Databases", page 129-131.
 - **Jordan has no life** (YouTube): [Data Serialization Frameworks](https://www.youtube.com/watch?v=E7Gk8etqkgU), first met in Chapter 10.
 - **AlgoMaster** API Design: [Protocol Buffers](https://algomaster.io/learn/api-design/protocol-buffers), [Schema Evolution](https://algomaster.io/learn/api-design/schema-evolution) and [Backward-Compatible API Design](https://algomaster.io/learn/api-design/backward-compatible-api-design). Kafka: [Serialization Formats: JSON, Avro, and Protobuf](https://algomaster.io/learn/kafka/serialization-formats-json-avro-and-protobuf) and [Schema Evolution and Compatibility](https://algomaster.io/learn/kafka/schema-evolution-and-compatibility).
 - **Free:** the protobuf docs on the [encoding](https://protobuf.dev/programming-guides/encoding/), on updating a message type in the [proto3 language guide](https://protobuf.dev/programming-guides/proto3/), and on the [ProtoJSON format](https://protobuf.dev/programming-guides/json/).
 
 **Go deeper:**
 
-- **DDIA** chapter 4, section "Modes of Dataflow", subsections "Dataflow Through Services: REST and RPC" and "Message-Passing Dataflow".
+- **DDIA** chapter 4, section "Modes of Dataflow", subsections "Dataflow Through Services: REST and RPC", page 131-136, and "Message-Passing Dataflow", page 136-139.
 - **AlgoMaster** API Design: [API Versioning Strategies](https://algomaster.io/learn/api-design/api-versioning-strategies) and [REST vs gRPC vs Thrift for Microservices](https://algomaster.io/learn/api-design/rest-vs-grpc-vs-thrift-for-microservices). Kafka: [Schema Registry Concepts](https://algomaster.io/learn/kafka/schema-registry-concepts) and [Event Versioning and Contract Evolution](https://algomaster.io/learn/kafka/event-versioning-and-contract-evolution). Microservices: [gRPC and Protocol Buffers](https://algomaster.io/learn/microservices/grpc-and-protocol-buffers). Computer Networks: [gRPC and Protocol Buffers](https://algomaster.io/learn/computer-networks/grpc-and-protobuf). System Design: [Schema Migrations](https://algomaster.io/learn/system-design/schema-migrations). Go: [JSON with Structs](https://algomaster.io/learn/go/json-with-structs), [Struct Tags for JSON](https://algomaster.io/learn/go/struct-tags-json) and [gob Encoding](https://algomaster.io/learn/go/gob-encoding).
 - **Free:** Martin Kleppmann's [Schema evolution in Avro, Protocol Buffers and Thrift](https://martin.kleppmann.com/2012/12/05/schema-evolution-in-avro-protocol-buffers-thrift.html). The protobuf [Proto Best Practices](https://protobuf.dev/best-practices/dos-donts/). Google's [AIP-180: Backwards compatibility](https://google.aip.dev/180) and [AIP-185: API Versioning](https://google.aip.dev/185). Buf's [Detecting breaking changes](https://buf.build/docs/breaking/) and its [rules and categories](https://buf.build/docs/breaking/rules/). The [Avro specification](https://avro.apache.org/docs/1.12.0/specification/), on schema resolution. [RFC 8259](https://www.rfc-editor.org/rfc/rfc8259), JSON's own spec, on numbers. Go's [protowire](https://pkg.go.dev/google.golang.org/protobuf/encoding/protowire) and [protojson](https://pkg.go.dev/google.golang.org/protobuf/encoding/protojson) packages, and [protocompile](https://pkg.go.dev/github.com/bufbuild/protocompile), which compiles `.proto` files in Go.
 
@@ -250,7 +250,7 @@ The bytes carry the number and never the name. A renamed field reads the same ol
 
 <details><summary>Answer</summary>
 
-The JSON client either fails on the unknown key, with Go's default `protojson`, or skips it, with `DiscardUnknown`; either way its copy has no `pinned`, so the note it sends back has none. That's DDIA's Figure 4-7. A binary client keeps the bytes of fields it doesn't know and writes them back unchanged. To keep JSON safe, have clients send only the fields they changed, as a PATCH with a field mask (AIP-134) does.
+The JSON client either fails on the unknown key, with Go's default `protojson`, or skips it, with `DiscardUnknown`; either way its copy has no `pinned`, so the note it sends back has none. That's the round trip through old code from this chapter's diagram (Ref: DDIA: chapter 4 page 129-130). A binary client keeps the bytes of fields it doesn't know and writes them back unchanged. To keep JSON safe, have clients send only the fields they changed, as a PATCH with a field mask (AIP-134) does.
 
 </details>
 

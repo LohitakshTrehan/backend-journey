@@ -55,7 +55,7 @@ A request can fail fast or fail slow. Failing fast is a refused connection or a 
 
 **Core, this week:**
 
-- **DDIA** chapter 8, section "Unreliable Networks", especially "Timeouts and Unbounded Delays". It explains why a timeout can't tell you whether the other side is dead or just slow.
+- **DDIA** chapter 8, section "Unreliable Networks", page 277-287, especially "Timeouts and Unbounded Delays", page 281-284. It explains why a timeout can't tell you whether the other side is dead or just slow.
 - **AlgoMaster** Computer Networks, the Transport lessons: [The TCP Three-Way Handshake](https://algomaster.io/learn/computer-networks/tcp-three-way-handshake), [Congestion Control: Slow Start, AIMD, Reno, Cubic, BBR](https://algomaster.io/learn/computer-networks/congestion-control) and [Head-of-Line Blocking](https://algomaster.io/learn/computer-networks/head-of-line-blocking).
 - **AlgoMaster** Computer Networks, DNS and HTTP: [DNS Record Types](https://algomaster.io/learn/computer-networks/dns-record-types), [DNS Caching and TTLs](https://algomaster.io/learn/computer-networks/dns-caching-and-ttls), [HTTP/1.1 vs HTTP/2 vs HTTP/3](https://algomaster.io/learn/computer-networks/http-1-vs-2-vs-3) and [TLS Handshake Step-by-Step](https://algomaster.io/learn/computer-networks/tls-handshake).
 - **Free:** High Performance Browser Networking, [Building Blocks of TCP](https://hpbn.co/building-blocks-of-tcp/) and [Transport Layer Security](https://hpbn.co/transport-layer-security-tls/).

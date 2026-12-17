@@ -26,7 +26,10 @@ This folder is a Markdown snapshot of the living book at https://claude.ai/artif
 - [Part III · How systems scale](part-3-how-systems-scale/README.md)
   15. [Go in a week](part-3-how-systems-scale/15-go-in-a-week.md)
   16. [Storage engines](part-3-how-systems-scale/16-storage-engines.md)
+  17. [Data models: relational, document and wide-column](part-3-how-systems-scale/17-data-models.md)
+  18. [Encoding and schema evolution](part-3-how-systems-scale/18-encoding-and-schema-evolution.md)
+  19. [Replication](part-3-how-systems-scale/19-replication.md)
 
-Chapters 17 to 24 of Part III, and Parts IV to VII, are not written yet.
+Chapters 20 to 24 of Part III, and Parts IV to VII, are not written yet.
 
 Known gaps and corrections: [ERRATA.md](ERRATA.md).
