@@ -29,7 +29,14 @@ This folder is a Markdown snapshot of the living book at https://claude.ai/artif
   17. [Data models: relational, document and wide-column](part-3-how-systems-scale/17-data-models.md)
   18. [Encoding and schema evolution](part-3-how-systems-scale/18-encoding-and-schema-evolution.md)
   19. [Replication](part-3-how-systems-scale/19-replication.md)
+  20. [Partitioning and consistent hashing](part-3-how-systems-scale/20-partitioning.md)
+  21. [Transactions and isolation](part-3-how-systems-scale/21-transactions-and-isolation.md)
+  22. [Faults, clocks and networks](part-3-how-systems-scale/22-faults-clocks-and-networks.md)
+  23. [Consistency and consensus](part-3-how-systems-scale/23-consistency-and-consensus.md)
+  24. [Reading the Google papers](part-3-how-systems-scale/24-reading-the-google-papers.md)
+- [Part IV · System design](part-4-system-design/README.md)
+  25. [A method for system design](part-4-system-design/25-a-method-for-system-design.md)
 
-Chapters 20 to 24 of Part III, and Parts IV to VII, are not written yet.
+Chapters 26 to 39 of Part IV, and Parts V to VII, are not written yet.
 
 Known gaps and corrections: [ERRATA.md](ERRATA.md).

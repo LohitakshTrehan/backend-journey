@@ -51,7 +51,7 @@ The book has 60 chapters in seven parts. Part V, AI engineering, comes after Par
 **Tabs, in order:**
 
 1. Start here: this tab
-2. One tab per part, with its chapters nested under it. Written so far: [Part I · Behind the API](part-1-behind-the-api/README.md) (Chapters 1 to 5), [Part II · Backend toolkit](part-2-backend-toolkit/README.md) (Chapters 6 to 14) and [Part III · How systems scale](part-3-how-systems-scale/README.md) (Chapters 15 to 24).
+2. One tab per part, with its chapters nested under it. Written so far: [Part I · Behind the API](part-1-behind-the-api/README.md) (Chapters 1 to 5), [Part II · Backend toolkit](part-2-backend-toolkit/README.md) (Chapters 6 to 14), [Part III · How systems scale](part-3-how-systems-scale/README.md) (Chapters 15 to 24) and [Part IV · System design](part-4-system-design/README.md) (Chapter 25 so far).
 
 | # | Part | Chapter | Lab | Read alongside | Status |
 | --- | --- | --- | --- | --- | --- |

@@ -4,7 +4,7 @@ Part IV is about designing whole systems: estimating the load, drawing service b
 
 | Chapter | Estimated hours | Week |
 | --- | --- | --- |
-| 25 · A method for system design | 7–9 | 26 |
+| [25 · A method for system design](25-a-method-for-system-design.md) | 7–9 | 26 |
 | 26 · Service boundaries and events | 13–16 | 27–28 |
 | 27 · Rate limiter | 6–8 | 29 |
 | 28 · Traffic spikes and live events | 8–10 | 30 |

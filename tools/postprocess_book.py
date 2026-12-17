@@ -37,6 +37,7 @@ DIAGRAMS = {
     'The storage refuses a write with an older token': 'ch22-fencing.png',
     'Only an entry a majority stores becomes a grant': 'ch23-raft-lock.png',
     'Commit wait makes a later transaction get a larger timestamp': 'ch24-commit-wait.png',
+    'Latency climbed well before the estimated ceiling': 'ch25-knee.png',
 }
 
 
@@ -79,11 +80,12 @@ def diagrams(text, dest):
 # Plain-text tab names the export leaves behind -> relative links, by destination file name.
 LINKS = {
     '00-start-here.md': [
-        ('Written so far: Part I \u00b7 Behind the API (Chapters 1 to 5), Part II \u00b7 Backend toolkit (Chapters 6 to 14) '
-         'and Part III \u00b7 How systems scale',
+        ('Written so far: Part I \u00b7 Behind the API (Chapters 1 to 5), Part II \u00b7 Backend toolkit (Chapters 6 to 14), '
+         'Part III \u00b7 How systems scale (Chapters 15 to 24) and Part IV \u00b7 System design',
          'Written so far: [Part I \u00b7 Behind the API](part-1-behind-the-api/README.md) (Chapters 1 to 5), '
-         '[Part II \u00b7 Backend toolkit](part-2-backend-toolkit/README.md) (Chapters 6 to 14) and '
-         '[Part III \u00b7 How systems scale](part-3-how-systems-scale/README.md)'),
+         '[Part II \u00b7 Backend toolkit](part-2-backend-toolkit/README.md) (Chapters 6 to 14), '
+         '[Part III \u00b7 How systems scale](part-3-how-systems-scale/README.md) (Chapters 15 to 24) and '
+         '[Part IV \u00b7 System design](part-4-system-design/README.md)'),
     ],
     'part-1-behind-the-api/README.md': [
         (f'| {name} |', f'| [{name}]({file}) |') for name, file in [
@@ -119,6 +121,11 @@ LINKS = {
             ('22 \u00b7 Faults, clocks and networks', '22-faults-clocks-and-networks.md'),
             ('23 \u00b7 Consistency and consensus', '23-consistency-and-consensus.md'),
             ('24 \u00b7 Reading the Google papers', '24-reading-the-google-papers.md'),
+        ]
+    ],
+    'part-4-system-design/README.md': [
+        (f'| {name} |', f'| [{name}]({file}) |') for name, file in [
+            ('25 \u00b7 A method for system design', '25-a-method-for-system-design.md'),
         ]
     ],
 }

@@ -16,5 +16,6 @@ Standalone labs, one folder per chapter. Each holds starter files and their test
 | [`ch22-faults/`](ch22-faults/) | 22 · Faults, clocks and networks | Gossip Glomers nodes in Go: unique IDs, and broadcast through network partitions with few messages, checked by Maelstrom |
 | [`ch23-consensus/`](ch23-consensus/) | 23 · Consistency and consensus | A Gossip Glomers counter and Kafka-style log on Maelstrom's shared stores, and a lock service on Raft whose fencing tokens come from its log |
 | [`ch24-truetime/`](ch24-truetime/) | 24 · Reading the Google papers | Spanner's TrueTime in a simulation: clock intervals, commit wait, and reads as of a timestamp |
+| [`ch25-estimation/`](ch25-estimation/) | 25 · A method for system design | A tested back-of-the-envelope estimator, a checker for estimate documents, and a way to measure what one request costs |
 
 From Chapter 3 on, most chapters build one app instead: see [`../notes-app/`](../notes-app/). The labs of Chapters 16 to 24 are Go modules: run `go test ./...` inside one, with Go 1.25 or later. Chapter 17's lab needs MongoDB and Cassandra, from its `compose.yaml`; Chapter 19's needs the Postgres cluster its `cluster.sh` starts; Chapters 20 and 21 need the Postgres from Chapter 4; and Chapters 22 and 23 run Maelstrom, which needs Java 21. Each chapter says how.

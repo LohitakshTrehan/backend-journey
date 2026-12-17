@@ -9,7 +9,7 @@ My path from frontend engineer to owning features across the whole stack: backen
 
 ```
 book/            the book, one Markdown file per chapter, plus its diagrams
-labs/            standalone labs, one folder per chapter (Chapters 1, 2, 14 and 16 to 24)
+labs/            standalone labs, one folder per chapter (Chapters 1, 2, 14, 16 to 25)
 notes-app/       the app that grows from Chapter 3 on, starting at Chapter 3
 starters/        files to add to notes-app when you reach each chapter from 4 on
 notes/           your write-ups (ch01.md, ch02.md, ...) and your L6 work log
@@ -55,3 +55,7 @@ notes/           your write-ups (ch01.md, ch02.md, ...) and your L6 work log
 - [ ] 22 · Faults, clocks and networks
 - [ ] 23 · Consistency and consensus
 - [ ] 24 · Reading the Google papers
+
+## Part IV progress
+
+- [ ] 25 · A method for system design
