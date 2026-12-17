@@ -56,15 +56,17 @@ func main() {
 	run(b, "COMMIT")
 	fmt.Printf("   Both read %d and wrote %d. n1 now has %d likes, not 12.\n\n", likesA, likesA+1, count(a, "SELECT likes FROM notes WHERE id = 'n1'"))
 
-	fmt.Println("2. Read skew, at READ COMMITTED: A counts who is on call, B adds carol, A lists them.")
+	fmt.Println("2. Read skew, at READ COMMITTED: in one transaction, A counts who is on call, B adds carol, A lists them.")
 	must(a.Exec(ctx, reset))
+	run(a, "BEGIN")
 	n := count(a, "SELECT count(*) FROM on_call WHERE shift = 'mon' AND on_call")
 	run(b, "INSERT INTO on_call VALUES ('mon', 'carol', true)")
 	names := count(a, "SELECT count(*) FROM (SELECT engineer FROM on_call WHERE shift = 'mon' AND on_call) AS t")
+	run(a, "COMMIT")
 	fmt.Printf("   A's report: %d on call, then %d names.\n\n", n, names)
 
-	for _, level := range []string{"REPEATABLE READ", "SERIALIZABLE"} {
-		fmt.Printf("3. Write skew, at %s: alice and bob both go off call.\n", level)
+	for i, level := range []string{"REPEATABLE READ", "SERIALIZABLE"} {
+		fmt.Printf("%d. Write skew, at %s: alice and bob both go off call.\n", 3+i, level)
 		must(a.Exec(ctx, reset))
 		run(a, "BEGIN ISOLATION LEVEL "+level)
 		run(b, "BEGIN ISOLATION LEVEL "+level)
@@ -85,7 +87,7 @@ func main() {
 		fmt.Printf("   On call now: %d.\n\n", count(a, "SELECT count(*) FROM on_call WHERE shift = 'mon' AND on_call"))
 	}
 
-	fmt.Println("4. A phantom, at READ COMMITTED: a free user may pin 1 note, and pins two at once.")
+	fmt.Println("5. A phantom, at READ COMMITTED: a free user may pin 1 note, and pins two at once.")
 	must(a.Exec(ctx, reset))
 	run(a, "BEGIN")
 	run(b, "BEGIN")
@@ -97,7 +99,7 @@ func main() {
 	run(b, "COMMIT")
 	fmt.Printf("   Both counted %d and %d pins. The user now has %d.\n\n", pa, pb, count(a, "SELECT count(*) FROM pins WHERE user_id = 'u1'"))
 
-	fmt.Println("5. A deadlock: A swaps n1 and n2, B swaps n2 and n1, each updating its first note first.")
+	fmt.Println("6. A deadlock: A swaps n1 and n2, B swaps n2 and n1, each updating its first note first.")
 	must(a.Exec(ctx, reset))
 	run(a, "BEGIN")
 	run(b, "BEGIN")
@@ -121,7 +123,7 @@ func main() {
 	}
 	fmt.Printf("   After %v: A got %v; B got %v.\n\n", took.Round(10*time.Millisecond), errText(errA), errText(errB))
 
-	fmt.Println("6. Locks or optimism. Alice and bob go off call at once, two ways.")
+	fmt.Println("7. Locks or optimism: alice and bob go off call at once, with locks this time.")
 	must(a.Exec(ctx, reset))
 	run(a, "BEGIN")
 	run(b, "BEGIN")
@@ -131,14 +133,14 @@ func main() {
 	go func() {
 		seen <- count(b, "SELECT count(*) FROM (SELECT * FROM on_call WHERE shift = 'mon' AND on_call FOR UPDATE) AS t")
 	}()
-	time.Sleep(200 * time.Millisecond)
+	time.Sleep(200 * time.Millisecond) // A takes its time before it writes
 	run(a, "UPDATE on_call SET on_call = false WHERE shift = 'mon' AND engineer = 'alice'")
 	run(a, "COMMIT")
 	onB := <-seen
 	run(b, "ROLLBACK")
-	fmt.Printf("   With FOR UPDATE, B's read waited %v for A to commit, then saw %d on call, so bob stays.\n",
+	fmt.Printf("   With FOR UPDATE, B's read waited until A committed, %v later, then saw %d on call, so bob stays.\n",
 		time.Since(start).Round(10*time.Millisecond), onB)
-	fmt.Println("   At SERIALIZABLE, nobody waited: both read, and one was aborted instead (3 above).")
+	fmt.Println("   At SERIALIZABLE (4 above), nobody waited: both read, and one was aborted instead.")
 	must(a.Exec(ctx, "DROP SCHEMA ch21_anomalies CASCADE"))
 }
 

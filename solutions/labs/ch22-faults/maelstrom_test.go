@@ -14,7 +14,7 @@ func TestUniqueIDs(t *testing.T) {
 	r := runMaelstrom(t, t.Name(), "unique-ids", 30*time.Second,
 		"-w", "unique-ids", "--rate", "1000", "--node-count", "3", "--availability", "total", "--nemesis", "partition")
 	if dup := r.num(":workload", ":duplicated-count"); dup != 0 {
-		t.Errorf("%v IDs were handed out more than once: %v", dup, r.get(":workload", ":duplicated"))
+		t.Errorf("%v IDs were handed out more than once, such as %s", dup, brief(r.get(":workload", ":duplicated")))
 	}
 	if ok := r.num(":availability", ":ok-fraction"); ok != 1 {
 		t.Errorf("only %v of the generate requests succeeded; every one must, even while the network is cut", ok)
@@ -30,11 +30,12 @@ func TestBroadcastPartitions(t *testing.T) {
 	r := runMaelstrom(t, t.Name(), "broadcast", 20*time.Second,
 		"-w", "broadcast", "--node-count", "5", "--rate", "10", "--nemesis", "partition")
 	if lost := r.num(":workload", ":lost-count"); lost != 0 {
-		t.Errorf("%v values never reached every node: %v", lost, r.get(":workload", ":lost"))
+		t.Errorf("%v values never reached every node, such as %s", lost, brief(r.get(":workload", ":lost")))
 	}
 	if !r.valid() {
 		t.Fatalf("Maelstrom found the run invalid. %s", r.where())
 	}
+	checkReads(t, r)
 }
 
 // The efficiency challenges, 3d and 3e, check the same run: 25 nodes, 100 operations a second, and
@@ -60,8 +61,9 @@ func efficientRun(t *testing.T) results {
 func checkEfficiency(t *testing.T, r results, msgsPerOp float64, median, worst time.Duration) {
 	t.Helper()
 	if !r.valid() {
-		t.Fatalf("Maelstrom found the 25-node run invalid (lost values: %v). %s", r.get(":workload", ":lost"), r.where())
+		t.Fatalf("Maelstrom found the 25-node run invalid (lost values: %s). %s", brief(r.get(":workload", ":lost")), r.where())
 	}
+	checkReads(t, r)
 	got := r.num(":net", ":servers", ":msgs-per-op")
 	p50 := time.Duration(r.num(":workload", ":stable-latencies", "0.5")) * time.Millisecond
 	p100 := time.Duration(r.num(":workload", ":stable-latencies", "1")) * time.Millisecond

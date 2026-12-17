@@ -315,6 +315,7 @@ func TestRangesScan(t *testing.T) {
 		return out
 	}
 	cases := [][2]string{
+		{r.Start(3), r.Start(5)}, // hi is a partition's start: that partition holds nothing below hi
 		{"note-0200", "note-0300"},
 		{"note-0250", "note-0251"},
 		{"", "note-0001"},

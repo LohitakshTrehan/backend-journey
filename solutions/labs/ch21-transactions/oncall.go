@@ -25,11 +25,12 @@ func GoOffCallSerializable(ctx context.Context, db *pgxpool.Pool, shift, enginee
 	})
 }
 
-// GoOffCallLocked does the same at READ COMMITTED, by locking every on-call row of the shift before
-// counting them. A second engineer's transaction waits on those locks, then counts again.
+// GoOffCallLocked does the same at READ COMMITTED, by locking every on-call row of the shift, in a
+// fixed order, before counting them. A second engineer's transaction waits on those locks; then
+// Postgres checks the locked rows again, so it no longer counts the engineer who went off call.
 func GoOffCallLocked(ctx context.Context, db *pgxpool.Pool, shift, engineer string) error {
 	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
-		rows, _ := tx.Query(ctx, `SELECT engineer FROM on_call WHERE shift = $1 AND on_call FOR UPDATE`, shift)
+		rows, _ := tx.Query(ctx, `SELECT engineer FROM on_call WHERE shift = $1 AND on_call ORDER BY engineer FOR UPDATE`, shift)
 		onCall, err := pgx.CollectRows(rows, pgx.RowTo[string])
 		if err != nil {
 			return err

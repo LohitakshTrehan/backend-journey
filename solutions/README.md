@@ -10,6 +10,9 @@ Working solutions for every lab, so Claude can check each new chapter. `main` st
 | `labs/ch17-data-models/` | Chapter 17's standalone lab, the whole Go module: the notes store in Postgres, MongoDB (one document per note, comments nested) and Cassandra (one table per query), with its 11 tests |
 | `labs/ch18-schema-evolution/` | Chapter 18's standalone lab, the whole Go module: the wire decoder, the breaking-change checker and the evolved `new/notes.proto`, with its 14 tests |
 | `labs/ch19-replication/` | Chapter 19's standalone lab, the whole Go module: the lag meter and the read router, with its 11 tests |
+| `labs/ch20-partitioning/` | Chapter 20's standalone lab, the whole Go module: the ring, the slots, the key ranges and the sharded notes store with both indexes and `Rebalance`, with its 15 tests |
+| `labs/ch21-transactions/` | Chapter 21's standalone lab, the whole Go module: `InTx` and the fixed versions of every function, with its 12 tests |
+| `labs/ch22-faults/` | Chapter 22's standalone lab, the whole Go module: unique IDs, and a broadcast over a star that batches every 100 ms and resends until acknowledged, with its 4 tests |
 | `notes-app/go/` | Chapter 15's Go service, which ports `GET /notes/{id}` and adds an in-flight limit. It is a separate Go module inside the app; it changes no Node file |
 | `notes-app/` | The complete app at the end of Chapter 13: every starter from Chapters 3 to 13 applied and finished, with all 108 tests (plus 4 Docker tests that run only with `DOCKER_TESTS=1`), `worker.mjs`, the gRPC service, telemetry, the load test, migration 004, the supervisor, the Dockerfile and `compose.yaml` |
 | `earlier-versions/ch05-*.mjs` | The app, Postgres store and config at the end of Chapter 5, for checking Chapter 6's starting state |
@@ -43,6 +46,8 @@ go vet ./... && go test -race -count=3 ./...   # expect 12 passing
 ```
 
 Chapters 17 to 19 are complete modules too. Chapter 17's needs MongoDB and Cassandra: `docker compose up -d --wait` in its folder (Cassandra takes about a minute to be healthy), then `TEST_DATABASE_URL=postgres://postgres@127.0.0.1/notes_test go test -race ./...` (expect 11 passing; it makes `notes_test_ch17` in all three stores). In the Claude sandbox, pull `mirror.gcr.io/library/mongo:8` and `mirror.gcr.io/library/cassandra:5` and tag them `mongo:8` and `cassandra:5` first. Chapter 18's needs nothing else: `go test -race ./...` (expect 14 passing). Chapter 19's needs its cluster: `./cluster.sh up`, then `go test -race ./...` (expect 11 passing, in about 14 seconds), then `./cluster.sh down`. In the sandbox, initdb refuses root, so run `cluster.sh` as `postgres` from a copy under `/var/lib/postgresql`, with `CLUSTER_DIR` there and `PGBIN=/usr/lib/postgresql/16/bin`.
+
+Chapters 20 to 22 are complete modules too. Chapter 20's and Chapter 21's need Postgres: `TEST_DATABASE_URL=postgres://postgres@127.0.0.1/notes_test go test -race ./...` (expect 15 passing for Chapter 20, which makes `notes_test_ch20_s0` to `_s3`, and 12 for Chapter 21, which makes `notes_test_ch21`). Chapter 22's runs Maelstrom: unpack Maelstrom v0.2.4 in its folder, or set `MAELSTROM` to its `maelstrom` program, with Java 21, gnuplot and Graphviz installed, then `go test ./...` (expect 4 passing, in about 2 minutes; each test keeps its run under `runs/`).
 
 Chapter 15's service lives in `notes-app/go/`, and its parity test starts the Node app from `..`, so run it inside the copied app, after `npm ci`:
 

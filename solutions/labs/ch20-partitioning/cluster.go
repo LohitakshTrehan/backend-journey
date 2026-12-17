@@ -93,37 +93,38 @@ func normalize(tags []string) []string {
 
 // Put stores n on the shard that owns its ID, replacing any note with the same ID, and keeps both
 // indexes right: the local index, on the note's own shard, and the global index, on each tag's shard.
-// A tag the note no longer has must leave both indexes.
+// A tag the note no longer has must leave both indexes. The global index is written to other shards,
+// outside the note's transaction, but while that transaction still holds the note's row lock, so two
+// Puts of one note can't interleave their index writes.
 func (c *Cluster) Put(ctx context.Context, n Note) error {
 	tags := normalize(n.Tags)
-	var old []string
-	err := pgx.BeginFunc(ctx, c.shard(c.route.Owner(n.ID)), func(tx pgx.Tx) error {
+	return pgx.BeginFunc(ctx, c.shard(c.route.Owner(n.ID)), func(tx pgx.Tx) error {
+		var old []string
 		err := tx.QueryRow(ctx, `SELECT tags FROM notes WHERE id = $1 FOR UPDATE`, n.ID).Scan(&old)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		return writeNote(ctx, tx, Note{ID: n.ID, Body: n.Body, Tags: tags})
-	})
-	if err != nil {
-		return err
-	}
-	for _, t := range old {
-		if !slices.Contains(tags, t) {
+		if err := writeNote(ctx, tx, Note{ID: n.ID, Body: n.Body, Tags: tags}); err != nil {
+			return err
+		}
+		for _, t := range old {
+			if !slices.Contains(tags, t) {
+				_, err := c.shard(c.route.Owner(tagKey(t))).Exec(ctx,
+					`DELETE FROM global_tags WHERE tag = $1 AND note_id = $2`, t, n.ID)
+				if err != nil {
+					return err
+				}
+			}
+		}
+		for _, t := range tags {
 			_, err := c.shard(c.route.Owner(tagKey(t))).Exec(ctx,
-				`DELETE FROM global_tags WHERE tag = $1 AND note_id = $2`, t, n.ID)
+				`INSERT INTO global_tags (tag, note_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, t, n.ID)
 			if err != nil {
 				return err
 			}
 		}
-	}
-	for _, t := range tags {
-		_, err := c.shard(c.route.Owner(tagKey(t))).Exec(ctx,
-			`INSERT INTO global_tags (tag, note_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, t, n.ID)
-		if err != nil {
-			return err
-		}
-	}
-	return nil
+		return nil
+	})
 }
 
 // writeNote stores a note and its local index rows, in one transaction.
@@ -151,8 +152,9 @@ func (c *Cluster) Get(ctx context.Context, id string) (Note, error) {
 	return n, err
 }
 
-// ByTagLocal returns the IDs of the notes with this tag, sorted, from the local indexes: it asks every
-// shard at the same time, and merges their answers.
+// ByTagLocal returns the IDs of the notes with this tag, sorted and each once, from the local indexes:
+// it asks every shard at the same time, and merges their answers. A Rebalance that stopped partway can
+// leave a note on two shards, so the same ID can come back twice.
 func (c *Cluster) ByTagLocal(ctx context.Context, tag string) ([]string, error) {
 	var (
 		mu    sync.Mutex
@@ -177,7 +179,7 @@ func (c *Cluster) ByTagLocal(ctx context.Context, tag string) ([]string, error) 
 		return nil, first
 	}
 	slices.Sort(ids)
-	return ids, nil
+	return slices.Compact(ids), nil
 }
 
 // ByTagGlobal returns the IDs of the notes with this tag, sorted, from the global index: it asks only
@@ -188,56 +190,66 @@ func (c *Cluster) ByTagGlobal(ctx context.Context, tag string) ([]string, error)
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
-// Rebalance switches the cluster to next. It moves every note whose owner differs under next, with its
-// local index rows, and every global index row whose tag's owner differs, then starts routing with
-// next. It returns how many notes moved. Each move copies first and deletes second, so a crash
-// between the two leaves a note twice, never nowhere.
+// Rebalance switches the cluster to next, in three steps. First it copies every note whose owner
+// differs under next to its new shard, with its local index rows, and every global index row whose
+// tag's owner differs. Then it starts routing with next. Last, it deletes the copies left on the old
+// shards. It returns how many notes moved. Until the switch, every note is still where the old route
+// looks for it, so a Rebalance that fails partway loses nothing and can simply run again. It assumes
+// nothing else writes while it runs.
 func (c *Cluster) Rebalance(ctx context.Context, next Partitioner) (int, error) {
-	moved := 0
+	type copied struct{ shard, tag, id string }
+	var notes, entries []copied
 	for _, name := range c.names() {
 		from := c.shard(name)
 		rows, _ := from.Query(ctx, `SELECT id, body, tags FROM notes ORDER BY id`)
-		notes, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Note, error) {
+		all, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Note, error) {
 			var n Note
 			err := row.Scan(&n.ID, &n.Body, &n.Tags)
 			return n, err
 		})
 		if err != nil {
-			return moved, err
+			return 0, err
 		}
-		for _, n := range notes {
+		for _, n := range all {
 			to := next.Owner(n.ID)
 			if to == name {
 				continue
 			}
 			if err := pgx.BeginFunc(ctx, c.shard(to), func(tx pgx.Tx) error { return writeNote(ctx, tx, n) }); err != nil {
-				return moved, err
+				return 0, err
 			}
-			if _, err := from.Exec(ctx, `DELETE FROM notes WHERE id = $1`, n.ID); err != nil {
-				return moved, err
-			}
-			moved++
+			notes = append(notes, copied{shard: name, id: n.ID})
 		}
 
 		rows, _ = from.Query(ctx, `SELECT tag, note_id FROM global_tags`)
-		entries, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct{ Tag, ID string }])
+		all2, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct{ Tag, ID string }])
 		if err != nil {
-			return moved, err
+			return 0, err
 		}
-		for _, e := range entries {
+		for _, e := range all2 {
 			to := next.Owner(tagKey(e.Tag))
 			if to == name {
 				continue
 			}
 			_, err := c.shard(to).Exec(ctx, `INSERT INTO global_tags (tag, note_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, e.Tag, e.ID)
 			if err != nil {
-				return moved, err
+				return 0, err
 			}
-			if _, err := from.Exec(ctx, `DELETE FROM global_tags WHERE tag = $1 AND note_id = $2`, e.Tag, e.ID); err != nil {
-				return moved, err
-			}
+			entries = append(entries, copied{shard: name, tag: e.Tag, id: e.ID})
 		}
 	}
+
 	c.route = next
-	return moved, nil
+
+	for _, n := range notes {
+		if _, err := c.shard(n.shard).Exec(ctx, `DELETE FROM notes WHERE id = $1`, n.id); err != nil {
+			return len(notes), err
+		}
+	}
+	for _, e := range entries {
+		if _, err := c.shard(e.shard).Exec(ctx, `DELETE FROM global_tags WHERE tag = $1 AND note_id = $2`, e.tag, e.id); err != nil {
+			return len(notes), err
+		}
+	}
+	return len(notes), nil
 }

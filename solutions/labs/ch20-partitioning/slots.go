@@ -77,8 +77,8 @@ func sortedCounts(counts map[string]int) []string {
 }
 
 // Add gives a new node its share of the slots, len(slots) / (nodes + 1) rounded down, and moves no
-// other slot. It takes them one at a time, each from whichever node holds the most slots at that
-// moment. Adding a node that already holds slots changes nothing.
+// other slot. It takes them one at a time, each the lowest-numbered slot of whichever node holds the
+// most slots at that moment. Adding a node that already holds slots changes nothing.
 func (s *Slots) Add(node string) {
 	counts := s.Counts()
 	if counts[node] > 0 {
