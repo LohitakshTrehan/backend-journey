@@ -52,12 +52,12 @@ What it gave up is throughput: every change goes through Paxos across five machi
 
 ## Dynamo: availability first (Amazon, 2007)
 
-Dynamo isn't Google's, but it's the counterpoint every design review needs. Amazon built it for services such as the shopping cart, which had to accept writes even while disks failed, networks broke, or a data center was lost, with targets such as answering 99.9% of requests within 300 ms. So it puts availability ahead of consistency (Ref: DDIA: chapter 5 page 177-192):
+Dynamo isn't Google's, but it's the counterpoint every design review needs. Amazon built it for services such as the shopping cart, which had to accept writes even while disks failed, networks broke, or a data center was lost, with targets such as answering 99.9% of requests within 300 ms. So it puts availability ahead of consistency (Ref: DDIA: chapter 5 page 177-191):
 
 - Consistent hashing with virtual nodes spreads keys over the nodes, as in Chapter 20.
 - Each key has N replicas, and a write or read waits for W or R of them, the quorums of Chapter 19. There's no leader.
 - When a replica is down, a sloppy quorum writes to another node, which hands the write back later: hinted handoff.
-- Concurrent writes become conflicting versions, tagged with vector clocks; the application merges them. A cart's merge keeps every added item, so a deleted item can reappear.
+- Concurrent writes become conflicting versions, tagged with vector clocks; the application merges them. A vector clock keeps one counter per replica that handled the key. A version came after another if each of its counters is at least the other's; if neither did, the writes were concurrent (Ref: DDIA: chapter 5 page 184-191). A cart's merge keeps every added item, so a deleted item can reappear.
 - Replicas compare Merkle trees, hashes of their key ranges, to find and repair what differs.
 
 Cassandra and Riak followed its design. Amazon's DynamoDB, despite the name, "shared most of the name of the previous Dynamo system but little of its architecture": each partition's replicas use Multi-Paxos, with a leader.
@@ -94,7 +94,7 @@ The systems moved on. Colossus replaced GFS. Spanner grew a full SQL engine, des
 **Core, this week:**
 
 - **The papers**, in order: [The Google File System](https://research.google/pubs/the-google-file-system/), [MapReduce: Simplified Data Processing on Large Clusters](https://research.google/pubs/mapreduce-simplified-data-processing-on-large-clusters/), [Bigtable: A Distributed Storage System for Structured Data](https://research.google/pubs/bigtable-a-distributed-storage-system-for-structured-data/), [The Chubby lock service for loosely-coupled distributed systems](https://research.google/pubs/the-chubby-lock-service-for-loosely-coupled-distributed-systems/), [Dynamo: Amazon's Highly Available Key-value Store](https://www.allthingsdistributed.com/files/amazon-dynamo-sosp2007.pdf) and [Spanner: Google's Globally-Distributed Database](https://research.google/pubs/spanner-googles-globally-distributed-database-2/). Give Spanner's sections 3 and 4.1 a third pass. S. Keshav's [How to Read a Paper](https://web.stanford.edu/class/ee384m/Handouts/HowtoReadPaper.pdf) first.
-- **DDIA**, where it discusses each. GFS and MapReduce: chapter 10, "MapReduce and Distributed Filesystems", page 397-403 and 417-418. Bigtable: chapter 3, "SSTables and LSM-Trees", page 76-79, and chapter 6, "Partitioning by Key Range", page 202-203. Chubby: chapter 9, "Membership and Coordination Services", page 370-373. Dynamo: chapter 5, "Leaderless Replication", page 177-192. Spanner: chapter 8, "Relying on Synchronized Clocks", page 291-295.
+- **DDIA**, where it discusses each. GFS and MapReduce: chapter 10, "MapReduce and Distributed Filesystems", page 397-403 and 417-418. Bigtable: chapter 3, "SSTables and LSM-Trees", page 76-79, and chapter 6, "Partitioning by Key Range", page 202-203. Chubby: chapter 9, "Membership and Coordination Services", page 370-373. Dynamo: chapter 5, "Leaderless Replication", page 177-191. Spanner: chapter 8, "Relying on Synchronized Clocks", page 291-295.
 - **Jordan has no life** (YouTube), from Distributed Systems Deep Dives: [Google File System (GFS) - It's Ok To Fail](https://www.youtube.com/watch?v=haho0XAFoeY), [MapReduce - Google Thinks You're Bad At Coding](https://www.youtube.com/watch?v=U4dQmL_zu5E) and [BigTable - One Database to Rule Them All?](https://www.youtube.com/watch?v=x2MdvCTWh3o). Then [Chubby - Eventual Consistency Is Too Hard...](https://www.youtube.com/watch?v=Sj8vo4YmUZI), [Dynamo - Why Amazon Ditched SQL](https://www.youtube.com/watch?v=TtrmHQCGbb0) and [Spanner - The Perfect Database?](https://www.youtube.com/watch?v=BNK_JMYoPyc).
 - **AlgoMaster** System Design: [Distributed File Systems](https://algomaster.io/learn/system-design/distributed-file-systems), [MapReduce](https://algomaster.io/learn/system-design/mapreduce) and [Key-Value Stores](https://algomaster.io/learn/system-design/key-value-stores). System Design Interviews: [Design a Distributed Key-Value Store](https://algomaster.io/learn/system-design-interviews/design-key-value-store).
 
@@ -270,7 +270,7 @@ A task can run twice: after a worker died, or as a backup for a straggler. If th
 
 ## Hard problems
 
-**1. Reads that don't wait.** The lab's `Read` waits about 2ε. Make it never wait: have the store remember the highest timestamp any read or commit has used, and give each commit a timestamp above that, as well as at least `TT.Now().Latest`. Done when `TestReadIsRepeatable` passes with a `Read` that never sleeps, every other test still passes, and you can explain why this works only because every commit in the lab goes through one store.
+**1. Reads that don't wait.** The lab's `Read` waits about 2ε. Make it never wait: have the store remember the highest timestamp any read or commit has used, and give each commit a timestamp above that, as well as at least `TT.Now().Latest`. Done when `TestReadIsRepeatable` passes with a `Read` that never sleeps, so does every test but `TestReadWaitIsShort`, whose check that a read's time has certainly passed no longer applies, and you can explain why this works only because every commit in the lab goes through one store.
 
 <details><summary>Answer</summary>
 

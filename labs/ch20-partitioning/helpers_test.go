@@ -253,16 +253,26 @@ func checkQueries(t *testing.T, ctx context.Context, c *Cluster, want map[string
 			t.Fatalf("ByTagLocal(%q): %v", tag, err)
 		}
 		if !slices.Equal(local, want[tag]) {
-			t.Fatalf("ByTagLocal(%q) = %s, want %s", tag, short(local), short(want[tag]))
+			t.Fatalf("ByTagLocal(%q) = %s, want %s%s", tag, short(local), short(want[tag]), unsorted(local, want[tag]))
 		}
 		global, err := c.ByTagGlobal(ctx, tag)
 		if err != nil {
 			t.Fatalf("ByTagGlobal(%q): %v", tag, err)
 		}
 		if !slices.Equal(global, want[tag]) {
-			t.Fatalf("ByTagGlobal(%q) = %s, want %s", tag, short(global), short(want[tag]))
+			t.Fatalf("ByTagGlobal(%q) = %s, want %s%s", tag, short(global), short(want[tag]), unsorted(global, want[tag]))
 		}
 	}
+}
+
+// unsorted explains a mismatch that is only one of order.
+func unsorted(got, want []string) string {
+	sorted := slices.Clone(got)
+	slices.Sort(sorted)
+	if slices.Equal(sorted, want) {
+		return ": the same IDs, but not sorted"
+	}
+	return ""
 }
 
 // short shows a list of IDs, cut to its first 6.

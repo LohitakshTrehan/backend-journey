@@ -79,7 +79,7 @@ The lab splits notes by ID. A query by tag can't use the partitioning, because n
 | A query by tag | Asks every partition and merges the answers: scatter/gather | Asks one partition |
 | Used by | MongoDB, Cassandra, Elasticsearch | DynamoDB's global secondary indexes |
 
-Scatter/gather is the same pattern as a `Promise.all` over many fetches: the query is as slow as its slowest partition, so one slow node slows every query. That effect is called tail latency amplification (Ref: DDIA: chapter 6 page 207). A global index answers from one partition, but a write must now update several partitions, which would need a transaction across nodes, a distributed transaction, to stay atomic; Chapter 23 explains why that's costly. So global indexes are usually updated asynchronously, and a read just after a write can miss it: DynamoDB states its global indexes update within a fraction of a second in normal circumstances (Ref: DDIA: chapter 6 page 209). The lab's `Put` updates the global index on other shards outside the note's own transaction, though while that transaction still holds the note's row lock, so two writes to one note can't interleave. A crash between the two can still leave the global index wrong until something repairs it.
+Scatter/gather is the same pattern as a `Promise.all` over many fetches: the query is as slow as its slowest partition, so one slow node slows every query. That effect is called tail latency amplification (Ref: DDIA: chapter 6 page 207). A global index answers from one partition, but a write must now update several partitions, which would need a transaction across nodes, a distributed transaction, to stay atomic; Chapter 23 explains why that's costly. So global indexes are usually updated asynchronously, and a read just after a write can miss it: DynamoDB states its global indexes update within a fraction of a second in normal circumstances (Ref: DDIA: chapter 6 page 209). The lab's `Put` updates the global index on other shards outside the note's own transaction, though while that transaction still holds the note's row lock, so two writes to one note can't interleave. A new note has no row to lock yet, so `Put` creates its row first and locks that; Chapter 21 shows why rows that don't exist yet are the hard case. A crash between the two can still leave the global index wrong until something repairs it.
 
 ## Request routing
 
@@ -109,7 +109,7 @@ Chapter 19's cluster had one log, so every replica saw writes in the same order.
 - **DDIA** chapter 6, sections "Partitioning and Secondary Indexes", page 206-209, and "Request Routing", page 214-216.
 - **Jordan has no life**: [PostgreSQL Scaling - Citus](https://www.youtube.com/watch?v=Fcb9bJnA9_c), from the channel's Deep Dives.
 - **AlgoMaster** System Design Interviews: [Handling Hot Keys](https://algomaster.io/learn/system-design-interviews/hot-keys), [Counting at Scale](https://algomaster.io/learn/system-design-interviews/distributed-counting) and [Scaling Write Traffic](https://algomaster.io/learn/system-design-interviews/high-write-traffic). Kafka: [Record Keys and Partitioning](https://algomaster.io/learn/kafka/record-keys-and-partitioning) and [Reassigning Partitions and Scaling Clusters](https://algomaster.io/learn/kafka/reassigning-partitions-and-scaling-clusters). Newsletter: [What is Database Sharding?](https://blog.algomaster.io/p/what-is-database-sharding), [Sharding vs. Partitioning](https://blog.algomaster.io/p/sharding-vs-partitioning), [How Indexing Works in Distributed Databases](https://blog.algomaster.io/p/indexing-in-distributed-databases) and [Designing a Distributed Key-Value Store](https://blog.algomaster.io/p/designing-a-distributed-key-value-store).
-- **Free:** Karger and others, [Consistent Hashing and Random Trees](https://www.cs.princeton.edu/courses/archive/fall09/cos518/papers/chash.pdf), the 1997 paper. Lamping and Veach, [A Fast, Minimal Memory, Consistent Hash Algorithm](https://arxiv.org/abs/1406.2294), for Hard problem 3. The [Dynamo paper](https://www.allthingsdistributed.com/files/amazon-dynamo-sosp2007.pdf), section 4.2 on partitioning. Cassandra's [Dynamo architecture](https://cassandra.apache.org/doc/latest/cassandra/architecture/dynamo.html) page. Postgres's [table partitioning](https://www.postgresql.org/docs/16/ddl-partitioning.html), for Hard problem 4.
+- **Free:** Karger and others, [Consistent Hashing and Random Trees](https://www.cs.princeton.edu/courses/archive/fall09/cos518/papers/chash.pdf), the 1997 paper. Lamping and Veach, [A Fast, Minimal Memory, Consistent Hash Algorithm](https://arxiv.org/abs/1406.2294), for Hard problem 3. The [Dynamo paper](https://www.allthingsdistributed.com/files/amazon-dynamo-sosp2007.pdf), sections 4.2 on partitioning and 6.1, whose Strategy 3 moved to equal-sized partitions. Cassandra's [Dynamo architecture](https://cassandra.apache.org/doc/latest/cassandra/architecture/dynamo.html) page. Postgres's [table partitioning](https://www.postgresql.org/docs/16/ddl-partitioning.html), for Hard problem 4.
 
 ## Lab
 
@@ -124,10 +124,10 @@ The tests make four databases, `notes_test_ch20_s0` to `notes_test_ch20_s3`, nam
 
 - `partitioner.go`, with the `Partitioner` interface, `Hash`, `ModN`, `Load` and `Skew`, complete
 - `measure.go`, `ring.go`, `slots.go`, `ranges.go` and `cluster.go`, the starters
-- `partition_test.go` and `cluster_test.go`, the 17 tests, and `helpers_test.go`, which makes the shards
+- `partition_test.go` and `cluster_test.go`, the 18 tests, and `helpers_test.go`, which makes the shards
 - `cmd/moves`, which prints this chapter's table of keys moved
 
-All 17 tests fail. They take about 4 seconds.
+All 18 tests fail. They take about 4 seconds.
 
 ### Step 1: measure, then a ring
 
@@ -144,7 +144,7 @@ func (r *Ring) Owner(key string) string {
 }
 ```
 
-Run `go test -run 'TestMoved|TestRing' ./...`. The tests check that a key at exactly a point's position belongs to that point, and that keys past the last point wrap to the first. They also check that adding a node moves keys only to it, and that 100 points per node keep the busiest node under 1.15 times its share. Then run `go run ./cmd/moves` and compare your numbers with the table in this chapter.
+Run `go test -run 'TestMoved|TestRing' ./...`. The tests check that a key at exactly a point's position belongs to that point, and that keys past the last point wrap to the first. They also check that adding a node moves keys only to it, and that 100 points per node keep the busiest node under 1.15 times its share. Then run `go run ./cmd/moves` and compare the ring's and mod N's rows with the table in this chapter; the slots row matches once Step 2 is done.
 
 ### Step 2: fixed slots
 
@@ -156,11 +156,11 @@ Write `Partition`, `Put` and `Scan` in `ranges.go`. Put 1,000 keys into partitio
 
 ### Step 4: a sharded store
 
-`cluster.go` stores notes in shards. Each shard has a `notes` table, a `local_tags` table for its own notes and a `global_tags` table for the tags it owns. Write `Put` and `Get`, then `ByTagLocal` and `ByTagGlobal`. The tests count which shards each operation asks: `Get` asks one, `ByTagLocal` all four, and `ByTagGlobal` only the tag's shard. Run `go test -run 'TestClusterPutGet|TestByTag|TestRetag' ./...`.
+`cluster.go` stores notes in shards. Each shard has a `notes` table, a `local_tags` table for its own notes and a `global_tags` table for the tags it owns. Write `Put` and `Get`, then `ByTagLocal` and `ByTagGlobal`. The tests count which shards each operation asks: `Get` asks one, `ByTagLocal` all four, and `ByTagGlobal` only the tag's shard. Keep the first lines of `Put`, which take one of the cluster's Put slots. A `Put` holds a connection to its note's shard while it takes another to write the global index. With enough `Put`s at once, every connection of two pools could be held by `Put`s waiting for the other pool, and none could go on; the slots keep fewer `Put`s running than any pool has connections. `TestConcurrentPuts` runs two first `Put`s of one note at once, then more `Put`s than a pool has connections. Run `go test -run 'TestClusterPutGet|TestByTag|TestRetag|TestConcurrentPuts' ./...`.
 
 ### Step 5: rebalance
 
-Write `Rebalance`, which copies, then switches, then deletes. `TestRebalance` stores 300 notes on three shards, adds the fourth, and moves the notes three times: with rings, with slots and with mod N. The ring moves 74 of the 300 notes, the slots 73 and mod N 214; `Hash` is the same everywhere, so your numbers match if your `Add` takes each node's lowest-numbered slot. `TestRebalanceFailure` makes the fourth shard refuse one note partway through, checks that every note can still be read, then that a second `Rebalance` finishes the job. `TestErrors` checks that every method returns the database's errors. Run `go test -run 'TestRebalance|TestErrors' ./...`.
+Write `Rebalance`, which copies, then switches, then deletes. `TestRebalance` stores 300 notes on three shards, adds the fourth, and moves the notes three times: with rings, with slots and with mod N. The ring moves 74 of the 300 notes, the slots 73 and mod N 214; `Hash` is the same everywhere, so your numbers match if your `Add` takes each node's lowest-numbered slot. `TestRebalanceFailure` makes the fourth shard refuse one note partway through, checks that every note can still be read, and that a note retagged since isn't listed under its old tag because of its copy on the fourth shard, then that a second `Rebalance` finishes the job. `TestErrors` checks that every method returns the database's errors. Run `go test -run 'TestRebalance|TestErrors' ./...`.
 
 ### Step 6: everything
 
@@ -169,7 +169,7 @@ go vet ./...
 go test -race ./...
 ```
 
-All 17 tests pass.
+All 18 tests pass.
 
 <details><summary>Hint 1: finding a point with a binary search</summary>
 
@@ -197,7 +197,7 @@ A note moves when `next.Owner(id)` isn't the shard it's on, and a global index r
 
 ## Break it
 
-1. **Drop the mix.** In `partitioner.go`, make `Hash` return `h.Sum64()` instead of `mix(h.Sum64())`. `TestRingBalance` fails: `with 100 virtual nodes each, the busiest of 5 nodes has 3.13 times the average load; it should be under 1.15`. `TestRingAdd` reports that adding a node moved 0.550 of the keys, and `TestClusterPutGet` that `shard s1 holds no notes`. FNV-1a's last step multiplies by a constant, so names that differ only in their last characters, such as `n0#1` and `n0#2`, get hashes close together: a node's 100 points bunch up in a few spots.
+1. **Drop the mix.** In `partitioner.go`, make `Hash` return `h.Sum64()` instead of `mix(h.Sum64())`. `TestRingBalance` fails: `with 100 virtual nodes each, the busiest of 5 nodes has 3.13 times the average load; it should be under 1.15`. `TestRingAdd` reports that adding a node moved 0.550 of the keys, `TestClusterPutGet` that `shard s1 holds no notes`, and `TestRebalanceFailure` that fewer than two notes move from s2 to s3. FNV-1a's last step multiplies by a constant, so names that differ only in their last characters, such as `n0#1` and `n0#2`, get hashes close together: a node's 100 points bunch up in a few spots.
 2. **Strictly after.** In `Owner`, look for the first point whose hash is greater than the key's, not greater or equal. `TestRingWrapAround` fails with `Owner("k100"), at position 100, = "b", want "a"`: a key exactly at a point belongs to that point. Your messages may come in another order.
 3. **Forget the old tags.** In `Put`, skip deleting the `global_tags` rows of tags a note no longer has. `TestRetag` fails: `ByTagGlobal("go") = [note-001 note-002 note-003 note-004 note-005 note-006] ... (7), want [note-100] (1)`. The local index stayed right, because it lives in the note's own transaction.
 4. **Forget to switch.** In `Rebalance`, move everything but leave `c.route` as it was. `TestRebalance` fails with `after Rebalance, Get(note-005): note not found`: the note moved, and the cluster still looks for it where it was.
@@ -246,7 +246,7 @@ Chapter 17 kept every tag's counter in one partition, so that one query could re
 
 ## Hard problems
 
-**1. Split a hot counter.** Add `Incr(ctx, tag)` and `Count(ctx, tag)` to `Cluster`, with a `counters` table on each shard. A tag listed as hot gets 64 sub-counters, `tag#0` to `tag#63`, each placed by the partitioner; `Incr` picks one at random, and `Count` adds all 64. Done when a test makes 10,000 concurrent increments of one hot tag on four shards and no shard takes 60% of the writes, where without splitting one takes them all. `Count` must return exactly 10,000, a tag not listed as hot must still cost one query to read, and your write-up says why the ring's uneven arcs keep the busiest shard well above 25%.
+**1. Split a hot counter.** Add `Incr(ctx, tag)` and `Count(ctx, tag)` to `Cluster`, with a `counters` table on each shard. A tag listed as hot gets 64 sub-counters, `tag#0` to `tag#63`, each placed by the partitioner; `Incr` picks one at random, and `Count` adds all 64. Done when a test makes 10,000 concurrent increments of one hot tag on four shards and no shard takes 60% of the writes, where without splitting one takes them all. `Count` must return exactly 10,000, a tag not listed as hot must still cost one query to read, and your write-up says why one shard still takes well above 25%: 64 keys placed by hash are too few to spread evenly, and the ring's uneven arcs add to that.
 
 **2. Questions and answers across partitions.** In Go, simulate two partitions, each a leader with a follower that applies its leader's writes in order, each after a random delay of 0 to 50 ms. Write a question to partition A, then its answer to partition B, and read both followers in a loop. Done when a test shows a reader that sees the answer without the question, and a second version, which partitions by conversation ID, never does in 10,000 tries.
 

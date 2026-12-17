@@ -68,17 +68,17 @@ The book has 60 chapters in seven parts. Part V, AI engineering, comes after Par
 | 11 | II | Observability | Structured logs, metrics and traces with OpenTelemetry | SRE book: Monitoring Distributed Systems; AlgoMaster Backend: DevOps (monitoring) | Not started |
 | 12 | II | Load testing and finding bottlenecks | k6 load test; find and fix the slowest query | DDIA ch. 1, page 11-17 | Not started |
 | 13 | II | Containers, scaling and how services run | Dockerize the app; run three instances behind a load balancer | AlgoMaster System Design Interviews: Docker, Kubernetes; AlgoMaster Operating Systems (containers); AlgoMaster System Design (load balancing) | Not started |
-| 14 | II | Designing code: interfaces, patterns and async concurrency | Machine-code an LRU cache with TTLs and an async task pool with a concurrency limit, against tests | AlgoMaster LLD: design principles, patterns; Jordan has no life: Low Level Design (Cache) | Not started |
-| 15 | III | Go in a week | Port one endpoint of the notes API to Go, with a concurrency limit | [A Tour of Go](https://go.dev/tour); AlgoMaster Go | Not started |
-| 16 | III | Storage engines | A log-structured key-value store with a hash index and compaction | DDIA ch. 3, page 70-90 and 95-103 | Not started |
-| 17 | III | Data models: relational, document and wide-column | Model one app three ways and compare the queries each makes easy or hard | DDIA ch. 2, page 28-63; AlgoMaster Backend: Databases (NoSQL) | Not started |
+| 14 | II | Designing code: interfaces, patterns and async concurrency | Machine-code an LRU cache with TTLs and an async task pool with a concurrency limit, against tests | AlgoMaster LLD: design principles, patterns; Jordan has no life: Low Level Design (Cache); DDIA ch. 1, page 20-22 | Not started |
+| 15 | III | Go in a week | Port one endpoint of the notes API to Go, with a concurrency limit | [A Tour of Go](https://go.dev/tour); AlgoMaster Go; DDIA ch. 4, page 129-136 | Not started |
+| 16 | III | Storage engines | A log-structured key-value store with a hash index and compaction | DDIA ch. 3, page 70-103 | Not started |
+| 17 | III | Data models: relational, document and wide-column | Model one app three ways and compare the queries each makes easy or hard | DDIA ch. 2, page 28-63, and ch. 3, page 95-103; AlgoMaster Backend: Databases (NoSQL) | Not started |
 | 18 | III | Encoding and schema evolution | Evolve a protobuf schema without breaking old clients | DDIA ch. 4, page 112-139 | Not started |
-| 19 | III | Replication | A Postgres primary and two replicas: measure lag, and route reads for read-your-writes and monotonic reads | DDIA Part II introduction, page 145-148, and ch. 5, page 152-192; [Gossip Glomers](https://fly.io/dist-sys) | Not started |
+| 19 | III | Replication | A Postgres primary and two replicas: measure lag, and route reads for read-your-writes and monotonic reads | DDIA Part II introduction, page 145-148, and ch. 5, page 152-191; [Gossip Glomers](https://fly.io/dist-sys) | Not started |
 | 20 | III | Partitioning and consistent hashing | A consistent-hash ring, fixed slots and key ranges; notes sharded across Postgres databases, found by tag two ways, and rebalanced | DDIA ch. 6, page 200-216 | Not started |
 | 21 | III | Transactions and isolation | Make five concurrency bugs happen in Postgres (a lost update, read skew, write skew, a phantom and a deadlock), then fix each | DDIA ch. 7, page 222-266; AlgoMaster SQL | Not started |
 | 22 | III | Faults, clocks and networks | Gossip Glomers 2, 3c, 3d and 3e: unique IDs, and broadcast through network partitions with few messages | DDIA ch. 8, page 274-310; Gossip Glomers | Not started |
 | 23 | III | Consistency and consensus | Gossip Glomers 4 and 5b: a counter and a Kafka-style log; a lock service on Raft, with fencing tokens; Raft itself as a hard problem | DDIA ch. 9, page 322-373; [MIT 6.5840](https://pdos.csail.mit.edu/6.824/) | Not started |
-| 24 | III | Reading the Google papers | One-page summaries of GFS, MapReduce, Bigtable, Chubby, Spanner and Dynamo; Spanner's TrueTime and commit wait in Go | The papers themselves; DDIA ch. 3, page 76-79, ch. 5, page 177-192, ch. 6, page 202-203, ch. 8, page 291-295, ch. 9, page 370-373, and ch. 10, page 397-403 | Not started |
+| 24 | III | Reading the Google papers | One-page summaries of GFS, MapReduce, Bigtable, Chubby, Spanner and Dynamo; Spanner's TrueTime and commit wait in Go | The papers themselves; DDIA ch. 3, page 76-79, ch. 5, page 177-191, ch. 6, page 202-203, ch. 8, page 291-295, ch. 9, page 370-373, and ch. 10, page 397-403 and 417-418 | Not started |
 | 25 | IV | A method for system design | Estimate traffic and storage for your own product | AlgoMaster Full-Stack: case studies | Not started |
 | 26 | IV | Service boundaries: monoliths, microservices and events | Split the notes app into two services that talk through events | AlgoMaster Backend: Scaling & Architecture | Not started |
 | 27 | IV | Rate limiter | Token bucket and sliding window in Redis | SRE book: Handling Overload; AlgoMaster Backend: API Development | Not started |
@@ -123,19 +123,19 @@ Labs run on a personal laptop under a personal GitHub account, not on a corp mac
 | Tool | Needed from | Install on macOS (Homebrew) |
 | --- | --- | --- |
 | Node 22, git, curl | Chapter 1 | `brew install node@22 git curl` |
-| Postgres 16 | Chapter 4 | `brew install postgresql@16 && brew services start postgresql@16` |
+| Postgres 16 | Chapter 4 | `brew install postgresql@16 && brew link --force postgresql@16 && brew services start postgresql@16` |
 | Redis 7 or later | Chapter 8 | `brew install redis && brew services start redis` |
 | Docker (Docker Desktop or Colima) | Chapter 11 | `brew install colima docker docker-compose docker-buildx && colima start`, then Chapter 11's plugin step |
 | k6 | Chapter 12 | `brew install k6` |
 | Go 1.25 or later | Chapter 15 | `brew install go` |
-| Java 21, Graphviz, gnuplot (for Gossip Glomers) | Chapter 19 (Hard problems; labs from Chapter 22) | `brew install openjdk@21 graphviz gnuplot` |
+| Java 21, Graphviz, gnuplot (for Gossip Glomers) | Chapter 19 (Hard problems; labs from Chapter 22) | `brew install openjdk@21 graphviz gnuplot && brew link --force openjdk@21` |
 | Postgres with pgvector | Chapter 42 | `docker run -d -p 5442:5432 -e POSTGRES_PASSWORD=dev pgvector/pgvector:pg16` |
 | Python 3.12 and uv | Chapter 45 and Part VI | `brew install python@3.12 uv` |
 | A free GPU (Google Colab) | Chapters 45, 52 and 53 | Nothing to install; open [colab.research.google.com](https://colab.research.google.com) |
 
 On Linux, use your package manager's packages of the same names.
 
-**The labs repo** is [LohitakshTrehan/backend-journey](https://github.com/LohitakshTrehan/backend-journey). Every starter file and test in the labs is already there: `labs/` for the standalone labs (Chapters 1, 2, 14 and 16 to 19), `notes-app/` from Chapter 3 on, and `starters/` for the files each later chapter adds. The book itself is in `book/` as Markdown. Work each chapter on its own branch, write `notes/chNN.md`, then push and open a pull request. Claude pulls it, runs the tests and reviews your code.
+**The labs repo** is [LohitakshTrehan/backend-journey](https://github.com/LohitakshTrehan/backend-journey). Every starter file and test in the labs is already there: `labs/` for the standalone labs (Chapters 1, 2, 14 and 16 to 24), `notes-app/` from Chapter 3 on, and `starters/` for the files each later chapter adds. The book itself is in `book/` as Markdown. Work each chapter on its own branch, write `notes/chNN.md`, then push and open a pull request. Claude pulls it, runs the tests and reviews your code.
 
 ## Companions
 

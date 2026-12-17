@@ -88,9 +88,9 @@ Two-phase commit, or 2PC, adds a coordinator (Ref: DDIA: chapter 9 page 355-358)
 1. **Prepare.** The coordinator asks each participant whether it can commit. A participant that says yes has written the changes durably and checked its constraints, and promises to commit if asked, even after a crash. Like a friend who puts down a hold on the hotel: that money is now promised.
 2. **Commit.** If every participant said yes, the coordinator writes "commit" to its own log. That write is the commit point. Then it tells every participant, and keeps retrying until each one has heard. If any participant said no, or didn't answer, it aborts everywhere.
 
-The weak spot is the coordinator. If it crashes after the participants voted yes, they're in doubt: they can't commit, in case someone voted no, and can't abort, in case the coordinator already committed. They wait for it to recover, holding their row locks the whole time, so other transactions on those rows wait too. 2PC is a blocking protocol; three-phase commit avoids blocking only with a perfect failure detector, which real networks don't have (Ref: DDIA: chapter 9 page 358-360).
+The weak spot is the coordinator. If it crashes after the participants voted yes, they're in doubt: they can't commit, in case someone voted no, and can't abort, in case the coordinator already committed. They wait for it to recover, holding their row locks the whole time, so other transactions on those rows wait too. 2PC is a blocking protocol. Three-phase commit avoids blocking only with a perfect failure detector, one that always tells a crashed node from a slow one, which real networks can't provide (Ref: DDIA: chapter 9 page 358-360).
 
-In practice it's slow, too: the extra disk syncs and round trips made distributed transactions in MySQL more than ten times slower than single-node ones, by one report. When the coordinator's log is lost, in-doubt transactions can sit forever, holding locks, until an administrator decides them by hand, which can break atomicity (Ref: DDIA: chapter 9 page 360-364). That's why Chapter 20's global index is updated outside the note's transaction: inside it, every note write would wait for 2PC across shards. Postgres can take part in 2PC, with `PREPARE TRANSACTION`, which Hard problem 3 uses.
+In practice it's slow, too: the extra disk syncs and round trips made distributed transactions in MySQL more than ten times slower than single-node ones, by one report. When the coordinator's log is lost, in-doubt transactions can sit forever, holding locks, until an administrator decides them by hand, a heuristic decision that can break atomicity (Ref: DDIA: chapter 9 page 360-364). That's why Chapter 20's global index is updated outside the note's transaction: inside it, every note write would wait for 2PC across shards. Postgres can take part in 2PC, with `PREPARE TRANSACTION`, which Hard problem 3 uses.
 
 ## Consensus
 
@@ -112,7 +112,7 @@ Raft, the algorithm in the lab, in a few steps:
 3. The leader appends each command to its log and sends it to the followers. Once a majority has stored an entry from the leader's own term, it's committed, with every entry before it, and every node applies them to its state machine, in log order.
 4. A leader cut off from the majority can still append entries, but can never commit them. When it hears from a higher term, it steps down, and the new leader's log replaces its uncommitted entries.
 
-The lab's lock runs on hashicorp/raft, the Go library that HashiCorp's Consul uses:
+The lab's lock runs on hashicorp/raft, the Go library that HashiCorp's Consul uses. The diagram leaves out one entry: a new leader first appends an empty one, a no-op, so that an entry from its own term commits soon and takes every earlier one with it. In the lab, b's acquire would get index 9, not 8:
 
 ![Only an entry a majority stores becomes a grant](../images/ch23-raft-lock.png)
 
@@ -129,7 +129,7 @@ Few teams run consensus inside their own service. They use a coordination servic
 | Failure detection | Sessions kept alive by heartbeats; keys tied to a session vanish when it ends (ZooKeeper's ephemeral nodes, etcd's leases) |
 | Change notifications | Watches: a client learns at once when a key changes |
 
-Only the first needs consensus. The rest make it practical: a lock disappears when its holder's session times out, and the waiting nodes hear about it instead of polling. Thousands of application nodes can rely on a five-node service instead of voting among themselves (Ref: DDIA: chapter 9 page 371-372). Typical uses are electing a leader, assigning partitions to nodes and finding them, as HBase does through ZooKeeper in Chapter 20, and service discovery (Ref: DDIA: chapter 9 page 372-373).
+Only the first needs consensus. The rest make it practical: a lock disappears when its holder's session times out, and the waiting nodes hear about it instead of polling. Thousands of application nodes can rely on a five-node service instead of voting among themselves (Ref: DDIA: chapter 9 page 371-372). Typical uses are electing a leader, assigning partitions to nodes and finding them, as HBase does through ZooKeeper in Chapter 20, and service discovery (Ref: DDIA: chapter 9 page 371-373).
 
 Chapter 20 also mentioned Kafka's move off ZooKeeper. Kafka kept its cluster metadata in ZooKeeper, and used it to elect its controller. KRaft, proposed in KIP-500, replaced that with a quorum of Kafka's own controller nodes, which agree on a metadata log with a protocol based on Raft, and Kafka 4.0 dropped ZooKeeper. Google's own lock service, Chubby, is one of Chapter 24's papers.
 
@@ -152,7 +152,7 @@ The lab's lock service is a small coordination service. Each acquire is a log en
 
 ## Lab
 
-This lab stands alone, in Go, in two parts. Part 1 runs Maelstrom, like Chapter 22's, which needs Java 21, Graphviz and gnuplot from Start here's Lab setup. Homebrew's `openjdk@21` doesn't put `java` on your PATH, so add it if you haven't:
+This lab stands alone, in Go, in two parts. Part 1 runs Maelstrom, like Chapter 22's, which needs Java 21, Graphviz and gnuplot from Start here's Lab setup. If `java -version` can't find Java, add Homebrew's `openjdk@21` to your PATH:
 
 ```bash
 echo 'export PATH="$(brew --prefix openjdk@21)/bin:$PATH"' >> ~/.zshrc
@@ -164,7 +164,7 @@ Then download Maelstrom into the lab's folder, from the repo root:
 
 ```bash
 cd labs/ch23-consensus
-curl -LO https://github.com/jepsen-io/maelstrom/releases/latest/download/maelstrom.tar.bz2
+curl -LO https://github.com/jepsen-io/maelstrom/releases/download/v0.2.4/maelstrom.tar.bz2
 tar xjf maelstrom.tar.bz2
 go test ./...
 ```
@@ -305,7 +305,7 @@ Write `Acquire`, `Release` and `Holder`. Run `go test -race -run 'TestFollower|T
 - keep a cut-off leader believing it leads, for a second, while the others move the lock, and check that its `Holder` doesn't report the old holder
 - compact the log into a snapshot, then add a fourth node, which must catch up from the snapshot
 
-In hashicorp/raft, the timeout you pass to `Apply` and `Barrier` only limits how long they wait to start: `Error()` then waits until the entry commits, or the node loses its leadership. That's why the cut-off leader's `Holder` takes about a second to fail. To watch Raft at work, run a test with `RAFT_LOG=info` and `-v`: you'll see each election, with its term.
+In hashicorp/raft, the timeout you pass to `Apply` and `Barrier` only limits how long they wait to start: `Error()` then waits until the entry commits, or the node loses its leadership. That's why the cut-off leader's `Holder` takes about a second to fail. To watch Raft at work, run a test with `RAFT_LOG=info` and `-v`: you'll see each election, with its term. Before one, a node asks for a pre-vote: would the others vote for it, if it raised its term? Only with a majority's yes does it start an election, so a node that was cut off can't push everyone's term up when it rejoins. The log shows lines such as `pre-vote successful, starting election`.
 
 ### Step 5: everything
 
@@ -339,7 +339,7 @@ A leader that has been cut off doesn't know it yet: it still says `raft.Leader` 
 1. **Read without catching up.** In your counter, read the total without writing to your own key first. `TestCounter` fails with `the nodes' last reads were [1250 1250 1246], and the total of the adds was [[1250 1250]]`; your numbers will differ, and a run can pass by luck. One node's last read came from an old state.
 2. **Offsets without compare-and-set.** In `send`, read `next/<key>`, then write it back plus one, instead of the compare-and-set loop. `TestKafka` fails with `:inconsistent-offsets (196 of them), :lost-write (199 of them), :unseen`, with your own counts: two sends read the same number, so two messages got one offset, and a client saw one of them while the other was lost.
 3. **Each replica's own clock.** In `Apply`, decide whether a lease is live with `time.Now()` instead of `c.Now`. `TestApplyUsesCommandTime` fails with `b's acquire 5 s into a's 10 s lease: got {Lease:{Owner:b Token:6 Expires:2001-01-01 00:00:15 +0000 UTC} Err:<nil>}, want ErrHeld`. On a real cluster, replicas that apply the same entry a moment apart could disagree about who holds the lock.
-4. **Read the leader's copy.** In `Holder`, skip the barrier and read the FSM. `TestHolderIsLinearizable` fails with `the isolated n1 answered Holder with {Owner:a Token:4 Expires:2001-01-01 00:00:10 +0000 UTC}, but b holds the lock now`: the stale read from a deposed leader that DDIA warns about.
+4. **Read the leader's copy.** In `Holder`, skip the barrier and read the FSM. `TestHolderIsLinearizable` fails with `the isolated n1 answered Holder with {Owner:a Token:4 Expires:2001-01-01 00:00:10 +0000 UTC}, but b holds the lock now`: a deposed leader that still believes it leads answered from its own copy, the trap the lesson's single-leader row describes (Ref: DDIA: chapter 9 page 333).
 
 ## Check
 
@@ -355,7 +355,7 @@ Not necessarily. Under SSI, each transaction reads from a snapshot taken when it
 
 <details><summary>Answer</summary>
 
-The two-node side has a majority: it elects a leader, if it hasn't got one, and keeps committing writes. The lone node can't commit anything. If it was the leader, it steps down when it hears from a higher term, or, in hashicorp/raft and etcd, as soon as it stops hearing from a majority; its uncommitted entries are later overwritten. The system chose to stay linearizable and give up availability on the minority side. A client that can reach only the lone node gets errors or timeouts.
+The two-node side has a majority: it elects a leader, if it hasn't got one, and keeps committing writes. The lone node can't commit anything. If it was the leader, it steps down when it hears from a higher term, or, in hashicorp/raft and etcd, once it hasn't heard from a majority for a while (`LeaderLeaseTimeout` in hashicorp/raft, 50 ms in the lab's cluster); its uncommitted entries are later overwritten. The system chose to stay linearizable and give up availability on the minority side. A client that can reach only the lone node gets errors or timeouts.
 
 </details>
 
@@ -379,15 +379,15 @@ They're in doubt. They voted yes, so they mustn't abort, in case the coordinator
 
 <details><summary>Answer</summary>
 
-Every replica applies the same entries in the same order, and an index is never reused or decreased, across leaders too, since a new leader's entries go after every committed one. So a later grant always gets a larger index, which is all a fencing token needs. `Apply` runs on every replica, each at its own moment, and must reach the same decision on each, or the replicas disagree about who holds the lock. The leader's clock reading, stored in the entry, is the same everywhere.
+Every replica applies the same entries in the same order, and no two committed entries share an index, across leaders too, since a new leader's entries go after every committed one. So a later grant always gets a larger index, which is all a fencing token needs. `Apply` runs on every replica, each at its own moment, and must reach the same decision on each, or the replicas disagree about who holds the lock. The leader's clock reading, stored in the entry, is the same everywhere.
 
 </details>
 
 ## Hard problems
 
-**1. Raft, yourself.** Replace hashicorp/raft with your own Raft, as a Maelstrom node for its `lin-kv` workload, following Maelstrom's [Raft tutorial](https://github.com/jepsen-io/maelstrom/blob/main/doc/06-raft/index.md) (in Ruby; write yours in Go), or MIT's free [6.5840 Lab 3: Raft](https://pdos.csail.mit.edu/6.824/labs/lab-raft1.html). Done when `./maelstrom test -w lin-kv --bin <your node> --node-count 3 --concurrency 4n --rate 30 --time-limit 60 --nemesis partition --nemesis-interval 10 --test-count 10` reports every run valid, or Lab 3's tests pass.
+**1. Raft, yourself.** Write your own Raft, as a Maelstrom node for its `lin-kv` workload, following Maelstrom's [Raft tutorial](https://github.com/jepsen-io/maelstrom/blob/main/doc/06-raft/index.md) (in Ruby; write yours in Go), or MIT's free [6.5840 Lab 3: Raft](https://pdos.csail.mit.edu/6.824/labs/lab-raft1.html). Done when `./maelstrom test -w lin-kv --bin <your node> --node-count 3 --concurrency 4n --rate 30 --time-limit 60 --nemesis partition --nemesis-interval 10 --test-count 10` reports every run valid, or Lab 3's tests pass.
 
-**2. The cron job, with consensus.** Chapter 22's Hard problem 5 designed a lock for a job that must run once a minute on one of three servers. Build it on this lab's lock service: three runners, each calling `Acquire` with a 10-second lease every second, and the holder running each minute's job, which writes its result to a `Store` with its token. Use the fake clock. Done when a test that crashes the Raft leader, pauses the holding runner past its lease, and cuts a node off shows every minute's job run, and never two accepted writes for one minute.
+**2. The cron job, with consensus.** Chapter 22's Hard problem 5 designed a lock for a job that must run once a minute on one of three servers. Build it on this lab's lock service: three runners, each calling `Acquire` with a 10-second lease every second, and the holder running each minute's job, which writes its result to a `Store` with its token. Use the fake clock. Done when a test that crashes the Raft leader, pauses the holding runner past its lease, and cuts a node off shows every minute's job run, and never two accepted writes for one minute. Compare your design with AlgoMaster's [Design Distributed Locking Service](https://algomaster.io/learn/system-design-interviews/design-locking-service).
 
 **3. Two-phase commit in Postgres.** Postgres takes part in 2PC with `PREPARE TRANSACTION 'id'`, then `COMMIT PREPARED 'id'` or `ROLLBACK PREPARED 'id'`; set `max_prepared_transactions` to 10 first, which takes a restart. Write a coordinator in Go that moves a note between two of Chapter 20's shard databases in one transaction, logging its decision to a file before sending it. Done when a test that kills the coordinator after both prepares shows `pg_prepared_xacts` holding the transaction and another writer blocked on its row, and a restarted coordinator finishes it from its log.
 
@@ -399,7 +399,7 @@ Between the prepare and the decision, each shard's row lock outlives the coordin
 
 **4. A log with an owner per key.** Challenge [5c](https://fly.io/dist-sys/5c/) asks for an efficient 5b. Give each log key an owner node, by hashing the key, as Kafka gives each partition a leader: the owner keeps the log in memory and hands out offsets, other nodes forward to it, and only committed offsets stay in `lin-kv`. Done when `TestKafka` still passes and `:msgs-per-op` under `:net :servers` in `results.edn` is at most half of your 5b node's, and your write-up says what this design loses when the owner crashes.
 
-**5. A new leader with a fast clock.** In the lab, the leader stamps each command with its clock. Suppose the new leader after a failover reads 3 seconds ahead of the old one. What happens to a lease the old leader granted for 10 seconds, 2 seconds before the failover? How would you change the service so a failover never ends a lease early?
+**5. A new leader with a fast clock.** In the lab, the leader stamps each command with its clock. Suppose the new leader after a failover reads 3 seconds ahead of the old one. What happens to a lease the old leader granted for 10 seconds, 2 seconds before the failover? How would you change the service so a failover never ends a lease early? Done when your write-up gives the lease's real length after the failover, and your change keeps it at 10 seconds whichever clock is fast.
 
 <details><summary>Answer</summary>
 

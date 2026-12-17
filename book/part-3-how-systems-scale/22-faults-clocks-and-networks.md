@@ -54,11 +54,11 @@ That breaks leases. A lease is a lock with an expiry: a node gets the right to d
 
 A node can't trust its own view. A node that was paused, or cut off, may believe it's still the leader, while the others have elected someone else. So decisions are made by a quorum, a majority of nodes: if most nodes declare a node dead, it's dead, even if it feels fine (Ref: DDIA: chapter 8 page 300-301). A majority works because two majorities always share a node, so two can't decide opposite things.
 
-The node that was declared dead still has to be stopped from doing harm. A lock service hands out a fencing token with every lease: a number that grows by one each time the lock is granted. Each write to the protected storage carries the writer's token, and the storage rejects any token lower than one it has already seen (Ref: DDIA: chapter 8 page 301-304):
+The node that was declared dead still has to be stopped from doing harm. A lock service hands out a fencing token with every lease: a number that grows each time the lock is granted. Each write to the protected storage carries the writer's token, and the storage rejects any token lower than one it has already seen (Ref: DDIA: chapter 8 page 301-304):
 
 ![The storage refuses a write with an older token](../images/ch22-fencing.png)
 
-The storage does the checking, because only it sees every write. The lease Chapter 8 described for its cache stampede, `SET lock:note:<id> 1 NX EX 5` in Redis, has no fencing token, and a holder that pauses past its 5 seconds can still store a stale copy of a note. The harm is bounded: the stale copy lasts until its TTL ends, and the database stays right. Chapter 8's Hard problem fixed that case with a version number checked before storing, which is a fencing token by another name. A lock that guards a payment or a file needs fencing. Hard problem 1 builds leases with fencing tokens, and Chapter 23 builds a lock service on consensus, the way nodes agree on one value even when some of them fail, as Chapters 13 and 14 promised.
+The storage does the checking, because only it sees every write. The lease Chapter 8 described for its cache stampede, `SET lock:note:<id> 1 NX EX 5` in Redis, has no fencing token, and a holder that pauses past its 5 seconds can still store a stale copy of a note. The harm is bounded: the stale copy lasts until its TTL ends, and the database stays right. Chapter 8's Hard problem 1 fixed that case with a version number checked before storing, which is a fencing token by another name. A lock that guards a payment or a file needs fencing. Hard problem 1 builds leases with fencing tokens, and Chapter 23 builds a lock service on consensus, the way nodes agree on one value even when some of them fail, as Chapters 8, 13 and 14 promised.
 
 All of this assumes nodes are honest: slow, paused or wrong, but not lying. A node that sends false messages on purpose is a Byzantine fault. Protocols that tolerate it exist, for aerospace and blockchains, but inside one company's data center they're rarely worth their cost (Ref: DDIA: chapter 8 page 304-306).
 
@@ -97,7 +97,7 @@ Each row is one run on a 4-core sandbox, so read the numbers as approximate. The
 
 ## Lab
 
-This lab stands alone, in Go, and its tests run Maelstrom, which needs Java 21, Graphviz and gnuplot from Start here's Lab setup. Homebrew's `openjdk@21` doesn't put `java` on your PATH, so add it:
+This lab stands alone, in Go, and its tests run Maelstrom, which needs Java 21, Graphviz and gnuplot from Start here's Lab setup. If `java -version` can't find Java, add Homebrew's `openjdk@21` to your PATH:
 
 ```bash
 echo 'export PATH="$(brew --prefix openjdk@21)/bin:$PATH"' >> ~/.zshrc
@@ -109,7 +109,7 @@ Then download Maelstrom into the lab's folder, from the repo root:
 
 ```bash
 cd labs/ch22-faults
-curl -LO https://github.com/jepsen-io/maelstrom/releases/latest/download/maelstrom.tar.bz2
+curl -LO https://github.com/jepsen-io/maelstrom/releases/download/v0.2.4/maelstrom.tar.bz2
 tar xjf maelstrom.tar.bz2
 go test ./...
 ```
@@ -121,7 +121,7 @@ The archive unpacks into `maelstrom/`. Git ignores both, and `runs/`, where each
 - `ids_test.go` and `maelstrom_test.go`, the 5 tests; the second builds your nodes and runs Maelstrom exactly as Fly.io's challenges do
 - `helpers_test.go` and `edn_test.go`, which run Maelstrom and read its results
 
-All 5 tests fail. Each Maelstrom run takes about 40 seconds: 20 or 30 of operations, 10 more while Maelstrom waits for the network to heal before its final reads, and a few to start Java and check the results. The whole suite takes about 2 minutes, so run one test at a time with `-run`. When a test fails, it names its run's folder under `runs/`: `maelstrom.log` has Maelstrom's output, `store/latest/results.edn` its verdict, and `store/latest/node-logs/` what each of your nodes printed to stderr. To see a run in your browser, at http://localhost:8080, with a diagram of its messages, start Maelstrom's server from that run's folder: `cd runs/TestBroadcastPartitions && ../../maelstrom/maelstrom serve`.
+All 5 tests fail. Each Maelstrom run takes about 40 seconds: 20 or 30 of operations, 10 more in the broadcast runs while Maelstrom waits for the network to heal before its final reads, and a few to start Java and check the results. The whole suite takes about 2 minutes, so run one test at a time with `-run`. When a test fails, it names its run's folder under `runs/`: `maelstrom.log` has Maelstrom's output, `store/latest/results.edn` its verdict, and `store/latest/node-logs/` what each of your nodes printed to stderr. To see a run in your browser, at http://localhost:8080, with a diagram of its messages, start Maelstrom's server from that run's folder: `cd runs/TestBroadcastPartitions && ../../maelstrom/maelstrom serve`.
 
 ### Step 1: unique IDs
 
@@ -170,13 +170,13 @@ All 5 tests pass. Go's race detector watches only code inside the test program: 
 
 <details><summary>Hint 1: an ID nobody else can make</summary>
 
-Every node has a unique name, `n.ID()`, and handlers run concurrently, so a counter needs `sync/atomic` or a mutex. The name plus the node's own counter is unique without asking anyone, and nothing in it depends on a clock.
+Every node has a unique name, `n.ID()`, and handlers run concurrently, so a counter needs `sync/atomic` or a mutex. The name plus the node's own counter is unique without asking anyone, and nothing in it depends on a clock. It stays unique only while the node keeps its counter: a node that restarted would count from 0 again. Maelstrom never restarts nodes in this challenge; a real generator stores its counter, or adds how many times the node has started.
 
 </details>
 
 <details><summary>Hint 2: fewer messages, fewer hops</summary>
 
-You don't have to use the grid Maelstrom suggests: answer `topology` and ignore it. In a star, every value reaches every node in at most two hops: from a leaf to the hub, and from the hub to the other leaves. Then, instead of one message per value, send each neighbor one message every 100 ms with every value it hasn't acknowledged yet. Count what a broadcast costs: a message and its reply are two.
+You don't have to use the grid Maelstrom suggests: answer `topology` and ignore it. `n.NodeIDs()` lists every node, in the same order on each node, so every node can pick the same hub. In a star, every value reaches every node in at most two hops: from a leaf to the hub, and from the hub to the other leaves. Then, instead of one message per value, send each neighbor one message every 100 ms with every value it hasn't acknowledged yet. Count what a broadcast costs: a message and its reply are two.
 
 </details>
 
@@ -243,7 +243,7 @@ It's safe: no value is lost or invented, because each leaf keeps every value the
 
 <details><summary>Answer</summary>
 
-Keep the last timestamp used, and never go below it: if the clock reads less, use the last one. When the 12-bit counter runs out within one millisecond, either wait until the clock passes it, which stalls, or move to the next millisecond early, which makes the IDs run ahead of real time for a while. Twitter's Snowflake, its README says, waited for the next millisecond when the counter ran out, and refused to make IDs while the clock was behind the last one it used. Each choice keeps IDs unique, and none makes IDs from different nodes reflect which event came first.
+Keep the last timestamp used, and never go below it: if the clock reads less, use the last one. When the 12-bit counter runs out within one millisecond, either wait until the clock passes it, which stalls, or move to the next millisecond early, which makes the IDs run ahead of real time for a while. Twitter's Snowflake waited for the next millisecond when the counter ran out (`tilNextMillis` in its code), and, as its README says, refused to make IDs while the clock was behind the last one it used. Each choice keeps IDs unique, and none makes IDs from different nodes reflect which event came first.
 
 </details>
 
@@ -252,6 +252,12 @@ Keep the last timestamp used, and never go below it: if the clock reads less, us
 **4. Last write wins, broken and fixed.** Simulate two replicas of a register in Go, each stamping writes with its own clock, one of them 50 ms fast. A client reads the value, then writes a new one to the other replica, sending along the timestamp it read. Done when a test shows that later write lost with wall-clock timestamps, and never lost with Lamport timestamps: a counter that each node increases past the largest it has seen, including the one the client sent, which Chapter 23 explains.
 
 **5. Design drill: a lock for a cron job.** A job must run once a minute, on one of three servers, never on two at once. Design it with leases and fencing tokens, and decide what the job's side effects must check. Done when your design answers what happens when the lock holder pauses, when the lock service is unreachable, and when the lock service itself fails over, and you've compared it with AlgoMaster's [Design Distributed Locking Service](https://algomaster.io/learn/system-design-interviews/design-locking-service) and Kleppmann's post on fencing. Chapter 23 returns to it with consensus.
+
+<details><summary>Answer</summary>
+
+Each server asks a lock service for a lease on the job, a little longer than one run takes, with a fencing token that grows with every grant, and runs the job only while it holds the lease. The job's writes carry the token and the minute, and the store refuses a token lower than the highest it has seen, and a second result for a minute it already has. If the holder pauses past its lease, another server gets the lease with a higher token, and the paused holder's late writes are refused. If the lock service is unreachable, no server runs the job: a missed minute is safer than two runs, so the next run catches up. If the lock service fails over to a copy that forgot its leases, it could grant a second lease, or reuse a token: it needs its own state replicated by consensus, which Chapter 23 builds.
+
+</details>
 
 ## Write-up
 

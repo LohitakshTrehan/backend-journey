@@ -3,8 +3,11 @@ package partitioning
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
+	"sync"
 	"testing"
+	"time"
 )
 
 // ring returns a ring of 64 virtual nodes per shard over the given shards.
@@ -209,11 +212,17 @@ func TestRebalanceFailure(t *testing.T) {
 	putAll(t, ctx, c, notes)
 
 	// s3 refuses one note: the last that moves there from s2, so other notes have been copied by then.
-	victim := ""
-	for _, n := range notes {
+	victim, copied := "", -1
+	for i, n := range notes {
 		if before.Owner(n.ID) == "s2" && after.Owner(n.ID) == "s3" {
+			if copied < 0 {
+				copied = i
+			}
 			victim = n.ID
 		}
+	}
+	if victim == "" || notes[copied].ID == victim {
+		t.Fatal("fewer than two notes move from s2 to s3 when s3 joins the ring: get the TestRing tests passing first")
 	}
 	refuse := `CREATE FUNCTION refuse() RETURNS trigger AS $$ BEGIN
 		IF NEW.id = '` + victim + `' THEN RAISE EXCEPTION 'the test makes s3 refuse %', NEW.id; END IF;
@@ -235,6 +244,16 @@ func TestRebalanceFailure(t *testing.T) {
 	}
 	checkQueries(t, ctx, c, expectedByTag(notes))
 
+	// The failed Rebalance left a copy of this note on s3. Retag it: the copy keeps the old tags.
+	retagged := notes[copied]
+	notes[copied] = Note{ID: retagged.ID, Body: "retagged", Tags: []string{"otel"}}
+	putAll(t, ctx, c, notes[copied:copied+1])
+	if local, _ := c.ByTagLocal(ctx, retagged.Tags[0]); slices.Contains(local, retagged.ID) {
+		t.Fatalf("after a Rebalance that failed partway, %s was retagged from %v to [otel], but ByTagLocal(%q) still lists it: "+
+			"the failed Rebalance left an old copy on s3. Keep an ID only from the shard that owns it.", retagged.ID, retagged.Tags, retagged.Tags[0])
+	}
+	checkQueries(t, ctx, c, expectedByTag(notes))
+
 	if _, err := pools["s3"].Exec(ctx, unrefuse); err != nil {
 		t.Fatal(err)
 	}
@@ -243,6 +262,65 @@ func TestRebalanceFailure(t *testing.T) {
 	}
 	checkPlacement(t, ctx, after, notes)
 	checkQueries(t, ctx, c, expectedByTag(notes))
+}
+
+// Puts run at once, as a web service's requests do. Two first Puts of one new note must leave the
+// global index agreeing with the note, and many Puts at once must all finish.
+func TestConcurrentPuts(t *testing.T) {
+	emptyShards(t)
+	ctx := testCtx(t)
+	c := NewCluster(pools, ring("s0", "s1", "s2"))
+
+	for i := range 50 {
+		id := fmt.Sprintf("race-%03d", i)
+		var wg sync.WaitGroup
+		for _, tag := range []string{"x", "y"} {
+			wg.Go(func() {
+				if err := c.Put(ctx, Note{ID: id, Body: tag, Tags: []string{tag}}); err != nil {
+					t.Errorf("Put(%s), at the same time as another first Put of it: %v", id, err)
+				}
+			})
+		}
+		wg.Wait()
+		n, err := c.Get(ctx, id)
+		if err != nil {
+			t.Fatalf("Get(%s): %v", id, err)
+		}
+		for _, tag := range []string{"x", "y"} {
+			ids, err := c.ByTagGlobal(ctx, tag)
+			if err != nil {
+				t.Fatalf("ByTagGlobal(%q): %v", tag, err)
+			}
+			if listed, has := slices.Contains(ids, id), slices.Contains(n.Tags, tag); listed != has {
+				t.Fatalf("two first Puts of %s ran at once, one with tags [x] and one with [y]. The note has tags %v, "+
+					"but the global index lists it under %s: %v. Did the second Put read no old tags? A new note has no row to lock yet.",
+					id, n.Tags, tag, listed)
+			}
+		}
+	}
+
+	conns := int(pools["s0"].Config().MaxConns)
+	putCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	errs := make(chan error, 8*conns)
+	var wg sync.WaitGroup
+	for g := range 8 * conns {
+		wg.Go(func() {
+			for j := range 5 {
+				n := Note{ID: fmt.Sprintf("busy-%03d-%d", g, j), Body: "busy", Tags: []string{"go", "sql", "redis"}}
+				if err := c.Put(putCtx, n); err != nil {
+					errs <- err
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+	close(errs)
+	if err := <-errs; err != nil {
+		t.Fatalf("%d goroutines ran Puts at once, each pool has %d connections, and a Put failed: %v. "+
+			"Each Put holds a connection while it takes another: keep the lines that take a Put slot.", 8*conns, conns, err)
+	}
 }
 
 func TestErrors(t *testing.T) {

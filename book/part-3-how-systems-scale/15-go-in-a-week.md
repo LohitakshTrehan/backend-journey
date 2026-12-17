@@ -238,7 +238,7 @@ It prints both answers. If the Node app didn't start, it prints the Node app's e
 ## Break it
 
 1. **No id check.** Remove the `uuidPattern` check from `getNote`. The malformed-id test fails with `GET /notes/not-a-uuid: got 500, want 404`. Run the service and request that path: its log line shows the cause, `ERROR: invalid input syntax for type uuid: "not-a-uuid" (SQLSTATE 22P02)`.
-2. **Give the slot back without `defer`.** In `limitInFlight`, call `next.ServeHTTP(w, r)` and then take from the channel on the next line. The panic test fails with `after a handler panicked, the next request got 503: the panic skipped the code that gives the slot back. Use defer`. With a limit of 1, one crash makes the service refuse everything.
+2. **Give the slot back without `defer`.** In `limitInFlight`, call `next.ServeHTTP(w, r)` and then take from the channel on the next line. The panic test fails with `after a handler panicked, the next request got 503: the panic skipped the code that gives the slot back. Use defer`. With a limit of 1, one crash makes the service refuse everything. The process itself lives on: a panic is Go's version of `throw`, and `net/http` recovers a handler's panic, logs it and closes that connection, so only the slot is lost.
 3. **Count with a plain `int`.** Replace the channel with an `inFlight` counter that each request checks, increments and decrements. Without `-race`, usually only the gave-up test fails. With `go test -race`, the output shows `WARNING: DATA RACE` four to eight times, and three more tests fail with `race detected during execution of test`.
 4. **A deadlock nobody reports.** In `requireUser`, take a connection with `s.db.Acquire(r.Context())`, and keep it, with a deferred `Release`, while `next.ServeHTTP` runs. Start the service with a pool of one connection, `DATABASE_URL='postgres://localhost/notes_dev?pool_max_conns=1'`, and request a note. The request holds the only connection and waits for a second one. In this book's sandbox, `curl -m 5` gave up with `curl: (28) Operation timed out after 5002 milliseconds with 0 bytes received`, and the service logged `context canceled` when curl hung up, 5 seconds after the request began. Go reported nothing, because the server's other goroutines were still alive.
 
@@ -309,7 +309,7 @@ func slow(w http.ResponseWriter, r *http.Request) {
 }
 ```
 
-What happens to each goroutine it starts when the timeout wins, and how do you fix it?
+What happens to each goroutine it starts when the timeout wins, and how do you fix it? Done when a test that calls it 100 times, with an `expensiveCall` that takes 5 seconds, shows 100 more goroutines alive after 6 seconds, and none more with your fix.
 
 <details><summary>Answer</summary>
 

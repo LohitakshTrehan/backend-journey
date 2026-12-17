@@ -1,6 +1,6 @@
 # 16 · Storage engines
 
-You'll build the simplest storage engine real systems use, an append-only log with a hash index that writes fast, reads with one seek, survives a crash mid-write and reclaims space by compaction (Ref: DDIA: chapter 3 page 72-76). Then you'll see how LSM-trees and B-trees, the engines behind most databases, answer the same questions, including how Postgres reclaims the space its updates leave behind.
+You'll build the simplest storage engine real systems use, an append-only log with a hash index that writes fast, reads with one seek, survives a crash mid-write and reclaims space by compaction (Ref: DDIA: chapter 3 page 72-75). Then you'll see how LSM-trees and B-trees, the engines behind most databases, answer the same questions, including how Postgres reclaims the space its updates leave behind.
 
 ## You already use append-only logs
 
@@ -37,7 +37,7 @@ A successful `write()` doesn't mean the data is on disk. The operating system co
 
 A process crash doesn't. The page cache belongs to the kernel, not to your program, so it survives `kill -9`. In this book's sandbox, a program wrote 100,000 keys and never fsynced the file that held them, and was killed with `kill -9`; a fresh `Open` found all 100,000, three runs out of three. That's Break it 4.
 
-`fsync` makes the kernel write a file's data to the device, and waits until the device says it's stored. It, or a variant such as `fdatasync`, is the only way to make a write survive a power cut, and it's slow. Measured with this lab's benchmarks, on the sandbox's virtual disk, whose fsync skips the drive's own cache, so expect slower fsyncs on a laptop:
+`fsync` makes the kernel write a file's data to the device, and waits until the device says it's stored. It, or a variant such as `fdatasync`, is the usual way to make a write survive a power cut, and it's slow. Measured with this lab's benchmarks, on the sandbox's virtual disk, whose fsync skips the drive's own cache, so expect slower fsyncs on a laptop:
 
 | How `Put` writes | Time per Put, approximate |
 | --- | --- |
@@ -71,7 +71,7 @@ Chapter 4 promised a return to SSTables. An SSTable, a sorted string table, is a
 
 Writes can't arrive sorted, so they first go into a memtable, a sorted structure in memory, often a skip list (a sorted linked list with extra express links that skip ahead), and also to a log on disk, for crash recovery. When the memtable is full, it's written out as a new SSTable, and its log is thrown away. A read checks the memtable, then the newest SSTable, then older ones. A Bloom filter per SSTable, a small structure that can say "this key is definitely not here", saves reading files for keys they don't hold. The filter is an array of bits. Adding a key sets the bits at a few positions given by hashes of the key; a lookup checks those bits, and if any is 0, the key was never added. If all are 1, the key is probably there: about 10 bits per key gives roughly 1% false positives (Ref: DDIA: chapter 3 page 76-79).
 
-This design is the log-structured merge-tree, or LSM-tree. LevelDB and RocksDB use it, and so do Cassandra, HBase, and Google's Bigtable, whose paper introduced the terms SSTable and memtable. Engines differ mostly in how they compact. LevelDB and RocksDB use leveled compaction by default, and Cassandra and HBase default to size-tiered; each offers other strategies too. Size-tiered compaction merges several SSTables of similar size into one bigger one, so files grow in tiers: cheap on writes, but the biggest merge needs as much free disk again. Leveled compaction splits the keys into small SSTables in levels, each level about 10 times bigger than the one above, and moves data down a level at a time, so it compacts in small steps and uses less disk (Ref: DDIA: chapter 3 page 79).
+This design is the log-structured merge-tree, or LSM-tree. LevelDB and RocksDB use it, and so do Cassandra, HBase, and Google's Bigtable, whose paper introduced the terms SSTable and memtable. Engines differ mostly in how they compact. LevelDB uses leveled compaction, the only kind it has, and RocksDB uses it by default; Cassandra and HBase default to size-tiered. RocksDB, Cassandra and HBase offer other strategies too. Size-tiered compaction merges several SSTables of similar size into one bigger one, so files grow in tiers: cheap on writes, but the biggest merge needs as much free disk again. Leveled compaction splits the keys into small SSTables in levels, each level about 10 times bigger than the one above, and moves data down a level at a time, so it compacts in small steps and uses less disk (Ref: DDIA: chapter 3 page 79).
 
 ## B-trees: pages updated in place
 
@@ -97,7 +97,7 @@ SELECT pg_relation_size('t');
 | What happened | Table size |
 | --- | --- |
 | 10,000 separate updates of a column with no index | 8 KB, one page, in most runs; at most 40 KB |
-| 10,000 more, after indexing that column | 287 to 303 KB |
+| 10,000 more, after indexing that column | 280 to 296 KB, 35 to 37 pages; more on a busy machine |
 | Then `VACUUM` | The same |
 | Then `VACUUM FULL` | 8 KB |
 
@@ -117,14 +117,14 @@ Both engines write data more than once. A B-tree writes each change to the WAL a
 
 **Core, this week:**
 
-- **DDIA** chapter 3, section "Data Structures That Power Your Database", page 70-85: subsections "Hash Indexes", page 72-76, "SSTables and LSM-Trees", page 76-79, "B-Trees", page 79-83, and "Comparing B-Trees and LSM-Trees", page 83-85.
+- **DDIA** chapter 3, section "Data Structures That Power Your Database", page 70-85: subsections "Hash Indexes", page 72-75, "SSTables and LSM-Trees", page 76-79, "B-Trees", page 79-83, and "Comparing B-Trees and LSM-Trees", page 83-85.
 - **Jordan has no life** (YouTube): [How do Hash Indexes work?](https://www.youtube.com/watch?v=I1wQsY-Nh_k), [LSM Tree + SSTable Database Indexes](https://www.youtube.com/watch?v=ciGAVER_erw), [How do B-Tree Indexes work?](https://www.youtube.com/watch?v=Z2OaqmxiH20) and [Indexes Concluded](https://www.youtube.com/watch?v=QO7KTO-8RWM).
 - **AlgoMaster** System Design: [LSM Trees](https://algomaster.io/learn/system-design/lsm-trees), [B-Trees and B+ Trees](https://algomaster.io/learn/system-design/b-trees) and [Bloom Filters](https://algomaster.io/learn/system-design/bloom-filters). Operating Systems: [The Page Cache and Write-Back](https://algomaster.io/learn/operating-systems/the-page-cache) and [Durability and fsync](https://algomaster.io/learn/operating-systems/durability-and-fsync).
 - **Free:** [Bitcask: A Log-Structured Hash Table for Fast Key/Value Data](https://riak.com/assets/bitcask-intro.pdf), the six-page paper behind this lab.
 
 **Go deeper:**
 
-- **DDIA** chapter 3, sections "Other Indexing Structures", page 85-90, and "Column-Oriented Storage", page 95-103.
+- **DDIA** chapter 3, subsection "Other Indexing Structures", page 85-90, and sections "Transaction Processing or Analytics?", page 90-95, which sets up the fact tables that column stores serve, and "Column-Oriented Storage", page 95-103.
 - **Jordan has no life**: [Column Oriented Storage (with Parquet!)](https://www.youtube.com/watch?v=Zt7rqtJ3uWA), and [Bloom Filters](https://www.youtube.com/watch?v=a5pesP6ezRM) from the channel's older series.
 - **AlgoMaster** Operating Systems: [Crash Consistency](https://algomaster.io/learn/operating-systems/crash-consistency). SQL: [MVCC: Multi-Version Concurrency Control](https://algomaster.io/learn/sql-interview/mvcc). System Design: [Indexing](https://algomaster.io/learn/system-design/indexing). Newsletter: [How Databases Guarantee Durability](https://blog.algomaster.io/p/how-databases-guarantee-durability), [What are Bloom Filters and Where are they Used?](https://blog.algomaster.io/p/bloom-filters) and [A detailed guide on Database Indexes](https://blog.algomaster.io/p/a-detailed-guide-on-database-indexes).
 - **Free:** LevelDB's [implementation notes](https://github.com/google/leveldb/blob/main/doc/impl.md). Postgres on [Routine Vacuuming](https://www.postgresql.org/docs/16/routine-vacuuming.html), [Heap-Only Tuples](https://www.postgresql.org/docs/16/storage-hot.html) and [Write-Ahead Logging](https://www.postgresql.org/docs/16/wal-intro.html). SQLite's [Atomic Commit In SQLite](https://www.sqlite.org/atomiccommit.html). Dan Luu's [Files are hard](https://danluu.com/file-consistency/), and the paper it draws on, [All File Systems Are Not Created Equal](https://www.usenix.org/conference/osdi14/technical-sessions/presentation/pillai). The original [Log-Structured Merge-Tree paper](https://www.cs.umb.edu/~poneil/lsmtree.pdf), Google's [Bigtable paper](https://research.google/pubs/bigtable-a-distributed-storage-system-for-structured-data/), and [WiscKey](https://www.usenix.org/conference/fast16/technical-sessions/presentation/lu), which keeps values out of the LSM-tree.
@@ -331,11 +331,11 @@ Plain VACUUM marks dead rows' space as free inside the table's pages, so later i
 
 **2. An LSM-tree.** Turn the store into an LSM-tree: a sorted memtable in memory, with a log on disk; SSTables flushed in key order, each with a sparse index; and a compaction that merges sorted files. Add `Scan(start, end)`, which returns keys in order. Done when the lab's tests pass against it, with the tests that read segment files adapted, and a test shows `Scan` returning keys in order across the memtable and several SSTables.
 
-**3. A Bloom filter.** This store's hash index already answers a missing key without reading a file, so build this on Hard problem 2's LSM-tree, whose sparse indexes can't. Give each SSTable a Bloom filter of its keys, kept in memory. Done when 10,000 `Get`s of keys that don't exist read no SSTable at all in at least 99% of cases, counted with a hook, and your write-up gives the filter's size per key.
+**3. A Bloom filter.** This store's hash index already answers a missing key without reading a file, so build this on Hard problem 2's LSM-tree, whose sparse indexes can't. Give each SSTable a Bloom filter of its keys, kept in memory. Done when 10,000 `Get`s of keys that don't exist read no SSTable at all in at least 99% of cases, counted with a hook, and your write-up gives the filter's size per key. A missing key checks every SSTable's filter, so with N SSTables each one needs a false-positive rate of about 1%/N, which takes more bits per key than the lesson's 10.
 
 **4. Write amplification.** Count every byte the store writes to disk, compaction included, and divide by the bytes of keys and values that `Put` was given. Done when your write-up shows the ratio for a workload that overwrites each key 1, 10 and 100 times, with compaction after every 10,000 writes.
 
-**5. A lock held too briefly.** `Get` holds the read lock while it reads from the file, not only while it looks the key up. Suppose it released the lock right after the lookup. What could go wrong, and what would the error look like?
+**5. A lock held too briefly.** `Get` holds the read lock while it reads from the file, not only while it looks the key up. Suppose it released the lock right after the lookup. What could go wrong, and what would the error look like? Done when you've made it happen, with a copy of `Get` that unlocks early and a compaction running at the same time, and your write-up quotes the error.
 
 <details><summary>Answer</summary>
 

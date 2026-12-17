@@ -12,6 +12,8 @@ package demo;
 
 message Item {
   string title = 1;
+  map<string, Inner> parts = 13;
+  map<string, int32> sizes = 14;
   int32 count = 2;
   repeated string labels = 3;
   Inner inner = 4;
@@ -124,6 +126,8 @@ func TestCheckTypeChanges(t *testing.T) {
 		{"double to fixed64", "double weight = 6;", "fixed64 weight = 6;", []string{"demo.Item.weight = 6: changed type"}},
 		{"a map's values changed", "map<string, string> attrs = 7;", "map<string, int32> attrs = 7;", []string{"demo.Item.attrs = 7: changed type"}},
 		{"a map's keys changed", "map<string, string> attrs = 7;", "map<int32, string> attrs = 7;", []string{"demo.Item.attrs = 7: changed type"}},
+		{"a map's message values changed", "map<string, Inner> parts = 13;", "map<string, Other> parts = 13;", []string{"demo.Item.parts = 13: changed type"}},
+		{"a map's int32 values to int64", "map<string, int32> sizes = 14;", "map<string, int64> sizes = 14;", nil},
 		{"a map to one string", "map<string, string> attrs = 7;", "string attrs = 7;", []string{"demo.Item.attrs = 7: changed type"}},
 		{"a map to repeated strings", "map<string, string> attrs = 7;", "repeated string attrs = 7;", []string{"demo.Item.attrs = 7: changed type"}},
 		{"a map to repeated messages: fine in binary, but not in JSON", "map<string, string> attrs = 7;", "repeated Inner attrs = 7;", []string{"demo.Item.attrs = 7: changed type"}},

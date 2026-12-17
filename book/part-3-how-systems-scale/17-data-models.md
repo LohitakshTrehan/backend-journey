@@ -16,7 +16,7 @@ Normalized state is easy to update and awkward to render, and a nested blob is t
 
 ## Three kinds of relationship decide it
 
-The choice turns on the relationships in your data, which come in three kinds (Ref: DDIA: chapter 2 page 33-36). This chapter's app has all three:
+The choice turns on the relationships in your data, which come in three kinds (Ref: DDIA: chapter 2 page 30-36). This chapter's app has all three:
 
 - **One-to-many:** a note has many comments. They form a tree under the note, and a page loads the tree whole.
 - **Many-to-one:** many notes and comments share one author. The author's name lives in one place, and everything that shows it points there.
@@ -71,7 +71,7 @@ Google's Bigtable paper, in 2006, described a table as a sorted map: from a row 
 - **The partition key** decides where a row lives: which machines hold it, and which rows sit beside it. Every query names one partition, or a few.
 - **Clustering columns** sort the rows inside a partition, so "the newest 10 notes with this tag" is a read from the start of one partition.
 
-There are no joins. A query that filters on a column outside the key is refused unless you add `ALLOW FILTERING`, and a `SELECT` with no `WHERE` runs but reads every partition, so the lab's tests forbid both. So you start from the queries, not from the data: one table per query, keyed by what that query knows. Here is that method for one query of the lab, `NotesByTag`, which knows a tag and wants that tag's newest notes:
+There are no joins. A query that filters on a column outside the key is refused unless that column has an index or you add `ALLOW FILTERING`, and a `SELECT` with no `WHERE` runs but reads every partition. The lab's tests forbid all three. So you start from the queries, not from the data: one table per query, keyed by what that query knows. Here is that method for one query of the lab, `NotesByTag`, which knows a tag and wants that tag's newest notes:
 
 ```sql
 CREATE TABLE notes_by_tag (
@@ -94,7 +94,7 @@ Two Cassandra rules surprise people from SQL:
 - **Every write is an upsert.** An `INSERT` of a key that exists overwrites it silently; Cassandra's docs say there is "no means of knowing which action occurred". `IF NOT EXISTS` checks first, using Paxos, a consensus protocol (Chapter 23), and costs extra round trips between the replicas.
 - **A batch is not a transaction.** A logged batch makes sure all its writes eventually happen, and isolates them only within one partition. By default Cassandra refuses a batch over 50 KiB, so a big change takes several batches. Counters, the one kind of column you can increment, can't share a batch with other writes, and an increment that is retried counts twice.
 
-One name trips people up: wide-column is not column-oriented. Bigtable, HBase and Cassandra keep all of a row's columns together on disk, so they're still row stores. Column stores, built for analytics, keep each column in a file of its own, so a query that needs 3 columns of 100 reads only those 3 (Ref: DDIA: chapter 3 page 95-99).
+One name trips people up: wide-column is not column-oriented. Bigtable, HBase and Cassandra keep a row's columns together on disk, within each column family, so they're still row stores. Column stores, built for analytics, keep each column in a file of its own, so a query that needs 3 columns of 100 reads only those 3 (Ref: DDIA: chapter 3 page 95-99).
 
 ## What the lab measured
 
@@ -139,7 +139,7 @@ Real systems move between them. Discord stored its messages in MongoDB in 2015, 
 
 **Go deeper:**
 
-- **DDIA** chapter 2, sections "Query Languages for Data", page 42-49, and "Graph-Like Data Models", page 49-63. Chapter 3, section "Column-Oriented Storage", page 95-103, subsection "Column Compression": its box "Column-oriented storage and column families", page 99, says why wide-column isn't column-oriented.
+- **DDIA** chapter 2, sections "Query Languages for Data", page 42-48, and "Graph-Like Data Models", page 49-63. Chapter 3, section "Column-Oriented Storage", page 95-103, subsection "Column Compression": its box "Column-oriented storage and column families", page 99, says why wide-column isn't column-oriented.
 - **Jordan has no life**: [What's HBase and how does it compare to Cassandra?](https://www.youtube.com/watch?v=ouxCE6ViVpw), [BigTable](https://www.youtube.com/watch?v=x2MdvCTWh3o), [Amazon DynamoDB](https://www.youtube.com/watch?v=FeFYLKJQxTs), [How are Graph Databases So Fast??](https://www.youtube.com/watch?v=Sdw_D-Gllac) and [Facebook TAO](https://www.youtube.com/watch?v=O3gv5eYfaWU).
 - **AlgoMaster** System Design: [Key-Value Stores](https://algomaster.io/learn/system-design/key-value-stores), [Graph Databases](https://algomaster.io/learn/system-design/graph-databases) and [Common Database Types](https://algomaster.io/learn/system-design/database-types). SQL: [The Relational Model](https://algomaster.io/learn/sql-interview/relational-model), [Normalization](https://algomaster.io/learn/sql-interview/normalization), [Denormalization](https://algomaster.io/learn/sql-interview/denormalization) and [Working with JSON Data](https://algomaster.io/learn/sql-interview/working-with-json-data). System Design Interviews: [DynamoDB](https://algomaster.io/learn/system-design-interviews/dynamodb), [PostgreSQL](https://algomaster.io/learn/system-design-interviews/postgresql) and [Database Design](https://algomaster.io/learn/system-design-interviews/database-design). Newsletter: [SQL vs NoSQL: 7 Key Differences](https://blog.algomaster.io/p/sql-vs-nosql-7-key-differences), [15 Types of Databases](https://blog.algomaster.io/p/15-types-of-databases) and [How to Choose the Right Database](https://blog.algomaster.io/p/how-to-choose-the-right-database).
 - **Free:** Codd's [A Relational Model of Data for Large Shared Data Banks](https://www.seas.upenn.edu/~zives/03f/cis550/codd.pdf). Redux on [Normalizing State Shape](https://redux.js.org/usage/structuring-reducers/normalizing-state-shape). MongoDB on [embedding or referencing](https://www.mongodb.com/docs/manual/data-modeling/best-practices/#link-related-data), [multikey indexes](https://www.mongodb.com/docs/manual/core/indexes/index-types/index-multikey/), [the ESR guideline](https://www.mongodb.com/docs/manual/tutorial/equality-sort-range-guideline/) and [its limits](https://www.mongodb.com/docs/manual/reference/limits/). Cassandra's CQL [data definition](https://cassandra.apache.org/doc/5.0/cassandra/developing/cql/ddl.html), with static columns, and [data manipulation](https://cassandra.apache.org/doc/5.0/cassandra/developing/cql/dml.html), with batches and counters. Postgres's [JSON types](https://www.postgresql.org/docs/16/datatype-json.html). Google Cloud's [Bigtable overview](https://cloud.google.com/bigtable/docs/overview), its [schema design best practices](https://cloud.google.com/bigtable/docs/schema-design), and Spanner's [schemas overview](https://cloud.google.com/spanner/docs/schema-and-data-model), on interleaved tables. Discord's [How Discord Stores Billions of Messages](https://discord.com/blog/how-discord-stores-billions-of-messages) and [How Discord Stores Trillions of Messages](https://discord.com/blog/how-discord-stores-trillions-of-messages).
@@ -207,11 +207,11 @@ Every test passes, or is skipped because it needs the other stores. Note how `No
 
 ### Step 2: documents
 
-Write `mongo.go`. Design the note document first, as Go structs with `bson` tags, then the methods; the comments in the starter say what each needs. Run `STORES=mongodb go test ./...` as you go. Two tests check the shape of your work: `TestNotePageReadsOnce` wants the page from one call, and `TestMongoQueriesUseIndexes` asks MongoDB's query planner how it runs each of your queries, and fails on a collection scan or a sort in memory. `TestNotesByTagReadsOnce` also checks that a list reads no more notes than its limit.
+Write `mongo.go`. Design the note document first, as Go structs with `bson` tags, then the methods; the comments in the starter say what each needs. Run `STORES=mongodb go test ./...` as you go. The Go driver's guides show each call you need. A [projection](https://www.mongodb.com/docs/drivers/go/current/crud/query/project/) names the fields a query returns, so a list doesn't read whole documents. An [array update](https://www.mongodb.com/docs/drivers/go/current/crud/update/embedded-arrays/) with an array filter changes only the elements that match it. An [aggregation](https://www.mongodb.com/docs/drivers/go/current/aggregation/) is a pipeline of stages that runs inside the server, such as an unwind stage, which makes one document per array element, and a group stage. Two tests check the shape of your work: `TestNotePageReadsOnce` wants the page from one call, and `TestMongoQueriesUseIndexes` asks MongoDB's query planner how it runs each of your queries, and fails on a collection scan or a sort in memory. `TestNotesByTagReadsOnce` also checks that a list reads no more notes than its limit.
 
 ### Step 3: wide-column
 
-Design the Cassandra tables on paper before you write any code: for each read, what it knows, which becomes the partition key, and what order it wants, which becomes the clustering columns. Then fill `cassandraSchema` and write the methods. This is the starter's schema, with the method in its comment:
+Design the Cassandra tables on paper before you write any code: for each read, what it knows, which becomes the partition key, and what order it wants, which becomes the clustering columns. Then fill `cassandraSchema` and write the methods, with [gocql](https://pkg.go.dev/github.com/apache/cassandra-gocql-driver/v2), the Go driver for Cassandra: a `Batch` groups writes, and `Iter` and `Scan` read rows. This is the starter's schema, with the method in its comment:
 
 ```go
 // cassandraSchema is run by Setup, one statement at a time.
@@ -308,11 +308,11 @@ Checking would mean reading before every write, and Cassandra's writes are fast 
 
 <details><summary>Answer</summary>
 
-Cassandra refuses to mix counter updates with other writes in one batch: `Counter and non-counter mutations cannot exist in the same batch`. Its docs also say counter updates are not idempotent. A retry after a timeout, when the first attempt had in fact succeeded, adds the increments twice. Counters suit approximate numbers; exact ones need a recount from the notes, or Chapter 10's idempotency keys.
+Cassandra refuses to mix counter updates with other writes in one batch: `Counter and non-counter mutations cannot exist in the same batch`. Its docs also say counter updates are not idempotent. A retry after a timeout, when the first attempt had in fact succeeded, adds the increments twice. Counters suit approximate numbers, and an idempotency key can't guard one, because a counter update can't be conditional: `Conditional updates are not supported on counter tables`. For an exact count, write one row per note and tag to an ordinary table, whose upserts are safe to retry, and count those rows.
 
 </details>
 
-**5. The document model is awkward for many-to-many relationships, because a document can't nest something that many other documents share (Ref: DDIA: chapter 2 page 38). The notes app has one. Which is it, and how does each store handle it?**
+**5. The document model is awkward for many-to-many relationships, because a document can't nest something that many other documents share (Ref: DDIA: chapter 2 page 38-39). The notes app has one. Which is it, and how does each store handle it?**
 
 <details><summary>Answer</summary>
 

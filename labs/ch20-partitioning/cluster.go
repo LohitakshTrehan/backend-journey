@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -48,14 +49,34 @@ func Setup(ctx context.Context, shard *pgxpool.Pool) error {
 // Cluster spreads notes across shards, each shard its own Postgres database. route decides which
 // shard owns each note, by the note's ID, and each tag's global index entries, by tagKey(tag).
 type Cluster struct {
-	shards map[string]*pgxpool.Pool
-	route  Partitioner
+	shards   map[string]*pgxpool.Pool
+	route    Partitioner
+	putSlots chan struct{} // see putSlot
 }
 
 // NewCluster returns a cluster over shards, named by the names route returns. shards may hold more
 // shards than route uses yet, ready for Rebalance.
 func NewCluster(shards map[string]*pgxpool.Pool, route Partitioner) *Cluster {
-	return &Cluster{shards: shards, route: route}
+	slots := math.MaxInt
+	for _, pool := range shards {
+		slots = min(slots, int(pool.Config().MaxConns)-1)
+	}
+	return &Cluster{shards: shards, route: route, putSlots: make(chan struct{}, max(slots, 1))}
+}
+
+// putSlot waits for one of the cluster's Put slots, and returns the function that gives it back.
+// A Put holds a connection to its note's shard for its whole transaction, and meanwhile takes a
+// second connection to write the global index, sometimes from the same shard's pool. If every
+// connection of two pools were held by Puts each waiting for the other pool, none could go on: the
+// pools would deadlock. With fewer Puts at once than any pool has connections, a pool always has one
+// to spare.
+func (c *Cluster) putSlot(ctx context.Context) (release func(), err error) {
+	select {
+	case c.putSlots <- struct{}{}:
+		return func() { <-c.putSlots }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // shard returns the pool of the shard named name.
@@ -95,16 +116,28 @@ func normalize(tags []string) []string {
 //
 // TODO:
 //  1. tags := normalize(n.Tags). Store the note with those tags, sorted and without duplicates.
-//  2. On the shard that owns n.ID, in one transaction (pgx.BeginFunc): read the note's old tags, if it
-//     exists, with SELECT ... FOR UPDATE, which locks its row; insert it or update it (INSERT ... ON
-//     CONFLICT (id) DO UPDATE); delete its local_tags rows and insert one per tag.
+//  2. On the shard that owns n.ID, in one transaction (pgx.BeginFunc): lock the note's row and read
+//     its old tags. SELECT ... FOR UPDATE locks a row that exists, but a new note has no row yet, so
+//     two first Puts of one ID would both read no old tags, and the global index would keep the
+//     loser's tags. So create the row if it's missing, which locks it either way, and read its tags
+//     in the same statement: INSERT INTO notes (id, body) VALUES ($1, $2) ON CONFLICT (id) DO UPDATE
+//     SET tags = notes.tags RETURNING tags, with n.Body as $2. Of two first Puts, the second waits
+//     for the first to commit, then reads the first one's tags.
+//     Then store the note (INSERT ... ON CONFLICT (id) DO UPDATE); delete its local_tags rows and
+//     insert one per tag.
 //  3. Still inside that transaction function, so the row lock keeps two Puts of one note in turn: for
 //     each old tag it no longer has, delete its global_tags row on the shard that owns tagKey(tag);
 //     for each tag it has, insert one there (ON CONFLICT DO NOTHING).
 //
 // Step 3 writes to other shards, outside the note's transaction: the lesson explains why that is
-// normal for a global index, and what it costs.
+// normal for a global index, and what it costs. Keep the first lines, which take a Put slot (see
+// putSlot).
 func (c *Cluster) Put(ctx context.Context, n Note) error {
+	release, err := c.putSlot(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
 	return errNotWritten
 }
 
@@ -117,11 +150,12 @@ func (c *Cluster) Get(ctx context.Context, id string) (Note, error) {
 
 // ByTagLocal returns the IDs of the notes with this tag, sorted and each once, from the local indexes:
 // it asks every shard at the same time, and merges their answers. A Rebalance that stopped partway can
-// leave a note on two shards, so the same ID can come back twice.
+// leave copies of notes on shards that don't own them, and Puts since then update only the owner's
+// copy, so a shard's answer counts only for the notes that c.route says it owns.
 //
 // TODO: start one goroutine per shard in c.names() (a sync.WaitGroup's Go method starts and counts
-// one), each querying its shard's local_tags. Guard the shared result with a sync.Mutex, keep the
-// first error, then sort the merged IDs and drop duplicates (slices.Compact).
+// one), each querying its shard's local_tags and keeping the IDs whose owner, c.route.Owner(id), is
+// that shard. Guard the shared result with a sync.Mutex, keep the first error, then sort the IDs.
 func (c *Cluster) ByTagLocal(ctx context.Context, tag string) ([]string, error) {
 	return nil, errNotWritten
 }
