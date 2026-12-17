@@ -1,0 +1,310 @@
+# 18 · Encoding and schema evolution
+
+Every message your code writes will be read by code written before it or after it. You'll take Chapter 10's protobuf schema apart byte by byte, change it so that old clients keep working, and build the checker that tells a safe change from a breaking one.
+
+## You already ship to old clients
+
+A single-page app stays open in a browser tab for days. When you deploy a new API, yesterday's JavaScript calls it, and when you deploy new JavaScript, it may meet yesterday's API on a server that hasn't been updated yet. The backend has the same problem everywhere, and DDIA names its two halves: backward compatibility, where new code reads what old code wrote, and forward compatibility, where old code reads what new code wrote.
+
+| Where it happens | Old writer, new reader | New writer, old reader |
+| --- | --- | --- |
+| A rolling deploy of Chapter 13's three copies | A request from a new copy to an old one | And the other way round, for a few minutes |
+| A browser tab or a mobile app | An old app's request reaches a new server | A new server's answer reaches an old app, for weeks |
+| A job queue, as in Chapter 9 | A job queued before the deploy, run after it | A job queued by a new copy, run by an old worker |
+| A database | A row written years ago, read today | A row written by new code, read and rewritten by old code still running |
+
+DDIA sums up the last row as "data outlives code". You can replace every server in minutes; the bytes already stored stay in their old shape until something rewrites them.
+
+## Text formats and their quiet problems
+
+JSON is readable and everywhere, and that's why Chapter 10's REST API uses it. DDIA lists what it leaves out. JSON has numbers, but no integers: a parser that uses doubles, as JavaScript does, silently rounds any integer above 2^53. Twitter's API sent each tweet's 64-bit id twice, as a number and as a string, for that reason, and ProtoJSON writes every 64-bit integer as a string. JSON has no bytes either, so binary data goes in as Base64, a third bigger. And nothing in the data says what it should contain.
+
+Language-specific formats, such as Java's serialization or Python's `pickle`, are worse: they tie the data to one language, and decoding them can run arbitrary code. Binary formats with a schema answer all of this, and they are smaller. DDIA encodes one small record in each format. Two of its numbers were reproduced for this chapter, the JSON and the Protocol Buffers sizes:
+
+| Format | Bytes for DDIA's example record |
+| --- | --- |
+| JSON, without whitespace | 81 |
+| MessagePack, a binary JSON | 66 |
+| Thrift, BinaryProtocol | 59 |
+| Thrift, CompactProtocol | 34 |
+| Protocol Buffers | 33 |
+| Avro | 32 |
+
+The binary JSONs save little, because they still spell out every field name in every record. Thrift, Protocol Buffers and Avro save more by leaving the names in the schema.
+
+## Protobuf on the wire
+
+A protobuf message is a list of fields. Each field starts with a tag, `field_number << 3 | wire_type`, written as a varint: 7 bits per byte, the low bits first, with the top bit set on every byte but the last. The wire type says how the value is laid out, and that's all a reader needs to skip a field it doesn't know:
+
+| Wire type | Number | Used for | Layout |
+| --- | --- | --- | --- |
+| `VARINT` | 0 | `int32`, `int64`, `uint32`, `uint64`, `sint32`, `sint64`, `bool`, enums | One varint |
+| `I64` | 1 | `fixed64`, `sfixed64`, `double` | 8 bytes, little-endian |
+| `LEN` | 2 | `string`, `bytes`, messages, packed repeated numbers | A varint length, then the bytes |
+| `I32` | 5 | `fixed32`, `sfixed32`, `float` | 4 bytes, little-endian |
+
+Wire types 3 and 4 marked the start and end of groups, which are deprecated. Field numbers run from 1 to 536,870,911, which is 2^29 - 1, and 19,000 to 19,999 are reserved for protobuf itself. This is a note from Chapter 10's schema, as this chapter's lab prints it with your decoder:
+
+```text
+34 bytes: 0a 07 6e 6f 74 65 73 2f 31 12 07 45 6e 67 69 6e 65 73 22 02 64 62 22 02 67 6f 2a 06 08 80 a4 a7 da 06
+field 1, Len, 7 bytes: "notes/1"
+field 2, Len, 7 bytes: "Engines"
+field 4, Len, 2 bytes: "db"
+field 4, Len, 2 bytes: "go"
+field 5, Len, 6 bytes, a message?
+  field 1, Varint: 1800000000
+```
+
+`0a` is field 1 with wire type 2: `1 << 3 | 2` is 10. A repeated field is the same field number again, once per element. A message inside a message, such as the `Timestamp` in field 5, is a `LEN` field whose bytes are another message. The field names, `name`, `title` and `tags`, appear nowhere. Compact JSON with the same fields takes 91 bytes.
+
+Two rules follow from the bytes. A name never travels, so renaming a field can't break a binary reader. A number is the only identity a field has, so changing it, or reusing a deleted one, makes old bytes mean something else.
+
+## Rules for changing a schema
+
+Each change is safe or not three times over: for binary readers, for JSON readers, and for code generated from the schema. The protobuf docs list the binary and JSON rules, and Google's AIP-180 adds the third, for public APIs:
+
+| Change | Binary | ProtoJSON | Generated code |
+| --- | --- | --- | --- |
+| Add a field with a new number | Safe: old readers skip it, new readers see its default | Safe, if old readers ignore unknown keys | Safe |
+| Delete a field | Safe, if nothing reuses its number: reserve it | Breaks: a client that still sends it gets a parse error | Breaks code that uses it |
+| Rename a field | Safe: names never travel | Breaks, unless `json_name` keeps the old name | Breaks: `GetTitle()` is gone |
+| `int32` to `int64` | Compatible, but old readers truncate big values | Compatible, with the same truncation | Breaks |
+| `string` to `bytes` | Compatible, while the bytes are valid UTF-8 | Breaks: JSON sends bytes as Base64 | Breaks |
+| Singular to repeated | Compatible for strings and messages: old readers keep the last string, or merge the messages | Breaks: a value becomes an array | Breaks |
+| Reuse a deleted field's number | Breaks: old bytes mean something else | Unaffected: JSON uses names | Compiles, which is the danger |
+
+The tool most teams use to check this is `buf breaking`, which compares a schema with its last version and has a category for each level. `WIRE` checks binary only, and `WIRE_JSON` adds JSON, which buf recommends as a minimum. `FILE`, the strictest and the default, also protects generated code. The checker you'll build in the lab works at roughly the `WIRE_JSON` level. Its rules come from the binary list, plus two from ProtoJSON: string and bytes differ, and cardinality matters. It is more lenient in one place. It accepts a rename that keeps the JSON name, while buf's `WIRE_JSON` reports it, because ProtoJSON parsers also accept a field's own name, and the text format uses it.
+
+## The round trip through old code
+
+Adding a field is safe for an old reader, as long as that reader doesn't write the message back. DDIA's Figure 4-7 shows the trap. Old code reads a record that new code wrote, changes one field, and writes it back. If the old code decoded into its own objects and encoded those, every field it didn't know is gone.
+
+![Binary keeps what an old client cannot read; JSON loses it](../images/ch18-round-trip.png)
+
+Protobuf's binary format avoids this by keeping unknown fields: Go's `proto.Unmarshal` stores the bytes of fields it doesn't know, and `proto.Marshal` writes them back. JSON can't. The protobuf docs say that serializing to JSON loses unknown fields, and Go's `protojson.Unmarshal` refuses a key it doesn't know unless you set `DiscardUnknown`. So the binary path survives an old client, and the JSON path either fails or loses data. Go's `protojson` also adds random spaces to its output on purpose, different in each build of your program, so that nobody compares its bytes.
+
+## Avro: names instead of numbers
+
+Avro, from the Hadoop world, has no field numbers at all. A record is just its values, in the schema's order, with nothing to mark where a field starts. That's why it's the smallest in DDIA's table, and why a reader needs the exact schema the data was written with. Avro calls it the writer's schema, and the code reading it has its own, the reader's schema. Avro resolves the two by field name: a field only the reader knows takes its default, and a field only the writer knows is skipped. So in Avro, a field you add or remove must have a default value.
+
+The writer's schema has to reach the reader somehow. A file stores it once at the start. A Kafka topic usually stores a small schema id in each message, and a schema registry maps the id to the schema. Protobuf needs none of this, because each field carries its number and wire type, and that is the trade: a few bytes per field, against a registry to run.
+
+## Three ways data flows
+
+DDIA ends the chapter with the three ways data moves between processes, and each has met you already:
+
+| Dataflow | Who must stay compatible | In this book |
+| --- | --- | --- |
+| Through a database | Every version that ever wrote a row, and every version that reads it | Chapter 6's migration added `owner_id` as a column that can be null, so older notes still read, with no owner |
+| Through services | Every client version still running, against every server version | Chapter 10's `notes.v1` package: the major version AIP-185 asks for |
+| Through messages | Producers and consumers, deployed at different times | Chapter 9's jobs, queued by one version and run by another |
+
+A major version, such as `v1` becoming `v2`, is the escape hatch when a change can't be compatible. Both versions then run side by side until the last client moves, so it's expensive, and the rules above exist to make it rare.
+
+## Read alongside
+
+**Core, this week:**
+
+- **DDIA** chapter 4, section "Formats for Encoding Data": "Language-Specific Formats", "JSON, XML, and Binary Variants", "Thrift and Protocol Buffers", "Avro" and "The Merits of Schemas". Then section "Modes of Dataflow", subsection "Dataflow Through Databases".
+- **Jordan has no life** (YouTube): [Data Serialization Frameworks](https://www.youtube.com/watch?v=E7Gk8etqkgU), first met in Chapter 10.
+- **AlgoMaster** API Design: [Protocol Buffers](https://algomaster.io/learn/api-design/protocol-buffers), [Schema Evolution](https://algomaster.io/learn/api-design/schema-evolution) and [Backward-Compatible API Design](https://algomaster.io/learn/api-design/backward-compatible-api-design). Kafka: [Serialization Formats: JSON, Avro, and Protobuf](https://algomaster.io/learn/kafka/serialization-formats-json-avro-and-protobuf) and [Schema Evolution and Compatibility](https://algomaster.io/learn/kafka/schema-evolution-and-compatibility).
+- **Free:** the protobuf docs on the [encoding](https://protobuf.dev/programming-guides/encoding/), on updating a message type in the [proto3 language guide](https://protobuf.dev/programming-guides/proto3/), and on the [ProtoJSON format](https://protobuf.dev/programming-guides/json/).
+
+**Go deeper:**
+
+- **DDIA** chapter 4, section "Modes of Dataflow", subsections "Dataflow Through Services: REST and RPC" and "Message-Passing Dataflow".
+- **AlgoMaster** API Design: [API Versioning Strategies](https://algomaster.io/learn/api-design/api-versioning-strategies) and [REST vs gRPC vs Thrift for Microservices](https://algomaster.io/learn/api-design/rest-vs-grpc-vs-thrift-for-microservices). Kafka: [Schema Registry Concepts](https://algomaster.io/learn/kafka/schema-registry-concepts) and [Event Versioning and Contract Evolution](https://algomaster.io/learn/kafka/event-versioning-and-contract-evolution). Microservices: [gRPC and Protocol Buffers](https://algomaster.io/learn/microservices/grpc-and-protocol-buffers). Computer Networks: [gRPC and Protocol Buffers](https://algomaster.io/learn/computer-networks/grpc-and-protobuf). System Design: [Schema Migrations](https://algomaster.io/learn/system-design/schema-migrations). Go: [JSON with Structs](https://algomaster.io/learn/go/json-with-structs), [Struct Tags for JSON](https://algomaster.io/learn/go/struct-tags-json) and [gob Encoding](https://algomaster.io/learn/go/gob-encoding).
+- **Free:** Martin Kleppmann's [Schema evolution in Avro, Protocol Buffers and Thrift](https://martin.kleppmann.com/2012/12/05/schema-evolution-in-avro-protocol-buffers-thrift.html). The protobuf [Proto Best Practices](https://protobuf.dev/best-practices/dos-donts/). Google's [AIP-180: Backwards compatibility](https://google.aip.dev/180) and [AIP-185: API Versioning](https://google.aip.dev/185). Buf's [Detecting breaking changes](https://buf.build/docs/breaking/) and its [rules and categories](https://buf.build/docs/breaking/rules/). The [Avro specification](https://avro.apache.org/docs/1.12.0/specification/), on schema resolution. [RFC 8259](https://www.rfc-editor.org/rfc/rfc8259), JSON's own spec, on numbers. Go's [protowire](https://pkg.go.dev/google.golang.org/protobuf/encoding/protowire) and [protojson](https://pkg.go.dev/google.golang.org/protobuf/encoding/protojson) packages, and [protocompile](https://pkg.go.dev/github.com/bufbuild/protocompile), which compiles `.proto` files in Go.
+
+## Lab
+
+This lab stands alone, in Go. From the repo root:
+
+```bash
+cd labs/ch18-schema-evolution
+go test ./...
+```
+
+The folder is a Go module, `evolution`. It compiles `.proto` files inside the tests with protocompile, so you don't need `protoc`:
+
+- `schema.go`, which loads and compiles a `.proto` file; complete
+- `wire.go` and `check.go`, the starters
+- `old/notes.proto`, Chapter 10's schema, unchanged; and `new/notes.proto`, a copy for you to change
+- `wire_test.go`, `check_test.go`, `evolve_test.go` and `helpers_test.go`, the 14 tests
+- `cmd/wire`, which prints a note's bytes and fields, and `cmd/check`, which compares two schemas with your `Check`
+
+All 14 tests fail. The tests build messages from the `.proto` files at run time, so editing `new/notes.proto` is all it takes to test a new schema.
+
+### Step 1: read the wire
+
+Write `Decode` in `wire.go`. It splits an encoded message into its fields, with no schema. The starter lists the rules, and the tests check every wire type, bad input, and agreement with Go's own `protowire` package on random messages and every prefix of them. Run `go test -run Decode ./...`, then look at a note:
+
+```bash
+go run ./cmd/wire
+```
+
+### Step 2: the checker
+
+Write `Check` in `check.go`. This is the starter's comment, with the rules in the order to apply them:
+
+```go
+// Check compares the old version of a schema with the new one, and returns every change that breaks
+// compatibility, in the order the old schema declares its messages and fields. A message is matched
+// by its full name, and a field by its number: the number is what travels on the wire.
+//
+// TODO: write it. For each message of the old schema (messages(old) lists them, nested ones too),
+// find the new message with the same full name. If there is none, report DeletedMessage. Otherwise,
+// for each old field, find the new field with the same number (Fields().ByNumber), and report the
+// first of these that applies, if any:
+//  1. There is none, and the number isn't in the new message's ReservedRanges(): DeletedField.
+//  2. Its type is in another group: ChangedType. These read each other's values the same way, in
+//     binary and in JSON: int32, int64, uint32, uint64, bool and enums; sint32 and sint64; fixed32
+//     and sfixed32; fixed64 and sfixed64; a message only with the same message (compare full
+//     names). String, bytes, float and double each go only with themselves.
+//  3. IsList() or IsMap() changed: ChangedCardinality.
+//  4. JSONName() changed: ChangedJSONName.
+func Check(old, new protoreflect.FileDescriptor) []Problem {
+	return nil
+}
+```
+
+Run `go test -run Check ./...`. Then compare the two schemas, which are still the same:
+
+```bash
+go run ./cmd/check old/notes.proto new/notes.proto
+```
+
+It prints `no breaking changes`.
+
+### Step 3: evolve the schema
+
+Change `new/notes.proto`. The change list is at the top of its `Note`:
+
+```protobuf
+// The numbers are each field's tag on the wire. Never reuse or renumber one (Chapter 18).
+//
+// TODO, Chapter 18: change this schema so that it does these four things, and old clients, binary and
+// JSON, keep working. The tests look for these exact names.
+//   1. A note can be pinned: a bool named pinned.
+//   2. The code calls the title "headline" now: rename the field to headline, but JSON clients
+//      still send and receive "title".
+//   3. Each tag gets a color: a new message Tag, with strings name and color, and a repeated field
+//      tag_details of Tags. Clients that only know tag names must still find them where they were.
+//   4. Nothing else changes.
+message Note {
+```
+
+Three tests read old data with your schema, and data written with your schema with Chapter 10's, in binary and in JSON. The binary test also lets an old client edit a new note and write it back, and checks that `pinned` and `tag_details` survive. The last test runs your `Check` on your own schema. Then look at what an old client skips:
+
+```bash
+go run ./cmd/wire new
+```
+
+### Step 4: everything
+
+```bash
+go vet ./...
+go test -race ./...
+```
+
+All 14 tests pass.
+
+<details><summary>Hint 1: reading a varint</summary>
+
+Keep a `uint64` and a shift. For each byte, OR its low 7 bits, `b & 0x7f`, into the value at the shift, and add 7 to the shift. Stop at the first byte below `0x80`. Count the bytes as you go: running out of input is `ErrTruncated`, and an 11th byte, or a 10th byte above 1, is `ErrInvalid`.
+
+</details>
+
+<details><summary>Hint 2: comparing two descriptors</summary>
+
+`messages(fd)` lists every message, nested ones too. Index the new schema's messages by `FullName()`. For each old field, `newMessage.Fields().ByNumber(oldField.Number())` finds its successor, or returns `nil`. `newMessage.ReservedRanges().Has(number)` says whether a deleted number is reserved. For a message field, compare `Message().FullName()`, not only `Kind()`.
+
+</details>
+
+<details><summary>Hint 3: renaming without breaking JSON</summary>
+
+`string headline = 2 [json_name = "title"];` changes the name your code uses and keeps the one JSON clients send. For the colors, keep `repeated string tags = 4;` as it is, and add the new field under a new number: old clients still find the names where they always were.
+
+</details>
+
+## Break it
+
+1. **Rename without `json_name`.** Make it `string headline = 2;`. The JSON test fails with `the new schema can't read an old client's JSON` and a message that ends `unknown field "title"`, and `go run ./cmd/check old/notes.proto new/notes.proto` prints `notes.v1.Note.title = 2: changed JSON name`. Binary clients are fine; JSON clients broke. Even with `json_name`, AIP-180 would not allow this rename in a public API, because generated code changes.
+2. **Reuse a number.** Delete `update_time = 6` and add `string color = 6;`. Reading an old note now fails with `proto: field notes.v1.Note.color contains invalid UTF-8`: the old timestamp's bytes arrive as a string. The checker prints `notes.v1.Note.update_time = 6: changed type`. With a `bool` instead of a `string`, Go doesn't even fail: the wire type doesn't match, so it sets the old bytes aside as an unknown field, and the new field reads `false`.
+3. **A strict JSON client.** In `TestJSONClients`, read the new JSON with plain `protojson.Unmarshal`, without `DiscardUnknown`. It fails with `an old JSON client can't read the new JSON` and a message that ends `unknown field "pinned"`. Every field you add breaks a client like this.
+4. **Trust the length.** In `Decode`, take a `LEN` field's bytes without checking that they fit. The bad-input test panics: `runtime error: slice bounds out of range [:6] with capacity 2`. A decoder reads data from strangers, so every length it's given is a claim to check.
+
+## Check
+
+**1. Why can a protobuf field be renamed but never renumbered?**
+
+<details><summary>Answer</summary>
+
+The bytes carry the number and never the name. A renamed field reads the same old bytes, as long as only binary readers are involved. A renumbered field is, to every reader, a deleted field plus a new one: old bytes under the old number become unknown to new code, and new bytes under the new number become unknown to old code. JSON and generated code are another matter, since both use the name.
+
+</details>
+
+**2. An old client reads a note as JSON, changes its title and sends the whole note back as JSON. What happens to `pinned`, and why doesn't the binary path lose it?**
+
+<details><summary>Answer</summary>
+
+The JSON client either fails on the unknown key, with Go's default `protojson`, or skips it, with `DiscardUnknown`; either way its copy has no `pinned`, so the note it sends back has none. That's DDIA's Figure 4-7. A binary client keeps the bytes of fields it doesn't know and writes them back unchanged. To keep JSON safe, have clients send only the fields they changed, as a PATCH with a field mask (AIP-134) does.
+
+</details>
+
+**3. You change `int32 count = 3` to `int64 count = 3`. When is it safe, and what does an old reader do with a count of 2^40?**
+
+<details><summary>Answer</summary>
+
+The bytes are compatible: both are varints, and new code reads old values exactly. An old reader truncates a value that doesn't fit, so 2^40 becomes 0, its low 32 bits. It's safe only if you deploy every reader first and write large values afterwards, which you can manage inside one organization. AIP-180 forbids it in public APIs anyway, because the generated code's type changes.
+
+</details>
+
+**4. Avro has no field numbers. How does an Avro reader match the writer's fields, and what must a field you add have?**
+
+<details><summary>Answer</summary>
+
+By name, using two schemas: the writer's, which must travel with the data or be found in a registry, and the reader's own. A field the reader has and the writer didn't takes the reader's default, so a new field needs a default for new readers to read old data. Removing a field needs a default too, for old readers to read new data.
+
+</details>
+
+**5. Every client now reads `tag_details`. When can `repeated string tags = 4` be deleted, and what must the schema say afterwards?**
+
+<details><summary>Answer</summary>
+
+Only when nothing reads it: no client still running, no old app on someone's phone, and no stored bytes that a reader will expect to find it in, since data outlives code. Then delete it and write `reserved 4;` and `reserved "tags";`, so no later field can take the number, or the JSON name.
+
+</details>
+
+## Hard problems
+
+**1. Run `buf breaking`.** Install buf (`brew install bufbuild/buf/buf`), put both versions of the schema in a git repository, and run `buf breaking` against the old commit with the `WIRE`, `WIRE_JSON` and `FILE` categories. Done when your write-up lists, for each category, what buf reports on your schema and on Break it 1 and 2, and explains each finding that your `Check` misses or adds.
+
+**2. The same evolution in Avro.** Describe the v1 note in an Avro schema and write records with a Go Avro library, such as `github.com/hamba/avro/v2`. Then evolve it as in Step 3. Done when tests read v1 records with the v2 schema and v2 records with the v1 schema, and a third test shows a field added without a default breaking one direction.
+
+**3. Version a job.** Chapter 9's import jobs are JSON in a Redis stream. Add a field to the job, say a priority, so that an old worker still running during a deploy handles new jobs, and a new worker handles old ones still in the stream. Done when a test runs both workers against one stream holding jobs of both versions, and every job finishes.
+
+**4. Store protobuf in Postgres.** Keep notes as protobuf bytes in a `bytea` column, written by the v1 schema, and read them with v2. Then plan the removal of `tags`, field 4, over as many releases as it takes. Done when a test reads v1 rows with v2 code and back, and your write-up lists each release, what it writes and reads, and how to roll each one back.
+
+**5. Why is -1 ten bytes?** As an `int32`, -1 encodes as 10 bytes; as an `sint32`, it's 1 byte. Explain both, and say when each type is the better choice.
+
+<details><summary>Answer</summary>
+
+An `int32` is written as a 64-bit varint, sign-extended, so -1 is 64 one-bits, and a varint carries 7 bits per byte: 10 bytes. Encoding it as 64 bits keeps it compatible with `int64`. An `sint32` first applies zigzag encoding, which maps 0, -1, 1, -2 to 0, 1, 2, 3, so small negative numbers become small varints: -1 is 1, one byte. Use `sint32` for fields that are often negative, and `int32` for those that are rarely negative. The two aren't compatible with each other, so the choice is made once.
+
+</details>
+
+## Write-up
+
+In `notes/ch18.md`, decode one message by hand: pick a note, write its bytes from `cmd/wire`, and label each one. Then write the rule you'd give your team for changing a `.proto` file, with one example of a change that is safe for binary readers and breaks JSON ones.
+
+## At work
+
+For an API or a message format your team owns:
+
+1. Find where its schema lives: `.proto` files, an OpenAPI spec, a JSON schema, or only the code.
+2. Find what stops a breaking change: a tool like `buf breaking` in CI, a review rule, or nothing.
+3. Find its oldest client still running, and how long a stored message or row stays in its original encoding.
+4. Ask its owners about the last breaking change that shipped, and how it was found.
+
+Log what you found, without system names.

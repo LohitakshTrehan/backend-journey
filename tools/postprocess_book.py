@@ -29,6 +29,8 @@ DIAGRAMS = {
     'One thread runs your JavaScript': 'ch14-event-loop.png',
     'Two limits stand between': 'ch15-two-limits.png',
     'Writes append, the index finds': 'ch16-log-store.png',
+    'The same notes, three shapes': 'ch17-data-shapes.png',
+    'Binary keeps what an old client': 'ch18-round-trip.png',
 }
 
 
@@ -103,6 +105,9 @@ LINKS = {
         (f'| {name} |', f'| [{name}]({file}) |') for name, file in [
             ('15 \u00b7 Go in a week', '15-go-in-a-week.md'),
             ('16 \u00b7 Storage engines', '16-storage-engines.md'),
+            ('17 \u00b7 Data models', '17-data-models.md'),
+            ('18 \u00b7 Encoding and schema evolution', '18-encoding-and-schema-evolution.md'),
+            ('19 \u00b7 Replication', '19-replication.md'),
         ]
     ],
 }

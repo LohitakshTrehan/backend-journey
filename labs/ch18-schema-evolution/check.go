@@ -41,18 +41,17 @@ func (p Problem) String() string {
 // compatibility, in the order the old schema declares its messages and fields. A message is matched
 // by its full name, and a field by its number: the number is what travels on the wire.
 //
-// TODO: write it. For each message of the old schema (messages(old) lists them, nested ones too):
-//   - If the new schema has no message of that full name: DeletedMessage.
-//   - Then, for each of its fields, find the new field with the same number (Fields().ByNumber):
-//   - None, and the number isn't in the new message's ReservedRanges(): DeletedField.
-//   - A type from a different group: ChangedType. These read each other's bytes as the same values:
-//     int32, int64, uint32, uint64, bool and enums; sint32 and sint64; fixed32 and sfixed32; fixed64
-//     and sfixed64; string and bytes; a message only with the same message (compare full names).
-//     Float and double each go only with themselves.
-//   - IsList() or IsMap() changed: ChangedCardinality.
-//   - JSONName() changed: ChangedJSONName.
-//
-// Report at most one problem per field, the first that applies in this list.
+// TODO: write it. For each message of the old schema (messages(old) lists them, nested ones too),
+// find the new message with the same full name. If there is none, report DeletedMessage. Otherwise,
+// for each old field, find the new field with the same number (Fields().ByNumber), and report the
+// first of these that applies, if any:
+//  1. There is none, and the number isn't in the new message's ReservedRanges(): DeletedField.
+//  2. Its type is in another group: ChangedType. These read each other's values the same way, in
+//     binary and in JSON: int32, int64, uint32, uint64, bool and enums; sint32 and sint64; fixed32
+//     and sfixed32; fixed64 and sfixed64; a message only with the same message (compare full
+//     names). String, bytes, float and double each go only with themselves.
+//  3. IsList() or IsMap() changed: ChangedCardinality.
+//  4. JSONName() changed: ChangedJSONName.
 func Check(old, new protoreflect.FileDescriptor) []Problem {
 	return nil
 }

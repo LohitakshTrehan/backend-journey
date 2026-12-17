@@ -1,0 +1,350 @@
+# 17 · Data models: relational, document and wide-column
+
+The same data can live as tables joined at read time, as documents that nest what belongs together, or as wide rows copied once per query. You'll store one small app all three ways, in Postgres, MongoDB and Cassandra, and measure which calls each makes cheap and which it makes expensive.
+
+## You already choose a data shape
+
+On the frontend you have made this choice many times. Redux's docs tell you to normalize state, with each entity stored once by id. A REST endpoint for one page returns a nested JSON blob. A screen that must render instantly reads a view model someone computed ahead of time. Each has a database counterpart:
+
+| On the frontend | In a database | The model |
+| --- | --- | --- |
+| Normalized state: each entity once, by id, and lists of ids | Tables, with keys that point at other tables, joined when you read | Relational |
+| One nested JSON response that renders a whole page | One document per thing, with its parts inside it | Document |
+| A view model per screen, recomputed whenever its data changes | One table per query, written to on every change that query can see | Wide-column |
+
+Normalized state is easy to update and awkward to render, and a nested blob is the reverse. Databases make the same trade, with more at stake: the shape decides how many reads a page costs, how many writes a change costs, and which questions can be asked at all.
+
+## Three kinds of relationship decide it
+
+DDIA frames the choice through the relationships in your data. This chapter's app has all three:
+
+- **One-to-many:** a note has many comments. They form a tree under the note, and a page loads the tree whole.
+- **Many-to-one:** many notes and comments share one author. The author's name lives in one place, and everything that shows it points there.
+- **Many-to-many:** a note has several tags, and a tag has many notes.
+
+| Relationship | Relational | Document | Wide-column |
+| --- | --- | --- | --- |
+| A note and its comments | Two tables, joined on read | Comments nested in the note's document | Comments as rows in the note's partition |
+| An author's name | Stored once; joined on read | Copied into every note and comment | Copied into every row that shows it |
+| Notes and tags | A link table, joined both ways | An array of tags in each note, with an index on it | A table keyed by tag, kept beside the notes |
+
+The document and wide-column columns copy data, and DDIA calls that denormalizing. Copies make reads cheap: the name is already there. They make changes expensive: every copy has to be found and rewritten, and a copy that's missed stays wrong.
+
+## Relational: each fact once
+
+E. F. Codd's 1970 paper proposed keeping data as plain tables of rows, with no fixed paths through it. You ask for what you want in a declarative language, and a query planner picks how to fetch it, as `EXPLAIN` showed you in Chapter 4. DDIA's point is that the planner is written once and every application benefits. Add an index, and the queries that can use it speed up without changing.
+
+The lab's Postgres store, `pg.go`, is complete: it's the baseline. Four tables hold each fact once, and its `RenameAuthor` shows what that buys:
+
+```go
+// RenameAuthor changes one row: every page and list joins to authors, so they all show the new name.
+func (s *PgStore) RenameAuthor(ctx context.Context, authorID, name string) error {
+	tag, err := s.db.Exec(ctx, `UPDATE authors SET name = $2 WHERE id = $1`, authorID, name)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+```
+
+The price is paid on reads. A note's page joins four tables in two queries: the note with its author and tags, then the comments with their authors. Postgres also checks the shape of every row you write, which DDIA calls schema-on-write, and a foreign key refuses a comment on a note that doesn't exist.
+
+## Documents: the page in one read
+
+A document database stores each record as one JSON-like document, in MongoDB's case a binary form called BSON. A note's document can hold its comments, its tags and a copy of its author's name, so a page is one read of one document. DDIA calls this locality, and it's the document model's real strength. There's no fixed schema either: each document carries its own field names, and the code that reads them assumes a shape, which DDIA calls schema-on-read.
+
+Three limits come with it:
+
+- **A document has a size limit.** MongoDB's is 16 MiB, so a note whose comments never stop growing needs another design, which is Hard problem 2.
+- **Copies must be kept in step.** Renaming an author means updating every note and every comment that copied the name. MongoDB can do it with `updateMany` and an array filter, but it's work the database used to do for you.
+- **Many-to-many is where documents strain.** Tags work here, because a note's tags are a short array and MongoDB can index each element. A deeper web of links, such as users who follow users, brings back the joins, and documents handle those badly.
+
+DDIA notes that this isn't new. IBM's IMS, first sold in 1968, stored records as trees too. It made many-to-many relationships hard, and the fixes people proposed for that were the relational model and its rival, the network model.
+
+## Wide-column: one table per query
+
+Google's Bigtable paper, in 2006, described a table as a sorted map: from a row key, then a column, then a timestamp, to a value. Each row can have different columns, and rows are kept in key order, so a range of keys is one scan. HBase copied that design. Cassandra, its docs say, combined Bigtable's data and storage model with Amazon's Dynamo's way of spreading and replicating data over machines. Its query language, CQL, makes the model look like SQL tables, with two kinds of key:
+
+- **The partition key** decides where a row lives: which machines hold it, and which rows sit beside it. Every query names one partition, or a few.
+- **Clustering columns** sort the rows inside a partition, so "the newest 10 notes with this tag" is a read from the start of one partition.
+
+There are no joins, and no query that searches every partition unless you add `ALLOW FILTERING` and accept a scan of the whole table. So you start from the queries, not from the data: one table per query, keyed by what that query knows. Here is that method for one query of the lab, `NotesByTag`, which knows a tag and wants that tag's newest notes:
+
+```sql
+CREATE TABLE notes_by_tag (
+  tag text,            -- what the query knows: the partition key
+  created timestamp,   -- clustering: newest first
+  note_id text,        -- clustering too, so two notes made at the same moment are two rows
+  title text,
+  author_id text,
+  author_name text,    -- a copy, so the list needs no second read
+  PRIMARY KEY (tag, created, note_id)
+) WITH CLUSTERING ORDER BY (created DESC, note_id ASC);
+```
+
+![The same notes, three shapes: joined when read, nested, or copied per query](../images/ch17-data-shapes.png)
+
+`CreateNote` then writes the note once more for each of its tags, which looks wasteful until you remember Chapter 16. Cassandra stores each table as an LSM-tree, so a write is an append to a log and a memtable, and writing many rows is cheap. DDIA's chapter 2 has a footnote that fits: in CODASYL, a database before the relational model, "the join was effectively done at insert time". A wide-column design brings that back on purpose.
+
+Two Cassandra rules surprise people from SQL:
+
+- **Every write is an upsert.** An `INSERT` of a key that exists overwrites it silently; Cassandra's docs say there is "no means of knowing which action occurred". `IF NOT EXISTS` checks first, using Paxos, a consensus protocol (Chapter 23), and costs extra round trips between the replicas.
+- **A batch is not a transaction.** A logged batch makes sure all its writes eventually happen, and isolates them only within one partition. Counters, the one kind of column you can increment, can't share a batch with other writes, and an increment that is retried counts twice.
+
+One name trips people up: wide-column is not column-oriented. DDIA points out that Bigtable, HBase and Cassandra keep a row's columns together, so they're still row stores. The column stores of DDIA's chapter 3, built for analytics, keep each column apart.
+
+## What the lab measured
+
+The lab's tests count every call each store sends to its database, and every row or document it writes. This is the reference solution's run of the same workload on all three; yours may differ by a call or two:
+
+| Operation | Postgres | MongoDB | Cassandra |
+| --- | --- | --- | --- |
+| Note page, 7 comments: calls | 2 | 1 | 1 |
+| Notes by tag, 10 notes: calls | 1 | 1 | 1 |
+| Tag counts: calls | 1 | 1 | 1 |
+| Create a note with 3 tags: calls / rows written | 4 / 4 | 2 / 1 | 3 / 8 |
+| Add a comment: calls / rows written | 1 / 1 | 2 / 1 | 3 / 2 |
+| Rename an author with 3 notes and 11 comments: calls / rows written | 1 / 1 | 3 / 7 | 4 / 24 |
+
+Reads are one call wherever the model fits, and the cost moves to writes. Postgres's four calls for a note are `BEGIN`, two inserts and `COMMIT`; MongoDB and Cassandra read the author's name first, to copy it. A rename is one row in Postgres and 24 in Cassandra. Tag counts look equal, but they aren't: Postgres and MongoDB read every note's tags to count them, while Cassandra reads counters that every `CreateNote` already updated.
+
+## Graphs, briefly
+
+DDIA's chapter 2 ends with a fourth model. When almost everything connects to everything, such as people, places and events, a graph database stores vertices and edges, and its query languages, Cypher or SPARQL, follow paths of any length. Postgres can follow paths too, with a recursive query (`WITH RECURSIVE`), which Hard problem 4 uses. Facebook's TAO is a well-known middle way: a social graph kept in MySQL, behind a cache that speaks in objects and associations.
+
+## Choosing
+
+DDIA's own conclusion is that no model is simplest in general; it depends on the relationships in your data. A rough guide:
+
+| Your data and queries | A good fit |
+| --- | --- |
+| Many relationships, new questions every quarter, transactions | Relational, which is why it's the default |
+| Self-contained records read and written whole: a profile, an order, a settings page | Documents, or a `jsonb` column in Postgres |
+| Huge write rates, queries known in advance, many machines: messages, events, time series | Wide-column |
+| Paths of any length through many connections | A graph database, or recursive SQL |
+
+Real systems move between them. Discord stored its messages in MongoDB in 2015, moved them to Cassandra by 2017, keyed by channel and a 10-day bucket, and moved again in 2022 to ScyllaDB, a Cassandra-compatible database. Inside Google, Bigtable keeps rows sorted by key, and Spanner, a relational database, can interleave a child table's rows with their parent's, which gives SQL the locality of a document. DDIA calls that convergence: relational databases now store JSON, and document databases have learned joins.
+
+## Read alongside
+
+**Core, this week:**
+
+- **DDIA** chapter 2, section "Relational Model Versus Document Model", with all its subsections: "The Birth of NoSQL", "The Object-Relational Mismatch", "Many-to-One and Many-to-Many Relationships", "Are Document Databases Repeating History?" and "Relational Versus Document Databases Today".
+- **Jordan has no life** (YouTube): [SQL vs NoSQL](https://www.youtube.com/watch?v=YgTLqO54UOA), [MongoDB vs. Apache Cassandra](https://www.youtube.com/watch?v=6bxin9cZL_w) and [Apache Cassandra](https://www.youtube.com/watch?v=ddw7_fp05pU), from his Deep Dives. DDIA says little about wide-column stores; these fill that gap.
+- **AlgoMaster** System Design: [SQL vs NoSQL](https://algomaster.io/learn/system-design/sql-vs-nosql), [Relational Databases](https://algomaster.io/learn/system-design/relational-databases), [Document Databases](https://algomaster.io/learn/system-design/document-databases), [Wide Column Databases](https://algomaster.io/learn/system-design/wide-column-databases) and [Denormalization](https://algomaster.io/learn/system-design/denormalization). System Design Interviews: [MongoDB](https://algomaster.io/learn/system-design-interviews/mongodb) and [Cassandra](https://algomaster.io/learn/system-design-interviews/cassandra).
+- **Free:** MongoDB's [Data Modeling](https://www.mongodb.com/docs/manual/data-modeling/) and Cassandra's [Data Modeling](https://cassandra.apache.org/doc/5.0/cassandra/developing/data-modeling/index.html) guides.
+
+**Go deeper:**
+
+- **DDIA** chapter 2, sections "Query Languages for Data" and "Graph-Like Data Models". Chapter 3, section "Column-Oriented Storage", subsection "Column Compression": its box "Column-oriented storage and column families" says why wide-column isn't column-oriented.
+- **Jordan has no life**: [What's HBase and how does it compare to Cassandra?](https://www.youtube.com/watch?v=ouxCE6ViVpw), [BigTable](https://www.youtube.com/watch?v=x2MdvCTWh3o), [Amazon DynamoDB](https://www.youtube.com/watch?v=FeFYLKJQxTs), [How are Graph Databases So Fast??](https://www.youtube.com/watch?v=Sdw_D-Gllac) and [Facebook TAO](https://www.youtube.com/watch?v=O3gv5eYfaWU).
+- **AlgoMaster** System Design: [Key-Value Stores](https://algomaster.io/learn/system-design/key-value-stores), [Graph Databases](https://algomaster.io/learn/system-design/graph-databases) and [Common Database Types](https://algomaster.io/learn/system-design/database-types). SQL: [The Relational Model](https://algomaster.io/learn/sql-interview/relational-model), [Normalization](https://algomaster.io/learn/sql-interview/normalization), [Denormalization](https://algomaster.io/learn/sql-interview/denormalization) and [Working with JSON Data](https://algomaster.io/learn/sql-interview/working-with-json-data). System Design Interviews: [DynamoDB](https://algomaster.io/learn/system-design-interviews/dynamodb), [PostgreSQL](https://algomaster.io/learn/system-design-interviews/postgresql) and [Database Design](https://algomaster.io/learn/system-design-interviews/database-design). Newsletter: [SQL vs NoSQL: 7 Key Differences](https://blog.algomaster.io/p/sql-vs-nosql-7-key-differences), [15 Types of Databases](https://blog.algomaster.io/p/15-types-of-databases) and [How to Choose the Right Database](https://blog.algomaster.io/p/how-to-choose-the-right-database).
+- **Free:** Codd's [A Relational Model of Data for Large Shared Data Banks](https://www.seas.upenn.edu/~zives/03f/cis550/codd.pdf). Redux on [Normalizing State Shape](https://redux.js.org/usage/structuring-reducers/normalizing-state-shape). MongoDB on [embedding or referencing](https://www.mongodb.com/docs/manual/data-modeling/concepts/embedding-vs-references/), [multikey indexes](https://www.mongodb.com/docs/manual/core/indexes/index-types/index-multikey/), [the ESR guideline](https://www.mongodb.com/docs/manual/tutorial/equality-sort-range-guideline/) and [its limits](https://www.mongodb.com/docs/manual/reference/limits/). Cassandra's CQL [data definition](https://cassandra.apache.org/doc/5.0/cassandra/developing/cql/ddl.html), with static columns, and [data manipulation](https://cassandra.apache.org/doc/5.0/cassandra/developing/cql/dml.html), with batches and counters. Postgres's [JSON types](https://www.postgresql.org/docs/16/datatype-json.html). Google Cloud's [Bigtable overview](https://cloud.google.com/bigtable/docs/overview), its [schema design best practices](https://cloud.google.com/bigtable/docs/schema-design), and Spanner's [schemas overview](https://cloud.google.com/spanner/docs/schema-and-data-model), on interleaved tables. Discord's [How Discord Stores Billions of Messages](https://discord.com/blog/how-discord-stores-billions-of-messages) and [How Discord Stores Trillions of Messages](https://discord.com/blog/how-discord-stores-trillions-of-messages).
+
+## Lab
+
+This lab stands alone, in Go, and needs three databases. Postgres runs as it has since Chapter 4. MongoDB 8 and Cassandra 5 run in Docker, which you installed in Chapter 11. In this book's sandbox they used about 120 MB and 760 MB of memory, with Cassandra's heap capped in `compose.yaml`. Colima's VM has 2 GB by default, so give it 4 GB first:
+
+```bash
+colima stop
+colima start --memory 4
+```
+
+Then, from the repo root:
+
+```bash
+cd labs/ch17-data-models
+docker compose up -d --wait
+go test ./...
+```
+
+`docker compose up -d --wait` returns once both databases answer; Cassandra takes about a minute the first time. The folder is a Go module, `datamodels`:
+
+- `model.go`, the types and the `Store` interface, and `pg.go`, the Postgres store; both complete
+- `mongo.go` and `cassandra.go`, the starters
+- `helpers_test.go`, `store_test.go` and `shape_test.go`, the 11 tests
+- `compose.yaml`, which runs MongoDB and Cassandra
+
+All 11 tests fail. Each test runs once per store, as a subtest named after it, and the Postgres subtests already pass. The tests make their own Postgres database, MongoDB database and Cassandra keyspace, all named `notes_test_ch17` when `TEST_DATABASE_URL` names `notes_test`. Set `STORES` to test only some stores, such as `STORES=mongodb go test ./...`. This is the interface all three stores implement:
+
+```go
+// Store is what the app needs from its database. Times have millisecond precision, the finest that
+// MongoDB and Cassandra keep.
+type Store interface {
+	// Setup creates the tables, collections and indexes the store needs. Running it again is harmless.
+	Setup(ctx context.Context) error
+	CreateAuthor(ctx context.Context, a Author) error
+	// CreateNote stores n. It returns ErrNotFound, and stores nothing, if n's author doesn't exist.
+	CreateNote(ctx context.Context, n Note) error
+	// AddComment adds c to its note. It returns ErrNotFound, and stores nothing, if the note or the
+	// comment's author doesn't exist.
+	AddComment(ctx context.Context, c Comment) error
+	// NotePage returns everything a note's page shows. It returns ErrNotFound if the note doesn't exist.
+	NotePage(ctx context.Context, noteID string) (NotePage, error)
+	// NotesByTag returns up to limit notes that carry tag, from every author, newest first. Notes
+	// made at the same time are ordered by ID.
+	NotesByTag(ctx context.Context, tag string, limit int) ([]NoteSummary, error)
+	// RenameAuthor changes an author's name everywhere it shows: on their notes, on their comments,
+	// and in lists. It returns ErrNotFound if the author doesn't exist.
+	RenameAuthor(ctx context.Context, authorID, name string) error
+	// TagCounts returns how many notes carry each tag.
+	TagCounts(ctx context.Context) (map[string]int, error)
+}
+```
+
+### Step 1: the baseline
+
+Run the Postgres store alone, and read `pg.go` while it runs:
+
+```bash
+STORES=postgres go test ./...
+```
+
+Every test passes, or is skipped because it needs the other stores. Note how `NotePage` joins four tables, and how `RenameAuthor` changes one row.
+
+### Step 2: documents
+
+Write `mongo.go`. Design the note document first, as Go structs with `bson` tags, then the methods; the comments in the starter say what each needs. Run `STORES=mongodb go test ./...` as you go. Two tests check the shape of your work: `TestNotePageReadsOnce` wants the page from one call, and `TestMongoQueriesUseIndexes` asks MongoDB's query planner how it runs each of your queries, and fails on a collection scan or a sort in memory.
+
+### Step 3: wide-column
+
+Design the Cassandra tables on paper before you write any code: for each read, what it knows, which becomes the partition key, and what order it wants, which becomes the clustering columns. Then fill `cassandraSchema` and write the methods. This is the starter's schema, with the method in its comment:
+
+```go
+// cassandraSchema is run by Setup, one statement at a time.
+//
+// TODO: design one table for each read, keyed by what that read knows:
+//   - NotePage knows a note's ID, and needs the note, its author's name and its comments, oldest
+//     first, in one query: one partition per note.
+//   - NotesByTag knows a tag, and needs that tag's newest notes first, each with its author's name.
+//   - RenameAuthor knows an author's ID, and must find every row that copied that author's name.
+//   - TagCounts needs every tag's count, in one query.
+//
+// A partition key says which rows live together; clustering columns sort the rows inside a partition.
+// No secondary indexes, materialized views or ALLOW FILTERING: the tests check.
+var cassandraSchema = []string{
+	`CREATE TABLE IF NOT EXISTS authors (
+	   id text PRIMARY KEY,
+	   name text)`,
+}
+```
+
+Run `STORES=cassandra go test ./...`. `TestCassandraQueriesNameAPartition` reads every statement your store sent, `Setup`'s included, and fails on `ALLOW FILTERING`, a secondary index, or a read or write without a `WHERE`.
+
+### Step 4: compare
+
+```bash
+go test -run Compare -v ./...
+```
+
+`TestCompare` runs the same workload on all three stores and prints two tables, calls sent and rows written. Put yours in your write-up, beside the one in this chapter. Then run everything once more:
+
+```bash
+go vet ./...
+go test ./...
+```
+
+All 11 tests pass. `docker compose down` stops the databases; add `-v` to delete their data too.
+
+<details><summary>Hint 1: one document per note</summary>
+
+Give the note document its `_id`, the author's id and a copy of their name, the title, body, tags and creation time, and an array of comments. Each comment has its own id, author id, a copy of the author's name, text and time. `NotePage` is then one `FindOne`. Keep the comments in order as you add them, with an update shaped like this:
+
+```js
+{ $push: { comments: { $each: [comment], $sort: { created: 1, _id: 1 } } } }
+```
+
+</details>
+
+<details><summary>Hint 2: a page in one partition</summary>
+
+Make `note_id` the partition key of a page table, and the comment's time and id its clustering columns, so each comment is a row in order. The note's own fields belong once per partition, not once per comment: declare them `STATIC`. A static column has one value for the whole partition, and a note with no comments is a partition with only its static values.
+
+</details>
+
+<details><summary>Hint 3: finding every copy of a name</summary>
+
+`RenameAuthor` knows only the author's id, and no table you've designed so far is keyed by it. Add tables that are: the author's notes, with their tags and times, and the author's comments, with their note and time. From those, you can build the full primary key of every row that copied the name, and rewrite them all in one logged batch.
+
+</details>
+
+## Break it
+
+1. **Forget the empty array.** In `CreateNote`, leave the comments field `nil`. The first comment then fails: `write exception: write errors: [Plan executor error during update :: caused by :: The field 'comments' must be an array but is of type null in document {_id: "r2-n"}]`. Go's `nil` slice is stored as `null`, and MongoDB's push operator won't turn `null` into an array.
+2. **A key that isn't unique.** In `notes_by_tag`, make the primary key `(tag, created)`, without `note_id`. `TestNotesByTag` fails with `want` listing four notes and `got` three: two notes made at the same moment had the same key, and the second insert silently overwrote the first. Discord hit exactly this with `created_at`, and clustered by its time-sortable message IDs instead.
+3. **Ask a question the tables can't answer.** Query your tag table by a column that isn't in its key, such as `author_id`: `docker compose exec cassandra cqlsh -e "SELECT note_id FROM notes_test_ch17.notes_by_tag WHERE author_id = 'ada';"`. Cassandra refuses: `Cannot execute this query as it might involve data filtering and thus may have unpredictable performance. If you want to execute this query despite the performance unpredictability, use ALLOW FILTERING`. Add `ALLOW FILTERING` to one of your store's queries, and `TestCassandraQueriesNameAPartition` fails instead.
+4. **An index that finds but doesn't sort.** In `mongo.go`'s `Setup`, index the tags alone, `{tags: 1}`. `TestMongoQueriesUseIndexes` fails with `an index finds the notes, but MongoDB sorts them in memory (SORT in [PROJECTION_SIMPLE SORT FETCH IXSCAN])`. MongoDB's ESR guideline puts equality fields first, then sort fields, then ranges: `{tags: 1, created: -1, _id: 1}` serves the whole query.
+
+## Check
+
+**1. Renaming an author is one call in Postgres and several in the other two stores. Why, and what goes wrong if one of those calls fails?**
+
+<details><summary>Answer</summary>
+
+Postgres stores the name once, and every read joins to it. MongoDB and Cassandra copied it into each note, comment and list row, so a rename must find and rewrite every copy. If a call fails halfway, some copies show the new name and some the old, and nothing in the database notices. A logged batch in Cassandra will eventually apply all its writes; MongoDB's separate `updateMany` calls need a multi-document transaction, which MongoDB supports on a replica set but not on this lab's single server, or a job that repairs copies later.
+
+</details>
+
+**2. `notes_by_tag` lists one tag's notes, newest first. How would you list one author's notes, and why not by adding `WHERE author_id = ?` to the same table?**
+
+<details><summary>Answer</summary>
+
+A query must name a partition, and this table's partitions are tags. An author's notes are scattered over every tag's partition, so finding them means reading the whole table, which is what Cassandra refuses without `ALLOW FILTERING`. The answer is a second table keyed by author, written to by every `CreateNote`.
+
+</details>
+
+**3. Cassandra let an insert overwrite a row without an error. Why doesn't it check, and how could you make it?**
+
+<details><summary>Answer</summary>
+
+Checking would mean reading before every write, and Cassandra's writes are fast because they are appends that read nothing. So `INSERT` and `UPDATE` are both upserts, and the newest timestamp wins. `INSERT ... IF NOT EXISTS` checks first, through Paxos among the replicas, at the cost of extra round trips. Usually the better fix is a key that can't collide, such as adding the note's id to the clustering columns.
+
+</details>
+
+**4. Why does the Cassandra store update its tag counters in a separate batch, and what happens if that batch is retried after a timeout?**
+
+<details><summary>Answer</summary>
+
+Cassandra refuses to mix counter updates with other writes in one batch: `Counter and non-counter mutations cannot exist in the same batch`. Its docs also say counter updates are not idempotent. A retry after a timeout, when the first attempt had in fact succeeded, adds the increments twice. Counters suit approximate numbers; exact ones need a recount from the notes, or Chapter 10's idempotency keys.
+
+</details>
+
+**5. DDIA says the document model is awkward for many-to-many relationships. The notes app has one. Which is it, and how does each store handle it?**
+
+<details><summary>Answer</summary>
+
+Notes and tags. Postgres keeps a link table, `note_tags`, and joins it either way. MongoDB keeps an array of tags in each note, with a multikey index that makes "notes with this tag" one indexed query; that works because each note has few tags. Cassandra keeps `notes_by_tag`, a copy of each note per tag. Neither copy nor array could answer a richer question, such as "tags used together", without reading everything.
+
+</details>
+
+## Hard problems
+
+**1. Documents in Postgres.** Write a fourth store, `JSONBStore`, that keeps each note as one `jsonb` document in Postgres, with a GIN index for the tags. Add it to the tests' stores. Done when all 11 tests pass for four stores, and your write-up compares its calls with MongoDB's, and says what Postgres still gives you that MongoDB didn't.
+
+**2. A note that never stops growing.** MongoDB's documents stop at 16 MiB, and a Cassandra partition gets slow long before its limit of 2 billion cells. Change both stores so a note can have 100,000 comments: in MongoDB, comments in their own documents, in buckets of 100; in Cassandra, a partition per note and bucket, as Discord buckets messages by time. Done when adding 100,000 comments works in both, and a new method that returns the newest 50 comments is one call in each.
+
+**3. A rename that races.** In MongoDB and Cassandra, `AddComment` reads the author's name, then writes the comment. A `RenameAuthor` that runs between those two steps leaves a comment with the old name forever. Reproduce it with a test hook that pauses `AddComment` between its read and its write. Then fix it. Done when your test fails on the old code every time, passes on yours 100 times in a row, and your write-up says what your fix costs.
+
+**4. A path through notes.** Add links between notes, such as "note A mentions note B". In Postgres, write `Reachable(noteID, depth)` with `WITH RECURSIVE`. Done when it returns every note within 3 links on a graph of 1,000 notes, and your write-up explains what the same query would cost in your MongoDB and Cassandra stores.
+
+**5. Model a chat app.** Design the tables for a chat service's messages in Cassandra: send a message, read a channel's newest 50, read older ones page by page, and show a user's unread count per channel. This is a talk-through: no code. Done when your write-up gives each table's partition key and clustering columns, the queries, and what happens to a channel with 10 million messages, and compares it with Discord's design.
+
+**Interview practice:** AlgoMaster System Design Interviews: [Design WhatsApp](https://algomaster.io/learn/system-design-interviews/design-whatsapp).
+
+## Write-up
+
+In `notes/ch17.md`, draw the note page as each store keeps it: Postgres's tables, MongoDB's document and your Cassandra tables. Paste your `TestCompare` tables, and for each store, name the operation it made easy and the one it made hard. Then say which you'd choose for the notes app, and what would change your mind.
+
+## At work
+
+For a service your team owns or depends on:
+
+1. Find its main datastore and its data model: relational, document, wide-column, key-value or something else.
+2. Pick its most frequent read, and count the queries or calls it makes. Then do the same for one important write.
+3. Find one place where data is copied, such as a cached name, a denormalized table or a search index, and how the copy is kept in step.
+4. Ask its owners whether a copy has ever gone stale, and how they found out.
+
+Log what you found, without system names.
