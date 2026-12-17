@@ -14,7 +14,7 @@ Every chapter follows the same five steps, and a chapter counts as finished only
 4. **Check.** Five questions. If you can't answer one in plain words, reread that part of the lesson.
 5. **Write-up.** A one-page note in your own words, saved in the repo. This step is what stops rote learning.
 
-Each chapter also has two optional sections. **Read alongside** lists the matching DDIA sections, with their pages, AlgoMaster lessons and free sources, with the core ones first. **Hard problems** are tougher builds and puzzles for when the lab felt easy, and they're where real depth comes from.
+Each chapter also has two sections beyond the lab. **Read alongside** lists the matching DDIA sections, with their pages, AlgoMaster lessons and free sources. Its "Core, this week" list is part of the week, and "Go deeper" is for when you want more. **Hard problems** are tougher builds and puzzles, and they're where real depth comes from. Do at least one each week, and come back for the rest.
 
 **Weekly rhythm (6 to 8 hours):** two sessions on the lesson and reading, two on the lab, and one short session on the write-up.
 
@@ -143,7 +143,7 @@ This book is the path through the material. The resources below fill in depth. U
 
 | Resource | Role in this book |
 | --- | --- |
-| *Designing Data-Intensive Applications* (Kleppmann) | The main text for Part III. Chapter numbers here follow the first edition. |
+| *Designing Data-Intensive Applications* (Kleppmann) | Part III's companion. Each chapter explains the ideas itself and cites the pages to read alongside. Chapter and page numbers follow the first edition. |
 | AlgoMaster roadmaps: Backend, Full-Stack, RAG, Generative AI, Machine Learning, Deep Learning | The roadmaps work as checklists. For the lessons themselves, each chapter's Read alongside section links specific lessons from whichever AlgoMaster course fits, from Computer Networks and API Design to Operating Systems, Go and System Design Interviews, plus newsletter articles. |
 | [Jordan has no life](https://www.youtube.com/@jordanhasnolife5163/playlists) (YouTube) | Free videos by an ex-Google engineer. Systems Design 2.0 covers most of DDIA's topics in 10-minute videos, for Part III. Deep Dives explains one paper or system per video, including all six papers in Chapter 24. Systems Design Questions 3.0 works through interview problems, for Part IV. Each chapter's Read alongside links the videos that fit it. |
 | [roadmap.sh](https://roadmap.sh) Backend, System Design and AI Engineer | Checklists. Tick off topics; don't read them start to finish. |

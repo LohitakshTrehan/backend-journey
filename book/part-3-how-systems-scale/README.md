@@ -1,6 +1,6 @@
 # Part III · How systems scale
 
-Part III is about what happens under a data system's API: how it stores data, encodes it, copies it, splits it across machines, keeps transactions apart, and agrees on anything when parts fail. DDIA is its main text, and most of its labs are in Go, which its first chapter teaches. It runs from week 14 to week 25. It ends when your Gossip Glomers solutions pass, and you can explain DDIA's chapters 1 to 9.
+Part III is about what happens under a data system's API: how it stores data, encodes it, copies it, splits it across machines, keeps transactions apart, and agrees on anything when parts fail. Each chapter explains its ideas itself and cites DDIA's pages to read alongside. Most of its labs are in Go, which its first chapter teaches. It runs from week 14 to week 25. It ends when your Gossip Glomers solutions pass, and you can explain in your own words how data is stored, encoded, copied, split across machines, kept safe in transactions and agreed on.
 
 | Chapter | Estimated hours | Week |
 | --- | --- | --- |
@@ -10,4 +10,4 @@ Part III is about what happens under a data system's API: how it stores data, en
 | [18 · Encoding and schema evolution](18-encoding-and-schema-evolution.md) | 7–9 | 17 |
 | [19 · Replication](19-replication.md) | 7–9 | 18 |
 
-Chapters 20 to 24 follow; Start here's contents table lists them. Chapter 15's Go service lives in `notes-app/go/`, next to the Node app it ports. The labs of Chapters 16 to 19 stand alone, in `labs/ch16-kv/`, `labs/ch17-data-models/`, `labs/ch18-schema-evolution/` and `labs/ch19-replication/`.
+Chapters 20 to 24 follow; Start here's contents table lists them. Chapters here take 7 to 9 hours, a little over a 6 to 8 hour week; Part III's two spare weeks absorb the difference, and Chapters 22 and 23 (Gossip Glomers) will likely need them. Chapter 15's Go service lives in `notes-app/go/`, next to the Node app it ports. The labs of Chapters 16 to 19 stand alone, in `labs/ch16-kv/`, `labs/ch17-data-models/`, `labs/ch18-schema-evolution/` and `labs/ch19-replication/`.

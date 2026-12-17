@@ -7,10 +7,10 @@ Part II adds what every production backend needs: users, security, caching, back
 | [6 · Authentication and authorization](06-authentication-and-authorization.md) | 7–9 | 5 |
 | [7 · Security essentials](07-security-essentials.md) | 6–8 | 6 |
 | [8 · Caching](08-caching.md) | 5–7 | 7 |
-| [9 · Background jobs and queues](09-background-jobs-and-queues.md) | 5–7 | 8 |
+| [9 · Background jobs and queues](09-background-jobs-and-queues.md) | 6–8 | 8 |
 | [10 · API design](10-api-design.md) | 6–8 | 9 |
 | [11 · Observability](11-observability.md) | 6–8 | 10 |
-| [12 · Load testing](12-load-testing.md) | 5–7 | 11 |
+| [12 · Load testing](12-load-testing.md) | 6–8 | 11 |
 | [13 · Containers](13-containers.md) | 6–8 | 12 |
 | [14 · Designing code](14-designing-code.md) | 6–8 | 13 |
 
