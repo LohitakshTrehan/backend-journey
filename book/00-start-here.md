@@ -51,7 +51,7 @@ The book has 60 chapters in seven parts. Part V, AI engineering, comes after Par
 **Tabs, in order:**
 
 1. Start here: this tab
-2. One tab per part, with its chapters nested under it. Written so far: [Part I · Behind the API](part-1-behind-the-api/README.md) (Chapters 1 to 5), [Part II · Backend toolkit](part-2-backend-toolkit/README.md) (Chapters 6 to 14) and [Part III · How systems scale](part-3-how-systems-scale/README.md) (Chapters 15 to 19 so far).
+2. One tab per part, with its chapters nested under it. Written so far: [Part I · Behind the API](part-1-behind-the-api/README.md) (Chapters 1 to 5), [Part II · Backend toolkit](part-2-backend-toolkit/README.md) (Chapters 6 to 14) and [Part III · How systems scale](part-3-how-systems-scale/README.md) (Chapters 15 to 22 so far).
 
 | # | Part | Chapter | Lab | Read alongside | Status |
 | --- | --- | --- | --- | --- | --- |
@@ -74,9 +74,9 @@ The book has 60 chapters in seven parts. Part V, AI engineering, comes after Par
 | 17 | III | Data models: relational, document and wide-column | Model one app three ways and compare the queries each makes easy or hard | DDIA ch. 2, page 28-63; AlgoMaster Backend: Databases (NoSQL) | Not started |
 | 18 | III | Encoding and schema evolution | Evolve a protobuf schema without breaking old clients | DDIA ch. 4, page 112-139 | Not started |
 | 19 | III | Replication | A Postgres primary and two replicas: measure lag, and route reads for read-your-writes and monotonic reads | DDIA Part II introduction, page 145-148, and ch. 5, page 152-192; [Gossip Glomers](https://fly.io/dist-sys) | Not started |
-| 20 | III | Partitioning and consistent hashing | A consistent-hash ring with virtual nodes | DDIA ch. 6, page 199-219 | Not started |
-| 21 | III | Transactions and isolation | Reproduce a lost update and write skew in Postgres, then fix both | DDIA ch. 7, page 221-271; AlgoMaster SQL | Not started |
-| 22 | III | Faults, clocks and networks | Unique IDs and broadcast under network partitions | DDIA ch. 8, page 273-318; Gossip Glomers | Not started |
+| 20 | III | Partitioning and consistent hashing | A consistent-hash ring, fixed slots and key ranges; notes sharded across Postgres databases, found by tag two ways, and rebalanced | DDIA ch. 6, page 200-216 | Not started |
+| 21 | III | Transactions and isolation | Make five concurrency bugs happen in Postgres (a lost update, read skew, write skew, a phantom and a deadlock), then fix each | DDIA ch. 7, page 222-266; AlgoMaster SQL | Not started |
+| 22 | III | Faults, clocks and networks | Gossip Glomers 2, 3c, 3d and 3e: unique IDs, and broadcast through network partitions with few messages | DDIA ch. 8, page 274-310; Gossip Glomers | Not started |
 | 23 | III | Consistency and consensus | Gossip Glomers counters and log; Raft as a stretch goal | DDIA ch. 9, page 321-383; [MIT 6.5840](https://pdos.csail.mit.edu/6.824/) | Not started |
 | 24 | III | Reading the Google papers | One-page summaries of GFS, MapReduce, Bigtable, Chubby, Spanner and Dynamo | The papers themselves | Not started |
 | 25 | IV | A method for system design | Estimate traffic and storage for your own product | AlgoMaster Full-Stack: case studies | Not started |
