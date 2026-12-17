@@ -38,7 +38,12 @@ func listSegments(dir string) ([]int, error) {
 
 // syncDir fsyncs a directory. A new, renamed or deleted file survives a crash only once its
 // directory's entry is on disk too.
-func syncDir(dir string) error {
+// syncFile and syncDir are how the store fsyncs a file and a folder. They are variables so that the
+// tests can record every fsync: a test can't cut the power, but it can check that each fsync happens,
+// and in the right order.
+var syncFile = func(f *os.File) error { return f.Sync() }
+
+var syncDir = func(dir string) error {
 	d, err := os.Open(dir)
 	if err != nil {
 		return err

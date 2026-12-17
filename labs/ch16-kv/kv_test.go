@@ -78,6 +78,36 @@ func setHook(t *testing.T, hook func(string)) {
 	t.Cleanup(func() { testHook = old })
 }
 
+// syncLog records every fsync, and the steps testHook reports, in order.
+type syncLog struct {
+	mu     sync.Mutex
+	events []string
+}
+
+func (l *syncLog) add(event string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.events = append(l.events, event)
+}
+
+// take returns the events so far, and starts a new list.
+func (l *syncLog) take() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	events := l.events
+	l.events = nil
+	return events
+}
+
+// recordSyncs makes syncFile and syncDir log "fsync <file name>" and "fsync folder" for one test,
+// before they fsync for real.
+func recordSyncs(t *testing.T, log *syncLog) {
+	file, folder := syncFile, syncDir
+	syncFile = func(f *os.File) error { log.add("fsync " + filepath.Base(f.Name())); return file(f) }
+	syncDir = func(dir string) error { log.add("fsync folder"); return folder(dir) }
+	t.Cleanup(func() { syncFile, syncDir = file, folder })
+}
+
 func segmentFiles(t *testing.T, dir string) []string {
 	t.Helper()
 	files, err := filepath.Glob(filepath.Join(dir, "*.seg"))
@@ -271,6 +301,13 @@ func TestOpenRefusesADamagedOldSegment(t *testing.T) {
 }
 
 func TestCompactionReclaimsSpace(t *testing.T) {
+	var log syncLog
+	recordSyncs(t, &log)
+	setHook(t, func(step string) {
+		if strings.HasPrefix(step, "compact-") {
+			log.add(step)
+		}
+	})
 	dir := t.TempDir()
 	db := open(t, dir, Options{MaxSegmentBytes: 4096})
 	big := strings.Repeat("z", 100)
@@ -283,9 +320,11 @@ func TestCompactionReclaimsSpace(t *testing.T) {
 		db.Delete(fmt.Sprintf("k%02d", i))
 	}
 	before := db.Stats()
+	log.take()
 	if err := db.Compact(); err != nil {
 		t.Fatalf("Compact: %v", err)
 	}
+	checkCompactionSyncs(t, log.take())
 	after := db.Stats()
 	if after.DiskBytes*10 > before.DiskBytes {
 		t.Fatalf("compaction left %d of %d bytes: it should keep only each key's latest record", after.DiskBytes, before.DiskBytes)
@@ -310,6 +349,41 @@ func TestCompactionReclaimsSpace(t *testing.T) {
 	want(t, db, "k10", "after the compaction")
 	want(t, db, "k00", "")
 	want(t, db, "k19", big+"-49")
+}
+
+// checkCompactionSyncs fails unless a compaction's fsyncs came in the order that survives a power cut:
+// the new file before the rename, and the folder after the rename and after the deletes. A killed
+// process can't show these: the page cache keeps what it was given, so only a power cut would.
+func checkCompactionSyncs(t *testing.T, events []string) {
+	t.Helper()
+	at := func(want string) int {
+		for i, e := range events {
+			if e == want {
+				return i
+			}
+		}
+		t.Fatalf("Compact didn't call testHook(%q). It called, and fsynced, in this order: %v", want, events)
+		return -1
+	}
+	written, renamed, deleted := at("compact-written"), at("compact-renamed"), at("compact-deleted")
+	has := func(events []string, match func(string) bool) bool {
+		for _, e := range events {
+			if match(e) {
+				return true
+			}
+		}
+		return false
+	}
+	if !has(events[:written], func(e string) bool { return strings.HasSuffix(e, compactSuffix) }) {
+		t.Fatalf("the compacted file wasn't fsynced before compact-written: fsync it with syncFile, or after a power cut the rename can point at a file that is missing its data. Order: %v", events)
+	}
+	folder := func(e string) bool { return e == "fsync folder" }
+	if !has(events[written:renamed], folder) {
+		t.Fatalf("the folder wasn't fsynced between the rename and compact-renamed: call syncDir(db.dir), or a power cut can undo the rename. Order: %v", events)
+	}
+	if !has(events[renamed:deleted], folder) {
+		t.Fatalf("the folder wasn't fsynced between the deletes and compact-deleted: call syncDir(db.dir) after deleting the old segments. Order: %v", events)
+	}
 }
 
 func TestCompactionSurvivesACrashAtEveryStep(t *testing.T) {
@@ -382,6 +456,8 @@ func TestCompactionSurvivesACrashAtEveryStep(t *testing.T) {
 }
 
 func TestWritesThatArriveTogetherShareAnFsync(t *testing.T) {
+	var log syncLog
+	recordSyncs(t, &log)
 	var syncs atomic.Int32
 	var db *DB
 	dir := t.TempDir()
@@ -421,6 +497,15 @@ func TestWritesThatArriveTogetherShareAnFsync(t *testing.T) {
 	if n := syncs.Load(); n != 20 {
 		t.Fatalf("20 Puts, one after another, with Sync: %d fsyncs reported, want 20. Call testHook(\"synced\") after each fsync, and fsync before Put returns", n)
 	}
+	fsyncs := 0
+	for _, e := range log.take() {
+		if strings.HasSuffix(e, ".seg") {
+			fsyncs++
+		}
+	}
+	if fsyncs != 20 {
+		t.Fatalf("20 Puts, one after another, with Sync: testHook(\"synced\") ran 20 times, but the segment was fsynced %d times. Fsync it with syncFile(db.active)", fsyncs)
+	}
 
 	syncs.Store(0)
 	var wg sync.WaitGroup
@@ -441,6 +526,36 @@ func TestWritesThatArriveTogetherShareAnFsync(t *testing.T) {
 }
 
 func TestConcurrentReadsWritesAndCompaction(t *testing.T) {
+	// First, one read that pauses between finding its file and reading it, while a compaction runs.
+	// If Get still holds the read lock, the compaction waits for it; if not, it closes the file.
+	paused := open(t, t.TempDir(), Options{MaxSegmentBytes: 256})
+	long := strings.Repeat("y", 30)
+	for i := range 20 {
+		put(t, paused, fmt.Sprintf("k%02d", i), fmt.Sprintf("value-%02d-%s", i, long))
+	}
+	var armed atomic.Bool
+	compacted := make(chan error, 1)
+	setHook(t, func(step string) {
+		if step != "read" || !armed.CompareAndSwap(true, false) {
+			return
+		}
+		go func() { compacted <- paused.Compact() }()
+		select { // a compaction that never has to wait for the lock finishes well within a second
+		case err := <-compacted:
+			compacted <- err
+		case <-time.After(time.Second):
+		}
+	})
+	armed.Store(true)
+	got, err := paused.Get("k00") // in the oldest segment, which the compaction closes and deletes
+	if err != nil || string(got) != "value-00-"+long {
+		t.Fatalf("Get during a compaction: got %q, %v. Hold the read lock until the read is done, or a compaction can close the file under it", got, err)
+	}
+	if err := <-compacted; err != nil {
+		t.Fatalf("Compact: %v", err)
+	}
+	paused.Close()
+
 	dir := t.TempDir()
 	db := open(t, dir, Options{MaxSegmentBytes: 2048})
 	var wg sync.WaitGroup

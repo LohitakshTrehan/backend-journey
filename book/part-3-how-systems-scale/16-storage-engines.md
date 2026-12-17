@@ -59,7 +59,7 @@ Every overwrite leaves a dead record behind, so the segments grow forever. Compa
 2. Rename it over the newest segment it replaces, and fsync the directory.
 3. Delete the older segments.
 
-A crash before step 2 leaves the old segments whole, and `Open` deletes the temporary file. A crash after step 2 leaves the compacted file plus some old segments, and the compacted file wins, because it's newer. That's also why compaction must keep tombstones. If it dropped them, a crash between steps 2 and 3 would leave an old segment that still holds a deleted key's value, and `Open` would bring the key back. The lab's crash test kills a copy of itself at each step to check exactly this. A killed process can't lose what the page cache holds, so the test can't check the fsyncs: only a power cut could. The lab's compaction also keeps every live value in memory while it works, and every tombstone. Bitcask's merge streams records instead, and real engines drop a tombstone once no older segment can still hold its key.
+A crash before step 2 leaves the old segments whole, and `Open` deletes the temporary file. A crash after step 2 leaves the compacted file plus some old segments, and the compacted file wins, because it's newer. That's also why compaction must keep tombstones. If it dropped them, a crash between steps 2 and 3 would leave an old segment that still holds a deleted key's value, and `Open` would bring the key back. The lab's crash test kills a copy of itself at each step to check exactly this. A killed process can't lose what the page cache holds, so the crash test can't check the fsyncs. Other tests record every fsync instead, and check that each one happens, in the right order. The lab's compaction also keeps every live value in memory while it works, and every tombstone. Bitcask's merge streams records instead, and real engines drop a tombstone once no older segment can still hold its key.
 
 ## LSM-trees: segments kept in order
 
@@ -140,7 +140,7 @@ go test ./...
 
 The folder is a Go module, `kv`, with no dependencies:
 
-- `record.go` and `segments.go`, which are complete: the record format, with its checksum, and segment file names
+- `record.go` and `segments.go`, which are complete: the record format, with its checksum, segment file names, and `syncFile` and `syncDir`, through which the store fsyncs
 - `kv.go`, the starter: everything but four functions
 - `kv_test.go`, the 12 tests, and `bench_test.go`, three benchmarks
 - `cmd/demo`, a program for Break it 4
@@ -161,7 +161,7 @@ const headerSize = 13
 
 ### Step 1: write, then read
 
-Write `writeBatch` and `Get` in `kv.go`. `writeBatch` gets a batch of records from the writer goroutine, appends them with one `Write`, fsyncs once if `Sync` is set, and only then updates the index. `Get` reads under the read lock. A new store needs nothing else, so five of the tests pass once these work. Your editor adds the imports you use; if it doesn't, add them by hand.
+Write `writeBatch` and `Get` in `kv.go`. `writeBatch` gets a batch of records from the writer goroutine, appends them with one `Write`, fsyncs once with `syncFile` if `Sync` is set, and only then updates the index. `Get` reads under the read lock. A new store needs nothing else, so five of the tests pass once these work. Your editor adds the imports you use; if it doesn't, add them by hand.
 
 ### Step 2: recovery
 
@@ -180,8 +180,8 @@ The starter's `compact` lists the steps, in the order that keeps a crash harmles
 //  2. The inputs are every segment older than db.activeID; newest is the newest of them. Read every
 //     record of the inputs, oldest segment first, keeping the latest record of each key, tombstones
 //     included.
-//  3. Write those records to db.segmentPath(newest) + compactSuffix, fsync it, close it, and call
-//     testHook("compact-written").
+//  3. Write those records to db.segmentPath(newest) + compactSuffix, fsync it with syncFile, close
+//     it, and call testHook("compact-written").
 //  4. os.Rename that file over db.segmentPath(newest), syncDir(db.dir), and call testHook("compact-renamed").
 //  5. Holding db.mu for writing: open the renamed file as the reader for newest, drop the other
 //     inputs' readers, and point the index at the new file. Close the old readers.
@@ -339,7 +339,7 @@ Plain VACUUM marks dead rows' space as free inside the table's pages, so later i
 
 <details><summary>Answer</summary>
 
-Between the lookup and the read, a compaction could swap the index and close the old segment's file. The read would then use a closed file, and fail with Go's `file already closed` error. An open file keeps reading its old bytes even after the file is deleted, so a wrong record needs worse code. A `Get` that also looked up the reader outside the lock could find none, crash with `concurrent map read and map write`, or find the compacted file under the same number and read the wrong record, which the key check reports as `ErrCorrupt`. A correct store returns none of these. Holding the read lock until the read is done keeps compaction from swapping files under it.
+Between the lookup and the read, a compaction could swap the index and close the old segment's file. The read would then use a closed file, and fail with Go's `file already closed` error. An open file keeps reading its old bytes even after the file is deleted, so a wrong record needs worse code. A `Get` that also looked up the reader outside the lock could find none, crash with `concurrent map read and map write`, or find the compacted file under the same number and read the wrong record, which the key check reports as `ErrCorrupt`. A correct store returns none of these. Holding the read lock until the read is done keeps compaction from swapping files under it. The lab's concurrency test pauses one `Get` at exactly that moment, through `testHook("read")`, and runs a compaction, so it catches this every time.
 
 </details>
 

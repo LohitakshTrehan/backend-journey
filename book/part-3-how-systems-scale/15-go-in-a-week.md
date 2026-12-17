@@ -91,10 +91,10 @@ The first run downloads pgx, the Postgres driver, into Go's module cache. The co
 
 - `main.go` and `server.go`, which are complete: the server, its middleware, and a graceful shutdown like Chapter 5's
 - `auth.go`, `notes.go` and `limit.go`, the starters
-- `helpers_test.go`, `notes_test.go`, `limit_test.go` and `parity_test.go`, the 18 tests, and `testdata/node-server.mjs`
+- `helpers_test.go`, `notes_test.go`, `limit_test.go` and `parity_test.go`, the 19 tests, and `testdata/node-server.mjs`
 - `go.mod` and `go.sum`, which pin pgx
 
-The tests use `TEST_DATABASE_URL`, as the Node tests do, and make their own database, `notes_test_ch15_go`. The parity test starts your Node app from Chapters 3 to 13 against that database, so `node` must be on your PATH, and `npm ci` must have run in `notes-app/`. All 18 tests fail.
+The tests use `TEST_DATABASE_URL`, as the Node tests do, and make their own database, `notes_test_ch15_go`. The parity test starts your Node app from Chapters 3 to 13 against that database, so `node` must be on your PATH, and `npm ci` must have run in `notes-app/`. All 19 tests fail.
 
 ### Step 1: who is asking
 
@@ -211,7 +211,7 @@ go vet ./...
 go test -race ./...
 ```
 
-All 18 tests pass. `-race` makes them slower, so most teams run it in CI rather than on every save.
+All 19 tests pass. `-race` makes them slower, so most teams run it in CI rather than on every save.
 
 <details><summary>Hint 1: a pointer for "no filter"</summary>
 

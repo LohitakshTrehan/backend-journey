@@ -39,8 +39,8 @@ type location struct {
 }
 
 // testHook lets the tests watch the store, and crash it at a chosen step. The store calls it with
-// "synced" after each fsync of a batch of writes, and with "compact-written", "compact-renamed" and
-// "compact-deleted" after each step of a compaction.
+// "synced" after each fsync of a batch of writes, with "compact-written", "compact-renamed" and
+// "compact-deleted" after each step of a compaction, and with "read" before each record it reads.
 var testHook = func(step string) {}
 
 // DB is an open store. Its methods are safe to call from many goroutines at once.
@@ -245,7 +245,7 @@ func (db *DB) writer() {
 //  1. Encode every record with encodeRecord, into one buffer, and remember where each one starts:
 //     db.activeSize plus its position in the buffer.
 //  2. Write the buffer with one db.active.Write.
-//  3. If db.opts.Sync is set, fsync once with db.active.Sync(), then call testHook("synced").
+//  3. If db.opts.Sync is set, fsync once with syncFile(db.active), then call testHook("synced").
 //  4. Only then, holding db.mu for writing (Lock), point the index at the new records: a record puts
 //     its key at location{db.activeID, its offset}, and a tombstone deletes the key. Updating the
 //     index last means a reader never sees a write that could still be lost.
@@ -256,7 +256,7 @@ func (db *DB) writeBatch(batch []request) error {
 
 // roll closes the newest segment for writing and starts the next one.
 func (db *DB) roll() error {
-	if err := db.active.Sync(); err != nil { // a finished segment is never written again: make it durable
+	if err := syncFile(db.active); err != nil { // a finished segment is never written again: make it durable
 		return err
 	}
 	if err := db.active.Close(); err != nil {
@@ -290,8 +290,8 @@ func (db *DB) roll() error {
 //  2. The inputs are every segment older than db.activeID; newest is the newest of them. Read every
 //     record of the inputs, oldest segment first, keeping the latest record of each key, tombstones
 //     included.
-//  3. Write those records to db.segmentPath(newest) + compactSuffix, fsync it, close it, and call
-//     testHook("compact-written").
+//  3. Write those records to db.segmentPath(newest) + compactSuffix, fsync it with syncFile, close
+//     it, and call testHook("compact-written").
 //  4. os.Rename that file over db.segmentPath(newest), syncDir(db.dir), and call testHook("compact-renamed").
 //  5. Holding db.mu for writing: open the renamed file as the reader for newest, drop the other
 //     inputs' readers, and point the index at the new file. Close the old readers.
@@ -323,7 +323,7 @@ func (db *DB) Close() error {
 		db.closed.Store(true)
 		close(db.quit)
 		<-db.stopped
-		err = errors.Join(db.active.Sync(), db.active.Close())
+		err = errors.Join(syncFile(db.active), db.active.Close())
 		db.closeReaders()
 	})
 	return err
