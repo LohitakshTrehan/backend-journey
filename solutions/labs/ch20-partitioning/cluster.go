@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"sync"
 
@@ -50,14 +51,34 @@ func Setup(ctx context.Context, shard *pgxpool.Pool) error {
 // Cluster spreads notes across shards, each shard its own Postgres database. route decides which
 // shard owns each note, by the note's ID, and each tag's global index entries, by tagKey(tag).
 type Cluster struct {
-	shards map[string]*pgxpool.Pool
-	route  Partitioner
+	shards   map[string]*pgxpool.Pool
+	route    Partitioner
+	putSlots chan struct{} // see putSlot
 }
 
 // NewCluster returns a cluster over shards, named by the names route returns. shards may hold more
 // shards than route uses yet, ready for Rebalance.
 func NewCluster(shards map[string]*pgxpool.Pool, route Partitioner) *Cluster {
-	return &Cluster{shards: shards, route: route}
+	slots := math.MaxInt
+	for _, pool := range shards {
+		slots = min(slots, int(pool.Config().MaxConns)-1)
+	}
+	return &Cluster{shards: shards, route: route, putSlots: make(chan struct{}, max(slots, 1))}
+}
+
+// putSlot waits for one of the cluster's Put slots, and returns the function that gives it back.
+// A Put holds a connection to its note's shard for its whole transaction, and meanwhile takes a
+// second connection to write the global index, sometimes from the same shard's pool. If every
+// connection of two pools were held by Puts each waiting for the other pool, none could go on: the
+// pools would deadlock. With fewer Puts at once than any pool has connections, a pool always has one
+// to spare.
+func (c *Cluster) putSlot(ctx context.Context) (release func(), err error) {
+	select {
+	case c.putSlots <- struct{}{}:
+		return func() { <-c.putSlots }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // shard returns the pool of the shard named name.
@@ -95,13 +116,21 @@ func normalize(tags []string) []string {
 // indexes right: the local index, on the note's own shard, and the global index, on each tag's shard.
 // A tag the note no longer has must leave both indexes. The global index is written to other shards,
 // outside the note's transaction, but while that transaction still holds the note's row lock, so two
-// Puts of one note can't interleave their index writes.
+// Puts of one note can't interleave their index writes. A new note has no row to lock, so Put creates
+// it first: of two first Puts of one ID, the second waits on the first's row, then reads its tags.
 func (c *Cluster) Put(ctx context.Context, n Note) error {
+	release, err := c.putSlot(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
 	tags := normalize(n.Tags)
 	return pgx.BeginFunc(ctx, c.shard(c.route.Owner(n.ID)), func(tx pgx.Tx) error {
 		var old []string
-		err := tx.QueryRow(ctx, `SELECT tags FROM notes WHERE id = $1 FOR UPDATE`, n.ID).Scan(&old)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		err := tx.QueryRow(ctx, `
+			INSERT INTO notes (id, body) VALUES ($1, $2)
+			ON CONFLICT (id) DO UPDATE SET tags = notes.tags RETURNING tags`, n.ID, n.Body).Scan(&old)
+		if err != nil {
 			return err
 		}
 		if err := writeNote(ctx, tx, Note{ID: n.ID, Body: n.Body, Tags: tags}); err != nil {
@@ -154,7 +183,8 @@ func (c *Cluster) Get(ctx context.Context, id string) (Note, error) {
 
 // ByTagLocal returns the IDs of the notes with this tag, sorted and each once, from the local indexes:
 // it asks every shard at the same time, and merges their answers. A Rebalance that stopped partway can
-// leave a note on two shards, so the same ID can come back twice.
+// leave copies of notes on shards that don't own them, and Puts since then update only the owner's
+// copy, so a shard's answer counts only for the notes that c.route says it owns.
 func (c *Cluster) ByTagLocal(ctx context.Context, tag string) ([]string, error) {
 	var (
 		mu    sync.Mutex
@@ -171,7 +201,11 @@ func (c *Cluster) ByTagLocal(ctx context.Context, tag string) ([]string, error) 
 			if err != nil && first == nil {
 				first = err
 			}
-			ids = append(ids, got...)
+			for _, id := range got {
+				if c.route.Owner(id) == name {
+					ids = append(ids, id)
+				}
+			}
 		})
 	}
 	wg.Wait()
@@ -179,7 +213,7 @@ func (c *Cluster) ByTagLocal(ctx context.Context, tag string) ([]string, error) 
 		return nil, first
 	}
 	slices.Sort(ids)
-	return slices.Compact(ids), nil
+	return ids, nil
 }
 
 // ByTagGlobal returns the IDs of the notes with this tag, sorted, from the global index: it asks only

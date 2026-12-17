@@ -82,6 +82,17 @@ func TestMissingNotesAndAuthors(t *testing.T) {
 		if !errors.Is(err, ErrNotFound) {
 			t.Errorf("RenameAuthor created the author it couldn't find: CreateNote by them then gave %v, want ErrNotFound", err)
 		}
+
+		// An author who exists but has written nothing yet: no note or comment carries their name.
+		must(t, "CreateAuthor", s.store.CreateAuthor(ctx, Author{ID: p.id("quiet"), Name: "Quiet"}))
+		if err := s.store.RenameAuthor(ctx, p.id("quiet"), "Still Quiet"); err != nil {
+			t.Errorf("RenameAuthor of an author who exists but has written nothing yet: got %v, want nil", err)
+		}
+		must(t, "CreateNote", s.store.CreateNote(ctx, Note{ID: p.id("first"), AuthorID: p.id("quiet"), Title: "First", Created: at(7)}))
+		if page, err := s.store.NotePage(ctx, p.id("first")); err != nil || page.AuthorName != "Still Quiet" {
+			t.Errorf("an author renamed before writing anything wrote a note, and its page shows the name %q (%v), want %q",
+				page.AuthorName, err, "Still Quiet")
+		}
 	})
 }
 
