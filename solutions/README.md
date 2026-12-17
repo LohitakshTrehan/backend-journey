@@ -15,6 +15,7 @@ Working solutions for every lab, so Claude can check each new chapter. `main` st
 | `labs/ch22-faults/` | Chapter 22's standalone lab, the whole Go module: unique IDs, and a broadcast over a star that batches every 100 ms and resends until acknowledged, with its 5 tests |
 | `labs/ch23-consensus/` | Chapter 23's standalone lab, the whole Go module: the counter on `seq-kv`, the Kafka-style log on `lin-kv`, and the lock service's FSM and `Service` on hashicorp/raft, with its 11 tests |
 | `labs/ch24-truetime/` | Chapter 24's standalone lab, the whole Go module: TrueTime's interval, `ReadAt`, and `Commit` and `Read` with commit wait, with its 9 tests |
+| `labs/ch25-estimation/estimate.mjs`, `check.mjs` | Chapter 25's standalone Node lab: the estimator and the estimate checker |
 | `notes-app/go/` | Chapter 15's Go service, which ports `GET /notes/{id}` and adds an in-flight limit. It is a separate Go module inside the app; it changes no Node file |
 | `notes-app/` | The complete app at the end of Chapter 13: every starter from Chapters 3 to 13 applied and finished, with all 108 tests (plus 4 Docker tests that run only with `DOCKER_TESTS=1`), `worker.mjs`, the gRPC service, telemetry, the load test, migration 004, the supervisor, the Dockerfile and `compose.yaml` |
 | `earlier-versions/ch05-*.mjs` | The app, Postgres store and config at the end of Chapter 5, for checking Chapter 6's starting state |
@@ -38,7 +39,7 @@ TEST_DATABASE_URL=postgres://postgres@127.0.0.1/notes_test node --test --test-co
 
 The Docker tests build the image and start `compose.yaml`: `DOCKER_TESTS=1 node --test test/ch13-docker.test.mjs`, with Docker running and port 8080 free. In the Claude sandbox, `npm ci` can't reach the registry from a build, so run them from a throwaway copy that builds with `Dockerfile.sandbox` and points compose at that image, as CLAUDE.md describes.
 
-For a lab: copy the starter's test file next to the solution, then run `node --test` there. Chapter 1's lab has 5 tests, Chapter 2's has 4 and Chapter 14's has 22 (copy `lru-cache.test.mjs`, `task-pool.test.mjs` and `event-loop-demo.mjs` from `labs/ch14-machine-coding/` on `main`).
+For a lab: copy the starter's test file next to the solution, then run `node --test` there. Chapter 1's lab has 5 tests, Chapter 2's has 4 and Chapter 14's has 22 (copy `lru-cache.test.mjs`, `task-pool.test.mjs` and `event-loop-demo.mjs` from `labs/ch14-machine-coding/` on `main`). Chapter 25's has 16: copy `labs/ch25-estimation/` from `main`, put the two solution files over its starters, and run `node --test` there.
 
 The Go code needs Go 1.25 or later; in the Claude sandbox, prefix each command with `GOTOOLCHAIN=go1.27.5`. Chapter 16's module is complete here, tests included:
 
