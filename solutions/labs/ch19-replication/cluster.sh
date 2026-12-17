@@ -15,12 +15,22 @@
 # Settings, from the environment:
 #   CLUSTER_DIR  the cluster's folder (default: ./cluster)
 #   PORT         the primary's port (default 5433); the replicas take the next two
-#   PGBIN        the folder of Postgres's programs (default: what pg_config --bindir says)
+#   PGBIN        the folder of Postgres's programs, such as initdb and pg_ctl (default: what
+#                pg_config --bindir says, or else Homebrew's postgresql@16)
 set -euo pipefail
 
 DIR=${CLUSTER_DIR:-$PWD/cluster}
 PORT=${PORT:-5433}
-PGBIN=${PGBIN:-$(pg_config --bindir)}
+if [ -z "${PGBIN:-}" ]; then
+  if command -v pg_config >/dev/null; then
+    PGBIN=$(pg_config --bindir)
+  elif command -v brew >/dev/null && [ -x "$(brew --prefix postgresql@16)/bin/initdb" ]; then
+    PGBIN=$(brew --prefix postgresql@16)/bin
+  else
+    echo "can't find Postgres's programs: set PGBIN to the folder that holds initdb and pg_ctl" >&2
+    exit 2
+  fi
+fi
 
 port_of() {
   case $1 in
