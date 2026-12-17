@@ -3,6 +3,8 @@ package transactions
 import (
 	"context"
 	"errors"
+	"math/rand/v2"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -23,10 +25,17 @@ var errNotWritten = errors.New("not written yet")
 //  2. An error is worth a retry if, anywhere in its chain, it's a *pgconn.PgError (errors.As) whose
 //     Code is "40001" or "40P01". Postgres can report a serialization failure at COMMIT, not only
 //     during fn: retry either.
-//  3. Before each retry, wait a random time that doubles with each attempt: from about 5 ms up to
-//     200 ms (rand.N from math/rand/v2). Wait in a select on a timer and ctx.Done(), so a cancelled
-//     ctx stops InTx at once, returning ctx.Err().
+//  3. Before retry n, wait backoff(n), in a select on a timer and ctx.Done(), so a cancelled ctx
+//     stops InTx at once, returning ctx.Err(). time.Sleep would wait out the whole backoff.
 //  4. After maxAttempts, return the last error, wrapped with %w so callers can still see its code.
 func InTx(ctx context.Context, db *pgxpool.Pool, level pgx.TxIsoLevel, fn func(tx pgx.Tx) error) error {
 	return errNotWritten
+}
+
+// backoff returns how long to wait before attempt n, counting the first try as 0: a random time up to
+// 5 ms × 2^(n-1), at most 200 ms. The randomness, jitter, keeps two transactions that just collided
+// from retrying in step. It's a variable so the tests can make it longer.
+var backoff = func(attempt int) time.Duration {
+	limit := min(5*time.Millisecond<<(attempt-1), 200*time.Millisecond)
+	return rand.N(limit) + time.Millisecond
 }

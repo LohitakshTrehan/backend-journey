@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -62,10 +63,10 @@ func runMaelstrom(t *testing.T, name, bin string, timeLimit time.Duration, args 
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(tool); err != nil {
-		t.Fatalf("Maelstrom isn't at %s. Download it and unpack it in this folder, as Step 1 says, or set MAELSTROM to its path.", tool)
+		t.Fatalf("Maelstrom isn't at %s. Download it and unpack it in this folder, as the chapter's Lab section says, or set MAELSTROM to its path.", tool)
 	}
 	if out, err := exec.Command("java", "-version").CombinedOutput(); err != nil {
-		t.Fatalf("Maelstrom needs Java 21, but `java -version` failed: %v\n%s\nStep 1 says how to put Homebrew's openjdk@21 on your PATH.", err, out)
+		t.Fatalf("Maelstrom needs Java (the book installs Java 21), but `java -version` failed: %v\n%s\nThe chapter's Lab section says how to put Homebrew's openjdk@21 on your PATH.", err, out)
 	}
 
 	dir, err := filepath.Abs(filepath.Join("runs", name))
@@ -107,10 +108,35 @@ func runMaelstrom(t *testing.T, name, bin string, timeLimit time.Duration, args 
 	}
 	tree, err := parseEDN(string(edn))
 	if err != nil {
-		t.Fatalf("reading results.edn: %v", err)
+		t.Fatalf("reading results.edn: %v. %s", err, r.where())
 	}
 	r.tree, _ = tree.(map[string]any)
+	if ex, _ := r.get(":exceptions", ":exceptions").([]any); len(ex) > 0 {
+		t.Fatalf("Maelstrom met %d exceptions, such as a reply it couldn't read; see :exceptions in results.edn. %s", len(ex), r.where())
+	}
 	return r
+}
+
+// checkReads fails the test if any read in the run's history returned the same value twice.
+func checkReads(t *testing.T, r results) {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(r.dir, "store", "latest", "history.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		f := strings.Split(line, "\t")
+		if len(f) < 4 || f[1] != ":ok" || f[2] != ":read" {
+			continue
+		}
+		seen := map[string]bool{}
+		for _, v := range strings.Fields(strings.Trim(f[3], "[]")) {
+			if seen[v] {
+				t.Fatalf("a read returned value %s twice: %s. Keep each value once. %s", v, f[3][:min(len(f[3]), 80)], r.where())
+			}
+			seen[v] = true
+		}
+	}
 }
 
 // tail returns the last n lines of a file.
@@ -121,4 +147,26 @@ func tail(path string, n int) string {
 	}
 	lines := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
 	return strings.Join(lines[max(0, len(lines)-n):], "\n")
+}
+
+// brief shows the first few items of a list, or the first few keys of a map, from results.edn.
+func brief(v any) string {
+	var items []string
+	switch v := v.(type) {
+	case []any:
+		for _, x := range v {
+			items = append(items, fmt.Sprint(x))
+		}
+	case map[string]any:
+		for k := range v {
+			items = append(items, k)
+		}
+		slices.Sort(items)
+	default:
+		return fmt.Sprint(v)
+	}
+	if len(items) > 5 {
+		return fmt.Sprintf("[%s ...]", strings.Join(items[:5], " "))
+	}
+	return fmt.Sprintf("[%s]", strings.Join(items, " "))
 }

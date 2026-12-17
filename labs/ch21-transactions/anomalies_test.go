@@ -13,7 +13,8 @@ import (
 )
 
 // likeStress runs 20 goroutines that each like n1 25 times, with a pause between read and write that
-// makes a lost update likely, and fails unless all 500 likes count.
+// makes a lost update likely, while another copy of the app adds 100 more. It fails unless all 600
+// likes count: a Go mutex in this process can't stop the other copy.
 func likeStress(t *testing.T, like func() error) {
 	t.Helper()
 	ctx := reset(t)
@@ -22,24 +23,26 @@ func likeStress(t *testing.T, like func() error) {
 			time.Sleep(time.Millisecond)
 		}
 	}
-	var wg sync.WaitGroup
 	errs := make(chan error, 500)
-	for range 20 {
-		wg.Go(func() {
-			for range 25 {
-				if err := like(); err != nil {
-					errs <- err
+	anotherCopy(t, ctx, 100, func() {
+		var wg sync.WaitGroup
+		for range 20 {
+			wg.Go(func() {
+				for range 25 {
+					if err := like(); err != nil {
+						errs <- err
+					}
 				}
-			}
-		})
-	}
-	wg.Wait()
+			})
+		}
+		wg.Wait()
+	})
 	close(errs)
 	for err := range errs {
 		t.Fatalf("a like failed: %v", err)
 	}
-	if likes := queryInt(t, ctx, `SELECT likes FROM notes WHERE id = 'n1'`); likes != 500 {
-		t.Fatalf("500 likes were sent, at most 20 at once, but n1 has %d: %d were lost", likes, 500-likes)
+	if likes := queryInt(t, ctx, `SELECT likes FROM notes WHERE id = 'n1'`); likes != 600 {
+		t.Fatalf("600 likes were sent, 500 by this test and 100 by another copy of the app, but n1 has %d: %d were lost", likes, 600-likes)
 	}
 }
 
@@ -61,6 +64,18 @@ func TestLikeLocked(t *testing.T) {
 	}
 	if likes := queryInt(t, ctx, `SELECT likes FROM notes WHERE id = 'n1'`); likes != 2 {
 		t.Fatalf("two likes, both read before either wrote, left n1 with a count of %d, want 2. The second like must wait for the first.", likes)
+	}
+	held := false
+	testHook = func(e string) {
+		if e == "read" {
+			held = lockedElsewhere(t, ctx, `SELECT 1 FROM notes WHERE id = 'n1' FOR UPDATE NOWAIT`)
+		}
+	}
+	if err := LikeLocked(ctx, db, "n1"); err != nil {
+		t.Fatal(err)
+	}
+	if !held {
+		t.Fatal("after its read, LikeLocked held no lock on n1's row that another connection could see: lock it in the database, not in Go")
 	}
 	likeStress(t, func() error { return LikeLocked(ctx, db, "n1") })
 }
@@ -161,13 +176,13 @@ func offCallRace(t *testing.T, goOffCall func(engineer string) error) {
 	hook, calls := pairUp("read", 200*time.Millisecond)
 	testHook = hook
 	errA, errB := both(goOffCall, "alice", "bob")
-	if calls() < 2 {
-		t.Fatalf("testHook(\"read\") ran %d times for two engineers: call it after the count", calls())
-	}
 	for _, err := range []error{errA, errB} {
 		if err != nil && !errors.Is(err, ErrLastOnCall) {
 			t.Fatalf("going off call failed with %v; the only error expected is ErrLastOnCall", err)
 		}
+	}
+	if calls() < 2 {
+		t.Fatalf("testHook(\"read\") ran %d times for two engineers: call it after the count", calls())
 	}
 	if (errA == nil) == (errB == nil) {
 		t.Fatalf("alice got %v and bob got %v: exactly one of them should go off call, and the other get ErrLastOnCall", errA, errB)
@@ -185,6 +200,20 @@ func TestOffCallSerializable(t *testing.T) {
 func TestOffCallLocked(t *testing.T) {
 	ctx := reset(t)
 	offCallRace(t, func(e string) error { return GoOffCallLocked(ctx, db, shift, e) })
+
+	reset(t)
+	held := false
+	testHook = func(e string) {
+		if e == "read" {
+			held = lockedElsewhere(t, ctx, `SELECT 1 FROM on_call WHERE shift = $1 AND engineer = 'bob' FOR UPDATE NOWAIT`, shift)
+		}
+	}
+	if err := GoOffCallLocked(ctx, db, shift, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if !held {
+		t.Fatal("while Alice went off call, Bob's on-call row wasn't locked where another connection could see it: lock every on-call row of the shift in the database")
+	}
 }
 
 // pinRace pins two notes for a user at once, both counting before either inserts, and checks that
@@ -217,6 +246,21 @@ func TestPinLimit(t *testing.T) {
 		}
 	}
 	pinRace(t, ctx, "u2", 3)
+
+	// The lock must be in the database, where another copy of the app would meet it too.
+	held := false
+	testHook = func(e string) {
+		if e == "read" {
+			held = lockedElsewhere(t, ctx, `SELECT 1 FROM users WHERE id = 'u2' FOR UPDATE NOWAIT`)
+		}
+	}
+	if err := Pin(ctx, db, "u2", "p10"); !errors.Is(err, ErrTooManyPins) {
+		t.Fatalf("a fourth pin for u2 returned %v, want ErrTooManyPins", err)
+	}
+	testHook = func(string) {}
+	if !held {
+		t.Fatal("while Pin counted, u2's row wasn't locked where another connection could see it: lock the user's row in the database")
+	}
 
 	// Ten at once for u2, from none pinned: exactly three succeed.
 	reset(t)

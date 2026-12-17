@@ -8,7 +8,8 @@ import (
 )
 
 // parseEDN reads the subset of EDN, Clojure's data format, that Maelstrom writes to results.edn: maps,
-// vectors, lists, sets, keywords, strings, numbers, booleans and nil. A map becomes a map[string]any
+// vectors, lists, sets, keywords, strings, numbers, booleans, nil, and tagged values such as
+// #jepsen.history.Op{...}, which it reads as the value after the tag. A map becomes a map[string]any
 // whose keys are written as in the file (":valid?", "0.5"); vectors, lists and sets become []any;
 // numbers become float64.
 func parseEDN(src string) (any, error) {
@@ -115,6 +116,9 @@ func (p *ednParser) value() (any, error) {
 		tok := p.src[start:p.pos]
 		if tok == "" {
 			return nil, fmt.Errorf("edn: unexpected %q at offset %d", c, start)
+		}
+		if strings.HasPrefix(tok, "#") { // a tag: the value that follows is what it tags
+			return p.value()
 		}
 		switch tok {
 		case "true":

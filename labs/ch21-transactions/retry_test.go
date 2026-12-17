@@ -13,11 +13,20 @@ import (
 
 // pgError makes the error Postgres sends with this code.
 func pgError(code string) error {
-	return fmt.Errorf("in the test's fn: %w", &pgconn.PgError{Code: code, Message: "made by the test"})
+	return fmt.Errorf("in the test's fn: %w", &pgconn.PgError{Severity: "ERROR", Code: code, Message: "made by the test"})
 }
 
 func TestInTxRetries(t *testing.T) {
 	ctx := reset(t)
+	for level, want := range map[pgx.TxIsoLevel]string{pgx.ReadCommitted: "read committed", pgx.RepeatableRead: "repeatable read", pgx.Serializable: "serializable"} {
+		var got string
+		err := InTx(ctx, db, level, func(tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SHOW transaction_isolation`).Scan(&got)
+		})
+		if err != nil || got != want {
+			t.Fatalf("InTx(%s) ran fn at %q (error %v): it should begin the transaction at the level it was given", level, got, err)
+		}
+	}
 	for _, code := range []string{"40001", "40P01"} {
 		calls := 0
 		err := InTx(ctx, db, pgx.Serializable, func(tx pgx.Tx) error {
@@ -118,14 +127,18 @@ func TestInTxGivesUp(t *testing.T) {
 		t.Fatalf("fn always failed with 40001; InTx should run it maxAttempts (%d) times, but ran it %d", maxAttempts, calls)
 	}
 
-	short, cancel := context.WithTimeout(ctx, 30*time.Millisecond)
+	// While InTx waits to retry, the context ends: it must stop waiting at once.
+	old := backoff
+	backoff = func(int) time.Duration { return 2 * time.Second }
+	defer func() { backoff = old }()
+	short, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
 	defer cancel()
 	start := time.Now()
 	err = InTx(short, db, pgx.Serializable, func(pgx.Tx) error { return pgError("40001") })
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("with a context that ended, InTx returned %v; it should return an error that wraps context.DeadlineExceeded", err)
 	}
-	if took := time.Since(start); took > time.Second {
-		t.Fatalf("with a 30 ms context, InTx took %v to give up", took)
+	if took := time.Since(start); took > 500*time.Millisecond {
+		t.Fatalf("the context ended after 50 ms, during a 2 s backoff, and InTx took %v to return: wait in a select on ctx.Done(), not with time.Sleep", took.Round(time.Millisecond))
 	}
 }

@@ -82,22 +82,37 @@ func setupShards(ctx context.Context, base string) error {
 	return nil
 }
 
-// queryLog records the shard of every query, so a test can see which shards an operation asked.
+// queryLog records the shard and the SQL of every query, so a test can see which shards an operation
+// asked, and what it sent them.
 type queryLog struct {
 	mu     sync.Mutex
 	shards []string
+	sqls   []string
 }
 
-func (l *queryLog) add(shard string) {
+func (l *queryLog) add(shard, sql string) {
 	l.mu.Lock()
 	l.shards = append(l.shards, shard)
+	l.sqls = append(l.sqls, sql)
 	l.mu.Unlock()
 }
 
 func (l *queryLog) reset() {
 	l.mu.Lock()
-	l.shards = nil
+	l.shards, l.sqls = nil, nil
 	l.mu.Unlock()
+}
+
+// sent reports whether shard was sent a statement that starts with prefix, ignoring case.
+func (l *queryLog) sent(shard, prefix string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for i, s := range l.shards {
+		if s == shard && strings.HasPrefix(strings.ToLower(strings.TrimSpace(l.sqls[i])), prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // touched returns the shards asked since the last reset, sorted, each once.
@@ -114,8 +129,8 @@ type shardTracer struct {
 	log   *queryLog
 }
 
-func (t shardTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
-	t.log.add(t.shard)
+func (t shardTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	t.log.add(t.shard, data.SQL)
 	return ctx
 }
 

@@ -49,12 +49,12 @@ func (s *Slots) Clone() *Slots {
 }
 
 // Add gives a new node its share of the slots, len(slots) / (nodes + 1) rounded down, and moves no
-// other slot. It takes them one at a time, each from whichever node holds the most slots at that
-// moment. Adding a node that already holds slots changes nothing.
+// other slot. It takes them one at a time, each the lowest-numbered slot of whichever node holds the
+// most slots at that moment. Adding a node that already holds slots changes nothing.
 //
 // TODO: if node already holds slots, return. Otherwise its share is len(s.owner) / (number of nodes + 1),
 // rounded down. Repeat that many times: find the node that holds the most slots now (s.Counts(); if
-// several tie, pick any, such as the alphabetically first), and give one of its slots to node.
+// several tie, the alphabetically first), and give its lowest-numbered slot to node.
 func (s *Slots) Add(node string) {
 }
 

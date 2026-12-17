@@ -32,6 +32,9 @@ DIAGRAMS = {
     'The same notes, three shapes': 'ch17-data-shapes.png',
     'Binary keeps what an old client': 'ch18-round-trip.png',
     'A read goes to a replica that has replayed': 'ch19-read-router.png',
+    'A new node takes only the keys just before': 'ch20-ring.png',
+    'Both check, then both write': 'ch21-write-skew.png',
+    'The storage refuses a write with an older token': 'ch22-fencing.png',
 }
 
 
@@ -109,6 +112,9 @@ LINKS = {
             ('17 \u00b7 Data models', '17-data-models.md'),
             ('18 \u00b7 Encoding and schema evolution', '18-encoding-and-schema-evolution.md'),
             ('19 \u00b7 Replication', '19-replication.md'),
+            ('20 \u00b7 Partitioning and consistent hashing', '20-partitioning.md'),
+            ('21 \u00b7 Transactions and isolation', '21-transactions-and-isolation.md'),
+            ('22 \u00b7 Faults, clocks and networks', '22-faults-clocks-and-networks.md'),
         ]
     ],
 }

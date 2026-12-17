@@ -1,6 +1,7 @@
 package partitioning
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"testing"
@@ -43,6 +44,13 @@ func TestClusterPutGet(t *testing.T) {
 	}
 	if got, want := queries.touched(), []string{route.Owner("note-007")}; !slices.Equal(got, want) {
 		t.Fatalf("Get(note-007) asked shards %v; it should ask only the shard that owns the note, %v", got, want)
+	}
+	queries.reset()
+	if err := c.Put(ctx, Note{ID: "note-007", Body: "edited", Tags: []string{"go"}}); err != nil {
+		t.Fatal(err)
+	}
+	if home := route.Owner("note-007"); !queries.sent(home, "begin") || !queries.sent(home, "commit") {
+		t.Fatalf("Put(note-007) sent no BEGIN and COMMIT to its shard, %s: write the note and its local index rows in one transaction", home)
 	}
 	if _, err := c.Get(ctx, "note-999"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("Get of a missing note returned %v, want ErrNotFound", err)
@@ -87,6 +95,7 @@ func TestByTagGlobal(t *testing.T) {
 	route := ring("s0", "s1", "s2")
 	c := NewCluster(pools, route)
 	notes := sampleNotes(120)
+	slices.Reverse(notes) // stored newest first, so the index's insertion order isn't sorted
 	putAll(t, ctx, c, notes)
 	want := expectedByTag(notes)
 	for _, tag := range tagNames {
@@ -188,5 +197,77 @@ func TestRebalance(t *testing.T) {
 				t.Fatalf("a second Rebalance to the same partitioner moved %d notes (err %v); it should move none", again, err)
 			}
 		})
+	}
+}
+
+func TestRebalanceFailure(t *testing.T) {
+	emptyShards(t)
+	ctx := testCtx(t)
+	before, after := ring("s0", "s1", "s2"), ring("s0", "s1", "s2", "s3")
+	c := NewCluster(pools, before)
+	notes := sampleNotes(300)
+	putAll(t, ctx, c, notes)
+
+	// s3 refuses one note: the last that moves there from s2, so other notes have been copied by then.
+	victim := ""
+	for _, n := range notes {
+		if before.Owner(n.ID) == "s2" && after.Owner(n.ID) == "s3" {
+			victim = n.ID
+		}
+	}
+	refuse := `CREATE FUNCTION refuse() RETURNS trigger AS $$ BEGIN
+		IF NEW.id = '` + victim + `' THEN RAISE EXCEPTION 'the test makes s3 refuse %', NEW.id; END IF;
+		RETURN NEW; END $$ LANGUAGE plpgsql;
+		CREATE TRIGGER refuse BEFORE INSERT ON notes FOR EACH ROW EXECUTE FUNCTION refuse()`
+	unrefuse := `DROP TRIGGER IF EXISTS refuse ON notes; DROP FUNCTION IF EXISTS refuse()`
+	if _, err := pools["s3"].Exec(ctx, refuse); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { pools["s3"].Exec(context.Background(), unrefuse) })
+
+	if _, err := c.Rebalance(ctx, after); err == nil {
+		t.Fatalf("s3 refused %s, but Rebalance returned no error", victim)
+	}
+	for _, n := range notes {
+		if _, err := c.Get(ctx, n.ID); err != nil {
+			t.Fatalf("after a Rebalance that failed partway, Get(%s): %v. Every note must stay where the old route finds it until everything is copied.", n.ID, err)
+		}
+	}
+	checkQueries(t, ctx, c, expectedByTag(notes))
+
+	if _, err := pools["s3"].Exec(ctx, unrefuse); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Rebalance(ctx, after); err != nil {
+		t.Fatalf("Rebalance again, with nothing refused: %v", err)
+	}
+	checkPlacement(t, ctx, after, notes)
+	checkQueries(t, ctx, c, expectedByTag(notes))
+}
+
+func TestErrors(t *testing.T) {
+	emptyShards(t)
+	ctx := testCtx(t)
+	c := NewCluster(pools, ring("s0", "s1", "s2"))
+	putAll(t, ctx, c, sampleNotes(20))
+	done, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := c.Put(done, Note{ID: "note-001", Body: "x", Tags: []string{"go"}}); err == nil {
+		t.Error("Put with a cancelled context returned no error")
+	}
+	if _, err := c.Get(done, "note-001"); err == nil || errors.Is(err, ErrNotFound) {
+		t.Errorf("Get with a cancelled context returned %v; it should pass on the database's error", err)
+	}
+	if _, err := c.ByTagLocal(done, "go"); err == nil {
+		t.Error("ByTagLocal with a cancelled context returned no error")
+	}
+	if _, err := c.ByTagGlobal(done, "go"); err == nil {
+		t.Error("ByTagGlobal with a cancelled context returned no error")
+	}
+	if _, err := c.Rebalance(done, ring("s0", "s1", "s2", "s3")); err == nil {
+		t.Error("Rebalance with a cancelled context returned no error")
+	}
+	if _, err := c.Get(ctx, "note-001"); err != nil {
+		t.Errorf("after a Rebalance that failed, Get(note-001): %v", err)
 	}
 }

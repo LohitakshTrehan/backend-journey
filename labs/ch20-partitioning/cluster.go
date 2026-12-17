@@ -96,13 +96,14 @@ func normalize(tags []string) []string {
 // TODO:
 //  1. tags := normalize(n.Tags). Store the note with those tags, sorted and without duplicates.
 //  2. On the shard that owns n.ID, in one transaction (pgx.BeginFunc): read the note's old tags, if it
-//     exists (SELECT ... FOR UPDATE, so two Puts of one note take turns); insert it or update it
-//     (INSERT ... ON CONFLICT (id) DO UPDATE); delete its local_tags rows and insert one per tag.
-//  3. After the commit, for each old tag it no longer has, delete its global_tags row on the shard that
-//     owns tagKey(tag); for each tag it has, insert one there (ON CONFLICT DO NOTHING).
+//     exists, with SELECT ... FOR UPDATE, which locks its row; insert it or update it (INSERT ... ON
+//     CONFLICT (id) DO UPDATE); delete its local_tags rows and insert one per tag.
+//  3. Still inside that transaction function, so the row lock keeps two Puts of one note in turn: for
+//     each old tag it no longer has, delete its global_tags row on the shard that owns tagKey(tag);
+//     for each tag it has, insert one there (ON CONFLICT DO NOTHING).
 //
-// Step 3 writes to other shards, outside the transaction: the lesson explains why that is normal for a
-// global index, and what it costs.
+// Step 3 writes to other shards, outside the note's transaction: the lesson explains why that is
+// normal for a global index, and what it costs.
 func (c *Cluster) Put(ctx context.Context, n Note) error {
 	return errNotWritten
 }
@@ -114,12 +115,13 @@ func (c *Cluster) Get(ctx context.Context, id string) (Note, error) {
 	return Note{}, errNotWritten
 }
 
-// ByTagLocal returns the IDs of the notes with this tag, sorted, from the local indexes: it asks every
-// shard at the same time, and merges their answers.
+// ByTagLocal returns the IDs of the notes with this tag, sorted and each once, from the local indexes:
+// it asks every shard at the same time, and merges their answers. A Rebalance that stopped partway can
+// leave a note on two shards, so the same ID can come back twice.
 //
 // TODO: start one goroutine per shard in c.names() (a sync.WaitGroup's Go method starts and counts
 // one), each querying its shard's local_tags. Guard the shared result with a sync.Mutex, keep the
-// first error, and sort the merged IDs.
+// first error, then sort the merged IDs and drop duplicates (slices.Compact).
 func (c *Cluster) ByTagLocal(ctx context.Context, tag string) ([]string, error) {
 	return nil, errNotWritten
 }
@@ -132,18 +134,21 @@ func (c *Cluster) ByTagGlobal(ctx context.Context, tag string) ([]string, error)
 	return nil, errNotWritten
 }
 
-// Rebalance switches the cluster to next. It moves every note whose owner differs under next, with its
-// local index rows, and every global index row whose tag's owner differs, then starts routing with
-// next. It returns how many notes moved. Each move copies first and deletes second, so a crash
-// between the two leaves a note twice, never nowhere.
+// Rebalance switches the cluster to next, in three steps. First it copies every note whose owner
+// differs under next to its new shard, with its local index rows, and every global index row whose
+// tag's owner differs. Then it starts routing with next. Last, it deletes the copies left on the old
+// shards. It returns how many notes moved. Until the switch, every note is still where the old route
+// looks for it, so a Rebalance that fails partway loses nothing and can simply run again. It assumes
+// nothing else writes while it runs.
 //
-// TODO: for each shard in c.names():
-//  1. Read all its notes. For each one that next gives to another shard, write it there with its
-//     local_tags rows, in one transaction, then delete it here (ON DELETE CASCADE removes its local
-//     rows). Count it.
-//  2. Read all its global_tags rows. Move each one whose tag next gives to another shard.
-//
-// Then set c.route = next. Hint 4.
+// TODO:
+//  1. For each shard in c.names(), read all its notes. Copy each one that next gives to another shard
+//     there, with its local_tags rows, in one transaction, and remember where it came from. Then read
+//     the shard's global_tags rows, and copy each one whose tag next gives to another shard. If
+//     anything fails, return the error at once: nothing has been deleted yet.
+//  2. Set c.route = next.
+//  3. Delete every note you copied from the shard it came from (ON DELETE CASCADE removes its local
+//     rows), and every global_tags row you copied. Return how many notes moved. Hint 4.
 func (c *Cluster) Rebalance(ctx context.Context, next Partitioner) (int, error) {
 	return 0, errNotWritten
 }

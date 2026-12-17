@@ -27,7 +27,8 @@ func LikeAtomic(ctx context.Context, db *pgxpool.Pool, noteID string) error {
 // needs more than SQL arithmetic.
 //
 // TODO: it has the same lost update. Keep the read, the testHook call and the write in Go, and make
-// a second LikeLocked wait for the first instead of reading the same old count.
+// a second LikeLocked wait for the first instead of reading the same old count. The lock must be in
+// the database: a second copy of the app, in another process, never sees a Go mutex.
 func LikeLocked(ctx context.Context, db *pgxpool.Pool, noteID string) error {
 	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
 		var likes int

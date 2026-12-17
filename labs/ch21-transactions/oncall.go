@@ -36,7 +36,7 @@ func GoOffCallSerializable(ctx context.Context, db *pgxpool.Pool, shift, enginee
 // GoOffCallLocked takes an engineer off call, keeping at least one on call.
 //
 // TODO: stay at READ COMMITTED, and lock the rows the decision depends on: every on-call row of the
-// shift, before counting them. Hint 2.
+// shift, in a fixed order (ORDER BY engineer), before counting them. Hint 2.
 func GoOffCallLocked(ctx context.Context, db *pgxpool.Pool, shift, engineer string) error {
 	return goOffCall(ctx, db, shift, engineer)
 }

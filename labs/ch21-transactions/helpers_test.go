@@ -2,6 +2,7 @@ package transactions
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -130,6 +132,43 @@ func both(f func(arg string) error, a, b string) (errA, errB error) {
 	wg.Go(func() { errB = f(b) })
 	wg.Wait()
 	return errA, errB
+}
+
+// lockedElsewhere reports whether a row is locked by another transaction: it tries to lock it from a
+// separate connection with NOWAIT, which fails at once with 55P03 if someone holds the lock.
+func lockedElsewhere(t *testing.T, ctx context.Context, sql string, args ...any) bool {
+	t.Helper()
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	_, err = tx.Exec(ctx, sql, args...)
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "55P03" {
+		return true
+	}
+	if err != nil {
+		t.Errorf("checking a lock: %v", err)
+	}
+	return false
+}
+
+// anotherCopy plays a second copy of the app, on its own connections: it adds n likes to n1 with
+// atomic updates while f runs.
+func anotherCopy(t *testing.T, ctx context.Context, n int, f func()) {
+	t.Helper()
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for range n {
+			if _, err := db.Exec(ctx, `UPDATE notes SET likes = likes + 1 WHERE id = 'n1'`); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+	})
+	f()
+	wg.Wait()
 }
 
 // queryInt runs a query that returns one number.
