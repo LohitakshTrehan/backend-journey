@@ -77,7 +77,8 @@ func Check(old, new protoreflect.FileDescriptor) []Problem {
 }
 
 // wireGroup names the group of types a field's type belongs to. Types in the same group read each
-// other's bytes as the same values, as the protobuf docs' "Updating A Message Type" lists them.
+// other's values the same way, in binary and in JSON. The binary rules come from the protobuf docs'
+// "Updating A Message Type"; the ProtoJSON docs add that string and bytes differ.
 func wireGroup(f protoreflect.FieldDescriptor) string {
 	switch f.Kind() {
 	case protoreflect.Int32Kind, protoreflect.Int64Kind, protoreflect.Uint32Kind, protoreflect.Uint64Kind,
@@ -89,8 +90,10 @@ func wireGroup(f protoreflect.FieldDescriptor) string {
 		return "fixed32"
 	case protoreflect.Fixed64Kind, protoreflect.Sfixed64Kind:
 		return "fixed64"
-	case protoreflect.StringKind, protoreflect.BytesKind:
+	case protoreflect.StringKind:
 		return "string"
+	case protoreflect.BytesKind:
+		return "bytes" // binary reads valid UTF-8 bytes as a string, but JSON sends bytes as base64
 	case protoreflect.MessageKind, protoreflect.GroupKind:
 		return "message " + string(f.Message().FullName())
 	}

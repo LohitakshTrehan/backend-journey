@@ -84,7 +84,7 @@ func TestCheckTypeChanges(t *testing.T) {
 		{"int32 to fixed32", "int32 count = 2;", "fixed32 count = 2;", []string{"demo.Item.count = 2: changed type"}},
 		{"int32 to double", "int32 count = 2;", "double count = 2;", []string{"demo.Item.count = 2: changed type"}},
 		{"int32 to string", "int32 count = 2;", "string count = 2;", []string{"demo.Item.count = 2: changed type"}},
-		{"string to bytes", "string title = 1;", "bytes title = 1;", nil},
+		{"string to bytes: fine in binary, but JSON sends bytes as base64", "string title = 1;", "bytes title = 1;", []string{"demo.Item.title = 1: changed type"}},
 		{"string to a message", "string title = 1;", "Inner title = 1;", []string{"demo.Item.title = 1: changed type"}},
 		{"one message to another", "Inner inner = 4;", "Other inner = 4;", []string{"demo.Item.inner = 4: changed type"}},
 		{"bool to a message", "bool ok = 1;", "Item ok = 1;", []string{"demo.Other.ok = 1: changed type"}},
