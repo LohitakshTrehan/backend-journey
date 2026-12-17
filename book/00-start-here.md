@@ -14,7 +14,7 @@ Every chapter follows the same five steps, and a chapter counts as finished only
 4. **Check.** Five questions. If you can't answer one in plain words, reread that part of the lesson.
 5. **Write-up.** A one-page note in your own words, saved in the repo. This step is what stops rote learning.
 
-Each chapter also has two optional sections. **Read alongside** lists the matching DDIA sections, AlgoMaster lessons and free sources, with the core ones first. **Hard problems** are tougher builds and puzzles for when the lab felt easy, and they're where real depth comes from.
+Each chapter also has two optional sections. **Read alongside** lists the matching DDIA sections, with their pages, AlgoMaster lessons and free sources, with the core ones first. **Hard problems** are tougher builds and puzzles for when the lab felt easy, and they're where real depth comes from.
 
 **Weekly rhythm (6 to 8 hours):** two sessions on the lesson and reading, two on the lab, and one short session on the write-up.
 
@@ -66,34 +66,34 @@ The book has 60 chapters in seven parts. Part V, AI engineering, comes after Par
 | 9 | II | Background jobs and queues | A worker on Redis Streams with retries and idempotency | AlgoMaster Backend: Scaling & Architecture (message queues) | Not started |
 | 10 | II | API design: REST, gRPC, GraphQL and protobuf | Pagination, idempotency keys, an OpenAPI spec and a small gRPC service | [Google AIPs](https://google.aip.dev); AlgoMaster Backend: API Development | Not started |
 | 11 | II | Observability | Structured logs, metrics and traces with OpenTelemetry | SRE book: Monitoring Distributed Systems; AlgoMaster Backend: DevOps (monitoring) | Not started |
-| 12 | II | Load testing and finding bottlenecks | k6 load test; find and fix the slowest query | DDIA ch. 1 | Not started |
+| 12 | II | Load testing and finding bottlenecks | k6 load test; find and fix the slowest query | DDIA ch. 1, page 11-17 | Not started |
 | 13 | II | Containers, scaling and how services run | Dockerize the app; run three instances behind a load balancer | AlgoMaster System Design Interviews: Docker, Kubernetes; AlgoMaster Operating Systems (containers); AlgoMaster System Design (load balancing) | Not started |
 | 14 | II | Designing code: interfaces, patterns and async concurrency | Machine-code an LRU cache with TTLs and an async task pool with a concurrency limit, against tests | AlgoMaster LLD: design principles, patterns; Jordan has no life: Low Level Design (Cache) | Not started |
 | 15 | III | Go in a week | Port one endpoint of the notes API to Go, with a concurrency limit | [A Tour of Go](https://go.dev/tour); AlgoMaster Go | Not started |
-| 16 | III | Storage engines | A log-structured key-value store with a hash index and compaction | DDIA ch. 3 | Not started |
-| 17 | III | Data models: relational, document and wide-column | Model one app three ways and compare the queries each makes easy or hard | DDIA ch. 2; AlgoMaster Backend: Databases (NoSQL) | Not started |
-| 18 | III | Encoding and schema evolution | Evolve a protobuf schema without breaking old clients | DDIA ch. 4 | Not started |
-| 19 | III | Replication | Postgres primary and replica; measure replication lag | DDIA ch. 5; [Gossip Glomers](https://fly.io/dist-sys) | Not started |
-| 20 | III | Partitioning and consistent hashing | A consistent-hash ring with virtual nodes | DDIA ch. 6 | Not started |
-| 21 | III | Transactions and isolation | Reproduce a lost update and write skew in Postgres, then fix both | DDIA ch. 7; AlgoMaster SQL | Not started |
-| 22 | III | Faults, clocks and networks | Unique IDs and broadcast under network partitions | DDIA ch. 8; Gossip Glomers | Not started |
-| 23 | III | Consistency and consensus | Gossip Glomers counters and log; Raft as a stretch goal | DDIA ch. 9; [MIT 6.5840](https://pdos.csail.mit.edu/6.824/) | Not started |
+| 16 | III | Storage engines | A log-structured key-value store with a hash index and compaction | DDIA ch. 3, page 70-90 and 95-103 | Not started |
+| 17 | III | Data models: relational, document and wide-column | Model one app three ways and compare the queries each makes easy or hard | DDIA ch. 2, page 28-63; AlgoMaster Backend: Databases (NoSQL) | Not started |
+| 18 | III | Encoding and schema evolution | Evolve a protobuf schema without breaking old clients | DDIA ch. 4, page 112-139 | Not started |
+| 19 | III | Replication | Postgres primary and replica; measure replication lag | DDIA Part II introduction, page 145-148, and ch. 5, page 152-192; [Gossip Glomers](https://fly.io/dist-sys) | Not started |
+| 20 | III | Partitioning and consistent hashing | A consistent-hash ring with virtual nodes | DDIA ch. 6, page 199-219 | Not started |
+| 21 | III | Transactions and isolation | Reproduce a lost update and write skew in Postgres, then fix both | DDIA ch. 7, page 221-271; AlgoMaster SQL | Not started |
+| 22 | III | Faults, clocks and networks | Unique IDs and broadcast under network partitions | DDIA ch. 8, page 273-318; Gossip Glomers | Not started |
+| 23 | III | Consistency and consensus | Gossip Glomers counters and log; Raft as a stretch goal | DDIA ch. 9, page 321-383; [MIT 6.5840](https://pdos.csail.mit.edu/6.824/) | Not started |
 | 24 | III | Reading the Google papers | One-page summaries of GFS, MapReduce, Bigtable, Chubby, Spanner and Dynamo | The papers themselves | Not started |
 | 25 | IV | A method for system design | Estimate traffic and storage for your own product | AlgoMaster Full-Stack: case studies | Not started |
 | 26 | IV | Service boundaries: monoliths, microservices and events | Split the notes app into two services that talk through events | AlgoMaster Backend: Scaling & Architecture | Not started |
 | 27 | IV | Rate limiter | Token bucket and sliding window in Redis | SRE book: Handling Overload; AlgoMaster Backend: API Development | Not started |
 | 28 | IV | Traffic spikes and live events | Spike-test the Chapter 13 stack, then add load shedding, a concurrency limit and scaling ahead of a scheduled match | SRE book: Addressing Cascading Failures; AlgoMaster System Design Interviews: traffic spikes, live comments | Not started |
-| 29 | IV | IDs and a URL shortener | A Snowflake-style ID generator | DDIA ch. 9 ("Noncausal sequence number generators") and ch. 6 | Not started |
-| 30 | IV | News feed and fanout | Fanout-on-write vs fanout-on-read, measured | DDIA ch. 1 (the Twitter example) | Not started |
+| 29 | IV | IDs and a URL shortener | A Snowflake-style ID generator | DDIA ch. 9 ("Noncausal sequence number generators", page 344-345) and ch. 6, page 199-219 | Not started |
+| 30 | IV | News feed and fanout | Fanout-on-write vs fanout-on-read, measured | DDIA ch. 1 (the Twitter example, page 11-13) | Not started |
 | 31 | IV | Chat and realtime | WebSocket chat with presence across two servers | HPBN ch. 17; AlgoMaster Backend: Projects (chat) | Not started |
-| 32 | IV | Notifications | A multi-channel sender with retries and deduplication | DDIA ch. 11 | Not started |
-| 33 | IV | Bookings and flash sales | 1,000 buyers race for 100 seats in Postgres: reproduce the oversell, then fix it with holds that expire | DDIA ch. 7; AlgoMaster System Design Interviews: preventing double booking, flash sale | Not started |
-| 34 | IV | Payments and ledgers | A double-entry ledger, transfers that are safe to retry, and a reconciliation job | DDIA ch. 12 ("Aiming for Correctness"); AlgoMaster System Design Interviews: payment system | Not started |
-| 35 | IV | Search and autocomplete | An inverted index with BM25 ranking, and a prefix-tree autocomplete | DDIA ch. 3; AlgoMaster Backend: Databases (search engines) | Not started |
+| 32 | IV | Notifications | A multi-channel sender with retries and deduplication | DDIA ch. 11, page 439-487 | Not started |
+| 33 | IV | Bookings and flash sales | 1,000 buyers race for 100 seats in Postgres: reproduce the oversell, then fix it with holds that expire | DDIA ch. 7, page 221-271; AlgoMaster System Design Interviews: preventing double booking, flash sale | Not started |
+| 34 | IV | Payments and ledgers | A double-entry ledger, transfers that are safe to retry, and a reconciliation job | DDIA ch. 12 ("Aiming for Correctness", page 515-533); AlgoMaster System Design Interviews: payment system | Not started |
+| 35 | IV | Search and autocomplete | An inverted index with BM25 ranking, and a prefix-tree autocomplete | DDIA ch. 3, page 69-108; AlgoMaster Backend: Databases (search engines) | Not started |
 | 36 | IV | Media upload and CDN | Resumable upload to MinIO and a thumbnail worker | HPBN ch. 10; AlgoMaster Backend: Scaling & Architecture (CDNs) | Not started |
-| 37 | IV | Batch and stream processing | MapReduce word count; a stream consumer | DDIA ch. 10, 11 | Not started |
+| 37 | IV | Batch and stream processing | MapReduce word count; a stream consumer | DDIA ch. 10, page 389-436, and ch. 11, page 439-487 | Not started |
 | 38 | IV | Reliability and operations | Write an SLO; cause an outage and write its postmortem | SRE book: Service Level Objectives, Postmortem Culture | Not started |
-| 39 | IV | Leading a design at Google | Your real cross-stack design doc | DDIA ch. 12 | Not started |
+| 39 | IV | Leading a design at Google | Your real cross-stack design doc | DDIA ch. 12, page 489-552 | Not started |
 | 40 | V | How LLMs work, for engineers | Experiments with tokens, context windows, sampling and images as input | AlgoMaster Generative AI: Foundations | Not started |
 | 41 | V | Calling models from a backend | A streaming endpoint with server-side keys and cost tracking | AlgoMaster Generative AI: Tooling & Frameworks | Not started |
 | 42 | V | Embeddings and vector search | Semantic search over your notes with pgvector, then hybrid search with BM25 | AlgoMaster RAG: Embeddings, Vector Databases | Not started |
