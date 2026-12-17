@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -131,7 +132,37 @@ type shardTracer struct {
 
 func (t shardTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
 	t.log.add(t.shard, data.SQL)
+	if g := pauseAt.Load(); g != nil && g.matches(data) && pauseAt.CompareAndSwap(g, nil) {
+		close(g.reached)
+		select {
+		case <-g.open:
+		case <-ctx.Done():
+		}
+	}
 	return ctx
+}
+
+// pauseAt, when set, holds the first statement that writes the global index for its tag until the
+// test opens it, so a test can run a second operation at exactly that moment.
+var pauseAt atomic.Pointer[gate]
+
+type gate struct {
+	tag     string
+	reached chan struct{} // closed when the statement arrives
+	open    chan struct{} // closed by the test to let it go on
+}
+
+func newGate(tag string) *gate {
+	return &gate{tag: tag, reached: make(chan struct{}), open: make(chan struct{})}
+}
+
+// matches reports whether a statement writes global_tags for the gate's tag.
+func (g *gate) matches(data pgx.TraceQueryStartData) bool {
+	sql := strings.ToLower(data.SQL)
+	if !strings.Contains(sql, "global_tags") || strings.HasPrefix(strings.TrimSpace(sql), "select") {
+		return false
+	}
+	return slices.ContainsFunc(data.Args, func(a any) bool { return a == any(g.tag) }) || strings.Contains(data.SQL, "'"+g.tag+"'")
 }
 
 func (t shardTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
