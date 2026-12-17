@@ -77,6 +77,9 @@ func TestDecodeNote(t *testing.T) {
 func TestDecodeRejectsBadInput(t *testing.T) {
 	tooLong := append([]byte{0x08}, bytes.Repeat([]byte{0xff}, 10)...)
 	tooBig := append(append([]byte{0x08}, bytes.Repeat([]byte{0xff}, 9)...), 0x02)
+	cutInTenth := append([]byte{0x08}, bytes.Repeat([]byte{0xff}, 9)...)
+	lengthMax := append(append([]byte{0x0a}, bytes.Repeat([]byte{0xff}, 9)...), 0x01) // 2^64-1
+	tagTooBig := append(append([]byte{0x88}, bytes.Repeat([]byte{0x80}, 8)...), 0x02, 0x01)
 	for _, c := range []struct {
 		name  string
 		input []byte
@@ -86,6 +89,8 @@ func TestDecodeRejectsBadInput(t *testing.T) {
 		{"a varint cut short", []byte{0x08, 0x96}, ErrTruncated},
 		{"a length past the end", []byte{0x0a, 0x05, 'a'}, ErrTruncated},
 		{"a huge length", []byte{0x0a, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f}, ErrTruncated},
+		{"a length of 2^64-1, which is -1 as an int", lengthMax, ErrTruncated},
+		{"a varint cut short in its 10th byte", cutInTenth, ErrTruncated},
 		{"a fixed64 cut short", []byte{0x09, 1, 2, 3}, ErrTruncated},
 		{"a fixed32 cut short", []byte{0x0d, 1}, ErrTruncated},
 		{"field number 0", []byte{0x00, 0x01}, ErrInvalid},
@@ -94,6 +99,8 @@ func TestDecodeRejectsBadInput(t *testing.T) {
 		{"a varint of 11 bytes", tooLong, ErrInvalid},
 		{"a varint above 64 bits", tooBig, ErrInvalid},
 		{"a field number above 2^29-1", protowire.AppendVarint(nil, uint64(protowire.MaxValidNumber+1)<<3), ErrInvalid},
+		{"a field number of 2^32+1, which is 1 as an int32", append(protowire.AppendVarint(nil, (1<<32+1)<<3), 0x01), ErrInvalid},
+		{"a tag above 64 bits", tagTooBig, ErrInvalid},
 		{"a good field, then garbage", []byte{0x08, 0x01, 0x0a, 0x09}, ErrTruncated},
 	} {
 		fields, err := Decode(c.input)

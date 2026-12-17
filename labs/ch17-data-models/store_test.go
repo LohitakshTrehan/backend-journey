@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestNotePage(t *testing.T) {
@@ -152,49 +154,102 @@ func TestNotesByTag(t *testing.T) {
 
 func TestRenameAuthor(t *testing.T) {
 	forEachStore(t, func(t *testing.T, ctx context.Context, s subject, p ids) {
-		must(t, "CreateAuthor", s.store.CreateAuthor(ctx, Author{ID: p.id("ada"), Name: "Ada"}))
+		ada := p.id("ada")
+		must(t, "CreateAuthor", s.store.CreateAuthor(ctx, Author{ID: ada, Name: "Ada"}))
 		must(t, "CreateAuthor", s.store.CreateAuthor(ctx, Author{ID: p.id("grace"), Name: "Grace"}))
-		t1, t2 := p.id("t1"), p.id("t2")
-		must(t, "CreateNote", s.store.CreateNote(ctx, Note{ID: p.id("na"), AuthorID: p.id("ada"), Title: "A", Tags: []string{t1, t2}, Created: at(1)}))
-		must(t, "CreateNote", s.store.CreateNote(ctx, Note{ID: p.id("ng"), AuthorID: p.id("grace"), Title: "G", Tags: []string{t1}, Created: at(2)}))
-		must(t, "CreateNote", s.store.CreateNote(ctx, Note{ID: p.id("na2"), AuthorID: p.id("ada"), Title: "A2", Tags: []string{t1}, Created: at(3)}))
+		t1, t2, t3, t4 := p.id("t1"), p.id("t2"), p.id("t3"), p.id("t4")
+		notes := []Note{
+			{ID: p.id("na"), AuthorID: ada, Title: "A", Tags: []string{t1, t2}, Created: at(1)},
+			{ID: p.id("ng"), AuthorID: p.id("grace"), Title: "G", Tags: []string{t1}, Created: at(2)},
+			{ID: p.id("na2"), AuthorID: ada, Title: "A2", Tags: []string{t1}, Created: at(3)},
+			// The same moment as na2, with four tags; and a note with none.
+			{ID: p.id("na3"), AuthorID: ada, Title: "A3", Tags: []string{t1, t2, t3, t4}, Created: at(3)},
+			{ID: p.id("na4"), AuthorID: ada, Title: "A4", Created: at(8)},
+			{ID: p.id("nbig"), AuthorID: p.id("grace"), Title: "Big", Created: at(9)},
+		}
+		for _, n := range notes {
+			must(t, "CreateNote", s.store.CreateNote(ctx, n))
+		}
 		comments := []Comment{
-			{ID: p.id("c1"), NoteID: p.id("ng"), AuthorID: p.id("ada"), Text: "on Grace's note", Created: at(4)},
-			{ID: p.id("c2"), NoteID: p.id("na"), AuthorID: p.id("ada"), Text: "on my own", Created: at(5)},
+			{ID: p.id("c1"), NoteID: p.id("ng"), AuthorID: ada, Text: "on Grace's note", Created: at(4)},
+			{ID: p.id("c5"), NoteID: p.id("ng"), AuthorID: ada, Text: "at the same moment", Created: at(4)},
+			{ID: p.id("c2"), NoteID: p.id("na"), AuthorID: ada, Text: "on my own", Created: at(5)},
 			{ID: p.id("c3"), NoteID: p.id("na"), AuthorID: p.id("grace"), Text: "from Grace", Created: at(6)},
-			{ID: p.id("c4"), NoteID: p.id("ng"), AuthorID: p.id("ada"), Text: "again", Created: at(7)},
+			{ID: p.id("c4"), NoteID: p.id("ng"), AuthorID: ada, Text: "again", Created: at(7)},
 		}
 		for _, c := range comments {
 			must(t, "AddComment", s.store.AddComment(ctx, c))
 		}
+		// Ada also wrote 1,000 comments on one note: too many copies for one Cassandra batch.
+		big := map[string]string{}
+		var wg sync.WaitGroup
+		errs := make(chan error, 8)
+		for w := range 8 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for i := w; i < 1000; i += 8 {
+					id := p.id(fmt.Sprint("b", i))
+					if err := s.store.AddComment(ctx, Comment{ID: id, NoteID: p.id("nbig"), AuthorID: ada, Text: "+1", Created: at(10).Add(time.Duration(i) * time.Millisecond)}); err != nil {
+						errs <- err
+						return
+					}
+				}
+			}()
+			for i := w; i < 1000; i += 8 {
+				big[p.id(fmt.Sprint("b", i))] = ""
+			}
+		}
+		wg.Wait()
+		close(errs)
+		must(t, "AddComment, 1,000 times", <-errs)
 
 		for _, name := range []string{"Ada Lovelace", "A. Lovelace"} {
-			must(t, "RenameAuthor", s.store.RenameAuthor(ctx, p.id("ada"), name))
-			na, err := s.store.NotePage(ctx, p.id("na"))
-			must(t, "NotePage", err)
-			na2, err := s.store.NotePage(ctx, p.id("na2"))
-			must(t, "NotePage", err)
-			ng, err := s.store.NotePage(ctx, p.id("ng"))
-			must(t, "NotePage", err)
-			if na.AuthorName != name || na2.AuthorName != name {
-				t.Errorf("after renaming Ada to %q, her two notes' pages show %q and %q", name, na.AuthorName, na2.AuthorName)
+			must(t, "RenameAuthor", s.store.RenameAuthor(ctx, ada, name))
+			pages := map[string]NotePage{}
+			for _, n := range notes {
+				page, err := s.store.NotePage(ctx, n.ID)
+				must(t, "NotePage", err)
+				pages[n.ID] = page
+				want := name
+				if n.AuthorID != ada {
+					want = "Grace"
+				}
+				if page.AuthorName != want {
+					t.Errorf("after renaming Ada to %q, note %q shows author %q, want %q", name, n.ID, page.AuthorName, want)
+				}
 			}
-			if ng.AuthorName != "Grace" {
-				t.Errorf("after renaming Ada, Grace's note shows author %q", ng.AuthorName)
+			wantNames(t, "Ada's note", pages[p.id("na")].Comments, map[string]string{p.id("c2"): name, p.id("c3"): "Grace"})
+			wantNames(t, "Grace's note", pages[p.id("ng")].Comments, map[string]string{p.id("c1"): name, p.id("c4"): name, p.id("c5"): name})
+			for id := range big {
+				big[id] = name
 			}
-			wantNames(t, "Ada's note", na.Comments, map[string]string{p.id("c2"): name, p.id("c3"): "Grace"})
-			wantNames(t, "Grace's note", ng.Comments, map[string]string{p.id("c1"): name, p.id("c4"): name})
-			for _, tag := range []string{t1, t2} {
+			wantNames(t, "the note with 1,000 comments", pages[p.id("nbig")].Comments, big)
+			for _, tag := range []string{t1, t2, t3, t4} {
 				list, err := s.store.NotesByTag(ctx, tag, 10)
 				must(t, "NotesByTag", err)
 				for _, n := range list {
-					want := map[string]string{p.id("na"): name, p.id("na2"): name, p.id("ng"): "Grace"}[n.ID]
+					want := map[string]string{p.id("na"): name, p.id("na2"): name, p.id("na3"): name, p.id("ng"): "Grace"}[n.ID]
 					if n.AuthorName != want {
 						t.Errorf("after renaming Ada to %q, NotesByTag(%q) shows %q as the author of %q, want %q", name, tag, n.AuthorName, n.ID, want)
 					}
 				}
 			}
 		}
+
+		// A rename to the name Ada already has is no error, and what she writes next carries her new name.
+		must(t, "RenameAuthor to the same name", s.store.RenameAuthor(ctx, ada, "A. Lovelace"))
+		must(t, "CreateNote", s.store.CreateNote(ctx, Note{ID: p.id("na5"), AuthorID: ada, Title: "A5", Tags: []string{t1}, Created: at(20)}))
+		must(t, "AddComment", s.store.AddComment(ctx, Comment{ID: p.id("c6"), NoteID: p.id("ng"), AuthorID: ada, Text: "later", Created: at(21)}))
+		na5, err := s.store.NotePage(ctx, p.id("na5"))
+		must(t, "NotePage", err)
+		ng, err := s.store.NotePage(ctx, p.id("ng"))
+		must(t, "NotePage", err)
+		if na5.AuthorName != "A. Lovelace" {
+			t.Errorf("a note Ada wrote after her rename shows author %q, want %q: did the rename change her own record?", na5.AuthorName, "A. Lovelace")
+		}
+		wantNames(t, "Grace's note, after a later comment", ng.Comments,
+			map[string]string{p.id("c1"): "A. Lovelace", p.id("c4"): "A. Lovelace", p.id("c5"): "A. Lovelace", p.id("c6"): "A. Lovelace"})
 	})
 }
 
@@ -205,6 +260,7 @@ func TestTagCounts(t *testing.T) {
 		must(t, "CreateNote", s.store.CreateNote(ctx, Note{ID: p.id("n1"), AuthorID: p.id("ada"), Title: "1", Tags: []string{db, go1}, Created: at(1)}))
 		must(t, "CreateNote", s.store.CreateNote(ctx, Note{ID: p.id("n2"), AuthorID: p.id("ada"), Title: "2", Tags: []string{go1}, Created: at(2)}))
 		must(t, "CreateNote", s.store.CreateNote(ctx, Note{ID: p.id("n3"), AuthorID: p.id("ada"), Title: "3", Created: at(3)}))
+		must(t, "CreateNote", s.store.CreateNote(ctx, Note{ID: p.id("n4"), AuthorID: p.id("ada"), Title: "4", Tags: []string{go1, db, p.id("x"), p.id("y")}, Created: at(4)}))
 		counts, err := s.store.TagCounts(ctx)
 		must(t, "TagCounts", err)
 		mine := map[string]int{}
@@ -213,8 +269,8 @@ func TestTagCounts(t *testing.T) {
 				mine[strings.TrimPrefix(tag, string(p))] = n
 			}
 		}
-		if fmt.Sprint(mine) != fmt.Sprint(map[string]int{"db": 1, "go": 2}) {
-			t.Errorf("TagCounts for this test's tags: got %v, want map[db:1 go:2]", mine)
+		if want := map[string]int{"db": 2, "go": 3, "x": 1, "y": 1}; fmt.Sprint(mine) != fmt.Sprint(want) {
+			t.Errorf("TagCounts for this test's tags: got %v, want %v", mine, want)
 		}
 	})
 }

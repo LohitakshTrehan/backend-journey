@@ -49,8 +49,8 @@ var errCassandraNotWritten = errors.New("not written yet")
 
 // TODO: read the author's name (Query(...).ScanContext returns gocql.ErrNotFound when there's no
 // row), then write the note to every table that serves a read, in one logged batch:
-// s.s.Batch(gocql.LoggedBatch), .Query(...) for each statement, then .ExecContext(ctx). A counter
-// column can only change in a batch of its own, gocql.CounterBatch.
+// s.s.Batch(gocql.LoggedBatch), .Query(...) for each statement, then .ExecContext(ctx). Counter
+// updates can't share a batch with other writes: send them in one of their own, gocql.CounterBatch.
 func (s *CassandraStore) CreateNote(ctx context.Context, n Note) error {
 	return errCassandraNotWritten
 }
@@ -72,7 +72,8 @@ func (s *CassandraStore) NotesByTag(ctx context.Context, tag string, limit int) 
 }
 
 // TODO: an UPDATE is an upsert, so check the author exists first. Then find every row that copied
-// the name, and rewrite them all in one logged batch.
+// the name, and rewrite them in logged batches of at most 50 statements: Cassandra refuses a batch
+// over 50 KiB.
 func (s *CassandraStore) RenameAuthor(ctx context.Context, authorID, name string) error {
 	return errCassandraNotWritten
 }

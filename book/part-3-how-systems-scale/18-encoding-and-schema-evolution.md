@@ -8,7 +8,7 @@ A single-page app stays open in a browser tab for days. When you deploy a new AP
 
 | Where it happens | Old writer, new reader | New writer, old reader |
 | --- | --- | --- |
-| A rolling deploy of Chapter 13's three copies | A request from a new copy to an old one | And the other way round, for a few minutes |
+| A rolling deploy of Chapter 13's three copies | A cached note or a queued job, written by an old copy and read by a new one | And the other way round, for a few minutes |
 | A browser tab or a mobile app | An old app's request reaches a new server | A new server's answer reaches an old app, for weeks |
 | A job queue, as in Chapter 9 | A job queued before the deploy, run after it | A job queued by a new copy, run by an old worker |
 | A database | A row written years ago, read today | A row written by new code, read and rewritten by old code still running |
@@ -17,7 +17,7 @@ DDIA sums up the last row as "data outlives code". You can replace every server 
 
 ## Text formats and their quiet problems
 
-JSON is readable and everywhere, and that's why Chapter 10's REST API uses it. DDIA lists what it leaves out. JSON has numbers, but no integers: a parser that uses doubles, as JavaScript does, silently rounds any integer above 2^53. Twitter's API sent each tweet's 64-bit id twice, as a number and as a string, for that reason, and ProtoJSON writes every 64-bit integer as a string. JSON has no bytes either, so binary data goes in as Base64, a third bigger. And nothing in the data says what it should contain.
+JSON is readable and everywhere, and that's why Chapter 10's REST API uses it. DDIA lists what it leaves out. JSON has numbers, but no integers: a parser that uses doubles, as JavaScript does, silently rounds many integers above 2^53. Twitter's API sent each tweet's 64-bit id twice, as a number and as a string, for that reason, and ProtoJSON writes every 64-bit integer as a string. JSON has no bytes either, so binary data goes in as Base64, a third bigger. And nothing in the data says what it should contain.
 
 Language-specific formats, such as Java's serialization or Python's `pickle`, are worse: they tie the data to one language, and decoding them can run arbitrary code. Binary formats with a schema answer all of this, and they are smaller. DDIA encodes one small record in each format. Two of its numbers were reproduced for this chapter, the JSON and the Protocol Buffers sizes:
 
@@ -55,7 +55,7 @@ field 5, Len, 6 bytes, a message?
   field 1, Varint: 1800000000
 ```
 
-`0a` is field 1 with wire type 2: `1 << 3 | 2` is 10. A repeated field is the same field number again, once per element. A message inside a message, such as the `Timestamp` in field 5, is a `LEN` field whose bytes are another message. The field names, `name`, `title` and `tags`, appear nowhere. Compact JSON with the same fields takes 91 bytes.
+`0a` is field 1 with wire type 2: `1 << 3 | 2` is 10. A repeated string or message is the same field number again, once per element, while repeated numbers are packed into one `LEN` field. A message inside a message, such as the `Timestamp` in field 5, is a `LEN` field whose bytes are another message. The field names, `name`, `title` and `tags`, appear nowhere. Compact JSON with the same fields takes 91 bytes.
 
 Two rules follow from the bytes. A name never travels, so renaming a field can't break a binary reader. A number is the only identity a field has, so changing it, or reusing a deleted one, makes old bytes mean something else.
 
@@ -68,12 +68,13 @@ Each change is safe or not three times over: for binary readers, for JSON reader
 | Add a field with a new number | Safe: old readers skip it, new readers see its default | Safe, if old readers ignore unknown keys | Safe |
 | Delete a field | Safe, if nothing reuses its number: reserve it | Breaks: a client that still sends it gets a parse error | Breaks code that uses it |
 | Rename a field | Safe: names never travel | Breaks, unless `json_name` keeps the old name | Breaks: `GetTitle()` is gone |
-| `int32` to `int64` | Compatible, but old readers truncate big values | Compatible, with the same truncation | Breaks |
+| `int32` to `int64` | Compatible, but old readers truncate big values | Compatible, but old readers reject big values with a parse error | Breaks |
+| `int32` to `bool` or an enum | Compatible: all are varints | Breaks: JSON writes `true`, or the value's name | Breaks |
 | `string` to `bytes` | Compatible, while the bytes are valid UTF-8 | Breaks: JSON sends bytes as Base64 | Breaks |
-| Singular to repeated | Compatible for strings and messages: old readers keep the last string, or merge the messages | Breaks: a value becomes an array | Breaks |
+| Singular to repeated | Compatible for strings, bytes and messages: old readers keep the last value, or merge the messages | Breaks: a value becomes an array | Breaks |
 | Reuse a deleted field's number | Breaks: old bytes mean something else | Unaffected: JSON uses names | Compiles, which is the danger |
 
-The tool most teams use to check this is `buf breaking`, which compares a schema with its last version and has a category for each level. `WIRE` checks binary only, and `WIRE_JSON` adds JSON, which buf recommends as a minimum. `FILE`, the strictest and the default, also protects generated code. The checker you'll build in the lab works at roughly the `WIRE_JSON` level. Its rules come from the binary list, plus two from ProtoJSON: string and bytes differ, and cardinality matters. It is more lenient in one place. It accepts a rename that keeps the JSON name, while buf's `WIRE_JSON` reports it, because ProtoJSON parsers also accept a field's own name, and the text format uses it.
+The tool most teams use to check this is `buf breaking`, which compares a schema with its last version and has a category for each level. `WIRE` checks binary only, and `WIRE_JSON` adds JSON, which buf recommends as a minimum. `FILE`, the strictest and the default, also protects generated code. The checker you'll build in the lab is smaller than buf. A type change passes only if the protobuf docs call it safe for both binary and ProtoJSON readers, so `bool`, enums and `bytes` each stand alone. It also reports deleted fields and messages, changed cardinality, and changed JSON names. It differs from `WIRE_JSON` both ways. It accepts `int32` to `int64`, which ProtoJSON's docs allow for values that fit, and a field deleted with only its number reserved. It accepts a rename that keeps the JSON name, which buf reports because ProtoJSON parsers also accept a field's own name, and the text format uses it. It skips enum values and oneofs, which buf checks. And it reports a deleted message, which `WIRE_JSON` allows, since no bytes name a message.
 
 ## The round trip through old code
 
@@ -81,7 +82,7 @@ Adding a field is safe for an old reader, as long as that reader doesn't write t
 
 ![Binary keeps what an old client cannot read; JSON loses it](../images/ch18-round-trip.png)
 
-Protobuf's binary format avoids this by keeping unknown fields: Go's `proto.Unmarshal` stores the bytes of fields it doesn't know, and `proto.Marshal` writes them back. JSON can't. The protobuf docs say that serializing to JSON loses unknown fields, and Go's `protojson.Unmarshal` refuses a key it doesn't know unless you set `DiscardUnknown`. So the binary path survives an old client, and the JSON path either fails or loses data. Go's `protojson` also adds random spaces to its output on purpose, different in each build of your program, so that nobody compares its bytes.
+Protobuf's binary format avoids this by keeping unknown fields: Go's `proto.Unmarshal` stores the bytes of fields it doesn't know, and `proto.Marshal` writes them back. JSON can't. The protobuf docs say that serializing to JSON loses unknown fields, and Go's `protojson.Unmarshal` refuses a key it doesn't know unless you set `DiscardUnknown`. So the binary path survives an old client, and the JSON path either fails or loses data. Go's `protojson` also adds random spaces to its output on purpose, which can change from one build of your program to the next, so that nobody compares its bytes.
 
 ## Avro: names instead of numbers
 
@@ -157,11 +158,12 @@ Write `Check` in `check.go`. This is the starter's comment, with the rules in th
 // for each old field, find the new field with the same number (Fields().ByNumber), and report the
 // first of these that applies, if any:
 //  1. There is none, and the number isn't in the new message's ReservedRanges(): DeletedField.
-//  2. Its type is in another group: ChangedType. These read each other's values the same way, in
-//     binary and in JSON: int32, int64, uint32, uint64, bool and enums; sint32 and sint64; fixed32
-//     and sfixed32; fixed64 and sfixed64; a message only with the same message (compare full
-//     names). String, bytes, float and double each go only with themselves.
-//  3. IsList() or IsMap() changed: ChangedCardinality.
+//  2. Its type is in another group: ChangedType. Types in one group read each other's values, in
+//     binary and in JSON, as long as each value fits: int32, int64, uint32 and uint64; sint32 and
+//     sint64; fixed32 and sfixed32; fixed64 and sfixed64. Bool, string, bytes, float and double
+//     each go only with themselves, an enum or a message only with the same one (compare full
+//     names), and a map only with a map whose keys and values are in the same groups.
+//  3. IsList() changed: ChangedCardinality.
 //  4. JSONName() changed: ChangedJSONName.
 func Check(old, new protoreflect.FileDescriptor) []Problem {
 	return nil
@@ -211,13 +213,13 @@ All 14 tests pass.
 
 <details><summary>Hint 1: reading a varint</summary>
 
-Keep a `uint64` and a shift. For each byte, OR its low 7 bits, `b & 0x7f`, into the value at the shift, and add 7 to the shift. Stop at the first byte below `0x80`. Count the bytes as you go: running out of input is `ErrTruncated`, and an 11th byte, or a 10th byte above 1, is `ErrInvalid`.
+Keep a `uint64` and a shift. For each byte, OR its low 7 bits, `b & 0x7f`, into the value at the shift, and add 7 to the shift. Stop at the first byte below `0x80`. Count the bytes as you go: running out of input is `ErrTruncated`, and a 10th byte above 1 is `ErrInvalid`.
 
 </details>
 
 <details><summary>Hint 2: comparing two descriptors</summary>
 
-`messages(fd)` lists every message, nested ones too. Index the new schema's messages by `FullName()`. For each old field, `newMessage.Fields().ByNumber(oldField.Number())` finds its successor, or returns `nil`. `newMessage.ReservedRanges().Has(number)` says whether a deleted number is reserved. For a message field, compare `Message().FullName()`, not only `Kind()`.
+`messages(fd)` lists every message, nested ones too, but not the hidden entry message behind a map field. Index the new schema's messages by `FullName()`. For each old field, `newMessage.Fields().ByNumber(oldField.Number())` finds its successor, or returns `nil`. `newMessage.ReservedRanges().Has(number)` says whether a deleted number is reserved. For a message or enum field, compare `Message().FullName()` or `Enum().FullName()`, not only `Kind()`, and for a map, the groups of `MapKey()` and `MapValue()`.
 
 </details>
 
@@ -231,7 +233,7 @@ Keep a `uint64` and a shift. For each byte, OR its low 7 bits, `b & 0x7f`, into 
 
 1. **Rename without `json_name`.** Make it `string headline = 2;`. The JSON test fails with `the new schema can't read an old client's JSON` and a message that ends `unknown field "title"`, and `go run ./cmd/check old/notes.proto new/notes.proto` prints `notes.v1.Note.title = 2: changed JSON name`. Binary clients are fine; JSON clients broke. Even with `json_name`, AIP-180 would not allow this rename in a public API, because generated code changes.
 2. **Reuse a number.** Delete `update_time = 6` and add `string color = 6;`. Reading an old note now fails with `proto: field notes.v1.Note.color contains invalid UTF-8`: the old timestamp's bytes arrive as a string. The checker prints `notes.v1.Note.update_time = 6: changed type`. With a `bool` instead of a `string`, Go doesn't even fail: the wire type doesn't match, so it sets the old bytes aside as an unknown field, and the new field reads `false`.
-3. **A strict JSON client.** In `TestJSONClients`, read the new JSON with plain `protojson.Unmarshal`, without `DiscardUnknown`. It fails with `an old JSON client can't read the new JSON` and a message that ends `unknown field "pinned"`. Every field you add breaks a client like this.
+3. **A strict JSON client.** In `TestJSONClients`, read the new JSON with plain `protojson.Unmarshal`, without `DiscardUnknown`. It fails with `an old JSON client can't read the new JSON` and a message that ends `unknown field "pinned"`, or `"tagDetails"` if you declared `tag_details` first. Every field you add breaks a client like this.
 4. **Trust the length.** In `Decode`, take a `LEN` field's bytes without checking that they fit. The bad-input test panics: `runtime error: slice bounds out of range [:6] with capacity 2`. A decoder reads data from strangers, so every length it's given is a claim to check.
 
 ## Check
@@ -256,7 +258,7 @@ The JSON client either fails on the unknown key, with Go's default `protojson`, 
 
 <details><summary>Answer</summary>
 
-The bytes are compatible: both are varints, and new code reads old values exactly. An old reader truncates a value that doesn't fit, so 2^40 becomes 0, its low 32 bits. It's safe only if you deploy every reader first and write large values afterwards, which you can manage inside one organization. AIP-180 forbids it in public APIs anyway, because the generated code's type changes.
+The bytes are compatible: both are varints, and new code reads old values exactly. An old binary reader truncates a value that doesn't fit, so 2^40 becomes 0, its low 32 bits, and an old JSON reader rejects it with a parse error. It's safe only if you deploy every reader first and write large values afterwards, which you can manage inside one organization. AIP-180 forbids it in public APIs anyway, because the generated code's type changes.
 
 </details>
 
@@ -272,7 +274,7 @@ By name, using two schemas: the writer's, which must travel with the data or be 
 
 <details><summary>Answer</summary>
 
-Only when nothing reads it: no client still running, no old app on someone's phone, and no stored bytes that a reader will expect to find it in, since data outlives code. Then delete it and write `reserved 4;` and `reserved "tags";`, so no later field can take the number, or the JSON name.
+Only when nothing reads it: no client still running, no old app on someone's phone, and no stored bytes that a reader will expect to find it in, since data outlives code. Then delete it and write `reserved 4;` and `reserved "tags";`, so no later field can take the number or the name. A `json_name` could still reuse "tags", since reserved names don't cover it, so a reviewer has to catch that.
 
 </details>
 
@@ -282,7 +284,7 @@ Only when nothing reads it: no client still running, no old app on someone's pho
 
 **2. The same evolution in Avro.** Describe the v1 note in an Avro schema and write records with a Go Avro library, such as `github.com/hamba/avro/v2`. Then evolve it as in Step 3. Done when tests read v1 records with the v2 schema and v2 records with the v1 schema, and a third test shows a field added without a default breaking one direction.
 
-**3. Version a job.** Chapter 9's import jobs are JSON in a Redis stream. Add a field to the job, say a priority, so that an old worker still running during a deploy handles new jobs, and a new worker handles old ones still in the stream. Done when a test runs both workers against one stream holding jobs of both versions, and every job finishes.
+**3. Version a job.** Chapter 9's import jobs are Redis hashes whose payload is JSON, and the stream carries their ids. Add a field to the job, say a priority, so that an old worker still running during a deploy handles new jobs, and a new worker handles old ones still in the stream. Done when a test runs both workers against one stream holding jobs of both versions, and every job finishes.
 
 **4. Store protobuf in Postgres.** Keep notes as protobuf bytes in a `bytea` column, written by the v1 schema, and read them with v2. Then plan the removal of `tags`, field 4, over as many releases as it takes. Done when a test reads v1 rows with v2 code and back, and your write-up lists each release, what it writes and reads, and how to roll each one back.
 

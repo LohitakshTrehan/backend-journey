@@ -15,8 +15,7 @@ services:
   cassandra:
     image: cassandra:5
     environment:
-      MAX_HEAP_SIZE: 512M  # the default takes a quarter of the machine's memory, up to 8 GB
-      HEAP_NEWSIZE: 128M
+      MAX_HEAP_SIZE: 512M  # the default takes half the machine's memory
     ports: ["127.0.0.1:9042:9042"]
     volumes: [cassandra-data:/var/lib/cassandra]
     healthcheck:

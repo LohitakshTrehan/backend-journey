@@ -71,7 +71,7 @@ Google's Bigtable paper, in 2006, described a table as a sorted map: from a row 
 - **The partition key** decides where a row lives: which machines hold it, and which rows sit beside it. Every query names one partition, or a few.
 - **Clustering columns** sort the rows inside a partition, so "the newest 10 notes with this tag" is a read from the start of one partition.
 
-There are no joins, and no query that searches every partition unless you add `ALLOW FILTERING` and accept a scan of the whole table. So you start from the queries, not from the data: one table per query, keyed by what that query knows. Here is that method for one query of the lab, `NotesByTag`, which knows a tag and wants that tag's newest notes:
+There are no joins. A query that filters on a column outside the key is refused unless you add `ALLOW FILTERING`, and a `SELECT` with no `WHERE` runs but reads every partition, so the lab's tests forbid both. So you start from the queries, not from the data: one table per query, keyed by what that query knows. Here is that method for one query of the lab, `NotesByTag`, which knows a tag and wants that tag's newest notes:
 
 ```sql
 CREATE TABLE notes_by_tag (
@@ -92,7 +92,7 @@ CREATE TABLE notes_by_tag (
 Two Cassandra rules surprise people from SQL:
 
 - **Every write is an upsert.** An `INSERT` of a key that exists overwrites it silently; Cassandra's docs say there is "no means of knowing which action occurred". `IF NOT EXISTS` checks first, using Paxos, a consensus protocol (Chapter 23), and costs extra round trips between the replicas.
-- **A batch is not a transaction.** A logged batch makes sure all its writes eventually happen, and isolates them only within one partition. Counters, the one kind of column you can increment, can't share a batch with other writes, and an increment that is retried counts twice.
+- **A batch is not a transaction.** A logged batch makes sure all its writes eventually happen, and isolates them only within one partition. By default Cassandra refuses a batch over 50 KiB, so a big change takes several batches. Counters, the one kind of column you can increment, can't share a batch with other writes, and an increment that is retried counts twice.
 
 One name trips people up: wide-column is not column-oriented. DDIA points out that Bigtable, HBase and Cassandra keep a row's columns together, so they're still row stores. The column stores of DDIA's chapter 3, built for analytics, keep each column apart.
 
@@ -109,7 +109,7 @@ The lab's tests count every call each store sends to its database, and every row
 | Add a comment: calls / rows written | 1 / 1 | 2 / 1 | 3 / 2 |
 | Rename an author with 3 notes and 11 comments: calls / rows written | 1 / 1 | 3 / 7 | 4 / 24 |
 
-Reads are one call wherever the model fits, and the cost moves to writes. Postgres's four calls for a note are `BEGIN`, two inserts and `COMMIT`; MongoDB and Cassandra read the author's name first, to copy it. A rename is one row in Postgres and 24 in Cassandra. Tag counts look equal, but they aren't: Postgres and MongoDB read every note's tags to count them, while Cassandra reads counters that every `CreateNote` already updated.
+Reads are one call wherever the model fits, and the cost moves to writes. Postgres's four calls for a note are `BEGIN`, two inserts and `COMMIT`; MongoDB and Cassandra read the author's name first, to copy it. A rename is one row in Postgres and 24 in Cassandra. Tag counts look equal, but they aren't: Postgres and MongoDB read every note's tags to count them, while Cassandra reads counters that every `CreateNote` already updated. Those counters all sit in one partition, so every new note writes to the same machines: a hot partition, which Chapter 20 is about.
 
 ## Graphs, briefly
 
@@ -133,7 +133,7 @@ Real systems move between them. Discord stored its messages in MongoDB in 2015, 
 **Core, this week:**
 
 - **DDIA** chapter 2, section "Relational Model Versus Document Model", with all its subsections: "The Birth of NoSQL", "The Object-Relational Mismatch", "Many-to-One and Many-to-Many Relationships", "Are Document Databases Repeating History?" and "Relational Versus Document Databases Today".
-- **Jordan has no life** (YouTube): [SQL vs NoSQL](https://www.youtube.com/watch?v=YgTLqO54UOA), [MongoDB vs. Apache Cassandra](https://www.youtube.com/watch?v=6bxin9cZL_w) and [Apache Cassandra](https://www.youtube.com/watch?v=ddw7_fp05pU), from his Deep Dives. DDIA says little about wide-column stores; these fill that gap.
+- **Jordan has no life** (YouTube): [SQL vs NoSQL](https://www.youtube.com/watch?v=YgTLqO54UOA), [MongoDB vs. Apache Cassandra](https://www.youtube.com/watch?v=6bxin9cZL_w) and [Apache Cassandra](https://www.youtube.com/watch?v=ddw7_fp05pU), from the channel's Deep Dives. DDIA says little about wide-column stores; these fill that gap.
 - **AlgoMaster** System Design: [SQL vs NoSQL](https://algomaster.io/learn/system-design/sql-vs-nosql), [Relational Databases](https://algomaster.io/learn/system-design/relational-databases), [Document Databases](https://algomaster.io/learn/system-design/document-databases), [Wide Column Databases](https://algomaster.io/learn/system-design/wide-column-databases) and [Denormalization](https://algomaster.io/learn/system-design/denormalization). System Design Interviews: [MongoDB](https://algomaster.io/learn/system-design-interviews/mongodb) and [Cassandra](https://algomaster.io/learn/system-design-interviews/cassandra).
 - **Free:** MongoDB's [Data Modeling](https://www.mongodb.com/docs/manual/data-modeling/) and Cassandra's [Data Modeling](https://cassandra.apache.org/doc/5.0/cassandra/developing/data-modeling/index.html) guides.
 
@@ -142,11 +142,11 @@ Real systems move between them. Discord stored its messages in MongoDB in 2015, 
 - **DDIA** chapter 2, sections "Query Languages for Data" and "Graph-Like Data Models". Chapter 3, section "Column-Oriented Storage", subsection "Column Compression": its box "Column-oriented storage and column families" says why wide-column isn't column-oriented.
 - **Jordan has no life**: [What's HBase and how does it compare to Cassandra?](https://www.youtube.com/watch?v=ouxCE6ViVpw), [BigTable](https://www.youtube.com/watch?v=x2MdvCTWh3o), [Amazon DynamoDB](https://www.youtube.com/watch?v=FeFYLKJQxTs), [How are Graph Databases So Fast??](https://www.youtube.com/watch?v=Sdw_D-Gllac) and [Facebook TAO](https://www.youtube.com/watch?v=O3gv5eYfaWU).
 - **AlgoMaster** System Design: [Key-Value Stores](https://algomaster.io/learn/system-design/key-value-stores), [Graph Databases](https://algomaster.io/learn/system-design/graph-databases) and [Common Database Types](https://algomaster.io/learn/system-design/database-types). SQL: [The Relational Model](https://algomaster.io/learn/sql-interview/relational-model), [Normalization](https://algomaster.io/learn/sql-interview/normalization), [Denormalization](https://algomaster.io/learn/sql-interview/denormalization) and [Working with JSON Data](https://algomaster.io/learn/sql-interview/working-with-json-data). System Design Interviews: [DynamoDB](https://algomaster.io/learn/system-design-interviews/dynamodb), [PostgreSQL](https://algomaster.io/learn/system-design-interviews/postgresql) and [Database Design](https://algomaster.io/learn/system-design-interviews/database-design). Newsletter: [SQL vs NoSQL: 7 Key Differences](https://blog.algomaster.io/p/sql-vs-nosql-7-key-differences), [15 Types of Databases](https://blog.algomaster.io/p/15-types-of-databases) and [How to Choose the Right Database](https://blog.algomaster.io/p/how-to-choose-the-right-database).
-- **Free:** Codd's [A Relational Model of Data for Large Shared Data Banks](https://www.seas.upenn.edu/~zives/03f/cis550/codd.pdf). Redux on [Normalizing State Shape](https://redux.js.org/usage/structuring-reducers/normalizing-state-shape). MongoDB on [embedding or referencing](https://www.mongodb.com/docs/manual/data-modeling/concepts/embedding-vs-references/), [multikey indexes](https://www.mongodb.com/docs/manual/core/indexes/index-types/index-multikey/), [the ESR guideline](https://www.mongodb.com/docs/manual/tutorial/equality-sort-range-guideline/) and [its limits](https://www.mongodb.com/docs/manual/reference/limits/). Cassandra's CQL [data definition](https://cassandra.apache.org/doc/5.0/cassandra/developing/cql/ddl.html), with static columns, and [data manipulation](https://cassandra.apache.org/doc/5.0/cassandra/developing/cql/dml.html), with batches and counters. Postgres's [JSON types](https://www.postgresql.org/docs/16/datatype-json.html). Google Cloud's [Bigtable overview](https://cloud.google.com/bigtable/docs/overview), its [schema design best practices](https://cloud.google.com/bigtable/docs/schema-design), and Spanner's [schemas overview](https://cloud.google.com/spanner/docs/schema-and-data-model), on interleaved tables. Discord's [How Discord Stores Billions of Messages](https://discord.com/blog/how-discord-stores-billions-of-messages) and [How Discord Stores Trillions of Messages](https://discord.com/blog/how-discord-stores-trillions-of-messages).
+- **Free:** Codd's [A Relational Model of Data for Large Shared Data Banks](https://www.seas.upenn.edu/~zives/03f/cis550/codd.pdf). Redux on [Normalizing State Shape](https://redux.js.org/usage/structuring-reducers/normalizing-state-shape). MongoDB on [embedding or referencing](https://www.mongodb.com/docs/manual/data-modeling/best-practices/#link-related-data), [multikey indexes](https://www.mongodb.com/docs/manual/core/indexes/index-types/index-multikey/), [the ESR guideline](https://www.mongodb.com/docs/manual/tutorial/equality-sort-range-guideline/) and [its limits](https://www.mongodb.com/docs/manual/reference/limits/). Cassandra's CQL [data definition](https://cassandra.apache.org/doc/5.0/cassandra/developing/cql/ddl.html), with static columns, and [data manipulation](https://cassandra.apache.org/doc/5.0/cassandra/developing/cql/dml.html), with batches and counters. Postgres's [JSON types](https://www.postgresql.org/docs/16/datatype-json.html). Google Cloud's [Bigtable overview](https://cloud.google.com/bigtable/docs/overview), its [schema design best practices](https://cloud.google.com/bigtable/docs/schema-design), and Spanner's [schemas overview](https://cloud.google.com/spanner/docs/schema-and-data-model), on interleaved tables. Discord's [How Discord Stores Billions of Messages](https://discord.com/blog/how-discord-stores-billions-of-messages) and [How Discord Stores Trillions of Messages](https://discord.com/blog/how-discord-stores-trillions-of-messages).
 
 ## Lab
 
-This lab stands alone, in Go, and needs three databases. Postgres runs as it has since Chapter 4. MongoDB 8 and Cassandra 5 run in Docker, which you installed in Chapter 11. In this book's sandbox they used about 120 MB and 760 MB of memory, with Cassandra's heap capped in `compose.yaml`. Colima's VM has 2 GB by default, so give it 4 GB first:
+This lab stands alone, in Go, and needs three databases. Postgres runs as it has since Chapter 4. MongoDB 8 and Cassandra 5 run in Docker, which you installed in Chapter 11. In this book's sandbox they used about 120 MB and 760 MB of memory, with Cassandra's heap capped in `compose.yaml`. If you use Colima, its VM has 2 GB by default, so give it 4 GB first:
 
 ```bash
 colima stop
@@ -168,7 +168,7 @@ go test ./...
 - `helpers_test.go`, `store_test.go` and `shape_test.go`, the 11 tests
 - `compose.yaml`, which runs MongoDB and Cassandra
 
-All 11 tests fail. Each test runs once per store, as a subtest named after it, and the Postgres subtests already pass. The tests make their own Postgres database, MongoDB database and Cassandra keyspace, all named `notes_test_ch17` when `TEST_DATABASE_URL` names `notes_test`. Set `STORES` to test only some stores, such as `STORES=mongodb go test ./...`. This is the interface all three stores implement:
+All 11 tests fail. Most tests run once per store, as a subtest named after it, and the Postgres subtests already pass. The tests make their own Postgres database, MongoDB database and Cassandra keyspace, all named `notes_test_ch17` when `TEST_DATABASE_URL` names `notes_test`. Set `STORES` to test only some stores, such as `STORES=mongodb go test ./...`. This is the interface all three stores implement:
 
 ```go
 // Store is what the app needs from its database. Times have millisecond precision, the finest that
@@ -207,7 +207,7 @@ Every test passes, or is skipped because it needs the other stores. Note how `No
 
 ### Step 2: documents
 
-Write `mongo.go`. Design the note document first, as Go structs with `bson` tags, then the methods; the comments in the starter say what each needs. Run `STORES=mongodb go test ./...` as you go. Two tests check the shape of your work: `TestNotePageReadsOnce` wants the page from one call, and `TestMongoQueriesUseIndexes` asks MongoDB's query planner how it runs each of your queries, and fails on a collection scan or a sort in memory.
+Write `mongo.go`. Design the note document first, as Go structs with `bson` tags, then the methods; the comments in the starter say what each needs. Run `STORES=mongodb go test ./...` as you go. Two tests check the shape of your work: `TestNotePageReadsOnce` wants the page from one call, and `TestMongoQueriesUseIndexes` asks MongoDB's query planner how it runs each of your queries, and fails on a collection scan or a sort in memory. `TestNotesByTagReadsOnce` also checks that a list reads no more notes than its limit.
 
 ### Step 3: wide-column
 
@@ -267,14 +267,14 @@ Make `note_id` the partition key of a page table, and the comment's time and id 
 
 <details><summary>Hint 3: finding every copy of a name</summary>
 
-`RenameAuthor` knows only the author's id, and no table you've designed so far is keyed by it. Add tables that are: the author's notes, with their tags and times, and the author's comments, with their note and time. From those, you can build the full primary key of every row that copied the name, and rewrite them all in one logged batch.
+`RenameAuthor` knows only the author's id, and no table you've designed so far is keyed by it. Add tables that are: the author's notes, with their tags and times, and the author's comments, with their note and time. From those, you can build the full primary key of every row that copied the name, and rewrite them in logged batches of a few dozen statements. Cassandra warns about a batch over 5 KiB and refuses one over 50 KiB, and `TestRenameAuthor` renames an author with 1,000 comments.
 
 </details>
 
 ## Break it
 
-1. **Forget the empty array.** In `CreateNote`, leave the comments field `nil`. The first comment then fails: `write exception: write errors: [Plan executor error during update :: caused by :: The field 'comments' must be an array but is of type null in document {_id: "r2-n"}]`. Go's `nil` slice is stored as `null`, and MongoDB's push operator won't turn `null` into an array.
-2. **A key that isn't unique.** In `notes_by_tag`, make the primary key `(tag, created)`, without `note_id`. `TestNotesByTag` fails with `want` listing four notes and `got` three: two notes made at the same moment had the same key, and the second insert silently overwrote the first. Discord hit exactly this with `created_at`, and clustered by its time-sortable message IDs instead.
+1. **Forget the empty array.** In `CreateNote`, leave the comments field `nil`. The first comment then fails: `write exception: write errors: [Plan executor error during update :: caused by :: The field 'comments' must be an array but is of type null in document {_id: "r2-n"}]`, or another id, depending on which stores you run. Go's `nil` slice is stored as `null`, and MongoDB's push operator won't turn `null` into an array.
+2. **A key that isn't unique.** In `notes_by_tag`, make the primary key `(tag, created)`, without `note_id`, and take `note_id` out of its `CLUSTERING ORDER BY`. `TestNotesByTag` fails with `want` listing four notes and `got` three: two notes made at the same moment had the same key, and the second insert silently overwrote the first. If your rename finds rows by `note_id`, as Hint 3 suggests, the rename tests fail too, with `Non PRIMARY KEY columns found in where clause: note_id`. Discord avoided this on purpose: its 2017 post says `created_at` "didn't make a great clustering key because two messages can have the same creation time", so it clustered by its time-sortable message IDs.
 3. **Ask a question the tables can't answer.** Query your tag table by a column that isn't in its key, such as `author_id`: `docker compose exec cassandra cqlsh -e "SELECT note_id FROM notes_test_ch17.notes_by_tag WHERE author_id = 'ada';"`. Cassandra refuses: `Cannot execute this query as it might involve data filtering and thus may have unpredictable performance. If you want to execute this query despite the performance unpredictability, use ALLOW FILTERING`. Add `ALLOW FILTERING` to one of your store's queries, and `TestCassandraQueriesNameAPartition` fails instead.
 4. **An index that finds but doesn't sort.** In `mongo.go`'s `Setup`, index the tags alone, `{tags: 1}`. `TestMongoQueriesUseIndexes` fails with `an index finds the notes, but MongoDB sorts them in memory (SORT in [PROJECTION_SIMPLE SORT FETCH IXSCAN])`. MongoDB's ESR guideline puts equality fields first, then sort fields, then ranges: `{tags: 1, created: -1, _id: 1}` serves the whole query.
 
@@ -284,7 +284,7 @@ Make `note_id` the partition key of a page table, and the comment's time and id 
 
 <details><summary>Answer</summary>
 
-Postgres stores the name once, and every read joins to it. MongoDB and Cassandra copied it into each note, comment and list row, so a rename must find and rewrite every copy. If a call fails halfway, some copies show the new name and some the old, and nothing in the database notices. A logged batch in Cassandra will eventually apply all its writes; MongoDB's separate `updateMany` calls need a multi-document transaction, which MongoDB supports on a replica set but not on this lab's single server, or a job that repairs copies later.
+Postgres stores the name once, and every read joins to it. MongoDB and Cassandra copied it into each note, comment and list row, so a rename must find and rewrite every copy. If a call fails halfway, some copies show the new name and some the old, and nothing in the database notices. In Cassandra, each logged batch eventually applies all its writes, but a big rename takes several batches, and a failure between them leaves a mix; running the rename again finishes it, since it only sets values. MongoDB's separate `updateMany` calls need a multi-document transaction, which MongoDB supports on a replica set but not on this lab's single server, or a job that repairs copies later.
 
 </details>
 
@@ -316,7 +316,7 @@ Cassandra refuses to mix counter updates with other writes in one batch: `Counte
 
 <details><summary>Answer</summary>
 
-Notes and tags. Postgres keeps a link table, `note_tags`, and joins it either way. MongoDB keeps an array of tags in each note, with a multikey index that makes "notes with this tag" one indexed query; that works because each note has few tags. Cassandra keeps `notes_by_tag`, a copy of each note per tag. Neither copy nor array could answer a richer question, such as "tags used together", without reading everything.
+Notes and tags. Postgres keeps a link table, `note_tags`, and joins it either way. MongoDB keeps an array of tags in each note, with a multikey index that makes "notes with this tag" one indexed query; that works because each note has few tags. Cassandra keeps `notes_by_tag`, a copy of each note per tag. Each works because a note has only a few tags.
 
 </details>
 
@@ -324,7 +324,7 @@ Notes and tags. Postgres keeps a link table, `note_tags`, and joins it either wa
 
 **1. Documents in Postgres.** Write a fourth store, `JSONBStore`, that keeps each note as one `jsonb` document in Postgres, with a GIN index for the tags. Add it to the tests' stores. Done when all 11 tests pass for four stores, and your write-up compares its calls with MongoDB's, and says what Postgres still gives you that MongoDB didn't.
 
-**2. A note that never stops growing.** MongoDB's documents stop at 16 MiB, and a Cassandra partition gets slow long before its limit of 2 billion cells. Change both stores so a note can have 100,000 comments: in MongoDB, comments in their own documents, in buckets of 100; in Cassandra, a partition per note and bucket, as Discord buckets messages by time. Done when adding 100,000 comments works in both, and a new method that returns the newest 50 comments is one call in each.
+**2. A note that never stops growing.** MongoDB's documents stop at 16 MiB, and a Cassandra partition gets slow long before its limit of 2 billion cells. Change both stores so a note can have 100,000 comments: in MongoDB, comments in their own documents, in buckets of 100; in Cassandra, a partition per note and bucket, as Discord buckets messages by time. Done when adding 100,000 comments works in both, a new method returns the newest 50 comments in a fixed number of calls however many comments a note has, and your write-up says which of the 11 tests had to change, and why.
 
 **3. A rename that races.** In MongoDB and Cassandra, `AddComment` reads the author's name, then writes the comment. A `RenameAuthor` that runs between those two steps leaves a comment with the old name forever. Reproduce it with a test hook that pauses `AddComment` between its read and its write. Then fix it. Done when your test fails on the old code every time, passes on yours 100 times in a row, and your write-up says what your fix costs.
 
