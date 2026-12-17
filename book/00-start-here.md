@@ -2,7 +2,7 @@
 
 Dec 15, 2026 · @Lohitaksh Trehan
 
-This book turns an experienced frontend engineer into someone who can own a feature across the whole stack: backend, distributed systems, system design and AI. It runs about 48 weeks at 6 to 8 hours a week, plus 20 optional weeks of machine learning foundations and low-level design, and every chapter ends in code you wrote and a note you can explain.
+This book turns an experienced frontend engineer into someone who can own a feature across the whole stack: backend, distributed systems, system design and AI. It runs about 49 weeks at 6 to 8 hours a week, plus 20 optional weeks of machine learning foundations and low-level design, and every chapter ends in code you wrote and a note you can explain.
 
 ## How to use this book
 
@@ -24,29 +24,29 @@ Each chapter also has two sections beyond the lab. **Read alongside** lists the 
 
 ## Roadmap
 
-![A cross-stack design by week 40, then AI engineering by week 48](images/roadmap.png)
+![A cross-stack design by week 41, then AI engineering by week 49](images/roadmap.png)
 
 Each part ends in a milestone you can demonstrate. The At work row turns each part into evidence at your job. The AI chapters come after Part IV.
 
 ## Timeline
 
-At 6 to 8 hours a week, the core plan takes 48 weeks, the optional ML part 14 more, and the optional low-level design part 6 more. Dates assume you start on Monday Jan 4, 2027. Ask Claude to shift them for a different start date.
+At 6 to 8 hours a week, the core plan takes 49 weeks, the optional ML part 14 more, and the optional low-level design part 6 more. Dates assume you start on Monday Jan 4, 2027. Ask Claude to shift them for a different start date.
 
 | Part | Chapters | Weeks | Hours in total | Finish by |
 | --- | --- | --- | --- | --- |
 | I · Behind the API | 1–5 | 1–4 | 24–32 | Jan 31, 2027 |
 | II · Backend toolkit | 6–14 | 5–13 | 54–72 | Apr 4, 2027 |
 | III · How systems scale | 15–24 | 14–25 | 72–96 | Jun 27, 2027 |
-| IV · System design | 25–39 | 26–40 | 90–120 | Oct 10, 2027 |
-| V · AI engineering | 40–47 | 41–48 | 48–64 | Dec 5, 2027 |
-| VI · ML foundations, optional | 48–54 | 49–62 | 84–112 | Mar 12, 2028 |
-| VII · Low-level design, optional | 55–60 | 63–68 | 36–48 | Apr 23, 2028 |
+| IV · System design | 25–39 | 26–41 | 96–128 | Oct 17, 2027 |
+| V · AI engineering | 40–47 | 42–49 | 48–64 | Dec 12, 2027 |
+| VI · ML foundations, optional | 48–54 | 50–63 | 84–112 | Mar 19, 2028 |
+| VII · Low-level design, optional | 55–60 | 64–69 | 36–48 | Apr 30, 2028 |
 
 Expect launches, on-call weeks and holidays to cost a few weeks a year. If you fall behind, drop a stretch goal before you drop a write-up.
 
 ## Contents and progress
 
-The book has 60 chapters in seven parts. Part V, AI engineering, comes after Part IV. Part VI, machine learning foundations, is optional and runs from week 49 to week 62. Part VII, low-level design in detail, is optional too and runs from week 63 to week 68. Each chapter gets its own tab when you reach it, and lists its own readings from DDIA, AlgoMaster and free sources. Update the Status column as you go.
+The book has 60 chapters in seven parts. Part V, AI engineering, comes after Part IV. Part VI, machine learning foundations, is optional and runs from week 50 to week 63. Part VII, low-level design in detail, is optional too and runs from week 64 to week 69. Each chapter gets its own tab when you reach it, and lists its own readings from DDIA, AlgoMaster and free sources. Update the Status column as you go.
 
 **Tabs, in order:**
 
@@ -79,11 +79,11 @@ The book has 60 chapters in seven parts. Part V, AI engineering, comes after Par
 | 22 | III | Faults, clocks and networks | Gossip Glomers 2, 3c, 3d and 3e: unique IDs, and broadcast through network partitions with few messages | DDIA ch. 8, page 274-310; Gossip Glomers | Not started |
 | 23 | III | Consistency and consensus | Gossip Glomers 4 and 5b: a counter and a Kafka-style log; a lock service on Raft, with fencing tokens; Raft itself as a hard problem | DDIA ch. 9, page 322-373; [MIT 6.5840](https://pdos.csail.mit.edu/6.824/) | Not started |
 | 24 | III | Reading the Google papers | One-page summaries of GFS, MapReduce, Bigtable, Chubby, Spanner and Dynamo; Spanner's TrueTime and commit wait in Go | The papers themselves; DDIA ch. 3, page 76-79, ch. 5, page 177-191, ch. 6, page 202-203, ch. 8, page 291-295, ch. 9, page 370-373, and ch. 10, page 397-403 and 417-418 | Not started |
-| 25 | IV | A method for system design | Estimate traffic and storage for your own product | AlgoMaster Full-Stack: case studies | Not started |
-| 26 | IV | Service boundaries: monoliths, microservices and events | Split the notes app into two services that talk through events | AlgoMaster Backend: Scaling & Architecture | Not started |
-| 27 | IV | Rate limiter | Token bucket and sliding window in Redis | SRE book: Handling Overload; AlgoMaster Backend: API Development | Not started |
-| 28 | IV | Traffic spikes and live events | Spike-test the Chapter 13 stack, then add load shedding, a concurrency limit and scaling ahead of a scheduled match | SRE book: Addressing Cascading Failures; AlgoMaster System Design Interviews: traffic spikes, live comments | Not started |
-| 29 | IV | IDs and a URL shortener | A Snowflake-style ID generator | DDIA ch. 9 ("Noncausal sequence number generators", page 344-345) and ch. 6, page 199-219 | Not started |
+| 25 | IV | A method for system design | A tested estimator for traffic, storage and servers, checked against Chapter 12's k6 numbers; a worked estimate for your own product | AlgoMaster Full-Stack: case studies | Not started |
+| 26 | IV | Service boundaries: monoliths, microservices and events | Split the notes app with an outbox, a relay and a history service: on Redis Streams, then Kafka, then change data capture | AlgoMaster Backend: Scaling & Architecture | Not started |
+| 27 | IV | Rate limiter | A token bucket and a sliding-window counter as Redis Lua scripts, in middleware that three app copies share | SRE book: Handling Overload; AlgoMaster Backend: API Development | Not started |
+| 28 | IV | Traffic spikes and live events | Spike-test the Chapter 13 stack, then add a concurrency limit with priorities, and a scaler that scales up before a scheduled match and down after it | SRE book: Addressing Cascading Failures; AlgoMaster System Design Interviews: traffic spikes, live comments | Not started |
+| 29 | IV | IDs and a URL shortener | A Snowflake-style ID generator in Go, with worker IDs leased from Redis | DDIA ch. 9 ("Noncausal sequence number generators", page 344-345) and ch. 6, page 199-219 | Not started |
 | 30 | IV | News feed and fanout | Fanout-on-write vs fanout-on-read, measured | DDIA ch. 1 (the Twitter example, page 11-13) | Not started |
 | 31 | IV | Chat and realtime | WebSocket chat with presence across two servers | HPBN ch. 17; AlgoMaster Backend: Projects (chat) | Not started |
 | 32 | IV | Notifications | A multi-channel sender with retries and deduplication | DDIA ch. 11, page 439-487 | Not started |
