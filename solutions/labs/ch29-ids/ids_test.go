@@ -1,0 +1,403 @@
+package ids
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"os"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/redis/go-redis/v9"
+)
+
+// at is a time this many milliseconds after the epoch.
+func at(ms int64) time.Time { return Epoch.Add(time.Duration(ms) * time.Millisecond) }
+
+func mustNext(t *testing.T, g *Generator) ID {
+	t.Helper()
+	id, err := g.Next()
+	if err != nil {
+		t.Fatalf("Next: %v", err)
+	}
+	return id
+}
+
+func TestIDLayout(t *testing.T) {
+	clock := NewFakeClock(at(1234))
+	g, err := NewGenerator(7, WithClock(clock))
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := mustNext(t, g)
+	if want := ID(1234<<22 | 7<<12); first != want {
+		t.Fatalf("first ID = %d, want %d: 41 bits of milliseconds, 10 of worker, 12 of sequence", first, want)
+	}
+	if p := Decode(first); !p.Time.Equal(at(1234)) || p.Worker != 7 || p.Sequence != 0 {
+		t.Fatalf("Decode(first) = %+v", p)
+	}
+	if p := Decode(mustNext(t, g)); p.Sequence != 1 || !p.Time.Equal(at(1234)) {
+		t.Fatalf("the second ID in the same millisecond has sequence %d, want 1", p.Sequence)
+	}
+	clock.Advance(time.Millisecond)
+	if p := Decode(mustNext(t, g)); p.Sequence != 0 || !p.Time.Equal(at(1235)) {
+		t.Fatalf("a new millisecond starts the sequence again at 0, got %+v", p)
+	}
+	p := Decode(ID(1<<62 | MaxWorker<<12 | MaxSequence))
+	if p.Worker != MaxWorker || p.Sequence != MaxSequence {
+		t.Fatalf("Decode of the largest worker and sequence = %+v", p)
+	}
+}
+
+func TestWorkerRange(t *testing.T) {
+	for _, worker := range []int64{-1, MaxWorker + 1} {
+		if _, err := NewGenerator(worker); err == nil {
+			t.Errorf("NewGenerator(%d) should fail: 10 bits hold 0 to %d", worker, MaxWorker)
+		}
+	}
+	if _, err := NewGenerator(MaxWorker); err != nil {
+		t.Errorf("NewGenerator(%d): %v", MaxWorker, err)
+	}
+}
+
+func TestIDsIncreaseOnTheRealClock(t *testing.T) {
+	g, _ := NewGenerator(1)
+	prev := ID(-1)
+	for i := 0; i < 200_000; i++ {
+		id := mustNext(t, g)
+		if id <= prev {
+			t.Fatalf("ID %d after %d: IDs from one generator must increase", id, prev)
+		}
+		prev = id
+	}
+}
+
+func TestFullSequenceWaitsForTheNextMillisecond(t *testing.T) {
+	clock := NewFakeClock(at(5_000))
+	g, _ := NewGenerator(3, WithClock(clock))
+	for i := 0; i <= MaxSequence; i++ {
+		if p := Decode(mustNext(t, g)); p.Sequence != int64(i) || !p.Time.Equal(at(5_000)) {
+			t.Fatalf("ID %d of the millisecond = %+v", i, p)
+		}
+	}
+	p := Decode(mustNext(t, g))
+	if !p.Time.Equal(at(5_001)) || p.Sequence != 0 {
+		t.Fatalf("the 4,097th ID = %+v, want the next millisecond with sequence 0", p)
+	}
+	if clock.Slept() != time.Millisecond {
+		t.Fatalf("slept %v, want 1ms: until the next millisecond, no longer", clock.Slept())
+	}
+}
+
+func TestSmallStepBackIsWaitedOut(t *testing.T) {
+	clock := NewFakeClock(at(9_000))
+	g, _ := NewGenerator(3, WithClock(clock))
+	first := mustNext(t, g)
+	clock.Set(at(8_995)) // NTP steps a fast clock back 5 ms
+	second := mustNext(t, g)
+	if second <= first {
+		t.Fatalf("after a 5 ms step back, got %d, not above %d", second, first)
+	}
+	if clock.Slept() != 5*time.Millisecond {
+		t.Fatalf("slept %v, want 5ms: wait until the clock is back where it was", clock.Slept())
+	}
+}
+
+func TestLargeStepBackIsRefused(t *testing.T) {
+	clock := NewFakeClock(at(9_000))
+	g, _ := NewGenerator(3, WithClock(clock))
+	first := mustNext(t, g)
+	clock.Set(at(8_000)) // a 1-second step back
+	if _, err := g.Next(); !errors.Is(err, ErrClockMovedBackwards) {
+		t.Fatalf("Next after a 1 s step back: err = %v, want ErrClockMovedBackwards", err)
+	}
+	if clock.Slept() != 0 {
+		t.Fatalf("slept %v: a big step back is refused at once, not waited out", clock.Slept())
+	}
+	clock.Set(at(9_001))
+	if id := mustNext(t, g); id <= first {
+		t.Fatalf("once the clock passes the last ID's time, IDs work again and increase: %d after %d", id, first)
+	}
+}
+
+func TestConcurrentCallersGetUniqueIDs(t *testing.T) {
+	g, _ := NewGenerator(9)
+	const goroutines, each = 8, 20_000
+	results := make([][]ID, goroutines)
+	var wg sync.WaitGroup
+	for i := range goroutines {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range each {
+				id, err := g.Next()
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				results[i] = append(results[i], id)
+			}
+		}()
+	}
+	wg.Wait()
+	seen := make(map[ID]bool, goroutines*each)
+	for _, ids := range results {
+		for _, id := range ids {
+			if seen[id] {
+				t.Fatalf("ID %d was returned twice", id)
+			}
+			seen[id] = true
+		}
+	}
+	if len(seen) != goroutines*each {
+		t.Fatalf("%d IDs, want %d", len(seen), goroutines*each)
+	}
+}
+
+func TestTwoWorkersNeverCollide(t *testing.T) {
+	clock := NewFakeClock(at(7_000))
+	a, _ := NewGenerator(1, WithClock(clock))
+	b, _ := NewGenerator(2, WithClock(clock))
+	seen := map[ID]bool{}
+	for i := 0; i < 2*(MaxSequence+1); i++ {
+		for _, g := range []*Generator{a, b} {
+			id := mustNext(t, g)
+			if seen[id] {
+				t.Fatalf("workers 1 and 2 both made ID %d", id)
+			}
+			seen[id] = true
+		}
+	}
+}
+
+func TestTimeOutsideTheEpochIsRefused(t *testing.T) {
+	g, _ := NewGenerator(1, WithClock(NewFakeClock(Epoch.Add(-time.Second))))
+	if _, err := g.Next(); !errors.Is(err, ErrTimeOutOfRange) {
+		t.Errorf("before the epoch: err = %v, want ErrTimeOutOfRange", err)
+	}
+	g, _ = NewGenerator(1, WithClock(NewFakeClock(at(1<<41))))
+	if _, err := g.Next(); !errors.Is(err, ErrTimeOutOfRange) {
+		t.Errorf("past 41 bits of milliseconds: err = %v, want ErrTimeOutOfRange", err)
+	}
+}
+
+func TestIDsTravelAsJSONStrings(t *testing.T) {
+	clock := NewFakeClock(Epoch.Add(30 * 24 * time.Hour)) // 30 days after the epoch
+	g, _ := NewGenerator(1, WithClock(clock))
+	mustNext(t, g)
+	id := mustNext(t, g) // sequence 1: an odd number, which a float64 can't hold this high
+	if int64(float64(id)) == int64(id) {
+		t.Fatalf("ID %d survives as a float64; this test expects one that JavaScript would round", id)
+	}
+	b, err := json.Marshal(map[string]ID{"id": id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"id":"` + id.String() + `"}`; string(b) != want {
+		t.Fatalf("JSON = %s, want %s: as a string, so a browser can't round it", b, want)
+	}
+	var back map[string]ID
+	if err := json.Unmarshal(b, &back); err != nil || back["id"] != id {
+		t.Fatalf("round trip: %v, %v", back, err)
+	}
+}
+
+// Redis tests: each run uses a key prefix of its own, so runs can't see each other's leases.
+var rdb *redis.Client
+
+func TestMain(m *testing.M) {
+	url := os.Getenv("TEST_REDIS_URL")
+	if url == "" {
+		url = "redis://localhost:6379"
+	}
+	opts, err := redis.ParseURL(url)
+	if err != nil {
+		panic(err)
+	}
+	rdb = redis.NewClient(opts)
+	code := m.Run()
+	rdb.Close()
+	os.Exit(code)
+}
+
+func prefix(t *testing.T) string {
+	t.Helper()
+	b := make([]byte, 6)
+	rand.Read(b)
+	p := "test:ids:" + hex.EncodeToString(b) + ":"
+	t.Cleanup(func() {
+		ctx := context.Background()
+		keys, _ := rdb.Keys(ctx, p+"*").Result()
+		if len(keys) > 0 {
+			rdb.Del(ctx, keys...)
+		}
+	})
+	return p
+}
+
+func TestAcquireGivesEachProcessItsOwnWorkerID(t *testing.T) {
+	ctx, p := context.Background(), prefix(t)
+	const n = 20
+	got := make(chan int64, n)
+	var wg sync.WaitGroup
+	for range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			l, err := Acquire(ctx, rdb, p, time.Minute)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			got <- l.ID
+		}()
+	}
+	wg.Wait()
+	close(got)
+	seen := map[int64]bool{}
+	for id := range got {
+		if seen[id] || id < 0 || id > MaxWorker {
+			t.Fatalf("worker ID %d leased twice, or out of range", id)
+		}
+		seen[id] = true
+	}
+	if len(seen) != n {
+		t.Fatalf("%d distinct worker IDs, want %d", len(seen), n)
+	}
+}
+
+func TestAcquireRunsOutOfWorkerIDs(t *testing.T) {
+	ctx, p := context.Background(), prefix(t)
+	for range 3 {
+		if _, err := Acquire(ctx, rdb, p, time.Minute, LeaseWorkers(3)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := Acquire(ctx, rdb, p, time.Minute, LeaseWorkers(3)); !errors.Is(err, ErrNoWorkerID) {
+		t.Fatalf("a fourth lease of three worker IDs: err = %v, want ErrNoWorkerID", err)
+	}
+}
+
+func TestRenewKeepsTheLeaseAndExpiryFreesIt(t *testing.T) {
+	ctx, p := context.Background(), prefix(t)
+	const ttl = 400 * time.Millisecond
+	a, err := Acquire(ctx, rdb, p, ttl, LeaseWorkers(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(250 * time.Millisecond)
+	if err := a.Renew(ctx); err != nil {
+		t.Fatalf("Renew within the TTL: %v", err)
+	}
+	time.Sleep(250 * time.Millisecond) // 500 ms after Acquire: alive only because of the renewal
+	if _, err := Acquire(ctx, rdb, p, ttl, LeaseWorkers(1)); !errors.Is(err, ErrNoWorkerID) {
+		t.Fatalf("while A's lease is renewed, B must not get the worker ID: err = %v", err)
+	}
+	time.Sleep(ttl + 100*time.Millisecond) // no more renewals: the key expires
+	b, err := Acquire(ctx, rdb, p, ttl, LeaseWorkers(1))
+	if err != nil {
+		t.Fatalf("after A's lease expired, B should get the worker ID: %v", err)
+	}
+	if err := a.Renew(ctx); !errors.Is(err, ErrLeaseLost) {
+		t.Fatalf("A renewing after B took the worker ID: err = %v, want ErrLeaseLost", err)
+	}
+	if a.ValidAt(time.Now()) {
+		t.Fatal("A's lease must not be valid once it's lost")
+	}
+	if ttlLeft := rdb.PTTL(ctx, workerKey(p, b.ID)).Val(); ttlLeft <= 0 || ttlLeft > ttl {
+		t.Fatalf("B's key has %v left: A's failed renewal must not touch it", ttlLeft)
+	}
+}
+
+func TestReleaseOnlyGivesBackYourOwnLease(t *testing.T) {
+	ctx, p := context.Background(), prefix(t)
+	const ttl = 200 * time.Millisecond
+	a, err := Acquire(ctx, rdb, p, ttl, LeaseWorkers(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(ttl + 100*time.Millisecond)
+	b, err := Acquire(ctx, rdb, p, time.Minute, LeaseWorkers(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Release(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Renew(ctx); err != nil {
+		t.Fatalf("A's late Release deleted B's lease: %v", err)
+	}
+	if err := b.Release(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := rdb.Exists(ctx, workerKey(p, b.ID)).Val(); n != 0 {
+		t.Fatal("B's Release should delete its key")
+	}
+}
+
+func TestGeneratorRefusesOnceTheLeaseExpires(t *testing.T) {
+	ctx, p := context.Background(), prefix(t)
+	clock := NewFakeClock(at(60_000))
+	lease, err := Acquire(ctx, rdb, p, 10*time.Second, LeaseClock(clock))
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, _ := NewGenerator(lease.ID, WithClock(clock), WithLease(lease))
+	mustNext(t, g)
+	clock.Advance(7 * time.Second)
+	mustNext(t, g)
+	clock.Advance(1 * time.Second) // 8 s: the TTL, less its fifth of margin
+	if _, err := g.Next(); !errors.Is(err, ErrLeaseExpired) {
+		t.Fatalf("8 s into a 10 s lease that was never renewed: err = %v, want ErrLeaseExpired", err)
+	}
+}
+
+func TestKeepAliveRenewsUntilStopped(t *testing.T) {
+	p := prefix(t)
+	const ttl = 300 * time.Millisecond
+	lease, err := Acquire(context.Background(), rdb, p, ttl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- lease.KeepAlive(ctx, ttl/3) }()
+	time.Sleep(1 * time.Second) // more than three TTLs
+	if !lease.ValidAt(time.Now()) || rdb.Exists(context.Background(), workerKey(p, lease.ID)).Val() != 1 {
+		t.Fatal("KeepAlive should keep the lease valid and its key alive")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("KeepAlive returned %v after its context ended, want nil", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("KeepAlive didn't stop when its context ended")
+	}
+}
+
+func TestLosingTheKeyEndsTheLeaseAtOnce(t *testing.T) {
+	ctx, p := context.Background(), prefix(t)
+	lease, err := Acquire(ctx, rdb, p, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, _ := NewGenerator(lease.ID, WithLease(lease))
+	mustNext(t, g)
+	// Another process now holds the key: say Redis failed over and lost the write, and a newcomer
+	// leased the same worker ID. The lease still has most of a minute to run.
+	rdb.Set(ctx, workerKey(p, lease.ID), "someone-else", time.Minute)
+	if err := lease.Renew(ctx); !errors.Is(err, ErrLeaseLost) {
+		t.Fatalf("Renew with the key taken: err = %v, want ErrLeaseLost", err)
+	}
+	if _, err := g.Next(); !errors.Is(err, ErrLeaseExpired) {
+		t.Fatalf("Next after the lease was lost: err = %v, want ErrLeaseExpired at once, not after the minute", err)
+	}
+	if got := rdb.Get(ctx, workerKey(p, lease.ID)).Val(); got != "someone-else" {
+		t.Fatalf("the lost lease's Renew changed the newcomer's key to %q", got)
+	}
+}

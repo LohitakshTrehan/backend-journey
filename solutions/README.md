@@ -16,6 +16,7 @@ Working solutions for every lab, so Claude can check each new chapter. `main` st
 | `labs/ch23-consensus/` | Chapter 23's standalone lab, the whole Go module: the counter on `seq-kv`, the Kafka-style log on `lin-kv`, and the lock service's FSM and `Service` on hashicorp/raft, with its 11 tests |
 | `labs/ch24-truetime/` | Chapter 24's standalone lab, the whole Go module: TrueTime's interval, `ReadAt`, and `Commit` and `Read` with commit wait, with its 9 tests |
 | `labs/ch25-estimation/estimate.mjs`, `check.mjs` | Chapter 25's standalone Node lab: the estimator and the estimate checker |
+| `labs/ch29-ids/` | Chapter 29's standalone lab, the whole Go module: the Snowflake generator, the Redis lease on worker IDs and `cmd/idgen`, with its 17 tests |
 | `notes-app/go/` | Chapter 15's Go service, which ports `GET /notes/{id}` and adds an in-flight limit. It is a separate Go module inside the app; it changes no Node file |
 | `notes-app/` | The complete app at the end of Chapter 28: every starter from Chapters 3 to 13 and 26 to 28 applied and finished, with all 150 tests (plus 4 Docker tests that run only with `DOCKER_TESTS=1`, 3 Kafka tests with `KAFKA_BROKERS` and 3 CDC tests with `CDC_TESTS=1`), `worker.mjs`, the gRPC service, telemetry, the load test, migrations 004 and 005, the supervisor, the Dockerfile, `compose.yaml`, Chapter 26's outbox, relays, buses and `history/` service, Chapter 27's `rate-limit.mjs` with the `rateLimit` option in `app.mjs`, the limits in `server.mjs` and `compose.ratelimit.yaml`, and Chapter 28's `concurrency-limit.mjs`, `backoff.mjs`, `scaler.mjs`, `scale.mjs`, `load/spike.js`, `compose.spike.yaml` and `deploy/nginx-spike.conf`, with the `concurrency` option and `CONCURRENCY_LIMIT` |
 | `earlier-versions/ch05-*.mjs` | The app, Postgres store and config at the end of Chapter 5, for checking Chapter 6's starting state |
@@ -58,6 +59,8 @@ Chapters 17 to 19 are complete modules too. Chapter 17's needs MongoDB and Cassa
 Chapters 20 to 22 are complete modules too. Chapter 20's and Chapter 21's need Postgres: `TEST_DATABASE_URL=postgres://postgres@127.0.0.1/notes_test go test -race ./...` (expect 18 passing for Chapter 20, which makes `notes_test_ch20_s0` to `_s3`, and 12 for Chapter 21, which makes `notes_test_ch21`). Chapter 22's runs Maelstrom: unpack Maelstrom v0.2.4 in its folder, or set `MAELSTROM` to its `maelstrom` program, with Java 21, gnuplot and Graphviz installed, then `go test ./...` (expect 5 passing, in about 2 minutes; each test keeps its run under `runs/`).
 
 Chapters 23 and 24 are complete modules too. Chapter 23's runs Maelstrom for its first two tests, as Chapter 22's does, and runs Raft, or its state machine, inside the test program for the other nine: `go test -race ./...` (expect 11 passing, in about 2 minutes). Chapter 24's needs nothing: `go test -race ./...` (expect 9 passing).
+
+Chapter 29's is a complete module too, and needs Redis: `TEST_REDIS_URL=redis://localhost:6379 go test -race ./...` (expect 17 passing, in about 4 seconds; each run uses its own `test:ids:<hex>:` prefix and deletes its keys).
 
 Chapter 15's service lives in `notes-app/go/`, and its parity test starts the Node app from `..`, so run it inside the copied app, after `npm ci`:
 
