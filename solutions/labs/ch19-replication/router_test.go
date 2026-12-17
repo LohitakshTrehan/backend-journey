@@ -3,6 +3,7 @@ package replication
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -23,17 +24,17 @@ func readNote(t *testing.T, ctx context.Context, s *Session, id string) (server 
 		}
 		return err
 	})
-	must(t, "Read", err)
+	mustRead(t, err)
 	return server, found
 }
 
 func TestReadsGoToReplicas(t *testing.T) {
-	ctx := t.Context()
+	ctx := testContext(t)
 	primaryPort, _, _ := ports(t)
 	s := NewRouter(primary, []*pgxpool.Pool{replica1, replica2}, time.Second).Session()
 	for range 10 {
 		var server string
-		must(t, "Read", s.Read(ctx, func(q Querier) error { server = port(t, ctx, q); return nil }))
+		mustRead(t, s.Read(ctx, func(q Querier) error { server = port(t, ctx, q); return nil }))
 		if server == primaryPort {
 			t.Fatal("a session that never wrote read from the primary: its reads belong on the replicas")
 		}
@@ -41,7 +42,7 @@ func TestReadsGoToReplicas(t *testing.T) {
 }
 
 func TestReadSkipsAReplicaThatIsDown(t *testing.T) {
-	ctx := t.Context()
+	ctx := testContext(t)
 	_, replica1Port, _ := ports(t)
 	down, err := pgxpool.New(ctx, "postgres://postgres@127.0.0.1:1/postgres?connect_timeout=1")
 	must(t, "pgxpool.New", err)
@@ -55,10 +56,11 @@ func TestReadSkipsAReplicaThatIsDown(t *testing.T) {
 }
 
 func TestReadYourWrites(t *testing.T) {
-	ctx := t.Context()
+	ctx := testContext(t)
 	primaryPort, _, _ := ports(t)
 	s := NewRouter(primary, []*pgxpool.Pool{replica2, replica1}, time.Second).Session()
 	onPrimary := 0
+	start := time.Now()
 	for i := range 20 {
 		id := newID(t)
 		_, err := s.Exec(ctx, `INSERT INTO notes (id, title) VALUES ($1, 'mine')`, id)
@@ -74,10 +76,35 @@ func TestReadYourWrites(t *testing.T) {
 	if onPrimary > 2 {
 		t.Errorf("%d of 20 reads went to the primary, though replica1 catches up in milliseconds: use a replica that has replayed the write", onPrimary)
 	}
+	if took := time.Since(start); took > 2*time.Second {
+		t.Errorf("20 writes and reads took %v, though replica1 catches up in milliseconds: while no replica has caught up, check again every few milliseconds, not once after maxWait", took)
+	}
+
+	// Now no replica has the next write at first: replica1 is paused, and resumes 100ms later.
+	_, replica1Port, _ := ports(t)
+	_, err := replica1.Exec(ctx, `SELECT pg_wal_replay_pause()`)
+	must(t, "pause replica1's replay", err)
+	defer replica1.Exec(context.Background(), `SELECT pg_wal_replay_resume()`)
+	id := newID(t)
+	_, err = s.Exec(ctx, `INSERT INTO notes (id, title) VALUES ($1, 'mine')`, id)
+	must(t, "Exec", err)
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		replica1.Exec(context.Background(), `SELECT pg_wal_replay_resume()`)
+	}()
+	start = time.Now()
+	server, found := readNote(t, ctx, s, id)
+	took := time.Since(start)
+	if !found || server != replica1Port {
+		t.Errorf("with replica1 paused for 100ms, the read went to port %s and found the note: %v; want replica1, port %s, once it caught up", server, found, replica1Port)
+	}
+	if took > 600*time.Millisecond {
+		t.Errorf("replica1 caught up 100ms after the write, but the read took %v: check again every few milliseconds, not once after maxWait", took)
+	}
 }
 
 func TestReadYourWritesFallsBackToPrimary(t *testing.T) {
-	ctx := t.Context()
+	ctx := testContext(t)
 	primaryPort, _, _ := ports(t)
 	// Only the replica that runs 2 seconds late, and a wait of 200ms.
 	s := NewRouter(primary, []*pgxpool.Pool{replica2}, 200*time.Millisecond).Session()
@@ -99,7 +126,7 @@ func TestReadYourWritesFallsBackToPrimary(t *testing.T) {
 }
 
 func TestMonotonicReads(t *testing.T) {
-	ctx := t.Context()
+	ctx := testContext(t)
 	s := NewRouter(primary, []*pgxpool.Pool{replica2, replica1}, time.Second).Session()
 	// The session writes A. A second later, another user writes N. replica2 runs 2 seconds late, so
 	// for about a second it will have A and not N.
@@ -125,10 +152,52 @@ func TestMonotonicReads(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+
+	// Again, but replica1 replays N while the read runs: it is paused when the read picks it, and
+	// resumed inside f. Only a position taken after f covers N.
+	s = NewRouter(primary, []*pgxpool.Pool{replica2, replica1}, time.Second).Session()
+	mine, theirs = newID(t)+"-A", newID(t)+"-N"
+	_, err = s.Exec(ctx, `INSERT INTO notes (id, title) VALUES ($1, 'mine')`, mine)
+	must(t, "Exec", err)
+	waitFor(t, "replica1 to have A", time.Second, func() bool { return hasNote(ctx, replica1, mine) })
+	_, err = replica1.Exec(ctx, `SELECT pg_wal_replay_pause()`)
+	must(t, "pause replica1's replay", err)
+	defer replica1.Exec(context.Background(), `SELECT pg_wal_replay_resume()`)
+	time.Sleep(time.Second)
+	_, err = primary.Exec(ctx, `INSERT INTO notes (id, title) VALUES ($1, 'theirs')`, theirs)
+	must(t, "INSERT", err)
+	found := false
+	mustRead(t, s.Read(ctx, func(q Querier) error {
+		var one int
+		if err := q.QueryRow(ctx, `SELECT 1 FROM pg_wal_replay_resume()`).Scan(&one); err != nil {
+			return fmt.Errorf("resuming replica1, which the read should have picked: %w", err)
+		}
+		for range 100 {
+			var n int
+			if err := q.QueryRow(ctx, `SELECT count(*) FROM notes WHERE id = $1`, theirs).Scan(&n); err != nil {
+				return err
+			}
+			if found = n == 1; found {
+				return nil
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		return nil
+	}))
+	if !found {
+		t.Fatal("replica1 didn't show N within a second of resuming its replay")
+	}
+	waitFor(t, "replica2 to have A", 4*time.Second, func() bool { return hasNote(ctx, replica2, mine) })
+	if hasNote(ctx, replica2, theirs) {
+		t.Fatal("replica2 already has N: the test needs it to lag by its 2s delay")
+	}
+	if server, found := readNote(t, ctx, s, theirs); !found {
+		t.Fatalf("the next read, from port %s, didn't find N, which the read before it had found: take the position after f, not before (Hint 3)", server)
+	}
 }
 
 func TestMonotonicReadsAfterThePrimary(t *testing.T) {
-	ctx := t.Context()
+	ctx := testContext(t)
 	primaryPort, _, _ := ports(t)
 	s := NewRouter(primary, []*pgxpool.Pool{replica2}, 200*time.Millisecond).Session()
 	// As in TestMonotonicReads, but the only replica is replica2, so the first read falls back to the

@@ -2,6 +2,7 @@ package replication
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -40,6 +41,23 @@ func TestMain(m *testing.M) {
 
 const defaultPrimary = "postgres://postgres@127.0.0.1:5433/postgres"
 
+// testContext gives a test 30 seconds. A read that never gives its connection back to the pool then
+// fails with a deadline, instead of waiting until go test gives up after 10 minutes.
+func testContext(t *testing.T) context.Context {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	t.Cleanup(cancel)
+	return ctx
+}
+
+// mustRead fails the test if a read failed, and says what a deadline usually means.
+func mustRead(t *testing.T, err error) {
+	t.Helper()
+	if errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Read: %v. The test's 30 seconds ran out: does every connection Read takes go back to its pool?", err)
+	}
+	must(t, "Read", err)
+}
+
 func envOr(key, def string) string {
 	if v := os.Getenv(key); v != "" {
 		return v
@@ -59,6 +77,18 @@ func setup(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("primary: %w", err)
 	}
 	defer admin.Close(ctx)
+	// Two tests pause replica1's replay. If a run was killed before it resumed, resume it now.
+	for i, raw := range urls[1:] {
+		c, err := pgx.Connect(ctx, raw)
+		if err != nil {
+			return "", fmt.Errorf("replica%d: %w", i+1, err)
+		}
+		_, err = c.Exec(ctx, `SELECT pg_wal_replay_resume() WHERE pg_is_wal_replay_paused()`)
+		c.Close(ctx)
+		if err != nil {
+			return "", fmt.Errorf("replica%d: %w", i+1, err)
+		}
+	}
 	// Drop what earlier runs left behind, then make this run's database.
 	rows, err := admin.Query(ctx, `SELECT datname FROM pg_database WHERE datname LIKE 'ch19\_test\_%'`)
 	if err != nil {
