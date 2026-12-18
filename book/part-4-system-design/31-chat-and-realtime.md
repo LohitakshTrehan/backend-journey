@@ -219,8 +219,9 @@ Write `onSend` and `deliver` in `server.mjs`:
     // 2. Store it with store.append, take the members with store.members, and publish
     //    JSON.stringify({ message, to: members }) on channel(conversationId) with pub.publish. A
     //    duplicate is published too: a server may have died before publishing it the first time.
-    // 3. Call hooks.beforeAck?.({ userId, message, ws }), then send { type: 'ack', clientMsgId,
-    //    conversationId, seq }.
+    // 3. Once the publish has answered (await it), call hooks.beforeAck?.({ userId, message, ws }),
+    //    then send { type: 'ack', clientMsgId, conversationId, seq }. If the publish fails, let it
+    //    throw: the sender gets an error instead of an ack, and its client sends the message again.
     throw new Error('TODO: onSend');
   }
 ```
@@ -250,7 +251,7 @@ Every server subscribes once, when it starts, to every conversation's channel, a
 node --test --test-name-pattern '^servers'
 ```
 
-The tests connect raw sockets to two servers. A member on the other server must get the message, once, and so must each of the sender's own tabs and devices, while someone outside the conversation must get nothing. The order test sends 30 messages back to back on one socket. The server handles one connection's frames one at a time (`ws.queue` in the complete code), so they're stored in the order sent. A third server's hook checks that the message has reached the other server before the ack goes out. A fourth server's database fails once on cue, to check that each error frame names the request it answers, and that sending again then works.
+The tests connect raw sockets to two servers. A member on the other server must get the message, once, and so must each of the sender's own tabs and devices, while someone outside the conversation must get nothing. The order test sends 30 messages back to back on one socket. The server handles one connection's frames one at a time (`ws.queue` in the complete code), so they're stored in the order sent. A third server's hook checks that the message has reached the other server before the ack goes out. A fourth server signs in to Redis as a user that may not `PUBLISH`, so its send must get an error instead of an ack. A fifth server's database fails once on cue, to check that each error frame names the request it answers, and that sending again then works.
 
 <details><summary>Hint 1: who gets the message</summary>
 

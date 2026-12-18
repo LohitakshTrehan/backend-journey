@@ -56,8 +56,9 @@ export async function startServer({
     // 2. Store it with store.append, take the members with store.members, and publish
     //    JSON.stringify({ message, to: members }) on channel(conversationId) with pub.publish. A
     //    duplicate is published too: a server may have died before publishing it the first time.
-    // 3. Call hooks.beforeAck?.({ userId, message, ws }), then send { type: 'ack', clientMsgId,
-    //    conversationId, seq }.
+    // 3. Once the publish has answered (await it), call hooks.beforeAck?.({ userId, message, ws }),
+    //    then send { type: 'ack', clientMsgId, conversationId, seq }. If the publish fails, let it
+    //    throw: the sender gets an error instead of an ack, and its client sends the message again.
     throw new Error('TODO: onSend');
   }
 
