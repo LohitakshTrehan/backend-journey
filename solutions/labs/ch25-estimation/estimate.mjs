@@ -49,7 +49,8 @@ export function maxThroughput(resources) {
 
 // Servers for the peak, each run at targetUtilization of what it can do, plus spares for failures and deploys.
 export function serversNeeded({ peakPerSecond, perServerPerSecond, targetUtilization = 0.7, spares = 1 }) {
-  return Math.ceil(peakPerSecond / (perServerPerSecond * targetUtilization)) + spares;
+  const servers = peakPerSecond / (perServerPerSecond * targetUtilization);
+  return Math.ceil(Number(servers.toPrecision(12))) + spares;
 }
 
 const SCALE = { '': 1, k: 1e3, m: 1e6, g: 1e9, t: 1e12, p: 1e15, ki: 2 ** 10, mi: 2 ** 20, gi: 2 ** 30, ti: 2 ** 40, pi: 2 ** 50 };
