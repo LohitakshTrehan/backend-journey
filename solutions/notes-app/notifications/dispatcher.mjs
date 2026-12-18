@@ -19,10 +19,22 @@ export function localTime(now, timeZone) {
   return { minutes: get('hour') * 60 + get('minute'), intoMinuteMs: now.getUTCSeconds() * 1000 + now.getUTCMilliseconds() };
 }
 
+// Corrects a guess at when the local time in a time zone reaches `minutes` (after local midnight).
+// A guess made by counting minutes forward is an hour off when the clocks change in between: on the
+// night they go back, counting 8 hours from 23:00 reaches 06:00, not 07:00. This moves the guess by
+// the difference it finds. A time the clocks skip, such as 02:30 on the night they go forward, has
+// no moment of its own, so it returns the later of the two it tries.
+export function atLocalMinutes(guess, minutes, timeZone) {
+  const gap = (at) => ((minutes - localTime(new Date(at), timeZone).minutes + 720 + 1440) % 1440) - 720;
+  const off = gap(guess.getTime());
+  if (off === 0) return guess;
+  const moved = guess.getTime() + off * 60_000;
+  return gap(moved) === 0 ? new Date(moved) : new Date(Math.max(guess.getTime(), moved));
+}
+
 // When the user's quiet hours end, if `now` is inside them; null otherwise. quiet is { start, end,
 // timeZone }, with start and end in minutes after local midnight, or null for none. The window
 // includes start and excludes end, and wraps past midnight when start is after end (22:00 to 07:00).
-// It counts minutes forward from now, so a clock change during the night moves the end by an hour.
 export function quietUntil(now, quiet) {
   if (!quiet || quiet.start === quiet.end) return null;
   const { minutes, intoMinuteMs } = localTime(now, quiet.timeZone);
@@ -31,7 +43,7 @@ export function quietUntil(now, quiet) {
     : minutes >= quiet.start || minutes < quiet.end;
   if (!inside) return null;
   const left = (quiet.end - minutes + 1440) % 1440;
-  return new Date(now.getTime() + left * 60_000 - intoMinuteMs);
+  return atLocalMinutes(new Date(now.getTime() + left * 60_000 - intoMinuteMs), quiet.end, quiet.timeZone);
 }
 
 // The words of a notification.
@@ -86,7 +98,7 @@ export function createDispatcher({
         to: delivery.recipient,
         title: delivery.title,
         body: delivery.body,
-        idempotencyKey: `${delivery.eventId}:${delivery.userId}:${delivery.channel}`,
+        idempotencyKey: `${delivery.eventId}:${delivery.userId}:${delivery.channel}:${delivery.generation}`,
         signal: AbortSignal.timeout(timeoutMs),
       });
       await store.markSent(delivery, { attempts, providerId: id, at: now() });
@@ -104,13 +116,26 @@ export function createDispatcher({
     }
   }
 
-  // Sends every delivery due now, up to limit, at once, and counts the outcomes.
+  // Sends every delivery due now, up to limit, at once, and counts the outcomes. Quiet hours are
+  // checked again here, with the user's preferences as they are now: a retry, a backlog left by an
+  // outage, or a redrive can come due inside them. A delivery that comes due in quiet hours is put
+  // back until they end, without spending an attempt, and isn't counted.
   async function runOnce({ limit = 50 } = {}) {
     const due = await store.claimDue(now(), { limit, leaseMs: timeoutMs * 2 });
-    const outcomes = await Promise.all(due.map(attempt));
+    const quietEnds = new Map();
+    for (const { userId } of due) {
+      if (!quietEnds.has(userId)) quietEnds.set(userId, quietUntil(now(), (await store.preferencesOf(userId))?.quiet));
+    }
+    const ready = [];
+    for (const delivery of due) {
+      const until = quietEnds.get(delivery.userId);
+      if (until) await store.postpone(delivery, until);
+      else ready.push(delivery);
+    }
+    const outcomes = await Promise.all(ready.map(attempt));
     const count = { sent: 0, retry: 0, dead: 0 };
     for (const outcome of outcomes) count[outcome] += 1;
-    if (due.length) log(`dispatched ${due.length}: ${JSON.stringify(count)}`);
+    if (ready.length) log(`dispatched ${ready.length}: ${JSON.stringify(count)}`);
     return count;
   }
 

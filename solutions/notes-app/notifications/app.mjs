@@ -12,7 +12,10 @@ const minutes = (hhmm) => {
 };
 const hhmm = (mins) => `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
 const validChannels = (channels) => Array.isArray(channels) && channels.every((c) => CHANNELS.includes(c));
+// A time zone name such as Asia/Kolkata. Intl also accepts offsets such as -07:00, and Etc/GMT+8 is
+// an offset under a name: both are refused, because an offset is wrong for part of the year.
 const validZone = (zone) => {
+  if (typeof zone !== 'string' || /^[+-]/.test(zone) || /^Etc\/GMT[+-]/i.test(zone)) return false;
   try {
     new Intl.DateTimeFormat('en-US', { timeZone: zone });
     return true;
@@ -54,7 +57,7 @@ export function createNotificationsApp({ dispatcher, now = () => new Date() }) {
     if (quietHours) {
       const { start, end, timeZone = 'UTC' } = quietHours;
       if (!HHMM.test(start ?? '') || !HHMM.test(end ?? '') || !validZone(timeZone)) {
-        return res.status(400).json({ error: 'quietHours: { start: "HH:MM", end: "HH:MM", timeZone: an IANA time zone }' });
+        return res.status(400).json({ error: 'quietHours: { start: "HH:MM", end: "HH:MM", timeZone: a time zone name, such as Asia/Kolkata, not an offset }' });
       }
       quiet = { start: minutes(start), end: minutes(end), timeZone };
     }
@@ -66,10 +69,19 @@ export function createNotificationsApp({ dispatcher, now = () => new Date() }) {
 
   // The dead-letter queue: deliveries that ran out of attempts or were refused for good.
   app.get('/dead-letters', wrap(async (req, res) => res.json({ deliveries: await store.deliveriesOf(req.userId, { status: 'dead' }) })));
+  // Sends a dead letter again, to the address in the preferences now: 202, or 409 with the reason
+  // when the channel is now off or has no address, or 404.
   app.post('/dead-letters/:eventId/:channel/redrive', wrap(async (req, res) => {
-    if (!/^\d+$/.test(req.params.eventId)) return res.status(404).json({ error: 'no such dead letter' });
-    const done = await store.redrive(req.userId, req.params.eventId, req.params.channel, now());
-    res.status(done ? 202 : 404).json(done ? { redriven: true } : { error: 'no such dead letter' });
+    if (!/^\d{1,18}$/.test(req.params.eventId)) return res.status(404).json({ error: 'no such dead letter' });
+    const result = await store.redrive(req.userId, req.params.eventId, req.params.channel, now());
+    if (result.redriven) return res.status(202).json({ redriven: true });
+    res.status(result.reason === 'no such dead letter' ? 404 : 409).json({ error: result.reason });
   }));
+
+  // Any other failure: a JSON error, without the stack.
+  app.use((err, req, res, next) => {
+    if (res.headersSent) return next(err);
+    res.status(err.status ?? 500).json({ error: err.status ? err.message : 'internal error' });
+  });
   return app;
 }

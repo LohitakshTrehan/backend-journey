@@ -157,6 +157,7 @@ test('every key the limiters write expires, so idle keys leave Redis', { timeout
   const own = `${prefix}ttl:`;
   const bucket = createLimiter({ redis, prefix: own, name: 'api', algorithm: 'token-bucket', limit: 20, refillPerSecond: 10, now: clock.now });
   const window = createLimiter({ redis, prefix: own, name: 'login', algorithm: 'sliding-window', limit: 5, windowMs: 60_000, now: clock.now });
+  const started = Date.now(); // the keys' clocks run in real time, from their first write
   await bucket.take('ada');
   await window.take('ada');
   await window.take('}eve{@example.com|203.0.113.7'); // braces in a key must not break the hash tag
@@ -172,8 +173,11 @@ test('every key the limiters write expires, so idle keys leave Redis', { timeout
     const ttl = await redis.pTTL(key);
     // A bucket must last until it would be full again (2 s); a window's count must last through
     // the next window, where it is the previous count. Neither should last much longer.
+    // On a busy machine, time passes before PTTL answers: allow for it in the lower bound.
     const [least, most] = key.includes(':api:') ? [2_000, 3_000] : [60_000, 120_000];
-    assert.ok(ttl > least && ttl <= most, `${key} expires in ${ttl} ms, expected more than ${least} and at most ${most}`);
+    const elapsed = Date.now() - started;
+    assert.ok(ttl > least - elapsed && ttl <= most,
+      `${key} expires in ${ttl} ms, ${elapsed} ms after it was written: expected more than ${least - elapsed} and at most ${most}`);
   }
 });
 

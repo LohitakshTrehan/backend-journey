@@ -23,8 +23,12 @@ function toDelivery(row) {
     lastError: row.last_error,
     providerId: row.provider_id,
     sentAt: row.sent_at,
+    generation: row.generation,
   };
 }
+
+// The column of preferences that holds each channel's address.
+const ADDRESS = { email: 'email', sms: 'phone', push: 'push_token' };
 
 export function createNotificationStore(pool) {
   return {
@@ -130,6 +134,15 @@ export function createNotificationStore(pool) {
       );
     },
 
+    // Puts a leased delivery back, due at `at`, without spending an attempt: for quiet hours.
+    async postpone(d, at) {
+      await pool.query(
+        `UPDATE deliveries SET next_attempt_at = $4, leased_until = NULL
+         WHERE event_id = $1 AND user_id = $2 AND channel = $3`,
+        [d.eventId, d.userId, d.channel, at],
+      );
+    },
+
     async scheduleRetry(d, { attempts, error, at }) {
       await pool.query(
         `UPDATE deliveries SET attempts = $4, last_error = $5, next_attempt_at = $6, leased_until = NULL
@@ -155,14 +168,53 @@ export function createNotificationStore(pool) {
       return rows.map(toDelivery);
     },
 
-    // Puts a dead delivery back in the queue, due at `now`, with its attempts reset.
+    // Puts a dead delivery back in the queue, due at `now`, with its attempts reset. It's sent to the
+    // address in the user's preferences now, which may have been fixed since, as a new generation
+    // with a new idempotency key: a provider that kept the old key's answer would replay its error.
+    // Returns { redriven: true }, or { redriven: false, reason } if there's no such dead letter, or
+    // the user has since turned the channel off or removed its address: then the delivery stays dead,
+    // with the reason as its last error.
     async redrive(userId, eventId, channel, now) {
-      const { rowCount } = await pool.query(
-        `UPDATE deliveries SET status = 'pending', attempts = 0, next_attempt_at = $4, last_error = NULL
-         WHERE user_id = $1 AND event_id = $2 AND channel = $3 AND status = 'dead'`,
-        [userId, eventId, channel, now],
-      );
-      return rowCount === 1;
+      if (!Object.hasOwn(ADDRESS, channel)) return { redriven: false, reason: 'no such dead letter' };
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const { rows } = await client.query(
+          `SELECT p.user_id AS has_preferences, p.channels, p.${ADDRESS[channel]} AS address
+           FROM deliveries d LEFT JOIN preferences p ON p.user_id = d.user_id
+           WHERE d.user_id = $1 AND d.event_id = $2 AND d.channel = $3 AND d.status = 'dead'
+           FOR UPDATE OF d`,
+          [userId, eventId, channel],
+        );
+        if (!rows.length) {
+          await client.query('ROLLBACK');
+          return { redriven: false, reason: 'no such dead letter' };
+        }
+        const [row] = rows;
+        let reason = null;
+        if (!row.has_preferences || !row.channels.includes(channel)) reason = `not redriven: ${channel} is turned off in the preferences`;
+        else if (!row.address) reason = `not redriven: the preferences have no address for ${channel}`;
+        if (reason) {
+          await client.query(
+            'UPDATE deliveries SET last_error = $4 WHERE user_id = $1 AND event_id = $2 AND channel = $3',
+            [userId, eventId, channel, reason],
+          );
+        } else {
+          await client.query(
+            `UPDATE deliveries SET status = 'pending', attempts = 0, next_attempt_at = $4, last_error = NULL,
+               recipient = $5, generation = generation + 1, leased_until = NULL
+             WHERE user_id = $1 AND event_id = $2 AND channel = $3`,
+            [userId, eventId, channel, now, row.address],
+          );
+        }
+        await client.query('COMMIT');
+        return reason ? { redriven: false, reason } : { redriven: true };
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      } finally {
+        client.release();
+      }
     },
   };
 }
