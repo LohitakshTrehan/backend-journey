@@ -44,6 +44,7 @@ DIAGRAMS = {
     'A Snowflake ID: 41 bits': 'ch29-layout.png',
     'Fan-out on write merges once per post': 'ch30-feed-paths.png',
     'A message is stored, then published to every server': 'ch31-chat-path.png',
+    'An event becomes deliveries': 'ch32-pipeline.png',
 }
 
 
@@ -140,6 +141,7 @@ LINKS = {
             ('29 \u00b7 IDs and a URL shortener', '29-ids-and-a-url-shortener.md'),
             ('30 \u00b7 News feed and fanout', '30-news-feed-and-fanout.md'),
             ('31 \u00b7 Chat and realtime', '31-chat-and-realtime.md'),
+            ('32 \u00b7 Notifications', '32-notifications.md'),
         ]
     ],
 }

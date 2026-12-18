@@ -98,4 +98,10 @@ cp -R starters/ch27/. notes-app/
 cp -R starters/ch28/. notes-app/
 ```
 
+**Chapter 32** adds the in-memory bus, the `notifications/` service (its own database, like `history/`), with the dispatcher's starter, and the tests. It changes no existing file and needs no new packages. The Redis bus test runs only with `REDIS_BUS_TESTS=1`:
+
+```bash
+cp -R starters/ch32/. notes-app/
+```
+
 Each chapter in the book says which of these files are complete and which you finish.

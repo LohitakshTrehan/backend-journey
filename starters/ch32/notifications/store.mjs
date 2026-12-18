@@ -1,0 +1,168 @@
+// The notifications service's store (Chapter 32): watches, preferences and deliveries, in the
+// service's own database. It never reads the notes app's database: it knows notes only from events.
+import { readFile } from 'node:fs/promises';
+
+// Creates the tables, if they're missing. Two copies of the service starting at once would both
+// try, and CREATE TABLE IF NOT EXISTS isn't safe against itself, so each takes the same lock first.
+export async function migrateNotifications(pool) {
+  const schema = await readFile(new URL('./schema.sql', import.meta.url), 'utf8');
+  await pool.query(`BEGIN; SELECT pg_advisory_xact_lock(32032); ${schema}; COMMIT;`);
+}
+
+function toDelivery(row) {
+  return {
+    eventId: row.event_id,
+    userId: row.user_id,
+    channel: row.channel,
+    recipient: row.recipient,
+    title: row.title,
+    body: row.body,
+    status: row.status,
+    attempts: row.attempts,
+    nextAttemptAt: row.next_attempt_at,
+    lastError: row.last_error,
+    providerId: row.provider_id,
+    sentAt: row.sent_at,
+  };
+}
+
+export function createNotificationStore(pool) {
+  return {
+    async setWatch(userId, tag, channels) {
+      await pool.query(
+        `INSERT INTO watches (user_id, tag, channels) VALUES ($1, $2, $3)
+         ON CONFLICT (user_id, tag) DO UPDATE SET channels = EXCLUDED.channels`,
+        [userId, tag, channels],
+      );
+    },
+
+    async removeWatch(userId, tag) {
+      const { rowCount } = await pool.query('DELETE FROM watches WHERE user_id = $1 AND tag = $2', [userId, tag]);
+      return rowCount === 1;
+    },
+
+    async watchesOf(userId) {
+      const { rows } = await pool.query('SELECT tag, channels FROM watches WHERE user_id = $1 ORDER BY tag', [userId]);
+      return rows;
+    },
+
+    // The user's watches on any of these tags: [{ tag, channels }].
+    async watchesFor(userId, tags) {
+      const { rows } = await pool.query(
+        'SELECT tag, channels FROM watches WHERE user_id = $1 AND tag = ANY($2::text[]) ORDER BY tag',
+        [userId, tags],
+      );
+      return rows;
+    },
+
+    async setPreferences(userId, { email = null, phone = null, pushToken = null, channels = ['email', 'sms', 'push'], quiet = null }) {
+      await pool.query(
+        `INSERT INTO preferences (user_id, email, phone, push_token, channels, quiet_start, quiet_end, time_zone)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         ON CONFLICT (user_id) DO UPDATE SET email = EXCLUDED.email, phone = EXCLUDED.phone,
+           push_token = EXCLUDED.push_token, channels = EXCLUDED.channels, quiet_start = EXCLUDED.quiet_start,
+           quiet_end = EXCLUDED.quiet_end, time_zone = EXCLUDED.time_zone`,
+        [userId, email, phone, pushToken, channels, quiet?.start ?? null, quiet?.end ?? null, quiet?.timeZone ?? 'UTC'],
+      );
+    },
+
+    // { email, phone, pushToken, channels, quiet: { start, end, timeZone } or null }, or null.
+    async preferencesOf(userId) {
+      const { rows } = await pool.query('SELECT * FROM preferences WHERE user_id = $1', [userId]);
+      if (!rows.length) return null;
+      const r = rows[0];
+      const quiet = r.quiet_start === null || r.quiet_end === null ? null : { start: r.quiet_start, end: r.quiet_end, timeZone: r.time_zone };
+      return { email: r.email, phone: r.phone, pushToken: r.push_token, channels: r.channels, quiet };
+    },
+
+    // Records what an event says about its note, and returns the note's { title, tags } to match
+    // watches against: as the event left it, or for a delete, as it was before. An event older than
+    // one already seen changes nothing here, but is still matched on its own tags.
+    async rememberNote(event) {
+      const eventId = BigInt(event.id);
+      if (event.type === 'note.deleted') {
+        const { rows } = await pool.query('SELECT title, tags FROM known_notes WHERE note_id = $1', [event.noteId]);
+        return rows[0] ?? { title: '', tags: [] };
+      }
+      if (event.type !== 'note.created' && event.type !== 'note.updated') return { title: '', tags: [] };
+      const note = { title: event.note.title, tags: [...new Set(event.note.tags ?? [])] };
+      await pool.query(
+        `INSERT INTO known_notes (note_id, title, tags, last_event_id) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (note_id) DO UPDATE SET title = EXCLUDED.title, tags = EXCLUDED.tags, last_event_id = EXCLUDED.last_event_id
+         WHERE known_notes.last_event_id < EXCLUDED.last_event_id`,
+        [event.noteId, note.title, note.tags, eventId],
+      );
+      return note;
+    },
+
+    // Adds a delivery to send at notBefore or later. Returns false if this event already has one
+    // for this user and channel: the primary key makes a repeat insert nothing.
+    async addDelivery({ eventId, userId, channel, recipient, title, body, notBefore }) {
+      const { rowCount } = await pool.query(
+        `INSERT INTO deliveries (event_id, user_id, channel, recipient, title, body, next_attempt_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING`,
+        [eventId, userId, channel, recipient, title, body, notBefore],
+      );
+      return rowCount === 1;
+    },
+
+    // Leases up to limit pending deliveries that are due at `now`: each is skipped by every other
+    // dispatcher until leaseMs from now. A dispatcher that dies mid-send loses its lease, and
+    // another tries again then.
+    async claimDue(now, { limit = 50, leaseMs = 30_000 } = {}) {
+      const { rows } = await pool.query(
+        `UPDATE deliveries SET leased_until = $1::timestamptz + make_interval(secs => $3::float8 / 1000)
+         WHERE (event_id, user_id, channel) IN (
+           SELECT event_id, user_id, channel FROM deliveries
+           WHERE status = 'pending' AND next_attempt_at <= $1 AND (leased_until IS NULL OR leased_until <= $1)
+           ORDER BY next_attempt_at LIMIT $2 FOR UPDATE SKIP LOCKED)
+         RETURNING *`,
+        [now, limit, leaseMs],
+      );
+      return rows.map(toDelivery);
+    },
+
+    async markSent(d, { attempts, providerId, at }) {
+      await pool.query(
+        `UPDATE deliveries SET status = 'sent', attempts = $4, provider_id = $5, sent_at = $6, leased_until = NULL, last_error = NULL
+         WHERE event_id = $1 AND user_id = $2 AND channel = $3`,
+        [d.eventId, d.userId, d.channel, attempts, providerId, at],
+      );
+    },
+
+    async scheduleRetry(d, { attempts, error, at }) {
+      await pool.query(
+        `UPDATE deliveries SET attempts = $4, last_error = $5, next_attempt_at = $6, leased_until = NULL
+         WHERE event_id = $1 AND user_id = $2 AND channel = $3`,
+        [d.eventId, d.userId, d.channel, attempts, error, at],
+      );
+    },
+
+    // Moves a delivery to the dead-letter queue: nothing will try it again until someone redrives it.
+    async markDead(d, { attempts, error }) {
+      await pool.query(
+        `UPDATE deliveries SET status = 'dead', attempts = $4, last_error = $5, leased_until = NULL
+         WHERE event_id = $1 AND user_id = $2 AND channel = $3`,
+        [d.eventId, d.userId, d.channel, attempts, error],
+      );
+    },
+
+    async deliveriesOf(userId, { status } = {}) {
+      const { rows } = await pool.query(
+        `SELECT * FROM deliveries WHERE user_id = $1 AND ($2::text IS NULL OR status = $2) ORDER BY event_id, channel`,
+        [userId, status ?? null],
+      );
+      return rows.map(toDelivery);
+    },
+
+    // Puts a dead delivery back in the queue, due at `now`, with its attempts reset.
+    async redrive(userId, eventId, channel, now) {
+      const { rowCount } = await pool.query(
+        `UPDATE deliveries SET status = 'pending', attempts = 0, next_attempt_at = $4, last_error = NULL
+         WHERE user_id = $1 AND event_id = $2 AND channel = $3 AND status = 'dead'`,
+        [userId, eventId, channel, now],
+      );
+      return rowCount === 1;
+    },
+  };
+}

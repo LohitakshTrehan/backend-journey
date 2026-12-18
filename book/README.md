@@ -42,7 +42,8 @@ This folder is a Markdown snapshot of the living book at https://claude.ai/artif
   29. [IDs and a URL shortener: Snowflake, UUIDs and short codes](part-4-system-design/29-ids-and-a-url-shortener.md)
   30. [News feed and fanout: pushing posts, pulling them, and celebrities](part-4-system-design/30-news-feed-and-fanout.md)
   31. [Chat and realtime: WebSockets, ordering and presence](part-4-system-design/31-chat-and-realtime.md)
+  32. [Notifications: watches, retries and the dead-letter queue](part-4-system-design/32-notifications.md)
 
-Chapters 32 to 39 of Part IV, and Parts V to VII (Chapters 40 to 60), are not written yet. [Start here](00-start-here.md) lists them all.
+Chapters 33 to 39 of Part IV, and Parts V to VII (Chapters 40 to 60), are not written yet. [Start here](00-start-here.md) lists them all.
 
 Known gaps and corrections: [ERRATA.md](ERRATA.md).

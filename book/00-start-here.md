@@ -51,7 +51,7 @@ The book has 60 chapters in seven parts. Part V, AI engineering, comes after Par
 **Tabs, in order:**
 
 1. Start here: this tab
-2. One tab per part, with its chapters nested under it. Written so far: [Part I · Behind the API](part-1-behind-the-api/README.md) (Chapters 1 to 5), [Part II · Backend toolkit](part-2-backend-toolkit/README.md) (Chapters 6 to 14), [Part III · How systems scale](part-3-how-systems-scale/README.md) (Chapters 15 to 24) and [Part IV · System design](part-4-system-design/README.md) (Chapters 25 to 31 so far).
+2. One tab per part, with its chapters nested under it. Written so far: [Part I · Behind the API](part-1-behind-the-api/README.md) (Chapters 1 to 5), [Part II · Backend toolkit](part-2-backend-toolkit/README.md) (Chapters 6 to 14), [Part III · How systems scale](part-3-how-systems-scale/README.md) (Chapters 15 to 24) and [Part IV · System design](part-4-system-design/README.md) (Chapters 25 to 32 so far).
 
 | # | Part | Chapter | Lab | Read alongside | Status |
 | --- | --- | --- | --- | --- | --- |
@@ -86,7 +86,7 @@ The book has 60 chapters in seven parts. Part V, AI engineering, comes after Par
 | 29 | IV | IDs and a URL shortener | A Snowflake-style ID generator in Go, with worker IDs leased from Redis | DDIA ch. 9, page 343-348, and ch. 8, page 288-289 and 295-300; AlgoMaster System Design Interviews: Generating Unique IDs, Design URL Shortener | Not started |
 | 30 | IV | News feed and fanout | Fan-out on write and on read behind one interface, on Postgres and Redis, measured on a follower graph with a celebrity of 100,000 followers | DDIA ch. 1, page 11-13, ch. 11, page 461-462, and ch. 12, page 509-511; AlgoMaster System Design Interviews: Fanning Out Updates, Design Facebook News Feed | Not started |
 | 31 | IV | Chat and realtime | WebSocket chat on two servers joined by Redis pub/sub: a gapless sequence per conversation in Postgres, presence from heartbeats, and a client that resends and drops repeats | DDIA ch. 12, page 512-513, and ch. 11, page 445-446 and 449-450; HPBN ch. 17; AlgoMaster System Design Interviews: Pushing Real-time Updates, Design WhatsApp | Not started |
-| 32 | IV | Notifications | A multi-channel sender with retries and deduplication | DDIA ch. 11, page 439-487 | Not started |
+| 32 | IV | Notifications | A notifications service for the notes app: tag watches, fake email, SMS and push providers that fail on cue, retries with backoff, deduplication, quiet hours and a dead-letter queue | DDIA ch. 11, page 441-446 and 478-479, and ch. 12, page 517-519; AlgoMaster System Design Interviews: Design a Scalable Notification Service; AlgoMaster System Design: Dead Letter Queues | Not started |
 | 33 | IV | Bookings and flash sales | 1,000 buyers race for 100 seats in Postgres: reproduce the oversell, then fix it with holds that expire | DDIA ch. 7, page 221-271; AlgoMaster System Design Interviews: preventing double booking, flash sale | Not started |
 | 34 | IV | Payments and ledgers | A double-entry ledger, transfers that are safe to retry, and a reconciliation job | DDIA ch. 12 ("Aiming for Correctness", page 515-533); AlgoMaster System Design Interviews: payment system | Not started |
 | 35 | IV | Search and autocomplete | An inverted index with BM25 ranking, and a prefix-tree autocomplete | DDIA ch. 3, page 69-108; AlgoMaster Backend: Databases (search engines) | Not started |
