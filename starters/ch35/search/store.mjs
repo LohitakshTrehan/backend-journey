@@ -95,12 +95,15 @@ export function toHighlight(raw) {
 // Searches one owner's notes in the live generation. q is what the user typed, in web-search syntax:
 // words must all appear (in any form the english stemmer folds together), "quoted words" must appear
 // together, -word must not appear, and "or" between words accepts either. Matches are ranked by BM25
-// over the query's words, with the owner's own notes as the collection, best first, ties by note id.
+// over the query's words, without the excluded ones (querytree drops them from the query), with the
+// owner's own notes as the collection, best first, ties by note id. The title and snippet come from
+// ts_headline, after removing the two characters it marks matches with from the note's own text.
 // Returns { total, results: [{ noteId, title, snippet, tags, score }] } for one page.
 //
 // TODO (Step 8): one query on the live generation, as the chapter's steps build it. Pass the
-// title through ts_headline with TITLE_OPTIONS and the body with HEADLINE_OPTIONS, and both
-// results through toHighlight. A page past the end has no rows to count from: use countMatches.
+// title through ts_headline with TITLE_OPTIONS and the body with HEADLINE_OPTIONS, each with the
+// characters U+0002 and U+0003 removed first (SQL's translate), and both results through toHighlight.
+// A page past the end has no rows to count from: use countMatches.
 export async function searchNotes(pool, { ownerId, q, limit = 10, offset = 0 }) {
   throw new Error('searchNotes: not written yet (Step 8)');
 }
@@ -128,8 +131,11 @@ export async function searchStatus(pool) {
 // Every note in the notes app's database that has an owner, as of one snapshot, with its version: the id of its newest
 // outbox event (0 for a note written before the outbox was on). The note and its outbox rows are
 // written in one transaction, so in any snapshot a note's state is exactly what its newest visible
-// event says. Calls onBatch(notes) for each batch of up to batchSize notes, in note id order.
-export async function readNotesSnapshot(notesPool, { batchSize = 500, onBatch }) {
+// event says. Calls onBatch(notes) for each batch of up to batchSize notes, in note id order. Then, in
+// the same snapshot, calls onDeleted(deleted) with [{ id, ownerId, version }] for each batch of notes
+// whose newest event is a delete: the index needs their tombstones too, or an old event for one of
+// them, delivered again later, would bring it back.
+export async function readNotesSnapshot(notesPool, { batchSize = 500, onBatch, onDeleted = async () => {} }) {
   const client = await notesPool.connect();
   try {
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
@@ -147,6 +153,18 @@ export async function readNotesSnapshot(notesPool, { batchSize = 500, onBatch })
       if (rows.length === 0) break;
       await onBatch(rows);
     }
+    await client.query(`DECLARE deleted NO SCROLL CURSOR FOR
+      SELECT id, "ownerId", version FROM (
+        SELECT DISTINCT ON (o.note_id) o.note_id AS id, o.owner_id AS "ownerId", o.id::text AS version, o.type
+        FROM outbox o
+        WHERE o.type LIKE 'note.%' AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.id = o.note_id)
+        ORDER BY o.note_id, o.id DESC) newest
+      WHERE type = 'note.deleted'`);
+    for (;;) {
+      const { rows } = await client.query(`FETCH ${Number(batchSize)} FROM deleted`);
+      if (rows.length === 0) break;
+      await onDeleted(rows);
+    }
     await client.query('COMMIT');
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
@@ -157,11 +175,14 @@ export async function readNotesSnapshot(notesPool, { batchSize = 500, onBatch })
 }
 
 // Rebuilds the index with no downtime, and returns { generation, notes }:
-//   1. Under an advisory lock, drop the retired generations and any half-built one a crash left.
-//   2. Create the next generation's table, marked 'building': from then on, applyEvent writes every
-//      event to it as well as to the live one.
+//   1. Under an advisory lock, taken on a connection of its own and released in a finally, drop the
+//      retired generations and any half-built one a crash left.
+//   2. Create the next generation's table, then mark it 'building': from then on, applyEvent writes
+//      every event to it as well as to the live one.
 //   3. Backfill it from a snapshot of the notes database, taken after step 2 committed, writing each
-//      note with its version, so a newer event already applied is never overwritten.
+//      note with its version, so a newer event already applied is never overwritten, and a tombstone,
+//      with its version, for each note deleted before the snapshot. Then VACUUM (ANALYZE) the table,
+//      so the planner has its statistics and the stats step can read the index alone.
 //   4. Swap, in one transaction: the live generation becomes 'retired', the new one 'live'. The
 //      retired table stays until the next reindex, for searches that started before the swap.
 // hook(stage) is for tests: it's called with 'building' after step 2 and 'batch' after each batch.

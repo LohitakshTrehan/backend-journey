@@ -190,6 +190,10 @@ func TestAddReplacesSameID(t *testing.T) {
 	if st := ix.Stats(); st.Docs != 2 {
 		t.Fatalf("Stats().Docs = %d, want 2: adding an ID again replaces it", st.Docs)
 	}
+	ix.Add(Doc{ID: "n3", Text: "search"})
+	ix.Delete("n3")
+	m := newModel([]Doc{{ID: "n2", Text: "caching notes"}, {ID: "n1", Text: "final text about search"}}, 1.2, 0.75)
+	checkHits(t, "Search after replacing and deleting documents still in the buffer", ix.Search("caching search", 10), m.scores("caching search"), 10)
 }
 
 func TestDeleteLeavesTombstones(t *testing.T) {
@@ -222,6 +226,7 @@ func TestDeleteLeavesTombstones(t *testing.T) {
 		checkHits(t, fmt.Sprintf("Search(%q, 500) after deletes", q), ix.Search(q, 500), m.scores(q), 500)
 	}
 	checkHits(t, "Phrase(\"of the\", 500) after deletes", ix.Phrase("of the", 500), m.phraseScores("of the"), 500)
+	checkHits(t, "Phrase(\"the the\", 500) after deletes", ix.Phrase("the the", 500), m.phraseScores("the the"), 500) // three deleted documents say "the the"
 	for _, p := range ix.Postings("the") {
 		if slices.Contains(gone, p.ID) {
 			t.Fatalf("Postings(\"the\") still lists deleted %s", p.ID)
@@ -255,10 +260,14 @@ func TestMergeDropsTombstones(t *testing.T) {
 	}
 	m := newModel(kept, 1.2, 0.75)
 	before := ix.Search("merge heap", 1000)
+	buffered := ix.Stats().Buffered
 	ix.Merge()
 	st := ix.Stats()
 	if st.Segments != 1 || st.Docs != len(kept) || st.Stored != len(kept)+st.Buffered-countLive(ix.buffer) {
 		t.Fatalf("after Merge: Stats() = %+v with %d live documents: want one sealed segment, holding no tombstones", st, len(kept))
+	}
+	if st.Buffered != buffered {
+		t.Fatalf("after Merge: %d documents in the buffer, want the %d it had: Merge merges the sealed segments and leaves the buffer alone", st.Buffered, buffered)
 	}
 	after := ix.Search("merge heap", 1000)
 	checkHits(t, "Search(\"merge heap\", 1000) after Merge", after, m.scores("merge heap"), 1000)
@@ -284,6 +293,30 @@ func TestMergeDropsTombstones(t *testing.T) {
 	if got := postingsOf(ix, "after"); len(got) != 1 || got["d00004"] == nil {
 		t.Fatalf("Postings(\"after\") = %v, want only d00004", got)
 	}
+
+	// Oldest segment first, so the documents keep the order they were added in; and a merge with
+	// nothing live leaves no segment at all.
+	small := New(WithFlushEvery(2), WithMaxSegments(100))
+	var want []string
+	for i := range 6 {
+		small.Add(Doc{ID: fmt.Sprintf("s%d", i), Text: "same words"})
+		want = append(want, fmt.Sprintf("s%d", i))
+	}
+	small.Merge()
+	var got []string
+	for _, p := range small.Postings("same") {
+		got = append(got, p.ID)
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("Postings(\"same\") after Merge = %v, want %v: merge the segments oldest first", got, want)
+	}
+	for _, id := range want {
+		small.Delete(id)
+	}
+	small.Merge()
+	if st := small.Stats(); st.Segments != 0 || st.Stored != 0 {
+		t.Fatalf("after deleting every document and merging: Stats() = %+v, want no segment left", st)
+	}
 }
 
 func countLive(s *segment) int { return s.live }
@@ -291,13 +324,21 @@ func countLive(s *segment) int { return s.live }
 func TestFlushMergesWhenThereAreTooMany(t *testing.T) {
 	ix := New(WithFlushEvery(10), WithMaxSegments(4))
 	docs := corpus(6, 205)
+	sealed := 0 // sealed segments after the last flush
 	for i, d := range docs {
 		ix.Add(d)
 		if i%3 == 0 {
 			ix.Delete(fmt.Sprintf("d%05d", i/2))
 		}
-		if st := ix.Stats(); st.Segments > 4 {
+		st := ix.Stats()
+		if st.Segments > 4 {
 			t.Fatalf("after %d Adds: %d sealed segments, but WithMaxSegments(4) allows at most 4: Flush should merge them", i+1, st.Segments)
+		}
+		if st.Buffered == 0 { // this Add filled the buffer, and Add sealed it
+			if want := sealed%4 + 1; st.Segments != want {
+				t.Fatalf("after %d Adds: %d sealed segments, want %d: each flush adds one, and when that makes more than 4, Flush merges them all into one", i+1, st.Segments, want)
+			}
+			sealed = st.Segments
 		}
 	}
 	st := ix.Stats()
