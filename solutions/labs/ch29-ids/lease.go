@@ -117,7 +117,10 @@ func (l *Lease) end() {
 func (l *Lease) ValidAt(t time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return t.Before(l.validUntil)
+	// Both of Go's readings: the monotonic one, which a change to the time of day can't fool, and the
+	// time of day, which goes on counting while the machine is suspended, when the monotonic clock
+	// may stop. A lease that went past its deadline during a suspend must not look valid.
+	return t.Before(l.validUntil) && t.Round(0).Before(l.validUntil.Round(0))
 }
 
 // Renew extends the lease by its TTL, if it still holds the key. If another process holds it, or

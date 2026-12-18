@@ -1,0 +1,2 @@
+# go build -o idgen ./cmd/idgen, from the lab
+/idgen

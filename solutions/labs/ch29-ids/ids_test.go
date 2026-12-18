@@ -76,7 +76,7 @@ func TestIDsIncreaseOnTheRealClock(t *testing.T) {
 }
 
 func TestFullSequenceWaitsForTheNextMillisecond(t *testing.T) {
-	clock := NewFakeClock(at(5_000))
+	clock := NewFakeClock(at(5_000).Add(300 * time.Microsecond)) // 0.3 ms into a millisecond
 	g, _ := NewGenerator(3, WithClock(clock))
 	for i := 0; i <= MaxSequence; i++ {
 		if p := Decode(mustNext(t, g)); p.Sequence != int64(i) || !p.Time.Equal(at(5_000)) {
@@ -87,8 +87,8 @@ func TestFullSequenceWaitsForTheNextMillisecond(t *testing.T) {
 	if !p.Time.Equal(at(5_001)) || p.Sequence != 0 {
 		t.Fatalf("the 4,097th ID = %+v, want the next millisecond with sequence 0", p)
 	}
-	if clock.Slept() != time.Millisecond {
-		t.Fatalf("slept %v, want 1ms: until the next millisecond, no longer", clock.Slept())
+	if clock.Slept() != 700*time.Microsecond {
+		t.Fatalf("slept %v, want 700µs: until the next millisecond starts, no longer", clock.Slept())
 	}
 }
 
@@ -113,6 +113,9 @@ func TestLargeStepBackIsRefused(t *testing.T) {
 	clock.Set(at(8_000)) // a 1-second step back
 	if _, err := g.Next(); !errors.Is(err, ErrClockMovedBackwards) {
 		t.Fatalf("Next after a 1 s step back: err = %v, want ErrClockMovedBackwards", err)
+	}
+	if _, err := g.Next(); !errors.Is(err, ErrClockMovedBackwards) {
+		t.Fatalf("a second Next at the same time: err = %v, want ErrClockMovedBackwards: a refusal must not forget the last ID's time", err)
 	}
 	if clock.Slept() != 0 {
 		t.Fatalf("slept %v: a big step back is refused at once, not waited out", clock.Slept())
@@ -267,17 +270,36 @@ func TestAcquireGivesEachProcessItsOwnWorkerID(t *testing.T) {
 	if len(seen) != n {
 		t.Fatalf("%d distinct worker IDs, want %d", len(seen), n)
 	}
+	low := 0
+	for id := range seen {
+		if id < n {
+			low++
+		}
+	}
+	if low == n {
+		t.Fatalf("the worker IDs are 0 to %d: start each search at a random worker ID, so processes that start together don't all race for the same ones", n-1)
+	}
 }
 
 func TestAcquireRunsOutOfWorkerIDs(t *testing.T) {
-	ctx, p := context.Background(), prefix(t)
-	for range 3 {
-		if _, err := Acquire(ctx, rdb, p, time.Minute, LeaseWorkers(3)); err != nil {
-			t.Fatal(err)
+	ctx := context.Background()
+	// Of three worker IDs, 1 and 2 are taken, so only 0 is free: wherever a search starts, it must
+	// go on, and wrap around, to find it. Ten tries, so each start is likely to come up.
+	for range 10 {
+		p := prefix(t)
+		for _, id := range []int64{1, 2} {
+			rdb.Set(ctx, workerKey(p, id), "someone-else", time.Minute)
 		}
-	}
-	if _, err := Acquire(ctx, rdb, p, time.Minute, LeaseWorkers(3)); !errors.Is(err, ErrNoWorkerID) {
-		t.Fatalf("a fourth lease of three worker IDs: err = %v, want ErrNoWorkerID", err)
+		l, err := Acquire(ctx, rdb, p, time.Minute, LeaseWorkers(3))
+		if err != nil {
+			t.Fatalf("with worker ID 0 free: %v", err)
+		}
+		if l.ID != 0 {
+			t.Fatalf("leased worker ID %d, which another process holds; only 0 was free", l.ID)
+		}
+		if _, err := Acquire(ctx, rdb, p, time.Minute, LeaseWorkers(3)); !errors.Is(err, ErrNoWorkerID) {
+			t.Fatalf("a fourth lease of three worker IDs: err = %v, want ErrNoWorkerID", err)
+		}
 	}
 }
 
@@ -353,6 +375,43 @@ func TestGeneratorRefusesOnceTheLeaseExpires(t *testing.T) {
 	if _, err := g.Next(); !errors.Is(err, ErrLeaseExpired) {
 		t.Fatalf("8 s into a 10 s lease that was never renewed: err = %v, want ErrLeaseExpired", err)
 	}
+
+	// Redis answers 3 s after each command: the lease counts from when the command was sent, because
+	// Redis may have started the key's TTL at any moment before its answer arrived.
+	slow := redis.NewClient(rdb.Options())
+	defer slow.Close()
+	slow.Ping(ctx) // connect first, so only the commands are slow
+	slow.AddHook(lateAnswers{clock})
+	sent := clock.Now()
+	lease, err = Acquire(ctx, slow, prefix(t), 10*time.Second, LeaseWorkers(1), LeaseClock(clock))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lease.ValidAt(sent.Add(8 * time.Second)) {
+		t.Fatal("Acquire counted the lease from the answer, not from when it sent SET NX")
+	}
+	sent = clock.Now()
+	if err := lease.Renew(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if lease.ValidAt(sent.Add(8 * time.Second)) {
+		t.Fatal("Renew counted the lease from the answer, not from when it sent the script")
+	}
+}
+
+// lateAnswers moves a fake clock 3 s on while each Redis command runs.
+type lateAnswers struct{ clock *FakeClock }
+
+func (h lateAnswers) DialHook(next redis.DialHook) redis.DialHook { return next }
+func (h lateAnswers) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error {
+		err := next(ctx, cmd)
+		h.clock.Advance(3 * time.Second)
+		return err
+	}
+}
+func (h lateAnswers) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return next
 }
 
 func TestKeepAliveRenewsUntilStopped(t *testing.T) {
@@ -399,5 +458,22 @@ func TestLosingTheKeyEndsTheLeaseAtOnce(t *testing.T) {
 	}
 	if got := rdb.Get(ctx, workerKey(p, lease.ID)).Val(); got != "someone-else" {
 		t.Fatalf("the lost lease's Renew changed the newcomer's key to %q", got)
+	}
+
+	// A Renew that can't reach Redis returns the error, and extends nothing.
+	clock := NewFakeClock(at(60_000))
+	other, err := Acquire(ctx, rdb, p, 10*time.Second, LeaseClock(clock))
+	if err != nil {
+		t.Fatal(err)
+	}
+	down := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1, DialTimeout: 100 * time.Millisecond})
+	defer down.Close()
+	other.rdb = down
+	clock.Advance(5 * time.Second)
+	if err := other.Renew(ctx); err == nil {
+		t.Fatal("Renew with Redis unreachable returned nil")
+	}
+	if other.ValidAt(at(68_000)) {
+		t.Fatal("a Renew that failed extended the lease")
 	}
 }
