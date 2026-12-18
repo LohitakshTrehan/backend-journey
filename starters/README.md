@@ -79,7 +79,7 @@ cp -R starters/ch13/. notes-app/
 cp -R starters/ch15/. notes-app/
 ```
 
-**Chapter 26** adds the outbox migration, the outbox, relay, bus and CDC relay starters, the `history/` service, `compare.mjs`, a Compose file with one Kafka broker, and the tests. You add an optional `outbox` parameter to `store-pg.mjs`, as the chapter shows. The Kafka tests run only with `KAFKA_BROKERS` set, and the CDC tests only with `CDC_TESTS=1`:
+**Chapter 26** adds the outbox migration, the outbox, relay, bus and CDC relay starters, the `history/` service, `compare.mjs`, a Compose file with one Kafka broker, and the tests. You add an optional `outbox` parameter to `store-pg.mjs`, and an `OUTBOX` line to `server.mjs` and `worker.mjs`, as the chapter shows. The Kafka tests run only with `KAFKA_BROKERS` set, and the CDC tests only with `CDC_TESTS=1`:
 
 ```bash
 cp -R starters/ch26/. notes-app/

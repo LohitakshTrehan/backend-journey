@@ -135,7 +135,7 @@ Labs run on a personal laptop under a personal GitHub account, not on a corp mac
 
 On Linux, use your package manager's packages of the same names.
 
-**The labs repo** is [LohitakshTrehan/backend-journey](https://github.com/LohitakshTrehan/backend-journey). Every starter file and test in the labs is already there: `labs/` for the standalone labs (Chapters 1, 2, 14 and 16 to 24), `notes-app/` from Chapter 3 on, and `starters/` for the files each later chapter adds. The book itself is in `book/` as Markdown. Work each chapter on its own branch, write `notes/chNN.md`, then push and open a pull request. Claude pulls it, runs the tests and reviews your code.
+**The labs repo** is [LohitakshTrehan/backend-journey](https://github.com/LohitakshTrehan/backend-journey). Every starter file and test in the labs is already there: `labs/` for the standalone labs (Chapters 1, 2, 14, 16 to 25 and 29), `notes-app/` from Chapter 3 on, and `starters/` for the files each later chapter adds. The book itself is in `book/` as Markdown. Work each chapter on its own branch, write `notes/chNN.md`, then push and open a pull request. Claude pulls it, runs the tests and reviews your code.
 
 ## Companions
 
@@ -143,7 +143,7 @@ This book is the path through the material. The resources below fill in depth. U
 
 | Resource | Role in this book |
 | --- | --- |
-| *Designing Data-Intensive Applications* (Kleppmann) | Part III's companion. Each chapter explains the ideas itself and cites the pages to read alongside. Chapter and page numbers follow the first edition. |
+| *Designing Data-Intensive Applications* (Kleppmann) | Part III's companion, also cited in Part IV where it fits. Each chapter explains the ideas itself and cites the pages to read alongside. Chapter and page numbers follow the first edition. |
 | AlgoMaster roadmaps: Backend, Full-Stack, RAG, Generative AI, Machine Learning, Deep Learning | The roadmaps work as checklists. For the lessons themselves, each chapter's Read alongside section links specific lessons from whichever AlgoMaster course fits, from Computer Networks and API Design to Operating Systems, Go and System Design Interviews, plus newsletter articles. |
 | [Jordan has no life](https://www.youtube.com/@jordanhasnolife5163/playlists) (YouTube) | Free videos by an ex-Google engineer. Systems Design 2.0 covers most of DDIA's topics in 10-minute videos, for Part III. Deep Dives explains one paper or system per video, including all six papers in Chapter 24. Systems Design Questions 3.0 works through interview problems, for Part IV. Each chapter's Read alongside links the videos that fit it. |
 | [roadmap.sh](https://roadmap.sh) Backend, System Design and AI Engineer | Checklists. Tick off topics; don't read them start to finish. |
@@ -152,10 +152,10 @@ This book is the path through the material. The resources below fill in depth. U
 | [SQLBolt](https://sqlbolt.com) | Free interactive SQL lessons for Chapter 4. |
 | [OWASP Top 10](https://owasp.org/www-project-top-ten/) | The standard list of web security risks, for Chapter 7. |
 | [Google AIPs](https://google.aip.dev) | Google's public API design rules, for Chapter 10. |
-| [Google SRE book](https://sre.google/sre-book/table-of-contents/) | Free. Monitoring, overload, SLOs and postmortems for Chapters 11, 27 and 38. |
+| [Google SRE book](https://sre.google/sre-book/table-of-contents/) | Free. Monitoring, overload, SLOs and postmortems for Chapters 11, 27, 28 and 38. |
 | [A Tour of Go](https://go.dev/tour) | Free. The Go crash course for Chapter 15. |
 | [Gossip Glomers](https://fly.io/dist-sys) | Free distributed systems challenges for the Hard problems of Chapter 19 and the labs of Chapters 22 and 23. |
-| [MIT 6.5840](https://pdos.csail.mit.edu/6.824/) | Free labs, including Raft, for the Chapter 23 stretch goal. |
+| [MIT 6.5840](https://pdos.csail.mit.edu/6.824/) | Free labs, including Raft, for the Chapter 23 stretch goal, and MapReduce, which Chapter 24's reading links. |
 | [Google Machine Learning Crash Course](https://developers.google.com/machine-learning/crash-course) | Free. Google's own ML introduction, for Chapters 49 and 50. |
 | *Neural Networks: Zero to Hero* (Andrej Karpathy) | Free videos that build neural networks and a small GPT from scratch, for Chapters 51 to 53. |
 | 3Blue1Brown, *Essence of Linear Algebra* and *Neural Networks* | Free visual explanations, for Chapters 48 and 51. |
