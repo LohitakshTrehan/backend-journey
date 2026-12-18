@@ -21,17 +21,20 @@ export const REQUIRED = [
 // The ### parts of Cross-cutting concerns.
 export const CONCERNS = ['Security and privacy', 'Reliability', 'Observability', 'Cost'];
 
-// Splits a Markdown document at its headings: one { level, title, body } per heading, in order. The
-// body is the text up to the next heading of any level, trimmed. A line that starts with # inside a
-// fenced code block (```) is code, not a heading. Text before the first heading is ignored.
+// Splits a Markdown document at its headings: one { level, title, body } per heading, in order. A
+// heading is 1 to 6 #, a space, and the title, trimmed. The body is the text up to the next heading
+// of any level, trimmed. Lines inside a fenced code block are code, not headings: a fence is a line
+// that starts, after any indentation, with three or more ` or ~, and it ends at the next line that
+// starts with at least as many of the same character. Text before the first heading is ignored;
+// \r\n line ends work too.
 export function sections(markdown) {
   throw new Error('sections is not written yet (Step 1)');
 }
 
-// The sections nested under the first section titled `title`: those after it with a deeper level,
-// up to the next heading at its level or higher. Each keeps its own body only.
-export function under(list, title) {
-  const i = list.findIndex((s) => s.title === title);
+// The sections nested under the first ## section titled `title` (or the given level): those after it
+// with a deeper level, up to the next heading at its level or higher. Each keeps its own body only.
+export function under(list, title, level = 2) {
+  const i = list.findIndex((s) => s.title === title && s.level === level);
   if (i < 0) return [];
   const out = [];
   for (const s of list.slice(i + 1)) {
@@ -42,10 +45,30 @@ export function under(list, title) {
 }
 
 const bullets = (body) => body.split('\n').filter((l) => /^\s*[-*] \S/.test(l));
+// The prose of a document: fenced code blocks and inline code removed, so they can't hold placeholders.
+function prose(markdown) {
+  const kept = [];
+  let fence = null;
+  for (const line of markdown.split(/\r?\n/)) {
+    const f = /^\s*(`{3,}|~{3,})/.exec(line);
+    if (f && !fence) {
+      fence = f[1];
+      continue;
+    }
+    if (f && f[1][0] === fence[0] && f[1].length >= fence.length) {
+      fence = null;
+      continue;
+    }
+    if (!fence) kept.push(line);
+  }
+  return kept.join('\n').replace(/`[^`\n]*`/g, '');
+}
 
-// The doc's shape: a # title, the "Status:", "Author:" and "Reviewers:" lines before the first ##
-// section, every REQUIRED section as a ## heading, in order, none of them empty (a section with
-// nothing but subsections isn't empty), and no <placeholder> or TODO left from the template.
+// The doc's shape: a # title first, the "Status:", "Author:" and "Reviewers:" lines, each with text,
+// between it and the first ## section, every REQUIRED section as a ## heading, in order (reported
+// only when none is missing), none of them empty (a section whose only text is in its subsections
+// isn't empty), and no <placeholder>, even one that spans lines, or TODO left from the template.
+// Code (fenced blocks and inline code), <!-- comments --> and <https://...> links aren't placeholders.
 export function checkStructure(markdown) {
   throw new Error('checkStructure is not written yet (Step 1)');
 }
@@ -56,10 +79,13 @@ export function checkGoals(markdown) {
   throw new Error('checkGoals is not written yet (Step 2)');
 }
 
-// Numbers, not adjectives. Requirements must state a latency at a percentile (p50, p95, p99...,
-// with ms or s), an availability as a percentage with a decimal point (99.9%), and a scale: a number
-// of users, or of requests or operations a second. Cross-cutting concerns needs a ### part for each
-// of CONCERNS, and Reliability names its SLO as a percentage.
+// Numbers, not adjectives. Requirements (its ## body and its subsections) must state, each on one
+// line: a latency, a percentile (p99, or the 99th percentile) and a time (ms, s, seconds) together;
+// an availability, a percentage of at least two digits with a decimal point (99.9%); and a scale, a
+// number (with k, M, B, thousand, million or billion if you like, but not a %), then at most two
+// words, then what it counts: users, requests, QPS, RPS, operations, ops, reads, writes, edits,
+// batches, events or messages. Cross-cutting concerns needs a ### part with text for each of
+// CONCERNS, and its Reliability part names its SLO as a percentage.
 export function checkNumbers(markdown) {
   throw new Error('checkNumbers is not written yet (Step 2)');
 }
@@ -70,9 +96,12 @@ export function checkAlternatives(markdown) {
   throw new Error('checkAlternatives is not written yet (Step 3)');
 }
 
-// Estimates: the section holds a ```json block, and Chapter 25's checker agrees with its claims.
-// `check` is Chapter 25's check(markdown): one { name, claimed, computed, ok, problem } row per claim.
-// A row that isn't ok becomes a problem naming the estimate; if check throws, its message does.
+// Estimates: the ## Estimates section holds a ```json block, and Chapter 25's checker agrees with its
+// claims. `check` is Chapter 25's check(markdown), which reads the first ```json block of what it's
+// given, so give it the section's own text, "## Estimates" and its body: a json example elsewhere in
+// the doc can't be mistaken for the estimates. It returns one { name, claimed, computed, ok, problem }
+// row per claim. No rows is a problem: the block claims nothing. A row that isn't ok becomes a
+// problem naming the estimate; if check throws, its message does.
 export function checkEstimates(markdown, check) {
   throw new Error('checkEstimates is not written yet (Step 4)');
 }
@@ -89,20 +118,24 @@ export function checkDoc(markdown, { check }) {
 }
 
 // The Part IV milestone: a table with the columns Date, Drill, Minutes, Reference, Score and Missed,
-// and at least ten rows. Each row has a YYYY-MM-DD date, a drill named only once in the table,
-// minutes from 1 to 90, a reference that is a Markdown link, a rubric score from 1.0 to 4.0, and
-// what the reference had that you missed. Returns { designs, problems }: designs counts the rows.
+// found by name in any order, and at least ten rows below the header and its separator (a row of
+// dashes, with or without colons). Each row has a YYYY-MM-DD date, a drill named only once in the
+// table (ignoring case), whole minutes from 1 to 90, a reference that is a Markdown link with a text
+// and a URL, a rubric score from 1 to 4, and what the reference had that you missed. A file with no
+// table is a problem, not an error. Returns { designs, problems }: designs counts the rows.
 export function checkMilestone(markdown) {
   throw new Error('checkMilestone is not written yet (Step 5)');
 }
 
 if (import.meta.filename === process.argv[1]) {
-  const [flag, file = flag] = process.argv.slice(2);
-  if (!file) {
+  const args = process.argv.slice(2);
+  const flag = args[0] === '--milestone' ? args.shift() : null;
+  const file = args[0];
+  if (args.length !== 1) {
     console.error('usage: node checkdoc.mjs DESIGN.md | node checkdoc.mjs --milestone milestone.md');
     process.exit(2);
   }
-  const text = readFileSync(file, 'utf8');
+  const text = readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
   let problems;
   if (flag === '--milestone') {
     const result = checkMilestone(text);

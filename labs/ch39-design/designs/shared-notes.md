@@ -17,7 +17,7 @@ This doc covers sharing a note with named users, editing it from several people 
 
 - Share a note with up to 50 named users, each an editor or a viewer, and take the share back.
 - Merge concurrent edits from several people and devices without losing anyone's text.
-- Show each edit on the other open editors' screens within a second.
+- Show each edit on the other open editors' screens within two seconds.
 - Merge edits made offline when the device reconnects, however long it was away.
 - Notify a user when a note is shared with them.
 
@@ -34,14 +34,15 @@ This doc covers sharing a note with named users, editing it from several people 
 
 - `POST /notes/:id/shares` shares a note with a user by email, as an editor or a viewer; `DELETE /notes/:id/shares/:userId` takes it back. Only the note's owner can do either.
 - An editor or viewer opens a shared note and receives every change live; an editor's changes reach everyone else's open copy.
+- `PATCH /notes/:id` refuses a shared note with a 409 that points to the collaboration service, so a shared note's text has one writer.
 - A device that edited offline sends its changes on reconnect, and every copy converges to the same text.
 - Removing a share closes that user's open connections to the note within 5 seconds.
 
 ### Non-functional
 
-- Latency: an edit reaches the other open editors within 250 ms at p50 and 1 s at p99, on the same continent.
-- Availability: 99.9% of edits acknowledged over 30 days, the notes app's SLO from Chapter 38.
-- Durability: an acknowledged edit is never lost: it's committed on a primary and a synchronous standby (Chapter 19).
+- Latency: an edit reaches the other open editors within 1 s at p50 and 2 s at p99, on the same continent. The client sends at most one batch a second, which costs half a second on average.
+- Availability: 99.9% of edits acknowledged over 30 days: Chapter 38's availability SLO, with each edit counted as a request.
+- Durability: an acknowledged edit is never lost: it's committed on the primary and on one of two synchronous standbys (`ANY 1`, Chapter 19), so losing one standby doesn't stop commits.
 - Scale: 1 million daily users of shared notes, each sending about 300 edit batches a day, and at most 50 editors on one note.
 
 ## Estimates
@@ -90,7 +91,7 @@ The numbers change the design in two places:
 1. **Shares.** A `note_shares` table holds each note's users and their roles. Every open and every edit checks it.
 2. **One owner per note.** A new collaboration service holds WebSocket connections (Chapter 31). Each note has one owner, a single copy of the service chosen by consistent hashing of the note's id (Chapter 20). Every editor of a note connects to its owner, so one process orders that note's edits.
 3. **A CRDT for the text.** Each client keeps a replica of the note as a sequence CRDT (Chapter 31's Hard problem 1, as in the Yjs library). Edits from any replica merge in any order to the same text, so offline edits need no special case.
-4. **An edit log and snapshots.** The owner appends each edit batch to `note_edits` with a sequence number per note, as Chapter 31 numbers a conversation's messages, and acknowledges it once committed. Every 500 edits, or 10 minutes after the last, it writes a snapshot: the CRDT's state and the plain text.
+4. **An edit log and snapshots.** The owner appends each edit batch to `note_edits` with a sequence number per note, as Chapter 31 numbers a conversation's messages, and acknowledges it once committed. Every 500 edits, or 10 minutes after the last snapshot if there were edits since, it writes a snapshot: the CRDT's state and the plain text. It keeps a note's two latest snapshots.
 5. **Events, as before.** A snapshot updates `notes.body` and writes Chapter 26's `note.updated` event to the outbox in the same transaction, so search, history and notifications keep working, a snapshot behind live typing (Ref: DDIA: chapter 12 page 490-494).
 
 ### API
@@ -107,8 +108,8 @@ The numbers change the design in two places:
 
 ### Flows
 
-- **Typing.** The client batches its changes for up to 100 ms, sends `edit`, and keeps it until the `ack`. The owner checks the role, inserts the batch with the next sequence number, commits, acks, and sends the batch to every other open socket of the note.
-- **Reconnecting.** The client sends `sync` with the last sequence number it saw, receives what it missed, then resends its unacknowledged batches. A resent batch already stored is answered with its old sequence number.
+- **Typing.** The client batches its changes for up to a second, sends `edit`, and keeps it until the `ack`. The owner checks the role, inserts the batch with the next sequence number, commits, acks, and sends the batch to every other open socket of the note.
+- **Reconnecting.** The client sends `sync` with the last sequence number it saw, receives what it missed, then resends its unacknowledged batches. A resent batch already stored is answered with its old sequence number. A client away longer than the edit log keeps, 30 days, gets the latest snapshot instead, and merges its unacknowledged changes into it through the CRDT: applying an update twice changes nothing, so a batch stored before still merges once.
 - **An owner dies.** The hash ring gives the note to another copy. Clients reconnect, get the new address from `GET /notes/:id/collab`, and sync from Postgres; nothing acknowledged is lost, since every ack follows a commit.
 
 ## Alternatives considered
@@ -118,7 +119,7 @@ The numbers change the design in two places:
 Each edit is an operation, such as "insert 'a' at 12", that the server transforms against concurrent operations before applying it, as Google Docs does.
 
 - Pros: a well-proven approach for live editing; operations are small; the server's copy is the truth.
-- Cons: the transformations are hard to get right; offline edits made against an old version need many transformations at once; every edit must pass through the one server that orders it.
+- Cons: the transformation functions are hard to get right; an offline client's edits must be transformed against everything it missed, all at once.
 - Why not: offline editing is a goal, and a CRDT merges offline edits with no special case. The owner per note still gives the edits one order for storage.
 
 ### Last write wins, with a lock per note
@@ -135,7 +136,7 @@ Clients connect to any copy, as in Chapter 31's chat, and copies relay edits to 
 
 - Pros: any copy serves any note, so no routing; already built for chat.
 - Cons: two copies can commit edits of one note at once, so sequence numbers need a lock on a counter row, as Chapter 31's `append` locks a conversation's row; every edit crosses Redis once more.
-- Why not: at 10,400 edits a second, one owner per note avoids that lock, and keeps a note's edits in one process's memory.
+- Why not: every edit would also update its note's counter row, about 20,800 row writes a second at the peak instead of 10,400, and a note's edits would be spread over every copy's memory instead of one.
 
 ### Snapshots only, without an edit log
 
@@ -149,8 +150,8 @@ The owner merges edits in memory and writes the whole note every few seconds.
 
 ### Security and privacy
 
-- Every socket message is checked against the share list, and removing a share closes the user's sockets within 5 seconds, so a revoked user can't keep reading.
-- The collaboration token is short-lived and names one note, so a leaked token exposes one note for a minute.
+- The owner keeps each open note's share list in memory, so it checks every socket message without a query. Removing a share publishes a message to the note's owner through Redis pub/sub, as in Chapter 31, and the owner updates the list and closes that user's sockets within 5 seconds, whether they were sending or only receiving.
+- The collaboration token is short-lived and names one note: a leaked token can open a socket only within its minute, and that socket lasts until the share is removed.
 - Edits record their author. Deleting an account replaces its id with a placeholder in old edits, and the edit log keeps only 30 days (Ref: DDIA: chapter 12 page 533-543).
 
 ### Reliability
@@ -167,18 +168,20 @@ The owner merges edits in memory and writes the whole note every few seconds.
 ### Cost
 
 - 10 collaboration servers at the peak, from the estimates, beside the app's 12 from Chapter 25.
-- Storage: snapshots plus 30 days of edits, about 5.4 TB with three copies, instead of 329 TB.
-- Postgres writes are the cost to watch: 10,400 small transactions a second at the peak. If it can't keep up, the owner commits a note's edits in groups every 50 ms, as Chapter 16's group commit does.
+- Storage: 30 days of edits, about 5.4 TB with three copies, instead of 329 TB, plus each note's two latest snapshots. Chapter 26's history keeps each snapshot's text as a version: at one a day per user, 20 KB each with three copies, that's 60 GB a day, so history needs its own retention.
+- Postgres writes are the cost to watch: 10,400 small transactions a second at the peak. If it can't keep up, each owner commits the edits of all its notes together every 10 ms, as Chapter 16's group commit does: about 1,000 a second per owner, so about 10 per commit.
 
 ## Rollout
 
 1. Build behind a flag per user, and turn it on for the team.
 2. Migrate a note lazily: the first time it's shared, write its text as the first snapshot.
 3. Open it to 1% of users, then 10%, watching the ack latency and the SLO's burn rate at each step.
-4. To roll back, turn off the flag: shared notes become read-only for everyone but their owner, who keeps editing the last snapshot.
+4. To roll back, write a final snapshot of every shared note, then turn off the flag: shared notes become read-only for everyone but their owner, who keeps editing that text. Turning the flag on again starts each note's CRDT from its current text.
 
 ## Open questions
 
 - Which CRDT library: build on Yjs's format, or write a simpler one for plain text?
 - Should viewers see edits live, or only snapshots? Live costs a socket per viewer.
 - What happens to a shared note when its owner deletes their account: does it go to the next editor?
+- Chapter 32's watches notify on every `note.updated`, so a note being typed in would notify every 10 minutes: should shared notes notify only when shared, or send a digest?
+- How long does history keep each snapshot's version: all of them for a week, then one a day?

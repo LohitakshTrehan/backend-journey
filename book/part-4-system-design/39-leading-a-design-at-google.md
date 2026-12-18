@@ -45,7 +45,7 @@ Most teams combine them: a prototype to answer the riskiest question, a design d
 
 ## What goes in a design doc
 
-Google's design docs are informal, and no two look the same. Most have the sections Malte Ubl's public article "Design Docs at Google" describes: context and scope, goals and non-goals, the design, alternatives considered, and cross-cutting concerns. The lab's template adds requirements, estimates, rollout and open questions. A small project fits in a "mini design doc" of 1 to 3 pages, and a large one in about 10 to 20.
+Google's design docs are informal and follow no fixed template. Most have the sections Malte Ubl's public article "Design Docs at Google" describes: context and scope, goals and non-goals, the design, alternatives considered, and cross-cutting concerns. The lab's template adds requirements, estimates, rollout and open questions. A small project fits in a "mini design doc" of 1 to 3 pages, and a large one in about 10 to 20.
 
 | Section | What it does |
 | --- | --- |
@@ -71,7 +71,7 @@ Include doing nothing when it's a real option: what happens if this isn't built,
 
 ## A worked design: shared notes, edited together
 
-`designs/shared-notes.md` is a design for a feature the notes app doesn't have yet: share a note with colleagues and edit it together, live, with edits made offline merging later. It uses nearly every chapter of Part IV, which is the point of an L6 design: knowing which existing parts to combine.
+`designs/shared-notes.md` is a design for a feature the notes app doesn't have yet: share a note with colleagues and edit it together, live, with edits made offline merging later. It draws on chapters from all over Parts II to IV, which is the point of an L6 design: knowing which existing parts to combine.
 
 ![Every editor of a note talks to its one owner](../images/ch39-shared-notes.png)
 
@@ -79,7 +79,7 @@ The decisions, and the chapters behind them:
 
 - **One owner per note.** Each note's editors connect to one copy of a new collaboration service, chosen by consistent hashing of the note's id (Chapter 20), over WebSockets (Chapter 31). One process orders a note's edits, so sequence numbers need no lock.
 - **A CRDT for the text** (Chapter 31's Hard problem 1). Edits from any replica merge in any order, so offline editing needs no special case.
-- **An edit log with snapshots.** Each edit batch is committed with a sequence number before it's acknowledged, on a primary and a synchronous standby (Chapter 19). The estimates show why the log can't be kept forever: 329 TB over five years.
+- **An edit log with snapshots.** Each edit batch is committed with a sequence number before it's acknowledged, on the primary and one of two synchronous standbys (Chapter 19). The estimates show why the log can't be kept forever: 329 TB over five years.
 - **Events, as before.** Each snapshot writes Chapter 26's `note.updated` event, so search (Chapter 35), history and notifications (Chapter 32) keep working on derived data, a snapshot behind live typing (Ref: DDIA: chapter 12 page 490-494).
 - **Idempotent edits.** Each batch carries a client id and a batch id, unique per note, so a batch resent after a lost ack is stored once (Ref: DDIA: chapter 12 page 516-519).
 
@@ -127,7 +127,7 @@ Part IV ends when you have written ten designs, each reviewed against a referenc
 
 ## What the lab builds
 
-`labs/ch39-design/` is a Node lab with no dependencies. You write the checker in `checkdoc.mjs`: `sections`, `checkStructure`, `checkGoals`, `checkNumbers`, `checkAlternatives`, `checkEstimates` and `checkMilestone`. Its helpers `under` and `checkDoc`, and the command line, are complete. So are `template.md`, `designs/shared-notes.md`, `rubric.md`, `review.md`, `drills.md`, `milestone.md` and `drill.mjs`.
+`labs/ch39-design/` is a Node lab with no dependencies. You write the checker in `checkdoc.mjs`: `sections`, `checkStructure`, `checkGoals`, `checkNumbers`, `checkAlternatives`, `checkEstimates` and `checkMilestone`. Its helpers `under`, `bullets`, `prose` and `checkDoc`, and the command line, are complete. So are `template.md`, `designs/shared-notes.md`, `rubric.md`, `review.md`, `drills.md`, `milestone.md` and `drill.mjs`.
 
 ## Read alongside
 
@@ -136,7 +136,7 @@ Part IV ends when you have written ten designs, each reviewed against a referenc
 - **Malte Ubl,** [Design Docs at Google](https://www.industrialempathy.com/posts/design-docs-at-google/): the sections, when not to write one, and how long.
 - **DDIA** chapter 12, "Combining Specialized Tools by Deriving Data", page 490-494, and "The End-to-End Argument for Databases", page 516-521: the two ideas the worked design leans on.
 - **AlgoMaster** System Design Interviews: [Answering Framework for System Design Interviews](https://algomaster.io/learn/system-design-interviews/answering-framework), [Expectations by Experience Level](https://algomaster.io/learn/system-design-interviews/expectations-by-level), [Must-Know Tradeoffs](https://algomaster.io/learn/system-design-interviews/tradeoffs) and [Design Google Docs](https://algomaster.io/learn/system-design-interviews/design-google-docs). Behavioral: [Leading a project](https://algomaster.io/learn/behavioral/leading-project), [Cross-team collaboration](https://algomaster.io/learn/behavioral/cross-team-collaboration) and [Choosing best solution](https://algomaster.io/learn/behavioral/choosing-best-solution).
-- **Jordan has no life** (YouTube), two design reviews of his own projects: [Introducing The Data Harness](https://www.youtube.com/watch?v=tbp0-o9sUfQ) and [Concurrent Writes Are Hard](https://www.youtube.com/watch?v=66MXMbflNRI).
+- **Jordan has no life** (YouTube), two design reviews of the channel's own projects: [Introducing The Data Harness](https://www.youtube.com/watch?v=tbp0-o9sUfQ) and [Concurrent Writes Are Hard](https://www.youtube.com/watch?v=66MXMbflNRI).
 
 **Go deeper:**
 
@@ -155,53 +155,58 @@ node --test
 
 The starter has these files:
 
-- `checkdoc.mjs`: `sections`, `checkStructure`, `checkGoals`, `checkNumbers`, `checkAlternatives`, `checkEstimates` and `checkMilestone`, which you write; `REQUIRED`, `CONCERNS`, `under`, `checkDoc` and the command line, complete
+- `checkdoc.mjs`: `sections`, `checkStructure`, `checkGoals`, `checkNumbers`, `checkAlternatives`, `checkEstimates` and `checkMilestone`, which you write; `REQUIRED`, `CONCERNS`, `under`, `bullets`, `prose`, `checkDoc` and the command line, complete
 - `template.md`, `designs/shared-notes.md`, `rubric.md`, `review.md`, `drills.md`, `milestone.md` and `drill.mjs`: complete
-- `checkdoc.test.mjs`: 12 tests, on the worked design and copies of it with one thing broken, with a fake in place of Chapter 25's checker
+- `checkdoc.test.mjs`: 15 tests, on the worked design and copies of it with one thing broken, with a fake in place of Chapter 25's checker
 
-All 12 tests fail at the start.
+All 15 tests fail at the start.
 
 ### Step 1: sections and structure
 
 Write `sections` and `checkStructure`:
 
-````js
-// Splits a Markdown document at its headings: one { level, title, body } per heading, in order. The
-// body is the text up to the next heading of any level, trimmed. A line that starts with # inside a
-// fenced code block (```) is code, not a heading. Text before the first heading is ignored.
+```js
+// Splits a Markdown document at its headings: one { level, title, body } per heading, in order. A
+// heading is 1 to 6 #, a space, and the title, trimmed. The body is the text up to the next heading
+// of any level, trimmed. Lines inside a fenced code block are code, not headings: a fence is a line
+// that starts, after any indentation, with three or more ` or ~, and it ends at the next line that
+// starts with at least as many of the same character. Text before the first heading is ignored;
+// \r\n line ends work too.
 export function sections(markdown) {
   throw new Error('sections is not written yet (Step 1)');
 }
-````
+```
 
 ```js
-// The doc's shape: a # title, the "Status:", "Author:" and "Reviewers:" lines before the first ##
-// section, every REQUIRED section as a ## heading, in order, none of them empty (a section with
-// nothing but subsections isn't empty), and no <placeholder> or TODO left from the template.
+// The doc's shape: a # title first, the "Status:", "Author:" and "Reviewers:" lines, each with text,
+// between it and the first ## section, every REQUIRED section as a ## heading, in order (reported
+// only when none is missing), none of them empty (a section whose only text is in its subsections
+// isn't empty), and no <placeholder>, even one that spans lines, or TODO left from the template.
+// Code (fenced blocks and inline code), <!-- comments --> and <https://...> links aren't placeholders.
 export function checkStructure(markdown) {
   throw new Error('checkStructure is not written yet (Step 1)');
 }
 ```
 
-Walk the lines, flipping a `fenced` flag at each line that starts with three backticks, and start a new section at each heading outside a fence. Then `checkStructure` compares the `##` titles with `REQUIRED`, and uses `under` to see whether a section with an empty body has subsections with text.
+Walk the lines, remembering the fence that opened the code block you're in, if any, and start a new section at each heading outside a fence. Then `checkStructure` compares the `##` titles with `REQUIRED`, uses `under` to see whether a section with an empty body has subsections with text, and looks for placeholders in what the complete `prose` helper leaves: the text without its code.
 
 <details><summary>Hint 1: a heading</summary>
 
-`/^(#{1,6}) +(.+?)\s*$/` matches a heading: the number of `#` is the level, and the rest is the title. A `#` with no space after it isn't a heading in Markdown.
+`/^(#{1,6})[ \t]+(.+?)\s*$/` matches a heading: the number of `#` is the level, and the rest is the title. A `#` with no space after it isn't a heading in Markdown, and neither are seven of them.
 
 </details>
 
 <details><summary>Hint 2: placeholders but not code</summary>
 
-Remove fenced blocks and inline code before looking for `<...>`, so `Map<string, number>` in backticks isn't a placeholder:
+The `prose` helper drops fenced blocks and inline code, so `Map<string, number>` in backticks isn't a placeholder. A placeholder can span lines: look for a `<`, then anything but `<` or `>`, then a `>`, and skip `<!--` comments and links such as `<https://example.com>`.
 
-````js
-const prose = markdown.replace(/```[\s\S]*?```/g, '').replace(/`[^`\n]*`/g, '');
-````
+```js
+const placeholder = /<(?!!--)(?!https?:\/\/)[^<>]+>/.exec(prose(markdown));
+```
 
 </details>
 
-After this step, 4 tests pass.
+After this step, 5 tests pass.
 
 ### Step 2: goals, and numbers
 
@@ -216,18 +221,21 @@ export function checkGoals(markdown) {
 ```
 
 ```js
-// Numbers, not adjectives. Requirements must state a latency at a percentile (p50, p95, p99...,
-// with ms or s), an availability as a percentage with a decimal point (99.9%), and a scale: a number
-// of users, or of requests or operations a second. Cross-cutting concerns needs a ### part for each
-// of CONCERNS, and Reliability names its SLO as a percentage.
+// Numbers, not adjectives. Requirements (its ## body and its subsections) must state, each on one
+// line: a latency, a percentile (p99, or the 99th percentile) and a time (ms, s, seconds) together;
+// an availability, a percentage of at least two digits with a decimal point (99.9%); and a scale, a
+// number (with k, M, B, thousand, million or billion if you like, but not a %), then at most two
+// words, then what it counts: users, requests, QPS, RPS, operations, ops, reads, writes, edits,
+// batches, events or messages. Cross-cutting concerns needs a ### part with text for each of
+// CONCERNS, and its Reliability part names its SLO as a percentage.
 export function checkNumbers(markdown) {
   throw new Error('checkNumbers is not written yet (Step 2)');
 }
 ```
 
-The `bullets` helper above them counts a section's bullet lines. For the numbers, join the bodies of Requirements and its subsections, then test each kind with a regular expression: a percentile such as `p99` beside a time in ms or s, a percentage with a decimal point, and a number of users, requests or operations.
+The `bullets` helper above them counts a section's bullet lines. For the numbers, join the bodies of Requirements and its subsections, then look for a line that matches each kind: a percentile, such as `p99`, and a time together; a percentage with a decimal point; and a number followed closely by what it counts.
 
-After this step, 6 tests pass.
+After this step, 8 tests pass.
 
 ### Step 3: alternatives
 
@@ -243,29 +251,32 @@ export function checkAlternatives(markdown) {
 
 Take the `###` sections under Alternatives considered, and look in each body for a line that starts with `- Pros:`, `- Cons:` and `- Why not:`, each followed by a space and text.
 
-After this step, 8 tests pass.
+After this step, 10 tests pass.
 
 ### Step 4: estimates
 
 Write `checkEstimates`:
 
 ````js
-// Estimates: the section holds a ```json block, and Chapter 25's checker agrees with its claims.
-// `check` is Chapter 25's check(markdown): one { name, claimed, computed, ok, problem } row per claim.
-// A row that isn't ok becomes a problem naming the estimate; if check throws, its message does.
+// Estimates: the ## Estimates section holds a ```json block, and Chapter 25's checker agrees with its
+// claims. `check` is Chapter 25's check(markdown), which reads the first ```json block of what it's
+// given, so give it the section's own text, "## Estimates" and its body: a json example elsewhere in
+// the doc can't be mistaken for the estimates. It returns one { name, claimed, computed, ok, problem }
+// row per claim. No rows is a problem: the block claims nothing. A row that isn't ok becomes a
+// problem naming the estimate; if check throws, its message does.
 export function checkEstimates(markdown, check) {
   throw new Error('checkEstimates is not written yet (Step 4)');
 }
 ````
 
-Then check the worked design from the command line. It imports Chapter 25's `check`, so it fails with `the estimates couldn't be checked: TODO: check` until that lab is done:
+Give `check` the Estimates section's own text, not the whole doc, so a json example elsewhere can't be read as the estimates. Then check the worked design from the command line. It imports Chapter 25's `check`, so it fails with `the estimates couldn't be checked: TODO: check` until that lab is done:
 
 ```bash
 node checkdoc.mjs designs/shared-notes.md
 node checkdoc.mjs template.md
 ```
 
-The first prints `designs/shared-notes.md: ready for review`; the second lists everything the empty template lacks. After this step, 10 tests pass.
+The first prints `designs/shared-notes.md: ready for review`; the second says a placeholder is still there and lists what else it lacks. After this step, 12 tests pass.
 
 ### Step 5: the milestone
 
@@ -273,15 +284,17 @@ Write `checkMilestone`:
 
 ```js
 // The Part IV milestone: a table with the columns Date, Drill, Minutes, Reference, Score and Missed,
-// and at least ten rows. Each row has a YYYY-MM-DD date, a drill named only once in the table,
-// minutes from 1 to 90, a reference that is a Markdown link, a rubric score from 1.0 to 4.0, and
-// what the reference had that you missed. Returns { designs, problems }: designs counts the rows.
+// found by name in any order, and at least ten rows below the header and its separator (a row of
+// dashes, with or without colons). Each row has a YYYY-MM-DD date, a drill named only once in the
+// table (ignoring case), whole minutes from 1 to 90, a reference that is a Markdown link with a text
+// and a URL, a rubric score from 1 to 4, and what the reference had that you missed. A file with no
+// table is a problem, not an error. Returns { designs, problems }: designs counts the rows.
 export function checkMilestone(markdown) {
   throw new Error('checkMilestone is not written yet (Step 5)');
 }
 ```
 
-Find the columns by name in the header row, so their order doesn't matter, and report each row's problems with its drill's name. After this step, all 12 tests pass, and `node checkdoc.mjs --milestone milestone.md` prints `0 designs recorded`.
+Find the columns by name in the header row, so their order doesn't matter, skip the separator row, colons and all, and report each row's problems with its drill's name. After this step, all 15 tests pass, and `node checkdoc.mjs --milestone milestone.md` prints `0 designs recorded`.
 
 ### Step 6: review the worked design
 
@@ -289,10 +302,10 @@ Run a mock review of `designs/shared-notes.md` with `review.md`: with two collea
 
 <details><summary>Answer</summary>
 
-- **The cache goes stale.** A snapshot writes `notes.body` directly, but Chapter 8's Redis cache keeps the old note for up to 5 minutes, so a reader of `GET /notes/:id` sees old text. The snapshot must delete the cache key too.
+- **The cache goes stale.** A snapshot writes `notes.body` directly, but Chapter 8's Redis cache keeps the old note for about 5 minutes, so a reader of `GET /notes/:id` sees old text. The snapshot must delete the cache key too.
 - **Two owners at once.** When the hash ring changes, or a copy is cut off but still running, two copies can each believe they own a note. The unique key on `(note_id, seq)` makes one of them fail, so its editors see errors. The owner needs a lease with a fencing token (Chapters 22 and 23), checked on every write.
 - **No limits.** Nothing bounds the size of an edit batch or the rate of edits per user (Chapter 27): one client can send a batch of 100 MB.
-- **The estimates count edits, not connections.** The servers are sized by edits a second, but each open note holds sockets, and idle sockets cost memory. Estimate concurrent connections too.
+- **The estimates count edits, not connections.** The servers are sized by edits a second, but each open note holds sockets, and idle sockets cost memory. Estimate concurrent connections too, and the edits' fan-out: each batch goes to every other open editor, up to 49 of them, and the egress estimate counts reads only.
 
 </details>
 
@@ -310,8 +323,8 @@ It picks a drill you haven't recorded, and prints each phase as it starts, over 
 ## Break it
 
 1. **Read headings inside code.** In `sections`, drop the fence check. The first test fails with a `deepEqual` diff in which `# not a heading` has become a section of level 1, splitting "One" in two. A design doc with a shell snippet would lose part of its section to a fake heading.
-2. **Accept any order.** In `checkStructure`, skip the order check. The structure test fails with `Open questions first: expected a problem matching /out of order/, got []`.
-3. **Look for the words, not the bullets.** In `checkAlternatives`, test only that the body includes `Why not`, anywhere. The alternatives test fails with `empty why not: expected a problem matching /"Last write wins, with a lock per note" needs a "- Why not: \.\.\." bullet/, got []`: an empty "Why not:" passes, and so would a sentence that merely mentions the words.
+2. **Accept any order.** In `checkStructure`, skip the order check. The structure test fails with a `deepEqual` diff: it got `[]`, where it wanted `sections out of order: Open questions, Context and scope, ...`.
+3. **Look for the words, not the bullets.** In `checkAlternatives`, test only that the body includes `Why not`, anywhere. The alternatives test fails with a `deepEqual` diff: it got `[]`, where it wanted `alternative "Last write wins, with a lock per note" needs a "- Why not: ..." bullet`. An empty "Why not:" passes, and so would a sentence that merely mentions the words.
 4. **Let Chapter 25's error through.** In `checkEstimates`, call `check(markdown)` without the `try`. The estimates test fails with `Error: TODO: check`, and the command line stops with a stack trace when Chapter 25's lab isn't finished, instead of reporting it with the doc's other problems.
 
 ## Check
@@ -320,7 +333,7 @@ It picks a drill you haven't recorded, and prints each phase as it starts, over 
 
 <details><summary>Answer</summary>
 
-A negated goal is something nobody wants, such as "edits shouldn't be lost": it belongs in the requirements, if anywhere. A non-goal is something a reader could reasonably expect, ruled out on purpose, such as "no public links in this version". It tells reviewers not to ask for it, and tells the team not to build for it, which can simplify the design: no anonymous editors means every edit has an author to check.
+A negated goal rules out something nobody wants anyway, such as "edits shouldn't be lost": it belongs in the requirements, if anywhere. A non-goal is something a reader could reasonably expect, ruled out on purpose, such as "no public links in this version". It tells reviewers not to ask for it, and tells the team not to build for it, which can simplify the design: no anonymous editors means every edit has an author to check.
 
 </details>
 
@@ -352,7 +365,7 @@ Restate the problem and the decision you want in five minutes, then take the two
 
 <details><summary>Answer</summary>
 
-A trade-off tied to a requirement, not a preference. For example: writes are 50,000 a second, spread across keys, and nothing needs a join or a transaction across rows, so Cassandra's write path and partitioning fit; Postgres would need sharding by hand at that rate. Then name what would change your mind: if transactions across a user's rows were needed, Postgres, sharded, would win. The interviewer is checking that you know the trade-off, and that you can weigh theirs.
+A trade-off tied to a requirement, not a preference. For example: writes are 50,000 a second, spread across keys, and nothing needs a join or a transaction across rows, so Cassandra's write path and partitioning fit; at that rate one Postgres primary is near its limit, so you'd plan to shard it (Chapter 20), after measuring. Then name what would change your mind: if transactions across a user's rows were needed, Postgres, sharded, would win. The interviewer is checking that you know the trade-off, and that you can weigh theirs.
 
 </details>
 
@@ -360,11 +373,11 @@ A trade-off tied to a requirement, not a preference. For example: writes are 50,
 
 **1. Review a public design.** Read Python's [PEP 703](https://peps.python.org/pep-0703/), which proposed making the global interpreter lock optional, as a design doc. Score it with `rubric.md`, and write three review comments: one blocking, one question, one nit, each quoting the sentence it's about. Done when your scores have a sentence of evidence each, and you can say which of its alternatives you'd have chosen, and why.
 
-**2. Fix the worked design.** Revise `designs/shared-notes.md` for what your Step 6 review found: the stale cache, two owners at once, limits, and connections in the estimates. Add a "Changes since review" list under the title. Done when the checker passes, each blocking comment is answered by a change you can point to, and the estimates gain a claim you can check with Chapter 25's model.
+**2. Fix the worked design.** Revise `designs/shared-notes.md` for what your Step 6 review found: the stale cache, two owners at once, limits, and connections in the estimates. Add a "Changes since review" list under the title. Done when the checker passes, each blocking comment is answered by a change you can point to, and the doc gives the open connections, worked out with Chapter 25's `inFlight`.
 
 <details><summary>Answer</summary>
 
-Delete the note's cache key right after each snapshot commits. Give each note's owner a lease from a consensus store (Chapter 23's lock service), and put its token on every edit's insert, so a stale owner's write fails cleanly and its editors reconnect. Cap a batch at 64 KB and rate-limit edits per user with Chapter 27's token bucket. For connections, Chapter 25's `inFlight` gives the open sockets. A million daily users who keep a shared note open for 30 minutes a day are about 21,000 sockets at the average, and about 62,000 at a peak factor of 3. At tens of kilobytes each, that's a few gigabytes of memory across the copies.
+Delete the note's cache key right after each snapshot commits. Give each note's owner a lease from a consensus store (Chapter 23's lock service), and put its token on every edit's insert, so a stale owner's write fails cleanly and its editors reconnect. Cap a batch at 64 KB and rate-limit edits per user with Chapter 27's token bucket. For connections, Chapter 25's `inFlight` gives the open sockets. A million daily users who keep a shared note open for 30 minutes a day are about 21,000 sockets at the average, and about 62,500 at a peak factor of 3. At tens of kilobytes each, that's a few gigabytes of memory across the copies.
 
 </details>
 
@@ -372,7 +385,7 @@ Delete the note's cache key right after each snapshot commits. Give each note's 
 
 <details><summary>Answer</summary>
 
-Cursors are ephemeral: never store them, and send them through the owner's memory only, at most every 100 ms, as Chapter 31's presence does. A position must name a CRDT item's id rather than an offset, so it stays put when others insert text before it. Sending cursors through the edit log is the alternative to reject: it stores millions of rows nobody reads.
+Cursors are ephemeral, like Chapter 31's presence: never store them, and relay them through the owner's memory only, at most every 100 ms. A position must name a CRDT item's id rather than an offset, so it stays put when others insert text before it. Sending cursors through the edit log is the alternative to reject: it stores millions of rows nobody reads.
 
 </details>
 
