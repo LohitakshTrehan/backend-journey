@@ -11,8 +11,8 @@ const run = promisify(execFile);
 const app = fileURLToPath(new URL('..', import.meta.url));
 const promtool = process.env.PROMTOOL;
 
-test('the SLO rules pass their promtool tests', { skip: !promtool && 'set PROMTOOL to run it', timeout: 60_000 }, async () => {
-  const result = await run(promtool, ['test', 'rules', 'deploy/slo-rules.test.yaml'], { cwd: app }).catch((err) => err);
+test('the SLO rules pass their promtool tests', { skip: !promtool && 'set PROMTOOL to run it', timeout: 120_000 }, async () => {
+  const result = await run(promtool, ['test', 'rules', 'deploy/slo-rules.test.yaml'], { cwd: app, timeout: 110_000 }).catch((err) => err);
   const output = `${result.stdout ?? ''}${result.stderr ?? ''}`;
   assert.ok(!(result instanceof Error), `promtool test rules failed:\n${output}`);
   assert.match(output, /SUCCESS/);

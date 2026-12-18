@@ -3,6 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { getEventListeners } from 'node:events';
 import { withTimeout, createRetryBudget, createCircuitBreaker, createBulkhead, resilient } from '../resilience.mjs';
 import { guardRedis } from '../guard-redis.mjs';
 import { createCachedStore } from '../cache.mjs';
@@ -21,18 +22,21 @@ function deferred() {
   return { promise, resolve, reject };
 }
 const code = (promise) => promise.then(() => 'resolved', (err) => err.code ?? err.message);
-// 'settled' if the promise settles within 20 ms, else 'pending'.
-const soon = (promise) => Promise.race([promise.then(() => 'settled', () => 'settled'), sleep(20).then(() => 'pending')]);
+const near = (x, y, eps = 1e-9) => Math.abs(x - y) < eps;
 
 // --- Step 1: timeouts -----------------------------------------------------------------------------
 
 test('withTimeout returns the value, and leaves no timer behind', { timeout: 5_000 }, async () => {
   const before = timers();
+  const start = Date.now();
   assert.equal(await withTimeout(async () => 42, 10_000), 42);
+  assert.ok(Date.now() - start < 100, `a value ready at once took ${Date.now() - start} ms to come back`);
   assert.equal(await withTimeout(() => 'not a promise', 10_000), 'not a promise');
   assert.equal(timers(), before, 'a 10-second timer is still pending after the call returned: clear it');
   await assert.rejects(withTimeout(async () => { throw new Error('boom'); }, 10_000), /boom/);
   assert.equal(timers(), before, 'a timer is still pending after the call failed');
+  await assert.rejects(withTimeout(() => { throw new Error('thrown at once'); }, 10_000), /thrown at once/);
+  assert.equal(timers(), before, 'a timer is still pending after fn threw before returning a promise');
 });
 
 test('withTimeout gives up after ms, with code timeout, and aborts the signal it gave', { timeout: 5_000 }, async () => {
@@ -44,13 +48,14 @@ test('withTimeout gives up after ms, with code timeout, and aborts the signal it
   }, 50).then(() => assert.fail('a call that never settles resolved'), (e) => e);
   const took = Date.now() - start;
   assert.equal(err.code, 'timeout', `rejected with ${err.message}, not a ResilienceError with code 'timeout'`);
-  assert.ok(took >= 45 && took < 1_000, `gave up after ${took} ms, not 50`);
+  assert.ok(took >= 45 && took < 300, `gave up after ${took} ms, not 50`);
   assert.ok(given instanceof AbortSignal, 'fn gets an AbortSignal as its argument');
   assert.equal(given.aborted, true, 'the signal given to fn is aborted when time runs out, so fn can stop');
   assert.equal(given.reason, err, "the signal's reason is the timeout error");
 });
 
 test("the caller's signal ends the wait at once", { timeout: 5_000 }, async () => {
+  const before = timers();
   const controller = new AbortController();
   const gone = new Error('the client went away');
   setTimeout(() => controller.abort(gone), 20);
@@ -58,10 +63,15 @@ test("the caller's signal ends the wait at once", { timeout: 5_000 }, async () =
   const start = Date.now();
   await assert.rejects(withTimeout((signal) => ((given = signal), new Promise(() => {})), 10_000, { signal: controller.signal }), (e) => e === gone);
   assert.ok(Date.now() - start < 1_000, 'it waited for its own timeout instead of the abort');
+  assert.equal(timers(), before, "after the caller's abort, the 10-second timer is still pending, although fn never settled: clear it");
   assert.equal(given.aborted, true, "the caller's abort reaches fn's signal");
   let called = false;
   await assert.rejects(withTimeout(() => (called = true), 10_000, { signal: controller.signal }), (e) => e === gone);
   assert.equal(called, false, 'with a signal already aborted, fn is never called');
+  const live = new AbortController(); // a signal that outlives many calls, such as a server's
+  for (let i = 0; i < 20; i++) await withTimeout(async () => i, 10_000, { signal: live.signal });
+  await withTimeout(async () => { throw new Error('failed'); }, 10_000, { signal: live.signal }).catch(() => {});
+  assert.equal(getEventListeners(live.signal, 'abort').length, 0, "listeners are left on the caller's signal after the calls settled: remove them");
 });
 
 // --- Step 2: a retry budget -----------------------------------------------------------------------
@@ -76,6 +86,10 @@ test('a retry budget allows retries up to its ratio of requests, plus its floor'
   assert.deepEqual(allowed.slice(10), [false, false], 'the 11th retry is refused');
   assert.equal(budget.stats().retries, 10, 'a refused retry is not counted');
 
+  const half = createRetryBudget({ ratio: 0.1, minPerSecond: 0, windowMs: 10_000, now: clock.now });
+  for (let i = 0; i < 15; i++) half.recordRequest();
+  assert.deepEqual([half.tryRetry(), half.tryRetry()], [true, false], '15 requests at 10% allow 1.5 retries: one, not two');
+
   const quiet = createRetryBudget({ ratio: 0.1, minPerSecond: 1, windowMs: 10_000, now: clock.now });
   const floor = Array.from({ length: 11 }, () => quiet.tryRetry()).filter(Boolean).length;
   assert.equal(floor, 10, `a floor of 1 a second over 10 seconds allows 10 retries without requests, not ${floor}`);
@@ -89,7 +103,11 @@ test("old requests and retries leave the budget's window", () => {
   clock.advance(9_999);
   assert.equal(budget.tryRetry(), false, 'within the window, the 10 retries still count');
   clock.advance(1);
-  assert.deepEqual(budget.stats(), { requests: 0, retries: 0, allowed: 0 }, 'after 10 seconds, the old requests and retries are gone');
+  for (let i = 0; i < 100; i++) budget.recordRequest();
+  const fresh = Array.from({ length: 11 }, () => budget.tryRetry()).filter(Boolean).length;
+  assert.equal(fresh, 10, `10 seconds on, the old retries have left the window, so 100 new requests allow 10 retries, not ${fresh}: does tryRetry forget old retries?`);
+  clock.advance(10_000);
+  assert.deepEqual(budget.stats(), { requests: 0, retries: 0, allowed: 0 }, 'after 10 more seconds, every request and retry is gone');
   for (let i = 0; i < 30; i++) budget.recordRequest();
   clock.advance(5_000);
   for (let i = 0; i < 20; i++) budget.recordRequest();
@@ -103,6 +121,7 @@ test("old requests and retries leave the budget's window", () => {
 
 const ok = async () => 'ok';
 const fail = async () => { throw Object.assign(new Error('dependency failed'), { status: 503 }); };
+const notFound = async () => { throw Object.assign(new Error('no such note'), { status: 404 }); };
 
 test('the breaker opens once enough calls fail, and then refuses at once', async () => {
   const clock = fakeClock();
@@ -120,7 +139,6 @@ test('the breaker opens once enough calls fail, and then refuses at once', async
 
 test('the breaker counts only failures isFailure accepts, and only within its window', async () => {
   const clock = fakeClock();
-  const notFound = async () => { throw Object.assign(new Error('no such note'), { status: 404 }); };
   const breaker = createCircuitBreaker({ minimumCalls: 4, windowMs: 10_000, isFailure: (err) => err.status >= 500, now: clock.now });
   for (let i = 0; i < 10; i++) await assert.rejects(breaker.call(notFound));
   assert.equal(breaker.state(), 'closed', 'a 404 means the dependency works: isFailure says it is not a failure');
@@ -131,6 +149,9 @@ test('the breaker counts only failures isFailure accepts, and only within its wi
   assert.equal(fresh.state(), 'closed', 'three failures 10 seconds ago have left the window: one call is in it');
   for (let i = 0; i < 3; i++) await fresh.call(ok);
   assert.equal(fresh.state(), 'closed', '1 failure in 4 calls is below 0.5');
+  const busy = createCircuitBreaker({ failureRate: 0.5, minimumCalls: 10, windowMs: 10_000, now: clock.now });
+  for (let i = 0; i < 100; i++) await busy.call(i % 10 === 9 ? fail : ok).catch(() => {});
+  assert.deepEqual(busy.stats(), { state: 'closed', calls: 100, failures: 10 }, '10 failures in 100 calls is a rate of 0.1, below 0.5: a rate, not a count');
 });
 
 test('after openMs one probe goes through: success closes the breaker, failure opens it again', async () => {
@@ -155,13 +176,21 @@ test('after openMs one probe goes through: success closes the breaker, failure o
   assert.equal(breaker.state(), 'closed', 'and closes it');
   assert.equal(breaker.stats().calls, 0, 'closed again, it starts with an empty window');
   assert.deepEqual(changes, ['closed->open', 'open->half-open', 'half-open->open', 'open->half-open', 'half-open->closed']);
+  const picky = createCircuitBreaker({ minimumCalls: 2, openMs: 5_000, isFailure: (err) => err.status >= 500, now: clock.now });
+  await assert.rejects(picky.call(fail));
+  await assert.rejects(picky.call(fail));
+  clock.advance(5_000);
+  await assert.rejects(picky.call(notFound));
+  assert.equal(picky.state(), 'closed', 'a probe answered with a 404 found the dependency working: it closes the breaker');
 });
 
 test('a call that started before the breaker changed state does not count when it ends', async () => {
   const clock = fakeClock();
   const breaker = createCircuitBreaker({ minimumCalls: 2, openMs: 5_000, now: clock.now });
   const slow = deferred();
+  const slowOk = deferred();
   const old = breaker.call(() => slow.promise); // in flight while the breaker opens and closes
+  const oldOk = breaker.call(() => slowOk.promise);
   await assert.rejects(breaker.call(fail));
   await assert.rejects(breaker.call(fail));
   assert.equal(breaker.state(), 'open');
@@ -171,8 +200,37 @@ test('a call that started before the breaker changed state does not count when i
   slow.reject(new Error('timed out long ago'));
   await assert.rejects(old);
   assert.equal(breaker.stats().calls, 0, 'the old call measured the old state: it must not count in the new window');
+  slowOk.resolve('late');
+  await oldOk;
+  assert.equal(breaker.stats().calls, 0, 'nor does an old call that succeeds');
   await assert.rejects(breaker.call(fail));
   assert.equal(breaker.state(), 'closed', 'one new failure in a window of one is not minimumCalls');
+});
+
+test('a call whose caller gave up counts as neither a success nor a failure', async () => {
+  const clock = fakeClock();
+  const breaker = createCircuitBreaker({ minimumCalls: 2, openMs: 5_000, now: clock.now });
+  const hangUp = async (fn) => {
+    const caller = new AbortController();
+    const work = deferred();
+    const call = breaker.call(() => work.promise, { signal: caller.signal });
+    caller.abort(new Error('the client went away'));
+    fn(work);
+    return call;
+  };
+  for (let i = 0; i < 5; i++) await assert.rejects(hangUp((w) => w.reject(new Error('aborted'))));
+  assert.equal(breaker.state(), 'closed', 'five callers hung up and their calls failed: that says nothing about the dependency');
+  await hangUp((w) => w.resolve('ok'));
+  assert.equal(breaker.stats().calls, 0, 'nor does a success after the caller left count');
+  const live = new AbortController();
+  await assert.rejects(breaker.call(fail, { signal: live.signal }));
+  await assert.rejects(breaker.call(fail, { signal: live.signal }));
+  assert.equal(breaker.state(), 'open', 'a signal that never aborts changes nothing: two failures open it');
+  clock.advance(5_000);
+  await assert.rejects(hangUp((w) => w.reject(new Error('aborted'))));
+  assert.equal(breaker.state(), 'half-open', 'a probe whose caller gave up leaves the breaker half-open');
+  assert.equal(await breaker.call(ok), 'ok', 'and the next call is the probe');
+  assert.equal(breaker.state(), 'closed');
 });
 
 // --- Step 4: a bulkhead ----------------------------------------------------------------------------
@@ -197,6 +255,15 @@ test('a bulkhead runs at most limit calls, queues up to queue more, and refuses 
   await calls[2];
   assert.deepEqual(bulkhead.stats(), { active: 0, waiting: 0 }, 'a failed call frees its slot too');
   assert.equal(await bulkhead.run(ok), 'ok');
+  const fifo = createBulkhead({ limit: 1, queue: 3 });
+  const gate = deferred();
+  const order = [];
+  const first = fifo.run(() => gate.promise);
+  const rest = [1, 2, 3].map((i) => fifo.run(async () => order.push(i)));
+  gate.resolve();
+  await first;
+  await Promise.all(rest);
+  assert.deepEqual(order, [1, 2, 3], 'waiting calls get the slot in the order they came');
 });
 
 // --- Step 5: putting them together ------------------------------------------------------------------
@@ -220,15 +287,37 @@ test('resilient retries a timeout within its budget, and never retries a refusal
   assert.equal(calls, 0, 'an open breaker is not retried');
 });
 
+test("resilient keeps a bulkhead slot until fn stops, and a caller's abort isn't the dependency's failure", { timeout: 5_000 }, async () => {
+  const clock = fakeClock();
+  const bulkhead = createBulkhead({ limit: 1 });
+  const work = deferred();
+  const stubborn = () => work.promise; // ignores its signal: the dependency keeps working after the timeout
+  assert.equal(await code(resilient(stubborn, { timeoutMs: 20, retries: 0, bulkhead })), 'timeout', 'the caller gets the timeout at once');
+  assert.equal(await code(resilient(ok, { retries: 0, bulkhead })), 'bulkhead_full', 'but fn is still running, so its slot is still taken');
+  work.resolve('done late');
+  await sleep(5);
+  assert.equal(await resilient(ok, { retries: 0, bulkhead }), 'ok', 'once fn settles, the slot is free');
+
+  const breaker = createCircuitBreaker({ minimumCalls: 2, now: clock.now });
+  for (let i = 0; i < 4; i++) {
+    const caller = new AbortController();
+    const call = resilient(() => new Promise(() => {}), { timeoutMs: 1_000, breaker, signal: caller.signal });
+    caller.abort(new Error('the client hung up'));
+    await assert.rejects(call);
+  }
+  assert.equal(breaker.state(), 'closed', 'four clients hung up: that is no failure of the dependency');
+  assert.equal(breaker.stats().calls, 0);
+});
+
 test('the guarded cache stops calling a slow Redis, and calls it again once it recovers', { timeout: 10_000 }, async () => {
   const clock = fakeClock();
   let slow = true;
-  const seen = { get: 0 };
+  const seen = { get: 0, del: 0 };
   const values = new Map();
   const fakeRedis = {
     async get(k) { seen.get++; if (slow) await sleep(200); return values.get(k) ?? null; },
     async set(k, v) { if (slow) await sleep(200); values.set(k, v); return 'OK'; },
-    async del(k) { values.delete(k); return 1; },
+    async del(k) { seen.del++; values.delete(k); return 1; },
   };
   const store = createMemoryStore();
   const note = await store.create({ title: 'cached', body: '', ownerId: 'u1' });
@@ -241,6 +330,8 @@ test('the guarded cache stops calling a slow Redis, and calls it again once it r
   for (let i = 0; i < 20; i++) await cache.get(note.id, { ownerId: 'u1' });
   assert.equal(seen.get, before, 'while the breaker is open, the cache never calls Redis');
   assert.ok(Date.now() - start < 200, `20 reads took ${Date.now() - start} ms: an open breaker answers at once`);
+  await cache.update(note.id, { title: 'renamed' }, { ownerId: 'u1' });
+  assert.equal(seen.del, 1, 'an invalidation is sent even while the breaker is open: a skipped one would serve the old note after Redis recovers');
   slow = false;
   clock.advance(1_000);
   await cache.get(note.id, { ownerId: 'u1' });
@@ -253,7 +344,6 @@ test('the guarded cache stops calling a slow Redis, and calls it again once it r
 // --- Step 6: an error budget --------------------------------------------------------------------------
 
 test('error budget and burn rate', () => {
-  const near = (x, y) => Math.abs(x - y) < 1e-9;
   const a = errorBudget({ objective: 0.999, total: 1_000_000, bad: 250 });
   assert.ok(near(a.allowed, 1000) && a.bad === 250 && near(a.remaining, 750) && near(a.spent, 0.25), `99.9% of a million with 250 bad: ${JSON.stringify(a)}`);
   const b = errorBudget({ objective: 0.99, total: 10_000, bad: 150 });
@@ -261,6 +351,11 @@ test('error budget and burn rate', () => {
   assert.ok(near(burnRate({ objective: 0.999, total: 10_000, bad: 200 }), 20), '2% errors against a 0.1% allowance burn 20 times too fast');
   assert.ok(near(burnRate({ objective: 0.999, total: 10_000, bad: 10 }), 1), '0.1% errors burn exactly the allowance');
   assert.equal(burnRate({ objective: 0.999, total: 0, bad: 0 }), 0, 'no requests, no burn');
+  assert.equal(errorBudget({ objective: 0.999, total: 0, bad: 0 }).spent, 0, 'no requests spend none of the budget');
+  const none = errorBudget({ objective: 1, total: 100, bad: 5 });
+  assert.ok(none.allowed === 0 && none.spent === Infinity, `an objective of 1 allows no failures, so 5 overspend it: spent should be Infinity, not ${none.spent}`);
+  assert.equal(burnRate({ objective: 1, total: 100, bad: 0 }), 0, 'nothing failed: no burn, whatever the objective');
+  assert.equal(burnRate({ objective: 1, total: 100, bad: 1 }), Infinity, 'one failure against an objective of 1 burns infinitely fast');
 });
 
 // --- Step 7: burn-rate alerts on simulated time ---------------------------------------------------
@@ -277,28 +372,38 @@ function steadyMonitor(perMinute) {
 }
 const names = (alerts) => alerts.map((a) => a.name).sort();
 
-test('a full outage pages within two minutes, and the page stops within six minutes of recovery', { timeout: 30_000 }, () => {
+test('a full outage pages within two minutes; the fast page stops within 6 minutes of recovery, the slow one in about 30', { timeout: 30_000 }, () => {
   const { clock, monitor } = steadyMonitor(600);
   assert.deepEqual(monitor.evaluate(), [], 'nothing fires on steady good traffic');
   let paged = null;
   for (let m = 0; m < 10; m++) {
     monitor.record(0, 600); // every request fails
+    if (m === 0) {
+      const burn = monitor.burn(5 * MINUTE);
+      assert.ok(near(burn, 200), `after one bad minute, the last 5 minutes hold 600 bad of 3,000 requests, a burn rate of 200, not ${burn}: the window holds the current bucket and the 4 before it`);
+      const fast = monitor.evaluate().find((a) => a.name === 'fast-burn');
+      assert.ok(fast && near(fast.short, 200) && near(fast.long, 600 / 36_000 / 0.001), `evaluate gives each alert with its two burn rates: ${JSON.stringify(fast)}`);
+      assert.equal(fast.severity, 'page');
+    }
     if (paged === null && names(monitor.evaluate()).includes('fast-burn')) paged = m + 1;
     clock.advance(MINUTE);
   }
   assert.ok(paged !== null && paged <= 2, `the fast-burn alert paged after ${paged ?? 'more than 10'} minutes of a full outage, not within 2`);
   assert.ok(names(monitor.evaluate()).includes('slow-burn'), 'ten minutes of a full outage burns 5% of the budget in six hours too');
   let stopped = null;
-  for (let m = 0; m < 30; m++) {
+  let slowStopped = null;
+  for (let m = 0; m < 35; m++) {
     monitor.record(600, 0);
     const firing = monitor.evaluate();
     if (stopped === null && !names(firing).includes('fast-burn')) {
       stopped = m + 1;
       assert.ok(monitor.burn(HOUR) > 14.4, 'when the page stops, the hour still burns fast: the short window stopped it');
     }
+    if (slowStopped === null && !names(firing).includes('slow-burn')) slowStopped = m + 1;
     clock.advance(MINUTE);
   }
-  assert.ok(stopped !== null && stopped <= 6, `the page went on for ${stopped ?? 'more than 30'} minutes after the errors stopped, not at most 6: does the short window stop it?`);
+  assert.ok(stopped !== null && stopped <= 6, `the fast-burn page went on for ${stopped ?? 'more than 35'} minutes after the errors stopped, not at most 6: does the short window stop it?`);
+  assert.ok(slowStopped !== null && slowStopped >= 29 && slowStopped <= 31, `the slow-burn page stopped ${slowStopped ?? 'more than 35'} minutes after the errors did, not about 30, when they leave its 30-minute window`);
 });
 
 test('a slow burn at twice the allowance opens a ticket after about 36 hours, and never pages', { timeout: 60_000 }, () => {
@@ -327,5 +432,27 @@ test('the monitor keeps 30 days of buckets and forgets older ones', { timeout: 6
   assert.ok(monitor.size() <= 30 * 24 * 60 + 1, `${monitor.size()} buckets kept: only the last 30 days are needed`);
   const budget = monitor.budget();
   assert.equal(budget.bad, 0, 'the bad days are older than 30 days: they no longer spend the budget');
-  assert.ok(budget.allowed > 43 && budget.allowed < 43.3, `0.1% of the last 30 days' 43,200 requests is 43.2, not ${budget.allowed}`);
+  assert.ok(near(budget.allowed, 43.199, 1e-6), `the buckets that start in the last 30 days hold 43,199 requests (the current one is empty), so 0.1% is 43.199, not ${budget.allowed}`);
+});
+
+test('the monitor buckets by bucketMs, and uses its own alerts and periodMs', () => {
+  const clock = fakeClock(Math.floor(1_800_000_000_000 / HOUR) * HOUR + 17_000); // 17 seconds into a minute
+  const monitor = createSloMonitor({ objective: 0.999, now: clock.now });
+  for (let s = 0; s < 60; s++) {
+    monitor.record(1, 0);
+    clock.advance(1_000);
+  }
+  assert.equal(monitor.size(), 2, `60 records a second apart, across one minute boundary, fill 2 one-minute buckets, not ${monitor.size()}`);
+
+  const alerts = [{ name: 'any-errors', severity: 'ticket', longMs: 20 * MINUTE, shortMs: 10 * MINUTE, burnRate: 1 }];
+  const five = createSloMonitor({ objective: 0.99, alerts, bucketMs: 5 * MINUTE, periodMs: HOUR, now: clock.now });
+  clock.advance(HOUR - (clock.now() % HOUR)); // to the top of an hour
+  for (let m = 0; m < 120; m++) {
+    five.record(1, 0);
+    clock.advance(MINUTE);
+  }
+  assert.equal(five.size(), 12, `an hour of 5-minute buckets is 12, not ${five.size()}: use bucketMs and periodMs`);
+  assert.ok(near(five.budget().allowed, 0.55), `the budget counts the 11 buckets that start after an hour ago, 55 requests, 1% of them 0.55, not ${five.budget().allowed}`);
+  five.record(0, 5);
+  assert.deepEqual(names(five.evaluate()), ['any-errors'], 'evaluate checks the alerts it was given');
 });

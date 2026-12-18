@@ -32,6 +32,6 @@ groups:
           sum(rate(http_server_request_duration_seconds_count{http_route!="/health"}[3d]))
   - name: notes-slo-alerts
     # TODO (Step 8): two alerts on the ratios above. NotesErrorBudgetBurn, severity page: the burn rate
-    # is at least 14.4 over 1h and 5m, or at least 6 over 6h and 30m. NotesErrorBudgetTicket, severity
-    # ticket: at least 1 over 3d and 6h. Each with the summary annotation deploy/slo-rules.test.yaml expects.
+    # is above 14.4 over 1h and 5m, or above 6 over 6h and 30m. NotesErrorBudgetTicket, severity
+    # ticket: above 1 over 3d and 6h. Each with the summary annotation deploy/slo-rules.test.yaml expects.
     rules: []

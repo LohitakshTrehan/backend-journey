@@ -33,8 +33,12 @@ export function createRetryBudget({ ratio = 0.1, minPerSecond = 1, windowMs = 10
 // is refused at once with code 'breaker_open', so a broken dependency costs nothing and gets a rest.
 // After openMs it is half-open: one call goes through as a probe, and the others are still refused.
 // If the probe succeeds, the breaker closes with an empty window; if it fails, it opens again.
-// isFailure(err) decides which errors count: a 404 means the dependency works. A call that started
-// before the breaker last changed state doesn't count when it ends: it measured the old state.
+// isFailure(err) decides which errors count: a 404 means the dependency works. Two kinds of call
+// don't count when they end, as a success or a failure: one that started before the breaker last
+// changed state (it measured the old state), and one whose caller gave up, so that `signal`, if
+// call was given one, is aborted (it measured nothing). A probe whose caller gave up leaves the
+// breaker half-open, ready for another probe.
+// Its call is call(fn, { signal }): fn takes no arguments, and signal is optional.
 export function createCircuitBreaker({
   failureRate = 0.5,
   minimumCalls = 10,
@@ -60,6 +64,9 @@ export const isRetryable = (err) => err?.code === 'timeout' || err?.retryable ==
 // One call to a dependency, with every pattern in the order that makes each one useful:
 // the retry loop, with its budget, outside; then the bulkhead, so a call waiting for a slot doesn't
 // count against the dependency; then the breaker; then a timeout on each attempt. Each part is optional.
+// The caller's signal goes to the breaker too, so a client that hangs up isn't counted as a failure
+// of the dependency. And an attempt keeps its bulkhead slot until fn itself settles, not only until
+// the timeout gives up on it: a fn that ignores its signal is still using the dependency.
 export async function resilient(fn, {
   timeoutMs = 1000,
   retries = 2,
@@ -74,11 +81,28 @@ export async function resilient(fn, {
   sleep = pause,
 } = {}) {
   budget?.recordRequest();
-  const attempt = () => withTimeout(fn, timeoutMs, { signal });
-  const guarded = () => (breaker ? breaker.call(attempt) : attempt());
+  // One attempt: the breaker, then the timeout, then fn. `started` is set to fn's own promise.
+  const guarded = (started) => {
+    const attempt = () => withTimeout((s) => started(Promise.resolve().then(() => fn(s))), timeoutMs, { signal });
+    return breaker ? breaker.call(attempt, { signal }) : attempt();
+  };
+  // In the bulkhead, the caller gets the attempt's outcome at once, and the slot is freed only once
+  // fn's own promise settles too.
+  const inBulkhead = () =>
+    new Promise((resolve, reject) => {
+      bulkhead
+        .run(async () => {
+          let work = null;
+          const outcome = guarded((p) => (work = p));
+          outcome.then(resolve, reject);
+          await outcome.catch(() => {});
+          await work?.catch(() => {});
+        })
+        .catch(reject); // only a refusal from the bulkhead itself gets here
+    });
   for (let n = 0; ; n++) {
     try {
-      return await (bulkhead ? bulkhead.run(guarded) : guarded());
+      return await (bulkhead ? inBulkhead() : guarded((p) => p));
     } catch (err) {
       if (n >= retries || !retryable(err) || signal?.aborted || (budget && !budget.tryRetry())) throw err;
       await sleep(backoffDelay(n, { baseMs, capMs, random }), signal);
