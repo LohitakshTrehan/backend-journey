@@ -45,6 +45,7 @@ DIAGRAMS = {
     'Fan-out on write merges once per post': 'ch30-feed-paths.png',
     'A message is stored, then published to every server': 'ch31-chat-path.png',
     'An event becomes deliveries': 'ch32-pipeline.png',
+    'A sale passes the gate, then Postgres decides': 'ch33-sale-path.png',
 }
 
 
@@ -142,6 +143,7 @@ LINKS = {
             ('30 \u00b7 News feed and fanout', '30-news-feed-and-fanout.md'),
             ('31 \u00b7 Chat and realtime', '31-chat-and-realtime.md'),
             ('32 \u00b7 Notifications', '32-notifications.md'),
+            ('33 \u00b7 Bookings and flash sales', '33-bookings-and-flash-sales.md'),
         ]
     ],
 }

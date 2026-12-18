@@ -51,7 +51,7 @@ The book has 60 chapters in seven parts. Part V, AI engineering, comes after Par
 **Tabs, in order:**
 
 1. Start here: this tab
-2. One tab per part, with its chapters nested under it. Written so far: [Part I · Behind the API](part-1-behind-the-api/README.md) (Chapters 1 to 5), [Part II · Backend toolkit](part-2-backend-toolkit/README.md) (Chapters 6 to 14), [Part III · How systems scale](part-3-how-systems-scale/README.md) (Chapters 15 to 24) and [Part IV · System design](part-4-system-design/README.md) (Chapters 25 to 32 so far).
+2. One tab per part, with its chapters nested under it. Written so far: [Part I · Behind the API](part-1-behind-the-api/README.md) (Chapters 1 to 5), [Part II · Backend toolkit](part-2-backend-toolkit/README.md) (Chapters 6 to 14), [Part III · How systems scale](part-3-how-systems-scale/README.md) (Chapters 15 to 24) and [Part IV · System design](part-4-system-design/README.md) (Chapters 25 to 33 so far).
 
 | # | Part | Chapter | Lab | Read alongside | Status |
 | --- | --- | --- | --- | --- | --- |
@@ -87,7 +87,7 @@ The book has 60 chapters in seven parts. Part V, AI engineering, comes after Par
 | 30 | IV | News feed and fanout | Fan-out on write and on read behind one interface, on Postgres and Redis, measured on a follower graph with a celebrity of 100,000 followers | DDIA ch. 1, page 11-13, ch. 11, page 461-462, and ch. 12, page 509-511; AlgoMaster System Design Interviews: Fanning Out Updates, Design Facebook News Feed | Not started |
 | 31 | IV | Chat and realtime | WebSocket chat on two servers joined by Redis pub/sub: a gapless sequence per conversation in Postgres, presence from heartbeats, and a client that resends and drops repeats | DDIA ch. 12, page 512-513, and ch. 11, page 445-446 and 449-450; HPBN ch. 17; AlgoMaster System Design Interviews: Pushing Real-time Updates, Design WhatsApp | Not started |
 | 32 | IV | Notifications | A notifications service for the notes app: tag watches, fake email, SMS and push providers that fail on cue, retries with backoff, deduplication, quiet hours and a dead-letter queue | DDIA ch. 11, page 441-446 and 478-479, and ch. 12, page 517-519; AlgoMaster System Design Interviews: Design a Scalable Notification Service; AlgoMaster System Design: Dead Letter Queues | Not started |
-| 33 | IV | Bookings and flash sales | 1,000 buyers race for 100 seats in Postgres: reproduce the oversell, then fix it with holds that expire | DDIA ch. 7, page 221-271; AlgoMaster System Design Interviews: preventing double booking, flash sale | Not started |
+| 33 | IV | Bookings and flash sales | 1,000 Go buyers race for 100 seats in Postgres: reproduce the oversell, fix it with a row lock, a conditional update and a unique constraint, hold seats that expire, and gate a flash sale with a Redis counter | DDIA ch. 7, page 242-251, and ch. 12, page 521-524; AlgoMaster System Design Interviews: Preventing Double Booking, Design Flash Sale System | Not started |
 | 34 | IV | Payments and ledgers | A double-entry ledger, transfers that are safe to retry, and a reconciliation job | DDIA ch. 12 ("Aiming for Correctness", page 515-533); AlgoMaster System Design Interviews: payment system | Not started |
 | 35 | IV | Search and autocomplete | An inverted index with BM25 ranking, and a prefix-tree autocomplete | DDIA ch. 3, page 69-108; AlgoMaster Backend: Databases (search engines) | Not started |
 | 36 | IV | Media upload and CDN | Resumable upload to MinIO and a thumbnail worker | HPBN ch. 10; AlgoMaster Backend: Scaling & Architecture (CDNs) | Not started |
@@ -135,7 +135,7 @@ Labs run on a personal laptop under a personal GitHub account, not on a corp mac
 
 On Linux, use your package manager's packages of the same names.
 
-**The labs repo** is [LohitakshTrehan/backend-journey](https://github.com/LohitakshTrehan/backend-journey). Every starter file and test in the labs is already there: `labs/` for the standalone labs (Chapters 1, 2, 14, 16 to 25 and 29 to 31), `notes-app/` from Chapter 3 on, and `starters/` for the files each later chapter adds. The book itself is in `book/` as Markdown. Work each chapter on its own branch, write `notes/chNN.md`, then push and open a pull request. Claude pulls it, runs the tests and reviews your code.
+**The labs repo** is [LohitakshTrehan/backend-journey](https://github.com/LohitakshTrehan/backend-journey). Every starter file and test in the labs is already there: `labs/` for the standalone labs (Chapters 1, 2, 14, 16 to 25, 29 to 31 and 33), `notes-app/` from Chapter 3 on, and `starters/` for the files each later chapter adds. The book itself is in `book/` as Markdown. Work each chapter on its own branch, write `notes/chNN.md`, then push and open a pull request. Claude pulls it, runs the tests and reviews your code.
 
 ## Companions
 
