@@ -58,8 +58,16 @@ if (import.meta.filename === process.argv[1]) {
     const relay = createCdcRelay({ connectionString: process.env.DATABASE_URL, bus });
     await relay.setup();
     await relay.start();
-    process.once('SIGTERM', () => relay.stop().then(() => bus.close()));
-    process.once('SIGINT', () => relay.stop().then(() => bus.close()));
+    // A relay that stopped on a failed publish exits, so a supervisor (Chapter 13) starts it again.
+    const watch = setInterval(() => {
+      if (relay.failure()) {
+        console.error(`cdc relay failed: ${relay.failure().message}`);
+        process.exit(1);
+      }
+    }, 1000);
+    const shutdown = () => { clearInterval(watch); return relay.stop().then(() => bus.close()); };
+    process.once('SIGTERM', shutdown);
+    process.once('SIGINT', shutdown);
   } else {
     const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
     const relay = createPollingRelay({ pool, bus });

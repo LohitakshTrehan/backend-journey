@@ -26,7 +26,9 @@ export async function applyEvent(pool, event, { hook = async () => {} } = {}) {
   // 4. Otherwise, work out the tags before (none if the note was deleted) and after (none for
   //    'note.deleted'), add 1 to tag_counts for each tag added, take 1 away for each tag removed
   //    (delete the row when its count would reach 0), update notes_current, COMMIT, and return
-  //    'applied'. Compare ids as BigInt: event.id is a string, and last_event_id a bigint.
+  //    'applied'. Change the tag counts in one sorted order of tag, additions and removals together,
+  //    so two events for different notes of one owner can't deadlock. Compare ids as BigInt:
+  //    event.id is a string, and last_event_id a bigint.
   // On any error, ROLLBACK and throw it. Always release the client.
   throw new Error('TODO: applyEvent');
 }

@@ -30,9 +30,9 @@ export function createRedisBus({ redis, stream = 'notes.events', maxLen = 100_00
     let from = '0'; // first our own pending events, then new ones ('>')
     const loop = (async () => {
       while (running) {
-        const reply = await reader.xReadGroup(group, consumer, { key: stream, id: from }, { COUNT: 100, BLOCK: from === '0' ? undefined : blockMs });
+        const reply = await reader.xReadGroup(group, consumer, { key: stream, id: from }, { COUNT: 100, BLOCK: from === '>' ? blockMs : undefined });
         const messages = reply?.[0]?.messages ?? [];
-        if (from === '0' && messages.length === 0) { from = '>'; continue; }
+        if (from !== '>' && messages.length === 0) { from = '>'; continue; }
         for (const { id, message } of messages) {
           if (!running) break;
           try {
@@ -42,7 +42,9 @@ export function createRedisBus({ redis, stream = 'notes.events', maxLen = 100_00
             log(`event ${id} failed, left pending: ${err.message}`);
           }
         }
-        if (from === '0') from = '>'; // retry pending events on the next subscribe, not in a tight loop
+        // Page on through the pending list, 100 at a time, then read new events. An event that fails
+        // again stays pending, for the next subscribe, rather than being retried in a tight loop.
+        if (from !== '>') from = messages.length > 0 ? messages.at(-1).id : '>';
       }
     })();
     async function stop() {
