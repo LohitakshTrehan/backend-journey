@@ -9,7 +9,7 @@ My path from frontend engineer to owning features across the whole stack: backen
 
 ```
 book/            the book, one Markdown file per chapter, plus its diagrams
-labs/            standalone labs, one folder per chapter (Chapters 1, 2, 14, 16 to 25 and 29)
+labs/            standalone labs, one folder per chapter (Chapters 1, 2, 14, 16 to 25, 29 and 30)
 notes-app/       the app that grows from Chapter 3 on: Parts I and II, Chapter 15 (in Go) and Chapters 26 to 28
 starters/        files to add to notes-app when you reach Chapters 4 to 13, 15 and 26 to 28
 notes/           your write-ups (ch01.md, ch02.md, ...) and your L6 work log
@@ -26,7 +26,7 @@ tools/           scripts that export the living book to book/ and check it (you 
 
 ## Progress
 
-Chapters 1 to 29 are written: tick a chapter's box when you finish it. Chapters 30 to 60 (the rest of Part IV, and Parts V to VII) come later; [Start here](book/00-start-here.md) lists them all.
+Chapters 1 to 30 are written: tick a chapter's box when you finish it. Chapters 31 to 60 (the rest of Part IV, and Parts V to VII) come later; [Start here](book/00-start-here.md) lists them all.
 
 ## Part I progress
 
@@ -68,3 +68,4 @@ Chapters 1 to 29 are written: tick a chapter's box when you finish it. Chapters 
 - [ ] 27 · A rate limiter: buckets, windows and where the limit lives
 - [ ] 28 · Traffic spikes and live events: shedding, limits and scaling ahead
 - [ ] 29 · IDs and a URL shortener: Snowflake, UUIDs and short codes
+- [ ] 30 · News feed and fanout: pushing posts, pulling them, and celebrities

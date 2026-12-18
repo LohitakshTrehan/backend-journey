@@ -42,6 +42,7 @@ DIAGRAMS = {
     'A fixed window lets 20 through in 2 seconds': 'ch27-windows.png',
     'A scheduled match, a sudden drop': 'ch28-scaling.png',
     'A Snowflake ID: 41 bits': 'ch29-layout.png',
+    'Fan-out on write merges once per post': 'ch30-feed-paths.png',
 }
 
 
@@ -136,6 +137,7 @@ LINKS = {
             ('27 \u00b7 Rate limiter', '27-rate-limiter.md'),
             ('28 \u00b7 Traffic spikes and live events', '28-traffic-spikes-and-live-events.md'),
             ('29 \u00b7 IDs and a URL shortener', '29-ids-and-a-url-shortener.md'),
+            ('30 \u00b7 News feed and fanout', '30-news-feed-and-fanout.md'),
         ]
     ],
 }

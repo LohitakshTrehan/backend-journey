@@ -9,7 +9,7 @@ Part IV is about designing whole systems: estimating the load, drawing service b
 | [27 · Rate limiter](27-rate-limiter.md) | 6–8 | 29 |
 | [28 · Traffic spikes and live events](28-traffic-spikes-and-live-events.md) | 8–10 | 30 |
 | [29 · IDs and a URL shortener](29-ids-and-a-url-shortener.md) | 6–8 | 31 |
-| 30 · News feed and fanout | 6–8 | 32 |
+| [30 · News feed and fanout](30-news-feed-and-fanout.md) | 6–8 | 32 |
 | 31 · Chat and realtime | 6–8 | 33 |
 | 32 · Notifications | 6–8 | 34 |
 | 33 · Bookings and flash sales | 6–8 | 35 |
@@ -20,4 +20,4 @@ Part IV is about designing whole systems: estimating the load, drawing service b
 | 38 · Reliability and operations | 6–8 | 40 |
 | 39 · Leading a design at Google | 6–8 | 41 |
 
-Chapter 26 takes two weeks: Redis Streams in the first, then Kafka and change data capture in the second. Chapters 25 and 28 run a little over a 6 to 8 hour week. The labs of Chapters 26 to 28 extend the Node notes app in `notes-app/`. Chapter 25's lab stands alone in `labs/ch25-estimation/`, and Chapter 29's, in Go, in `labs/ch29-ids/`. Each later chapter chooses its lab's language when it is written.
+Chapter 26 takes two weeks: Redis Streams in the first, then Kafka and change data capture in the second. Chapters 25 and 28 run a little over a 6 to 8 hour week. The labs of Chapters 26 to 28 extend the Node notes app in `notes-app/`. Chapter 25's lab stands alone in `labs/ch25-estimation/`, and Chapter 29's, in Go, in `labs/ch29-ids/`. Chapter 30's, in Node on Postgres and Redis, stands alone in `labs/ch30-feed/`. Each later chapter chooses its lab's language when it is written.

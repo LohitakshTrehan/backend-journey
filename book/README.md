@@ -40,7 +40,8 @@ This folder is a Markdown snapshot of the living book at https://claude.ai/artif
   27. [A rate limiter: buckets, windows and where the limit lives](part-4-system-design/27-rate-limiter.md)
   28. [Traffic spikes and live events: shedding, limits and scaling ahead](part-4-system-design/28-traffic-spikes-and-live-events.md)
   29. [IDs and a URL shortener: Snowflake, UUIDs and short codes](part-4-system-design/29-ids-and-a-url-shortener.md)
+  30. [News feed and fanout: pushing posts, pulling them, and celebrities](part-4-system-design/30-news-feed-and-fanout.md)
 
-Chapters 30 to 39 of Part IV, and Parts V to VII (Chapters 40 to 60), are not written yet. [Start here](00-start-here.md) lists them all.
+Chapters 31 to 39 of Part IV, and Parts V to VII (Chapters 40 to 60), are not written yet. [Start here](00-start-here.md) lists them all.
 
 Known gaps and corrections: [ERRATA.md](ERRATA.md).
