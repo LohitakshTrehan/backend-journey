@@ -14,6 +14,8 @@ import { startTelemetry } from './otel.mjs';
 import { createLogger, traceCalls, registerAppMetrics } from './telemetry.mjs';
 import { createLimiter, loginKey, rateLimit } from './rate-limit.mjs';
 import { createConcurrencyLimit, concurrencyLimit } from './concurrency-limit.mjs';
+import { createS3 } from './attachments/s3.mjs';
+import { attachmentsRouter } from './attachments/routes.mjs';
 
 const config = loadConfig(); // crashes now, with a clear message, if the environment is wrong
 const otel = startTelemetry({ serviceName: 'notes-app', otlpEndpoint: config.otlpEndpoint });
@@ -61,9 +63,16 @@ if (redis && process.env.RATE_LIMITS === 'true') {
 // requests; the rest wait up to 100 ms by priority, or are shed with 503. Off when unset or 0.
 const inFlight = Number(process.env.CONCURRENCY_LIMIT ?? 0);
 const concurrency = inFlight > 0 ? concurrencyLimit({ limiter: createConcurrencyLimit({ limit: inFlight, reserved: Math.floor(inFlight / 4), maxWaitMs: 100 }) }) : null;
+// Chapter 36: attachments, when an object store is configured, with URLs signed for the edge.
+let attachments = null;
+if (process.env.S3_ENDPOINT) {
+  const s3 = createS3();
+  await s3.ensureBucket();
+  attachments = attachmentsRouter({ pool, s3, edge: { secret: process.env.EDGE_SECRET ?? 'dev-edge-secret', base: process.env.EDGE_URL ?? 'http://localhost:8095' } });
+}
 const app = createApp({
   store, auth, allowedOrigins: [config.publicUrl], queue, idempotency: createIdempotency({ pool }),
-  log: (message) => logger.warn(message), telemetry: { tracer: otel.tracer, meter: otel.meter, logger }, rateLimit: limits, concurrency,
+  log: (message) => logger.warn(message), telemetry: { tracer: otel.tracer, meter: otel.meter, logger }, rateLimit: limits, concurrency, attachments,
 });
 // Chapter 27: behind nginx (Chapter 13), TRUST_PROXY=1 makes req.ip the address nginx saw, from X-Forwarded-For.
 if (process.env.TRUST_PROXY) app.set('trust proxy', Number(process.env.TRUST_PROXY));

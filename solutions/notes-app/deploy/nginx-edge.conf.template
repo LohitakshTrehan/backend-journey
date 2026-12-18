@@ -1,0 +1,38 @@
+# Chapter 36: a caching edge in front of the object store, as a CDN's edge server would be. The nginx
+# image fills in ${EDGE_SECRET} from the environment when it starts.
+proxy_cache_path /var/cache/nginx/media levels=1:2 keys_zone=media:10m max_size=1g inactive=7d use_temp_path=off;
+
+server {
+  listen 80;
+
+  location /media/ {
+    # The app signs each URL: sig is the MD5, in base64url, of "<exp><uri> <secret>". A wrong or
+    # missing signature gets 403, an expired one 410. The edge checks it on every request.
+    secure_link $arg_sig,$arg_exp;
+    secure_link_md5 "$secure_link_expires$uri ${EDGE_SECRET}";
+    if ($secure_link = "") { return 403; }
+    if ($secure_link = "0") { return 410; }
+
+    # The origin: SeaweedFS's filer, which serves the bucket's objects inside the Docker network only.
+    proxy_pass http://s3:8888/buckets/attachments/;
+
+    proxy_cache media;
+    proxy_cache_key $uri;         # the object, not the signature: every signed URL shares one copy
+    proxy_cache_valid 200 7d;     # a key's bytes never change, so a copy never goes stale
+    proxy_cache_lock on;          # many misses for one object at once: one goes to the origin
+    proxy_ignore_headers Cache-Control Expires Set-Cookie;
+    proxy_hide_header Seaweed-X-Amz-Acl;
+    proxy_hide_header Seaweed-X-Amz-Owner;
+    proxy_hide_header Seaweed-X-Amz-Etag;
+    proxy_hide_header X-Amz-Request-Id;
+    proxy_hide_header Access-Control-Expose-Headers;
+
+    add_header Cache-Control "private, max-age=3600" always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header X-Cache-Status $upstream_cache_status always;
+  }
+
+  location / {
+    return 404;
+  }
+}

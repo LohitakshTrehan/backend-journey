@@ -2,7 +2,7 @@ import express from 'express';
 import { fileURLToPath } from 'node:url';
 import { securityHeaders, csrfGuard, checkUrl } from './security.mjs';
 import { requestTelemetry, reportError } from './telemetry.mjs';
-export function createApp({ store, auth, log = console.log, allowedOrigins = [], queue = null, idempotency = null, telemetry = null, rateLimit = null, concurrency = null }) {
+export function createApp({ store, auth, log = console.log, allowedOrigins = [], queue = null, idempotency = null, telemetry = null, rateLimit = null, concurrency = null, attachments = null }) {
   if (!auth) throw new Error('createApp needs auth: createAuth(...) in production, fakeAuth() in tests');
   const app = express();
   app.disable('x-powered-by');
@@ -84,6 +84,11 @@ export function createApp({ store, auth, log = console.log, allowedOrigins = [],
     if (!job || job.ownerId !== req.user.id) return notFound(res);
     res.json({ id: job.id, type: job.type, status: job.status, attempts: job.attempts, ...(job.result && { result: job.result }), ...(job.lastError && { error: job.lastError }) });
   });
+  if (attachments) { // Chapter 36: /notes/:id/attachments is behind sign-in already; /attachments too
+    app.use('/attachments', auth.requireUser);
+    if (rateLimit?.requests) app.use('/attachments', rateLimit.requests);
+    app.use(attachments);
+  }
   app.use(express.static(fileURLToPath(new URL('./public/', import.meta.url))));
   app.use((req, res) => notFound(res));
   app.use((err, req, res, next) => {
