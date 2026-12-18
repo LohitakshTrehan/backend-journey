@@ -48,7 +48,9 @@ DIAGRAMS = {
 def toggles(text):
     lines, out, i = text.split('\n'), [], 0
     while i < len(lines):
-        m = re.match(r'^- (Answer|Hint(?: \d+)?: [^\n]*)$', lines[i])  # a toggle's summary, never a bullet that starts with "Answer"
+        # A toggle's summary, never a bullet that starts with "Answer". The export marks a list that
+        # follows another list with "*" instead of "-", so the two stay apart.
+        m = re.match(r'^[-*] (Answer|Hint(?: \d+)?: [^\n]*)$', lines[i])
         if not m:
             out.append(lines[i])
             i += 1
