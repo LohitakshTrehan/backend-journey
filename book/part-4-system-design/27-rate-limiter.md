@@ -31,12 +31,12 @@ A rate limit is not the same as Chapter 15's in-flight limit. That limit counts 
 
 ## Six ways to count
 
-Take one rule, 10 requests a minute per user, and count it six ways.
+Take one rule, 10 requests a minute per user, and count it six ways. The last three work like buckets, and their examples use the lab's API rule instead: bursts of 20, then 10 a second.
 
 **Fixed window.** Keep one counter per user per clock minute, in a key such as `rl:api:ada:29959042`, where the number is the minute since 1970. Each request runs `INCR` on it and is allowed if the count is 10 or less; `EXPIRE` deletes the key after the minute.
 
 - Example: a client sends 10 requests at 0:59, and all pass. At 1:01 a new minute starts at zero, so 10 more pass: 20 requests in 2 seconds, twice the limit.
-- Pros: one counter per user, and one atomic command. It's easy to explain to clients: "the count resets at the top of each minute."
+- Pros: one counter per user, and an atomic `INCR`. Send `EXPIRE` with it, in `MULTI` or a script as the lab's fixed window does: if a client crashes between the two commands, the key never expires and stays in Redis's memory. It's easy to explain to clients: "the count resets at the top of each minute."
 - Cons: the boundary lets bursts of up to twice the limit through. And every client's count resets at the same moment, so throttled clients all retry together at :00.
 
 **Sliding log.** Keep a timestamp for every request, in a Redis sorted set. Each request removes timestamps older than a minute (`ZREMRANGEBYSCORE`), counts what's left (`ZCARD`), and adds itself if there's room (`ZADD`).
@@ -65,9 +65,9 @@ Take one rule, 10 requests a minute per user, and count it six ways.
 - Pros: whatever comes in, it sends work on at a smooth rate, which protects a fragile service behind it.
 - Cons: waiting in the queue adds latency, and each waiting request holds a connection.
 
-The token bucket and the leaky bucket are close relatives: the same rule seen from the tokens' side or from the queue's.
+The token bucket and the leaky bucket refuse the same requests: a bucket of 21 tokens refilling 10 a second would also have refused those 9. They differ in what happens to the ones they accept. A token bucket passes a burst on at once; a leaky bucket spreads it out, at the cost of latency. nginx's `nodelay` option makes its `limit_req` pass a burst on at once, like a token bucket.
 
-**GCRA.** The generic cell rate algorithm, from ATM networks, keeps a token bucket in one number per client: the theoretical arrival time, when the next request would be on schedule if the client sent at exactly the refill rate. A request is allowed if that time is no more than the burst allowance ahead of now, and allowing it moves the time on by one interval.
+**GCRA.** The generic cell rate algorithm comes from ATM (Asynchronous Transfer Mode), a 1990s telecom network design that carried data in fixed-size cells. It keeps a token bucket in one number per client: the theoretical arrival time, when the next request would be on schedule if the client sent at exactly the refill rate. A request is allowed if that time is no more than the burst allowance ahead of now, and allowing it moves the time on by one interval.
 
 - Example: 10 a second is one request every 100 ms, and a capacity of 20 allows 19 intervals ahead, 1.9 seconds. Twenty requests at once move the client's time 2 seconds ahead, so the 21st is refused, and 100 ms later one more fits: the token bucket's answers, from one number.
 - Pros: one number per client instead of two, and just as exact. `Retry-After` is how far the time is beyond the allowance.
@@ -90,8 +90,8 @@ A token bucket reads two numbers, computes, and writes them back. If two app cop
 
 A token bucket needs more than one command, so the lab sends the whole check to Redis as a Lua script. Redis runs a script start to finish with no other command in between, the same idea as a database that runs each transaction as a stored procedure on one thread (Ref: DDIA: chapter 7 page 253-255). The alternatives each cost something:
 
-- **`WATCH`, `MULTI` and `EXEC`:** optimistic. Redis aborts the transaction if another client changed the key, and you retry. Under the heavy contention that a limiter sees during an attack, many attempts abort.
-- **A lock around the check:** two more round trips, and a lock to expire if a client dies holding it.
+- **`WATCH`, `MULTI` and `EXEC`:** optimistic. Redis aborts the transaction if another client changed the key, and you retry. Pros: plain commands, with no script to write, through any client. Cons: under the heavy contention that a limiter sees during an attack, many attempts abort.
+- **A lock around the check:** Pros: it works for any read-modify-write, even one that spans Redis and another store. Cons: two more round trips, and a lock to expire if a client dies holding it.
 - **Lua:** one round trip, and nothing to retry. In this chapter's sandbox, one check took 0.02 to 0.05 ms at the median against Redis on the same machine, and 20,000 checks sent at once finished in 0.2 to 0.3 seconds. The cost is that a slow script blocks every other client of that Redis, so keep scripts short.
 
 Two rules make a script safe to move to Redis Cluster, which Chapter 20 introduced. Pass every key the script touches in `KEYS`, never build a key name inside the script, so Redis knows where the script must run. And give a client's two window counters the same hash tag, the part of the key in braces, such as `rl:login:{ada@example.com|203.0.113.7}:1997269`: Redis hashes only the tag, so both counters land in one slot. Without it, the cluster refuses the script with `CROSSSLOT Keys in request don't hash to the same slot`, as a one-node cluster did in this chapter's sandbox.
@@ -139,13 +139,13 @@ Large systems combine them: a coarse per-address limit at the edge stops floods,
 
 The key decides who shares a limit.
 
-- **By address:** works before sign-in. But one address can hide many users, such as a school or a mobile carrier sharing one public address, so a per-address limit must be loose. And an IPv6 device usually has a whole /64 block of addresses to pick from, 2^64 of them, so limits on IPv6 count by the block, not the single address. The lab counts each /64 as one client.
+- **By address:** works before sign-in. But one address can hide many users, such as a school or a mobile carrier sharing one public address, so a per-address limit must be loose. And an IPv6 device usually has a whole /64 block of addresses to pick from, 2^64 of them, so limits on IPv6 count by the block, not the single address. The lab counts each /64 as one client. A /64 is the smallest block a network is usually given, and many ISPs give a home a /56, 256 of them, so counting by /64 slows an attacker who rotates through blocks but doesn't stop one.
 - **By user or API key:** fair, because each account gets its own limit. But it can't stop anything before sign-in.
 - **By email and address, for sign-in.** The lab's choice. An attacker guessing Ada's password gets 5 tries per 15 minutes from each address, and Ada, signing in from another address, isn't locked out. Keying by email alone would let an attacker lock Ada out with 5 wrong guesses. Keying by address alone would make everyone behind one shared address share 5 tries. The gap that's left is one address trying a few passwords on each of many emails, as credential stuffing does with leaked email and password pairs; Hard problem 2 adds a per-address limit across emails for it.
 
 The lab builds the sign-in key in `loginKey`. It trims and lowercases the email exactly as sign-in does; otherwise `ADA@example.com`, or the same address with a space in front, would each get 5 more tries at Ada's password. It cuts the email to 254 characters, the longest an email address can be: Express already refuses a JSON body over 100 KB, but 100 KB of "email" would still make a 100 KB key. And the lab counts every sign-in attempt, not only failures, which is simpler and stricter; Hard problem 2 counts only failures. It limits only `POST /auth/login` before sign-in, though `/auth/signup` runs the same slow password hash for anyone; a real deployment limits it per address too, as Hard problem 4 does at the edge.
 
-**Behind a proxy, `req.ip` lies until you tell Express who to trust.** In Chapter 13's stack, every request reaches the app from nginx, so `req.ip` is nginx's address for everyone. nginx adds the address it saw to the end of the `X-Forwarded-For` header. With `app.set('trust proxy', 1)`, Express trusts one proxy, nginx, and takes the last address in that header. With `true`, Express trusts every address in it, and takes the first one, which the client wrote itself. Set the number of proxies you really have, and only when clients can't reach the app except through them: Chapter 13's `compose.yaml` publishes nginx's port and not the app's.
+**Behind a proxy, `req.ip` lies until you tell Express who to trust.** In Chapter 13's stack, every request reaches the app from nginx, so `req.ip` is nginx's address for everyone. Chapter 13's `nginx.conf` tells nginx to add the address it saw to the end of the `X-Forwarded-For` header, with its `proxy_set_header X-Forwarded-For` line; without it, nginx adds nothing and passes on whatever header the client sent. With `app.set('trust proxy', 1)`, Express trusts one proxy, nginx, and takes the last address in that header. With `true`, Express trusts every address in it, and takes the first one, which the client wrote itself. Set the number of proxies you really have, and only when clients can't reach the app except through them: Chapter 13's `compose.yaml` publishes nginx's port and not the app's.
 
 ## Telling clients: 429, Retry-After and RateLimit
 
@@ -464,7 +464,7 @@ Last, stop Redis (`docker compose stop redis`) and send a request. It succeeds, 
 ## Break it
 
 1. **Read, then write.** In `createLimiter`'s token-bucket branch, replace the script with `hmGet`, the same arithmetic in JavaScript, and `hSet`. The test `three app copies taking from one bucket at once never get more than its capacity` fails with `60 !== 10`, in 3 runs of 3: every call read a full bucket before any of them wrote it back.
-2. **Forget the previous window.** In the sliding-window script, compare only `current + cost` with the limit. Three tests fail. Among them, `a fixed window lets twice the limit through at its boundary; the sliding window does not` fails with `the sliding window still counts 59 s of the last 10` and `10 !== 0`. Your counter is now a fixed window, and let 20 requests through in 2 seconds.
+2. **Forget the previous window.** In the sliding-window script, compare only `current + cost` with the limit. Three tests fail. Among them, `a fixed window lets twice the limit through at its boundary; the sliding window does not` fails with `the sliding window still counts 59 s of the last 10` and `10 !== 0`. Your counter is now a fixed window, and let 20 requests through in 2 seconds. The message means that at 1:01 the window should still count 59/60 of the 10 requests sent at 0:59, about 9.8, so none of the new ones fit.
 3. **Limit after the password check.** In `app.mjs`, move the `rateLimit.login` line below `app.use(auth.router)`. `sign-in attempts are limited per email and IP address, even with the right password` fails with `the sixth attempt is refused before the password is checked` and `200 !== 429`: the router answers first, so the limiter never runs and a guesser gets unlimited tries.
 4. **Trust the wrong proxies.** First, in `server.mjs`, replace the `TRUST_PROXY` line with `app.set('trust proxy', true)`, run the server alone, and send wrong passwords with a new `X-Forwarded-For: 198.51.100.N` header each time. In the reference's run, 9 attempts all answered 401 and none 429: each one came from a "new" address the client made up. Then run Chapter 13's stack with `RATE_LIMITS` but without `TRUST_PROXY` (delete its line from `compose.ratelimit.yaml`), send 5 wrong passwords for Ada from your machine, and sign in as Ada from inside one of the app's containers, which reaches nginx as another machine would:
 
@@ -514,7 +514,7 @@ By email alone, an attacker locks Ada out with 5 wrong guesses, wherever Ada sig
 
 <details><summary>Answer</summary>
 
-With the window, a client that was quiet for a minute can send 600 requests in its first second, then nothing more until older ones leave the window. The bucket never allows more than 20 at once, then 10 a second, so it can't absorb that burst, but it spreads a busy client's requests evenly. The window suits quotas stated per period; the bucket suits protecting a server from bursts.
+With the window, a client that was quiet for a minute can send 600 requests in its first second, then nothing more until older ones leave the window. The bucket never allows more than 20 at once, then 10 a second, so it can't absorb that burst. But a client that has just used its 20 can go on sending 10 a second at once, and has 20 again after 2 quiet seconds, while the window's client waits out the rest of the minute. The window suits quotas stated per period; the bucket suits protecting a server from bursts.
 
 </details>
 
@@ -556,7 +556,7 @@ The bucket's rule ties its two numbers together: a bucket with n tokens at time 
 
 ## Write-up
 
-In `notes/ch27.md`, write three things. First, the limits you'd set for the notes app, each with its key, algorithm and numbers, and why. Second, a table of the four algorithms in your own words, with one example of each from apps you use. Third, what your Step 6 run showed, and what would change with a counter in each copy's memory.
+In `notes/ch27.md`, write three things. First, the limits you'd set for the notes app, each with its key, algorithm and numbers, and why. Second, a table of the six ways to count, in your own words, with one example of each from apps you use. Third, what your Step 6 run showed, and what would change with a counter in each copy's memory.
 
 ## At work
 
