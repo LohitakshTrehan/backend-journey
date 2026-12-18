@@ -6,14 +6,19 @@
 import { readFileSync } from 'node:fs';
 
 const here = (file) => new URL(file, import.meta.url);
-const rows = (markdown) => markdown
-  .split('\n')
-  .filter((l) => l.startsWith('|') && !/^\|\s*-/.test(l))
-  .map((l) => l.replace(/^\||\|$/g, '').split('|').map((c) => c.trim()))
-  .slice(1);
+// A Markdown table's rows as objects keyed by its header's names, lowercased.
+const table = (markdown) => {
+  const rows = markdown
+    .split('\n')
+    .filter((l) => l.trim().startsWith('|'))
+    .map((l) => l.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim()))
+    .filter((cells) => !cells.every((c) => /^:?-+:?$/.test(c)));
+  const header = (rows.shift() ?? []).map((c) => c.toLowerCase());
+  return rows.map((cells) => Object.fromEntries(header.map((h, i) => [h, cells[i] ?? ''])));
+};
 
-const drills = rows(readFileSync(here('drills.md'), 'utf8')).map(([name, chapter, question, algomaster, jordan]) => ({ name, chapter, question, algomaster, jordan }));
-const done = new Set(rows(readFileSync(here('milestone.md'), 'utf8')).map((r) => r[1]?.toLowerCase()));
+const drills = table(readFileSync(here('drills.md'), 'utf8')).map((r) => ({ name: r.drill, chapter: r.chapter, question: r['the question'], algomaster: r.algomaster, jordan: r['jordan has no life'] }));
+const done = new Set(table(readFileSync(here('milestone.md'), 'utf8')).map((r) => r.drill?.toLowerCase()));
 
 // The phases of a 45-minute design interview, scaled to MINUTES.
 const PHASES = [

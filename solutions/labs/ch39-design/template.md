@@ -7,8 +7,7 @@ Last updated: <YYYY-MM-DD>
 
 ## Context and scope
 
-<What exists today, what users or the business need, and what this doc covers. A reviewer who
-knows nothing else should understand the problem after this section.>
+<What exists today, what users or the business need, and what this doc covers, for a reviewer who knows nothing else.>
 
 ## Goals and non-goals
 
@@ -36,8 +35,7 @@ knows nothing else should understand the problem after this section.>
 
 ## Estimates
 
-<Chapter 25's model. The first ```json block in the doc is what its checker reads, so keep this one
-first. Then say which numbers change the design, and why.>
+<Chapter 25's model, in the json block below, then which numbers change the design, and why.>
 
 ```json
 {
