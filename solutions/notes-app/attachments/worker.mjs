@@ -5,13 +5,21 @@ import pg from 'pg';
 import { busFromEnv } from '../buses.mjs';
 import { createS3 } from './s3.mjs';
 import { consume } from './thumbnails.mjs';
+import { abortStaleUploads } from './uploads.mjs';
 
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 const s3 = createS3();
 const bus = await busFromEnv(process.env);
 const subscription = await consume(bus, { pool, s3 });
 console.log('thumbnail worker running');
+// Once an hour, abort the uploads started more than a day ago and never finished.
+const sweep = () => abortStaleUploads({ pool, s3 }).then(
+  ({ aborted, completed }) => (aborted || completed) && console.log(`stale uploads: ${aborted} aborted, ${completed} completed`),
+  (err) => console.error('stale upload sweep failed:', err.message));
+const sweeper = setInterval(sweep, 3600 * 1000);
+sweep();
 async function shutdown() {
+  clearInterval(sweeper);
   await subscription.stop();
   await bus.close();
   await pool.end();
