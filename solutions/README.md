@@ -26,7 +26,7 @@ Working solutions for every lab, so Claude can check each new chapter. `main` st
 | `earlier-versions/ch11-store-pg.mjs` | The Postgres store at the end of Chapter 11, before Chapter 12 rewrote `listPage`'s tag filter. Chapter 13 changes no existing file. |
 | `earlier-versions/ch27-*` | `app.mjs` and `server.mjs` at the end of Chapter 27, before Chapter 28's `concurrency` option and `CONCURRENCY_LIMIT` lines. |
 | `earlier-versions/ch26-*` | `app.mjs` and `server.mjs` at the end of Chapter 26, before Chapter 27's `rateLimit` option and `RATE_LIMITS` and `TRUST_PROXY` lines. |
-| `earlier-versions/ch25-*` | `store-pg.mjs`, `server.mjs` and `package.json` at the end of Chapter 25 (the same as at the end of Chapter 13), before Chapter 26's `outbox` option, `OUTBOX` line and new dependencies. |
+| `earlier-versions/ch25-*` | `store-pg.mjs`, `server.mjs`, `worker.mjs` and `package.json` at the end of Chapter 25 (the same as at the end of Chapter 13), before Chapter 26's `outbox` option, `OUTBOX` lines and new dependencies. |
 
 Together with `notes-app/`, the earlier versions rebuild any chapter's starting point: every other file is the same as in `notes-app/`, or is added by a later chapter. Use the earliest version of each file that is newer than the chapter you're rebuilding: for Chapter 11's start, the `ch10-*` files and Chapter 10's `store-pg.mjs`, which is `ch11-store-pg.mjs`.
 
@@ -71,7 +71,7 @@ go vet ./... && TEST_DATABASE_URL=postgres://postgres@127.0.0.1/notes_test go te
 
 ## Rebuilding a starting state
 
-`tools/build_state.sh` on `main` rebuilds the starting state of Chapters 6 to 13 from this folder and `main`'s starters. Its header explains the `REF` and `MODULES` settings. Chapter 15's starting state is this folder's `notes-app/` without `go/`, plus `starters/ch15/`. Chapters 14 and 16 are standalone labs whose starting state is their folder under `labs/` on `main`.
+`tools/build_state.sh` on `main` rebuilds the starting state of Chapters 6 to 13 from this folder and `main`'s starters. Its header explains the `REF` and `MODULES` settings. Chapter 15's starting state is this folder's `notes-app/` without `go/`, plus `starters/ch15/`. Chapters 14, 16 to 25 and 29 are standalone labs whose starting state is their folder under `labs/` on `main`. Chapter NN's starting state, for 26 to 28, is this folder's `notes-app/` with the `earlier-versions/` files of Chapter NN-1 and later swapped in (for a file saved more than once, the earliest), plus `starters/chNN/`; leave later chapters' test files out when counting.
 
 ## Adding a chapter
 

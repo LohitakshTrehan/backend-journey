@@ -41,14 +41,19 @@ export async function applyEvent(pool, event, { hook = async () => {} } = {}) {
     }
     const before = current.deleted ? [] : current.tags;
     const after = event.type === 'note.deleted' ? [] : [...new Set(tags)];
-    for (const tag of after.filter((t) => !before.includes(t))) {
-      await client.query(
-        'INSERT INTO tag_counts (owner_id, tag, count) VALUES ($1, $2, 1) ON CONFLICT (owner_id, tag) DO UPDATE SET count = tag_counts.count + 1',
-        [event.ownerId, tag]);
-    }
-    for (const tag of before.filter((t) => !after.includes(t))) {
-      const gone = await client.query('DELETE FROM tag_counts WHERE owner_id = $1 AND tag = $2 AND count = 1', [event.ownerId, tag]);
-      if (gone.rowCount === 0) await client.query('UPDATE tag_counts SET count = count - 1 WHERE owner_id = $1 AND tag = $2', [event.ownerId, tag]);
+    // Every tag count this event changes, in one sorted order: two events for different notes of one
+    // owner then lock shared tags in the same order, and can't deadlock each other.
+    const changes = [...after.filter((t) => !before.includes(t)).map((tag) => [tag, 1]),
+      ...before.filter((t) => !after.includes(t)).map((tag) => [tag, -1])].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    for (const [tag, change] of changes) {
+      if (change === 1) {
+        await client.query(
+          'INSERT INTO tag_counts (owner_id, tag, count) VALUES ($1, $2, 1) ON CONFLICT (owner_id, tag) DO UPDATE SET count = tag_counts.count + 1',
+          [event.ownerId, tag]);
+      } else {
+        const gone = await client.query('DELETE FROM tag_counts WHERE owner_id = $1 AND tag = $2 AND count = 1', [event.ownerId, tag]);
+        if (gone.rowCount === 0) await client.query('UPDATE tag_counts SET count = count - 1 WHERE owner_id = $1 AND tag = $2', [event.ownerId, tag]);
+      }
     }
     await client.query('UPDATE notes_current SET tags = $2, deleted = $3, last_event_id = $4 WHERE note_id = $1',
       [event.noteId, after, event.type === 'note.deleted', eventId]);

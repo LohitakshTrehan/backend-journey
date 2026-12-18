@@ -22,7 +22,7 @@ await redis.connect();
 const queue = createQueue({ redis, log: (message) => logger.warn(message) });
 await queue.setup();
 // Each job becomes a span named job.<type>, with its store calls inside it.
-const handlers = traceCalls(createJobHandlers({ store: traceCalls(createPgStore(pool), { tracer: otel.tracer, prefix: 'postgres' }) }), { tracer: otel.tracer, prefix: 'job' });
+const handlers = traceCalls(createJobHandlers({ store: traceCalls(createPgStore(pool, { outbox: process.env.OUTBOX === 'true' }), { tracer: otel.tracer, prefix: 'postgres' }) }), { tracer: otel.tracer, prefix: 'job' });
 
 // SIGTERM, as on every deploy: stop taking new jobs, but finish the one in hand (Chapter 5).
 const stop = new AbortController();

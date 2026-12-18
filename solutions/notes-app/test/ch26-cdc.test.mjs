@@ -47,6 +47,7 @@ before(async () => {
   assert.equal(level, 'logical', 'wal_level must be logical: ALTER SYSTEM SET wal_level = logical, then restart Postgres');
   await pool.query('INSERT INTO users (id, email) VALUES ($1, $2)', [ADA.id, ADA.email]);
   slot = database.replace(/[^a-z0-9_]/g, '_');
+  await createCdcRelay({ connectionString: url, bus: memoryBus(), slot, log: () => {} }).setup(); // so each test can run alone
 });
 after(async () => {
   if (skip) return;
@@ -59,9 +60,14 @@ function memoryBus() {
   const events = [];
   return {
     events,
-    failNext: false,
+    failNext: false, // true, or a number of ms to wait before failing, as a bus that times out does
     async publish(batch) {
-      if (this.failNext) { this.failNext = false; throw new Error('bus is down'); }
+      if (this.failNext) {
+        const wait = this.failNext === true ? 0 : this.failNext;
+        this.failNext = false;
+        await sleep(wait);
+        throw new Error('bus is down');
+      }
       events.push(...batch);
     },
   };
@@ -129,7 +135,8 @@ test('a transaction is acknowledged only once it is published, so a failure send
   let relay = newRelay(bus);
   await relay.start();
   const before = await confirmedLsn();
-  bus.failNext = true;
+  // A slow failure: 1.5 s, longer than a status timer that acknowledges what has merely arrived would wait.
+  bus.failNext = 1_500;
   try {
     await store.create({ title: 'Retried', body: '', ownerId: ADA.id });
     await until(() => relay.failure() !== null, 'the relay to stop on the failure');

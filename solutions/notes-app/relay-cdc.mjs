@@ -33,7 +33,15 @@ export function createCdcRelay({ connectionString, bus, slot = 'notes_outbox', p
   // stops: on the next start, Postgres sends that transaction again (at-least-once).
   async function start() {
     failed = null;
-    service = new LogicalReplicationService({ connectionString }, { acknowledge: { auto: false, timeoutSeconds: 10 }, flowControl: { enabled: true } });
+    // The last position acknowledged: the slot's own to begin with, then each published transaction's end.
+    let acknowledged = await confirmedLsn();
+    // timeoutSeconds: 0 turns off the library's own status timer, which would acknowledge the last
+    // position it has *received*, before the bus has those events.
+    service = new LogicalReplicationService({ connectionString }, { acknowledge: { auto: false, timeoutSeconds: 0 }, flowControl: { enabled: true } });
+    const acknowledge = async (lsn) => {
+      await service.acknowledge(lsn);
+      acknowledged = lsn;
+    };
     const plugin = new PgoutputPlugin({ protoVersion: 1, publicationNames: [publication] });
     let batch = [];
     service.on('data', async (lsn, message) => {
@@ -45,7 +53,7 @@ export function createCdcRelay({ connectionString, bus, slot = 'notes_outbox', p
       } else if (message.tag === 'commit') {
         try {
           if (batch.length > 0) await bus.publish(batch);
-          await service.acknowledge(message.commitEndLsn);
+          await acknowledge(message.commitEndLsn);
         } catch (err) {
           failed = err;
           log(`cdc relay stopped: ${err.message}`);
@@ -54,10 +62,33 @@ export function createCdcRelay({ connectionString, bus, slot = 'notes_outbox', p
         batch = [];
       }
     });
+    // Postgres asks for an answer now and then, and drops a reader that doesn't answer in time. The
+    // answer is a position: the last one published, never one further on.
+    service.on('heartbeat', (lsn, time, shouldRespond) => {
+      if (shouldRespond && !failed) service.acknowledge(acknowledged).catch(() => {});
+    });
     service.on('error', (err) => log(`cdc relay: ${err.message}`));
-    const started = new Promise((resolve) => service.once('start', resolve));
-    service.subscribe(plugin, slot).catch((err) => { failed ??= err; });
+    const started = new Promise((resolve, reject) => {
+      service.once('start', resolve);
+      service.subscribe(plugin, slot).catch((err) => {
+        failed ??= err;
+        reject(err); // the slot is missing, or another reader holds it
+      });
+    });
     await started;
+  }
+
+  // The position the slot has confirmed: where the next start reads from.
+  async function confirmedLsn() {
+    const client = new pg.Client({ connectionString });
+    await client.connect();
+    try {
+      const { rows } = await client.query('SELECT confirmed_flush_lsn::text AS lsn FROM pg_replication_slots WHERE slot_name = $1', [slot]);
+      if (!rows[0]?.lsn) throw new Error(`no replication slot ${slot}: call setup() first`);
+      return rows[0].lsn;
+    } finally {
+      await client.end();
+    }
   }
 
   async function stop() {
@@ -65,8 +96,8 @@ export function createCdcRelay({ connectionString, bus, slot = 'notes_outbox', p
     service = null;
   }
 
-  // How many bytes of log Postgres is keeping for this slot: they can't be freed until the relay
-  // acknowledges them. A stopped relay makes this grow without bound.
+  // How far behind the slot is, in bytes of log the relay hasn't acknowledged. A stopped relay makes
+  // this grow without bound. Postgres keeps log from the slot's restart_lsn, a little further back.
   async function retainedBytes() {
     const client = new pg.Client({ connectionString });
     await client.connect();
