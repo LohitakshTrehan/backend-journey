@@ -1,4 +1,4 @@
-import { test, before, after, beforeEach } from 'node:test';
+import { test, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import pg from 'pg';
 import { createPgStore } from '../store-pg.mjs';
@@ -20,6 +20,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let notesPool;
 let pool;
 let searchUrl;
+const checkedOut = new Set(); // clients taken from the search pool and not yet released
 
 before(async () => {
   const url = await freshDatabase('ch35');
@@ -27,13 +28,22 @@ before(async () => {
   notesPool = new pg.Pool({ connectionString: url });
   for (const user of [ADA, BOB]) await notesPool.query('INSERT INTO users (id, email) VALUES ($1, $2)', [user.id, user.email]);
   searchUrl = await freshDatabase('ch35_search');
-  // Postgres ends a transaction left open for 15 seconds, so a reindex that leaks one fails the run
-  // instead of hanging it.
-  pool = new pg.Pool({ connectionString: searchUrl, options: '-c idle_in_transaction_session_timeout=15s' });
+  pool = new pg.Pool({ connectionString: searchUrl });
+  pool.on('acquire', (client) => checkedOut.add(client));
+  pool.on('release', (err, client) => checkedOut.delete(client));
 });
 after(async () => {
   await notesPool.end();
   await pool.end();
+});
+// A client that is never released keeps the pool, and the run, from ending. Close any the test
+// leaves behind, which also ends its open transaction, and fail the test that leaked it.
+afterEach(() => {
+  const leaked = [...checkedOut];
+  for (const client of leaked) client.release(true);
+  if (leaked.length > 0) {
+    assert.fail(`${leaked.length} client(s) taken from the search pool were never released: release every client you take in a finally, so an error can't skip it`);
+  }
 });
 beforeEach(async () => {
   await notesPool.query('TRUNCATE outbox, notes CASCADE');
