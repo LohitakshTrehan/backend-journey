@@ -9,7 +9,7 @@ You've seen `0.1 + 0.2` print `0.30000000000000004`, disabled a Pay button after
 | On the frontend | On the server |
 | --- | --- |
 | `0.1 + 0.2 === 0.30000000000000004` | Money kept in whole cents, as integers, never as floating point |
-| `Intl.NumberFormat` turning 1250 cents into "$12.50" | Format at the edge; store 1250 |
+| `Intl.NumberFormat` turning 1250 cents, divided by 100, into "$12.50" | Format at the edge; store 1250 |
 | Disabling Pay after the first click | An idempotency key stored with the transfer, so a retry finds the first one |
 | A checkout redirect back to `?success=true` | Never trusting the redirect: the provider's webhook, or a question to its API, decides |
 | A statement with a running balance | A ledger: postings that never change, and a balance that is their sum |
@@ -68,11 +68,11 @@ The obvious ledger is one balance column: `UPDATE accounts SET balance = balance
 
 **Double entry**, the lab's choice, and accounting's for more than five centuries. Every transfer is a set of postings, each to one account, and they sum to zero. Money is never made or destroyed: it only moves between accounts.
 
-- Example: Alice pays Bob $5 as one transfer of two postings, `wallet:alice +500` and `wallet:bob -500`.
+- Example: Alice pays Bob $5 as one transfer of two postings: one takes 500 cents from what we owe Alice, and one adds 500 to what we owe Bob. The next paragraphs show how the lab writes them as numbers.
 - Pros: a transfer that doesn't balance is refused. The sum of every account's balance is always zero, so a check finds any bug that broke the rule. The postings are a full history.
 - Cons: you must learn debits and credits, and every flow of money needs accounts on both sides, including the outside world.
 
-Debits and credits are only the two sides. The lab writes a debit as a positive amount and a credit as a negative one, as Square's Books does. Each account leans one way, its normal side:
+Debits and credits are only the two sides of a transfer. The lab writes a debit as a positive amount and a credit as a negative one, as Square's Books does. Each account leans one way, its normal side, by what it records: an asset is something we own or are owed, a liability is something we owe, and an expense is money spent for good, such as a fee.
 
 | Account | What it is | Normal side | A $20 top-up makes it |
 | --- | --- | --- | --- |
@@ -81,14 +81,17 @@ Debits and credits are only the two sides. The lab writes a debit as a positive 
 | `bank:operating` | Our money in the bank: an asset | Debit | unchanged until the payout |
 | `fees:provider` | What the provider charged us: an expense | Debit | unchanged until the payout |
 
-An account's balance in its normal direction is what people mean by its balance: Alice's wallet "has $20" because we owe her 2000 cents, stored as -2000. The lab's `Balance` returns it that way. Here are the lab's transfers, each summing to zero:
+An account's balance in its normal direction is what people mean by its balance: Alice's wallet "has $20" because we owe her 2000 cents, stored as -2000. The lab's `Balance` returns 2000 for it, the balance in its normal direction. Here is a day in the lab, as transfers that each sum to zero:
 
 | Event | Debits (+) | Credits (-) |
 | --- | --- | --- |
 | Alice's $20 top-up succeeds | `provider:fake` 2000 | `wallet:alice` 2000 |
+| Bob's $5 top-up succeeds | `provider:fake` 500 | `wallet:bob` 500 |
 | Alice pays Bob $5 | `wallet:alice` 500 | `wallet:bob` 500 |
 | Bob's $5 top-up is refunded to his card | `wallet:bob` 500 | `provider:fake` 500 |
-| The provider pays out $20 minus an 88-cent fee | `bank:operating` 1912, `fees:provider` 88 | `provider:fake` 2000 |
+| The provider pays out both charges, less fees of 88 and 45 cents, and keeps back the refund | `bank:operating` 1867, `fees:provider` 133 | `provider:fake` 2000 |
+
+At the end of the day the provider owes us nothing, Alice's wallet holds $15, and Bob's holds $5. The 1867 cents in the bank plus the 133 in fees make the 2000 the wallets hold.
 
 Postings never change. A mistake is fixed with a new transfer that reverses it, and both stay on the record, as accountants have always done (Ref: DDIA: chapter 11 page 460-461). The lab's schema refuses an `UPDATE` or `DELETE` on postings with a trigger, and checks at each commit that every transfer sums to zero.
 
@@ -103,20 +106,20 @@ A client sends a transfer, the connection drops, and it doesn't know whether the
 - The first time, it inserts the key into `transfers` and writes the postings, all in one transaction.
 - Again with the same postings, in any order, it returns the first transfer with `Replayed` set, and writes nothing. It compares a hash of the postings, sorted, so a reordered retry is still the same request.
 - Again with different postings, it returns `ErrKeyReused`: a client bug, not a retry. Stripe answers this case with an error too, for the same reason.
-- If the first attempt failed, such as for insufficient funds, its transaction rolled back, key and all, so a retry can succeed later.
+- If the first attempt failed, such as for insufficient funds, its transaction rolled back, key and all, so a retry can succeed later. Stripe's API differs here: once a request has started running, it saves the first answer, even an error, and returns it to every retry with that key.
 - Twenty copies at once: the first inserts the key, and the unique index makes the other nineteen wait until it commits, then find it.
 
-How long to keep keys is a choice. Stripe keeps them at least 24 hours, then may remove them. The lab keeps them forever, because they're also the transfer's name in its history.
+How long to keep keys is a choice. Stripe removes them once they're at least 24 hours old. The lab keeps them forever, because they're also the transfer's name in its history.
 
 ## Two transfers, one deadlock
 
 Alice pays Bob while Bob pays Alice. If each transfer updates its payer first, the first locks Alice's row and the second locks Bob's, then each waits for the row the other holds. Postgres notices after about a second and aborts one with `deadlock detected`. The fix is one order for every transfer: `Post` updates balances by account id, so both lock Alice's row first, and the second simply waits (Chapter 21 met deadlocks the same way).
 
-A busier problem is the hot account. Every top-up touches `provider:fake`, and every payout `fees:provider`, so those rows are locked by most transfers, one at a time: Chapter 33's hot row again. Three ways out:
+A busier problem is the hot account. Every top-up and every refund changes `provider:fake`, so when top-ups come quickly, each one waits its turn for that row: Chapter 33's hot row again. A fee on every transfer would make a fees account hot the same way (Hard problem 2). Three ways out:
 
 - **Split the account** into 16 sub-accounts, and post each transfer to one of them by its key. Pros: 16 times the room. Cons: a balance is now a sum of 16 rows.
 - **Batch the hot side.** Post each transfer against one of several clearing accounts, and move their totals into the hot account once a second, in one transfer. Pros: one update a second on the hot row, and every transfer still sums to zero. Cons: the hot account's balance lags by up to a second.
-- **Derive the postings from a log.** Write each transfer request once, to a log partitioned by its id, and let consumers apply the debit and the credit to each account's partition, dropping repeats by the request id. No transaction spans both accounts, and nothing is applied twice (Ref: DDIA: chapter 12 page 522-523). Pros: it scales out. Cons: balances are briefly out of step across accounts, and checking funds before a debit needs its own stage.
+- **Derive the postings from a log.** Write each transfer request once, to a log partitioned by its id, and let consumers apply the debit and the credit to each account's partition, dropping repeats by the request id. No transaction spans both accounts, and nothing is applied twice (Ref: DDIA: chapter 12 page 522-524). Pros: it scales out. Cons: balances are briefly out of step across accounts, and checking funds before a debit needs its own stage.
 
 ## Payments through a provider
 
@@ -131,18 +134,22 @@ Webhooks are messages over the internet, with all of Chapter 26's troubles. Stri
 | What happens | What the lab does |
 | --- | --- |
 | The same event arrives twice | Record each event id in `webhook_events`; a second delivery finds it and does nothing |
-| Two events say the same thing | The payment's state has moved on, so the second changes nothing; the ledger key `payment:<id>:topup` would refuse a second credit anyway |
+| Two events say the same thing | The payment's state has moved on, so the second changes nothing; the ledger key `payment:<id>:topup` would replay the first credit anyway, writing nothing |
 | The refund arrives before the success | Apply both: credit the top-up, then reverse it, and mark the payment refunded; the late success is then older than the state, and ignored |
-| A success arrives before we recorded the charge id | Find the payment by our key, which the event carries as its reference |
+| A success arrives before we recorded the charge id | Find the payment by our key, which the event carries as its reference, and record the event's charge id on it |
 | A success and a refund arrive at the same moment | Lock the payment's row while deciding, so one waits for the other |
 | An event names a payment we don't know | Fail, so the provider sends it again later, and don't record the event as handled |
 
 The payment's states only move forward: `created`, `pending`, then `succeeded` or `failed`, then `refunded`. An event that would move a payment backwards is old news.
 
+A refund can also come for money the user has already spent: Alice tops up $20, pays it all to Bob, then the provider refunds her card. The refund's `Post` breaks the wallet's `no_overdraft` constraint, so `HandleWebhook` fails, and the provider sends the event again and again until it gives up. A real system avoids most of these by starting refunds itself, only for money the wallet still holds, and holding that money first (Hard problem 1). A refund it didn't start, such as a chargeback, goes to a person, or to a losses account (Hard problem 4).
+
+Before trusting a webhook at all, check that it came from the provider: anyone who can reach the endpoint could post a made-up success. Stripe signs every delivery with a secret only it and you know: an HMAC of the raw request body and a timestamp, in its `Stripe-Signature` header. Recompute it and compare before anything else, and refuse an old timestamp (Stripe's libraries allow five minutes), so a captured request can't be sent again later. Stripe also asks endpoints to answer 2xx quickly and to do the work from a queue: store the event in an inbox table, answer, then apply it in a worker. The lab calls `HandleWebhook` directly, with no HTTP in between, so there's no signature to check, and it applies each event in one transaction.
+
 Two other ways to handle order:
 
-- **Order events by their creation time.** Pros: simple. Cons: providers don't promise it, and clocks tie and drift, as Chapter 22 showed.
-- **Treat every event as a nudge, and ask the provider for the charge's current state.** Pros: always right, whatever order events come in. Cons: an API call per event, and the provider's rate limits apply. Stripe's documentation suggests retrieving missing objects through its API.
+- **Order events by their creation time.** Example: apply an event only if its `Created` is later than that of the last event applied to the payment. Pros: simple. Cons: providers don't promise it, and clocks tie and drift, as Chapter 22 showed.
+- **Treat every event as a nudge, and ask the provider for the charge's current state.** Example: on any event, fetch the charge from the provider's API, and set the payment to the status it returns. Pros: always right, whatever order events come in, and a forged event can't move money, because the answer comes from the provider. Cons: an API call per event, and the provider's rate limits apply. Stripe's documentation suggests retrieving missing objects through its API.
 
 ## Reconciliation: trust, but verify
 
@@ -154,11 +161,15 @@ The lab's `Reconcile` reads the provider's file, one line per settled charge or 
 | --- | --- | --- |
 | A charge we have as succeeded, same amount | It matches | Counts it, and clears it from what the provider owes us |
 | A charge we have as pending | Its webhook never came | Applies the success, then counts it as recovered |
+| A charge whose id we never recorded | The provider's answer and its webhook were both lost | Finds the payment by our key, the line's reference, records the charge id, and applies the success: recovered |
 | A refund we have as succeeded | Its webhook never came | Applies the refund, recovered |
-| A different amount, a charge we have as failed, or a line settled in an earlier batch | Someone's wrong | Reports it as mismatched, and posts its money to a suspense account |
-| A charge we have no payment for | Someone's wrong | Reports it as unknown, and posts its money to suspense |
+| A refund the wallet can no longer cover | The user spent the money first | Reports it as blocked, posts its money to suspense, and reconciles the rest of the file |
+| A different amount, a charge we have as failed, a line repeated in the file, or a line settled in an earlier batch | Someone's wrong | Reports it as mismatched, and posts its money to a suspense account |
+| A charge we have no payment for, by charge id or by key | Someone's wrong | Reports it as unknown, and posts its money to suspense |
 
-Then it posts the payout as one transfer, under the key `settlement:` and the batch, so running it twice changes nothing. The bank gets the payout's full amount, because that's what arrived. Money it can't explain goes to `suspense:settlement`, never into a wallet and never out of sight, until a person looks. It also lists our succeeded charges that no file has paid yet, which usually means tomorrow's file, and after a few days means a problem.
+Reconciliation runs while webhooks keep arriving, so it takes its locks in the order they do: first every payment the file names, in id order, then accounts. Otherwise a webhook that holds one payment and waits for `provider:fake` deadlocks with a reconciliation that holds `provider:fake` and waits for that payment. A refund the wallet can't cover fails only its own `Post`, which pgx runs in a savepoint inside the reconciliation's transaction. The line is reported as blocked and stays recorded as settled in this batch, because the provider did take that money back, and the rest of the file still posts.
+
+Then it posts the payout as one transfer, under the key `settlement:` and the batch, so running it twice changes nothing. The bank gets the payout's full amount, because that's what arrived. Money it can't explain goes to `suspense:settlement`, never into a wallet and never out of sight, until a person looks. It also lists our succeeded and refunded charges that no file has paid yet, which usually means tomorrow's file, and after a few days means a problem.
 
 The provider's file can recover a lost success, but not a lost failure: a failed charge is never settled. A payment stuck in `pending` for an hour needs a question to the provider's API. The lab's simulation prints how many are stuck.
 
@@ -177,14 +188,14 @@ The provider's file can recover a lost success, but not a lost failure: a failed
 
 **Go deeper:**
 
-- **DDIA** chapter 12, "Multi-partition request processing", page 522-523, and "Trust, but Verify", page 528-533.
+- **DDIA** chapter 12, "Multi-partition request processing", page 522-524, and "Trust, but Verify", page 528-533.
 - **AlgoMaster** API Design: [Idempotency Keys](https://algomaster.io/learn/api-design/idempotency-keys), [Webhooks](https://algomaster.io/learn/api-design/webhooks) and [Webhook Operations](https://algomaster.io/learn/api-design/webhook-operations). System Design Interviews: [Design Stock Exchange](https://algomaster.io/learn/system-design-interviews/design-stock-exchange). Low Level Design: [Design a Payment Gateway](https://algomaster.io/learn/low-level-design/design-payment-gateway) and [Design Stock Brokerage System](https://algomaster.io/learn/low-level-design/design-online-stock-exchange).
 - **Jordan has no life:** [26: Robinhood Stock Trading Platform](https://www.youtube.com/watch?v=SAa6xFyATcw) and [27: High Throughput Stock Exchange](https://www.youtube.com/watch?v=dGYfpO3WJ1o).
 - **Free:** TigerBeetle's [Financial Accounting](https://docs.tigerbeetle.com/coding/financial-accounting/). Square's [Books, an immutable double-entry accounting database service](https://developer.squareup.com/blog/books-an-immutable-double-entry-accounting-database-service/). Stripe's [Designing robust and predictable APIs with idempotency](https://stripe.com/blog/idempotency) and its [Payout reconciliation report](https://docs.stripe.com/reports/payout-reconciliation).
 
 ## Lab
 
-The lab is a Go module in `labs/ch34-ledger/`, with pgx. It needs the Postgres from Chapter 4. Its tests make their own database from `TEST_DATABASE_URL` (named after it, plus `_ch34`), and drop and create the tables before each test, with house accounts, a `cash` account that funds wallets in tests, wallets for alice, bob and carol, and a euro wallet for dana:
+The lab is a Go module in `labs/ch34-ledger/`, with pgx. It needs the Postgres from Chapter 4. Its tests make their own database from `TEST_DATABASE_URL` (named after it, plus `_ch34`), and drop and create the tables before each test. Each test starts with the house accounts, a `cash` account that funds wallets in tests, wallets for alice, bob and carol, and a euro wallet for dana:
 
 ```bash
 cd labs/ch34-ledger
@@ -198,9 +209,9 @@ The starter has these files:
 - `reconcile.go`: `Reconcile`, which you write; the `Report` type, complete
 - `ledger.go`, `provider.go` and `schema.sql`, complete
 - `cmd/simulate/main.go`, complete
-- `helpers_test.go` and `ledger_test.go`: 15 tests, 1 to 4 per step
+- `helpers_test.go` and `ledger_test.go`: 17 tests, 1 to 5 per step
 
-At the start, all 15 fail. Run them with `-race` too.
+At the start, all 17 fail. Run them with `-race` too.
 
 ### Step 1: double entry
 
@@ -227,7 +238,7 @@ func Post(ctx context.Context, db Beginner, key string, postings []Posting) (Tra
 go test -run 'TestPost(MovesMoney|RejectsBadTransfers|InsufficientFunds|NoDeadlock)' ./...
 ```
 
-`TestPostNoDeadlock` pauses two transfers in opposite directions after each changes its first balance. In the wrong order, they deadlock every time.
+`TestPostNoDeadlock` pauses two transfers in opposite directions after each changes its first balance. In the wrong order, they deadlock every time. It also checks that `testHook("updated")` runs after each change, and gives the 300 transfers that follow 10 seconds. `TestPostInsufficientFunds` sends 60 payments of 30 at once from a wallet holding 1,000: 33 go through, and every other one must come back as `ErrInsufficientFunds`. Only the database's constraint can decide that: a check in Go before the `UPDATE` reads a balance another transfer is about to change.
 
 <details><summary>Hint 1: the order of the work</summary>
 
@@ -240,7 +251,7 @@ Check the postings in Go first: a key, at least two postings, none zero, and a s
 The schema's `no_overdraft` constraint refuses the `UPDATE`. Look for it in the error, and return `ErrInsufficientFunds`:
 
 ```go
-var pgErr *pgconn.PgError
+var pgErr *pgconn.PgError // err is the error from the UPDATE, and id is its account
 if errors.As(err, &pgErr) && pgErr.ConstraintName == "no_overdraft" {
 	return fmt.Errorf("%w: %s", ErrInsufficientFunds, id)
 }
@@ -260,7 +271,7 @@ go test -run 'TestPost(Replay|KeyReused|SameKeyAtOnce)' ./...
 
 <details><summary>Hint 1: claim the key first</summary>
 
-Make the transfer's `INSERT` the first statement, with `ON CONFLICT (key) DO NOTHING RETURNING id`. No row back means the key exists: read its id and `request_hash`, compare the hash, and return the stored postings with `postingsOf`. Twenty copies at once take turns at that `INSERT`: each waits for the one before to commit, then finds its row.
+Make the transfer's `INSERT` the first statement, with `ON CONFLICT (key) DO NOTHING RETURNING id`. No row back means the key exists: read its id and `request_hash`, compare the hash, and return the stored postings with `postingsOf`. Twenty copies at once all reach that `INSERT`: the first inserts the key, and the other nineteen wait for its transaction to commit, then find its row.
 
 </details>
 
@@ -283,7 +294,7 @@ func StartTopUp(ctx context.Context, db *pgxpool.Pool, provider Charger, wallet 
 go test -run TestStartTopUpOnce ./...
 ```
 
-The test loses the provider's answer once: the provider made the charge, and the retry must find it, not make a second.
+The test loses the provider's answer once: the provider made the charge, and the retry must find it, not make a second. It also sends ten copies of a new top-up at once, as a double-click would, and expects one payment and one charge.
 
 <details><summary>Hint 1: the order of the work</summary>
 
@@ -310,17 +321,17 @@ func HandleWebhook(ctx context.Context, db *pgxpool.Pool, ev Event) error {
 go test -run 'TestWebhook' ./...
 ```
 
-`creditTopUp` and `debitRefund` are one `Post` each, with the postings from the lesson's table, under the keys `payment:<id>:topup` and `payment:<id>:refund`. Pass the transaction you're in as `Post`'s first argument: pgx makes it a savepoint inside yours.
+`creditTopUp` and `debitRefund` are one `Post` each, with the postings from the lesson's table, under the keys `payment:<id>:topup` and `payment:<id>:refund`. Pass the transaction you're in as `Post`'s `db` argument: pgx makes it a savepoint inside yours.
 
 <details><summary>Hint 1: one transaction, in this order</summary>
 
-Insert the event's id into `webhook_events` with `ON CONFLICT DO NOTHING`; if that inserted nothing, return. Read the payment by `ev.Reference` with `FOR UPDATE`. Then decide from its state and the event's type, post what's needed, and save the new state with the charge id. An error anywhere rolls back the event's row too, so a retry tries again.
+Insert the event's id into `webhook_events` with `ON CONFLICT DO NOTHING`; if that inserted nothing, return. Read the payment by `ev.Reference` with `FOR UPDATE`. Then decide from its state and the event's type, post what's needed, and save the new state, with the event's charge id if the payment has none yet. An error anywhere rolls back the event's row too, so a retry tries again.
 
 </details>
 
 ### Step 5: reconcile
 
-Write `Reconcile` in `reconcile.go`, as the lesson's table describes.
+Write `Reconcile` in `reconcile.go`, as the lesson's table describes. `TestReconcileBesideWebhooks` delivers a webhook while `Reconcile` is partway through a file: with the locks taken in the wrong order, one of the two fails with `deadlock detected` within about two seconds.
 
 ```bash
 go test -run 'TestReconcile|TestEverythingTogether' ./...
@@ -328,7 +339,7 @@ go test -run 'TestReconcile|TestEverythingTogether' ./...
 
 <details><summary>Hint 1: one line at a time</summary>
 
-For each line: find the payment by charge id, with `FOR UPDATE`. No payment: unknown. A gross that isn't the amount (minus it, for a refund), or a payment that failed: mismatched. Otherwise insert the line into `settlement_lines`; if the charge and type are already there for another batch, mismatched. Then apply a missed success or refund with `creditTopUp` and `debitRefund`. Add each line's net and fee to the totals, and its gross to the provider's or to suspense.
+First lock every payment the file names, in id order, with `FOR UPDATE`: by charge id, or by key for a payment with no charge id yet. Find the payment by charge id, or else by the line's reference, and record the charge id on it. No payment: unknown. A gross that isn't the amount (minus it, for a refund), a payment that failed, or a line already seen in this file: mismatched. Otherwise insert the line into `settlement_lines`; if the charge and type are already there for another batch, mismatched. Then apply a missed success or refund with `creditTopUp` and `debitRefund`. If that fails with `ErrInsufficientFunds`, the line is blocked: `Post`'s savepoint has undone only its transfer, and the line stays recorded, so a later file that takes the same refund again is mismatched. Return any other error: it means something is broken. Add each line's net and fee to the totals, and its gross to the provider's or to suspense.
 
 </details>
 
@@ -340,12 +351,12 @@ Run the simulation against a database it may empty:
 DATABASE_URL=postgres://localhost/ledger_sim go run ./cmd/simulate
 ```
 
-It creates the database if it's missing. In the reference's three runs (seeds 1 to 3), the provider lost about 1 answer in 11 for the 500 top-ups. Between 13 and 23 webhooks never arrived, and about a fifth of the rest came twice, in a shuffled order. The 2,000 transfers, a tenth of them sent twice, ran at 2,600 to 2,900 a second on 20 connections, and 65 to 96 were refused for insufficient funds (these vary from run to run). Reconciliation recovered every lost success and refund (16 to 19), left 0 to 5 payments pending whose failure was lost, and the books balanced: the provider owed nothing, and the bank plus the fees equaled what the wallets held. Try `-drop 0.3`, and more users and transfers.
+It creates the database if it's missing. The reference ran it four times for each of seeds 1 to 3. The provider lost about 1 answer in 11 for the 500 top-ups. Between 13 and 23 of the top-ups' webhooks never arrived, and up to 3 refunds' webhooks, while about a fifth of the rest came twice, in a shuffled order. The 2,000 transfers, a tenth of them sent twice, ran on 20 connections at about 3,600 a second on a 4-core machine with little else running, and 1,400 to 2,200 when other work loaded it. Between 65 and 105 were refused for insufficient funds; these vary from run to run, because the transfers run at once. Reconciliation recovered every lost success and refund (16 to 19), left 0 to 5 payments pending whose failure was lost, and the books balanced: the provider owed nothing, and the bank plus the fees equaled what the wallets held. Try `-drop 0.3`, and more users and transfers.
 
 ## Break it
 
 1. **Lock in posting order.** In `Post`, update the balances in the order of the postings instead of by account id. `TestPostNoDeadlock` fails with `two transfers between Alice and Bob in opposite directions: ERROR: deadlock detected (SQLSTATE 40P01). Change the balances in one order, such as by account id.`
-2. **Hash the postings as they come.** In `requestHash`, in `ledger.go`, drop the `slices.Sort`. `TestPostReplay` fails with `the same transfer sent again: idempotency key reused with a different request`: a retry that listed the same postings in another order looked like a different request.
+2. **Hash the postings as they come.** In `requestHash`, in `ledger.go`, delete the `slices.Sort(lines)` line, and the `slices` import it leaves unused, which Go would refuse to build. `TestPostReplay` fails with `the same transfer sent again: idempotency key reused with a different request`: a retry that listed the same postings in another order looked like a different request.
 3. **Decide without the lock.** In `HandleWebhook`, read the payment without `FOR UPDATE`. `TestWebhookRepeatsAtOnce` fails with a message like `payment pair-1, whose success and refund arrived together, is succeeded, want refunded. Lock the payment while you decide.`: both events read `pending`, and the success saved its state last.
 4. **Drop the suspense account.** In `Reconcile`, leave out the suspense posting. `TestReconcileMatches` fails with `postings don't sum to zero`: the bank got the whole payout, and the unexplained part had to go somewhere.
 
@@ -371,7 +382,7 @@ The retry's `INSERT` of the key finds it there, the hash of the sorted postings 
 
 <details><summary>Answer</summary>
 
-The refund event is new, so its id goes into `webhook_events`. The payment is `pending`, so the handler credits the top-up (the provider owes us, we owe the wallet), then debits the refund (the wallet gives it back), and marks the payment `refunded`: the wallet nets to zero, and both transfers stay on the record. When the success event arrives, its id is new too, but the payment is already past `succeeded`, so it changes nothing. The order didn't matter, because states only move forward.
+The refund event is new, so its id goes into `webhook_events`. The payment is `pending`, so the handler first credits the top-up: the provider owes us, and we owe the wallet. Then it debits the refund, so the wallet gives the money back, and marks the payment `refunded`. The wallet nets to zero, and both transfers stay on the record. When the success event arrives, its id is new too, but the payment is already past `succeeded`, so it changes nothing. The order didn't matter, because states only move forward.
 
 </details>
 
@@ -393,7 +404,7 @@ The first means the success webhook was lost: the provider paid it out, so it su
 
 ## Hard problems
 
-**1. A wallet with holds** (the digital wallet drill). Add holds: `Hold(wallet, amount, key)` reserves money for a purchase that isn't final, `Capture(hold)` turns it into a payment, and `Void(hold)` releases it; a hold expires after an hour, as Chapter 33's seat holds do. A wallet then has a balance and an available balance. Done when a test shows two holds that together exceed the balance refused, a capture of less than the hold releasing the rest, and an expired hold freeing its money; compare with AlgoMaster's Design Digital Wallet Service.
+**1. A wallet with holds** (the digital wallet drill). Add holds: `Hold(wallet, amount, key)` reserves money for a purchase that isn't final, `Capture(hold)` turns it into a payment, and `Void(hold)` releases it; a hold expires after an hour (Chapter 33's seat holds expire too, after ten minutes). A wallet then has a balance and an available balance. Done when a test shows two holds that together exceed the balance refused, a capture of less than the hold releasing the rest, and an expired hold freeing its money; compare with AlgoMaster's Design Digital Wallet Service.
 
 <details><summary>Answer</summary>
 
@@ -401,7 +412,7 @@ Model a hold as a transfer to a per-wallet `holds:alice` account: available is t
 
 </details>
 
-**2. A hot account.** Measure it: run `cmd/simulate` with many more top-ups and transfers that each also pay a 1-cent fee to `fees:provider`, and compare transfers a second with and without the fee. Then split the fee account into 16 sub-accounts, chosen by a hash of the transfer's key. Done when your table shows the throughput before and after, and `Check` passes.
+**2. A hot account.** Measure it: run `cmd/simulate` with many more top-ups and transfers that each also pay us a 1-cent fee, credited to a `revenue:fees` account (credit-normal: money we've earned), and compare transfers a second with and without the fee. Then split the revenue account into 16 sub-accounts, chosen by a hash of the transfer's key. Done when your table shows the throughput before and after, and `Check` passes.
 
 **3. Two currencies.** Let a wallet hold euros and dollars. An exchange is one transfer with four postings: the dollar wallet and an `fx:usd` account, and an `fx:eur` account and the euro wallet. Done when `Post` checks that the postings sum to zero in each currency, not across them, and a test converts $10 to euros at a rate with a rounding rule you document.
 
@@ -429,7 +440,7 @@ Treat each stock as a currency, so a fill is two balanced pairs: the user's cash
 
 ## Write-up
 
-In `notes/ch34.md`, write three things. First, the lesson's four transfers drawn as two columns, debits and credits, in your own words, and what `Check` would catch if a bug dropped one posting. Second, what your Step 6 run printed, and what each line of its reconciliation means. Third, one place money or credits move in a product you know, and which of this chapter's tools it uses: keys, double entry, webhooks, reconciliation.
+In `notes/ch34.md`, write three things. First, the lesson's day of five transfers drawn as two columns, debits and credits, in your own words, and what `Check` would catch if a bug dropped one posting. Second, what your Step 6 run printed, and what each line of its reconciliation means. Third, one place money or credits move in a product you know, and which of this chapter's tools it uses: keys, double entry, webhooks, reconciliation.
 
 ## At work
 
