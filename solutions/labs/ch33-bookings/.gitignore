@@ -1,0 +1,2 @@
+# go build -o race ./cmd/race, from the lab
+/race

@@ -19,6 +19,7 @@ Working solutions for every lab, so Claude can check each new chapter. `main` st
 | `labs/ch29-ids/` | Chapter 29's standalone lab, the whole Go module: the Snowflake generator, the Redis lease on worker IDs and `cmd/idgen`, with its 17 tests |
 | `labs/ch30-feed/` | Chapter 30's standalone Node lab, the whole project: fan-out on read (one query) and fan-out on write (a Redis sorted set per user, pipelined fan-out, backfill on follow, refill past deleted posts), with its 12 tests, `seed.mjs` and `bench.mjs` |
 | `labs/ch31-chat/` | Chapter 31's standalone Node lab, the whole project: `append` (a locked counter row per conversation, one message per sender and client id), the server's `onSend`, `deliver`, `onHeartbeat` and `isOnline`, and the client's `receive` and `onOpen`, with its 13 tests |
+| `labs/ch33-bookings/` | Chapter 33's standalone lab, the whole Go module: `BuyLocked`, `BuyConditional`, `AddSeatConstraint` and `BuyUnique`, the holds (`HoldSeat`, `Confirm`, `Release`, `Sweep`), and the gate's `Enter`, `BuyThroughGate` and `ReturnExpired`, with its 15 tests and `cmd/race` |
 | `notes-app/go/` | Chapter 15's Go service, which ports `GET /notes/{id}` and adds an in-flight limit. It is a separate Go module inside the app; it changes no Node file |
 | `notes-app/` | The complete app at the end of Chapter 32: every starter from Chapters 3 to 13, 26 to 28 and 32 applied and finished, with all 164 tests (plus 4 Docker tests that run only with `DOCKER_TESTS=1`, 3 Kafka tests with `KAFKA_BROKERS`, 3 CDC tests with `CDC_TESTS=1` and 1 Redis bus test with `REDIS_BUS_TESTS=1`), `worker.mjs`, the gRPC service, telemetry, the load test, migrations 004 and 005, the supervisor, the Dockerfile, `compose.yaml`, Chapter 26's outbox, relays, buses and `history/` service, Chapter 27's `rate-limit.mjs` with the `rateLimit` option in `app.mjs`, the limits in `server.mjs` and `compose.ratelimit.yaml`, and Chapter 28's `concurrency-limit.mjs`, `backoff.mjs`, `scaler.mjs`, `scale.mjs`, `load/spike.js`, `compose.spike.yaml` and `deploy/nginx-spike.conf`, with the `concurrency` option and `CONCURRENCY_LIMIT`, and Chapter 32's `bus-memory.mjs` and `notifications/` service |
 | `earlier-versions/ch05-*.mjs` | The app, Postgres store and config at the end of Chapter 5, for checking Chapter 6's starting state |
@@ -68,6 +69,8 @@ Chapter 30's is a complete Node project, and needs Postgres and Redis: copy `sol
 
 Chapter 31's is a complete Node project too, with Postgres and Redis: `npm ci`, then `TEST_DATABASE_URL=postgres://postgres@127.0.0.1/notes_test node --test` (expect 13 passing, in about 8 seconds; it makes `notes_test_ch31`, a random key prefix, and two server processes for its last test, which it kills).
 
+Chapter 33's is a complete Go module, and needs Postgres and Redis: `TEST_DATABASE_URL=postgres://postgres@127.0.0.1/notes_test go test -race ./...` (expect 15 passing, in about 8 seconds, or 25 with `-count=3`; it makes `notes_test_ch33` and a random `test:bookings:<hex>:` prefix). `DATABASE_URL=postgres://postgres@127.0.0.1/bookings_race go run ./cmd/race` prints the chapter's comparison.
+
 Chapter 15's service lives in `notes-app/go/`, and its parity test starts the Node app from `..`, so run it inside the copied app, after `npm ci`:
 
 ```bash
@@ -77,7 +80,7 @@ go vet ./... && TEST_DATABASE_URL=postgres://postgres@127.0.0.1/notes_test go te
 
 ## Rebuilding a starting state
 
-`tools/build_state.sh` on `main` rebuilds the starting state of Chapters 6 to 13 from this folder and `main`'s starters. Its header explains the `REF` and `MODULES` settings. Chapter 15's starting state is this folder's `notes-app/` without `go/`, plus `starters/ch15/`. Chapters 14, 16 to 25 and 29 to 31 are standalone labs whose starting state is their folder under `labs/` on `main`. Chapter NN's starting state, for 26 to 28, is this folder's `notes-app/` with the `earlier-versions/` files of Chapter NN-1 and later swapped in (for a file saved more than once, the earliest), plus `starters/chNN/`; leave later chapters' test files out when counting. Chapter 32 changes no earlier file, so its starting state is this folder's `notes-app/` plus `starters/ch32/`, whose `notifications/dispatcher.mjs` replaces the finished one.
+`tools/build_state.sh` on `main` rebuilds the starting state of Chapters 6 to 13 from this folder and `main`'s starters. Its header explains the `REF` and `MODULES` settings. Chapter 15's starting state is this folder's `notes-app/` without `go/`, plus `starters/ch15/`. Chapters 14, 16 to 25, 29 to 31 and 33 are standalone labs whose starting state is their folder under `labs/` on `main`. Chapter NN's starting state, for 26 to 28, is this folder's `notes-app/` with the `earlier-versions/` files of Chapter NN-1 and later swapped in (for a file saved more than once, the earliest), plus `starters/chNN/`; leave later chapters' test files out when counting. Chapter 32 changes no earlier file, so its starting state is this folder's `notes-app/` plus `starters/ch32/`, whose `notifications/dispatcher.mjs` replaces the finished one.
 
 ## Adding a chapter
 

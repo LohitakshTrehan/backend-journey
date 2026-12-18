@@ -1,0 +1,100 @@
+package bookings
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// Hold keeps one seat for one buyer while they pay, until ExpiresAt.
+type Hold struct {
+	ID        int64
+	ShowID    int64
+	SeatNo    int
+	BuyerID   int64
+	ExpiresAt time.Time
+}
+
+// HoldSeat holds a seat for a buyer for ttl from now. The seat must be free, or held by a hold
+// that has run out. Otherwise it returns ErrSeatTaken.
+func HoldSeat(ctx context.Context, db *pgxpool.Pool, showID int64, seatNo int, buyerID int64, now time.Time, ttl time.Duration) (Hold, error) {
+	h := Hold{ShowID: showID, SeatNo: seatNo, BuyerID: buyerID}
+	err := db.QueryRow(ctx, `
+		UPDATE seats SET status = 'held', hold_id = nextval('hold_ids'), held_by = $3, held_until = $4
+		WHERE show_id = $1 AND seat_no = $2
+		  AND (status = 'free' OR (status = 'held' AND held_until <= $5))
+		RETURNING hold_id, held_until`,
+		showID, seatNo, buyerID, now.Add(ttl), now).Scan(&h.ID, &h.ExpiresAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Hold{}, ErrSeatTaken
+	}
+	if err != nil {
+		return Hold{}, err
+	}
+	return h, nil
+}
+
+// Confirm sells a held seat to its buyer, if the hold is still good at now. Confirming a hold
+// again returns the same ticket, so a payment that reports success twice sells one seat.
+func Confirm(ctx context.Context, db *pgxpool.Pool, h Hold, now time.Time) (Ticket, error) {
+	t := Ticket{ShowID: h.ShowID, SeatNo: h.SeatNo, BuyerID: h.BuyerID}
+	err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `
+			UPDATE seats SET status = 'sold', held_until = NULL
+			WHERE show_id = $1 AND seat_no = $2 AND status = 'held' AND hold_id = $3 AND held_until > $4`,
+			h.ShowID, h.SeatNo, h.ID, now)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			// Not held any more: confirmed already, or expired, or released.
+			err := tx.QueryRow(ctx, `SELECT id FROM tickets WHERE hold_id = $1`, h.ID).Scan(&t.ID)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrHoldExpired
+			}
+			return err
+		}
+		return tx.QueryRow(ctx, `
+			INSERT INTO tickets (show_id, seat_no, buyer_id, hold_id) VALUES ($1, $2, $3, $4) RETURNING id`,
+			h.ShowID, h.SeatNo, h.BuyerID, h.ID).Scan(&t.ID)
+	})
+	if err != nil {
+		return Ticket{}, err
+	}
+	return t, nil
+}
+
+// Release gives a held seat back before its hold runs out, as when the buyer closes the page.
+// It changes nothing if the hold is no longer the seat's.
+func Release(ctx context.Context, db *pgxpool.Pool, h Hold) error {
+	_, err := db.Exec(ctx, `
+		UPDATE seats SET status = 'free', hold_id = NULL, held_by = NULL, held_until = NULL
+		WHERE show_id = $1 AND seat_no = $2 AND status = 'held' AND hold_id = $3`,
+		h.ShowID, h.SeatNo, h.ID)
+	return err
+}
+
+// Sweep frees every seat whose hold has run out by now, and returns how many it freed per show.
+func Sweep(ctx context.Context, db *pgxpool.Pool, now time.Time) (map[int64]int, error) {
+	rows, err := db.Query(ctx, `
+		WITH freed AS (
+		  UPDATE seats SET status = 'free', hold_id = NULL, held_by = NULL, held_until = NULL
+		  WHERE status = 'held' AND held_until <= $1
+		  RETURNING show_id
+		)
+		SELECT show_id, count(*) FROM freed GROUP BY show_id`, now)
+	if err != nil {
+		return nil, err
+	}
+	freed := map[int64]int{}
+	var showID int64
+	var n int
+	_, err = pgx.ForEachRow(rows, []any{&showID, &n}, func() error {
+		freed[showID] = n
+		return nil
+	})
+	return freed, err
+}
