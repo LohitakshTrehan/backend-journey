@@ -16,7 +16,7 @@ What would the notes app need if 10 million people used it every day? Check the 
 | `replication` | 3 | A primary and two replicas, as in Chapter 19 |
 | `hotFraction` | 0.2 | The 80/20 rule: a fifth of the day's reads are worth caching |
 | `perServerPerSecond` | 1,000 | One Node process passed every threshold at about 1,100 requests a second in Chapter 25's lab. Round down |
-| `targetUtilization` | 0.7 | Run each server at 70% of its ceiling, so latency stays flat |
+| `targetUtilization` | 0.7 | Run each server at 70% of its ceiling, so latency stays within a few times its low-load value |
 | `spares` | 1 | One spare server, for a failure or a deploy |
 
 ```json

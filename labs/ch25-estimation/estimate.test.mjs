@@ -44,6 +44,7 @@ test('maxThroughput names the resource that runs out first', () => {
   close(four.perSecond, 3333.3333333333335, 'four app processes');
   assert.throws(() => maxThroughput([{ name: 'pool', units: 10, demandSeconds: 0 }]), RangeError);
   assert.throws(() => maxThroughput([]), RangeError);
+  assert.throws(() => maxThroughput([{ name: 'app', units: 0, demandSeconds: 0.001 }]), RangeError, 'no workers at all');
 });
 
 test('serversNeeded runs each server at the target utilization, plus spares', () => {
@@ -60,6 +61,8 @@ test('parseQuantity reads the numbers people write', () => {
   assert.equal(parseQuantity('7,638'), 7638);
   assert.equal(parseQuantity('12'), 12);
   assert.throws(() => parseQuantity('lots'), /lots/);
+  assert.throws(() => parseQuantity('2.5e6'), /2\.5e6/, 'the whole text must be a quantity, not just its start');
+  assert.throws(() => parseQuantity('10 Mbit/s'), /Mbit/, 'bits are not bytes: 10 Mbit/s is 1.25 MB/s');
 });
 
 test('formatBytes uses powers of 1,000 and three significant digits', () => {
@@ -67,6 +70,7 @@ test('formatBytes uses powers of 1,000 and three significant digits', () => {
   assert.equal(formatBytes(55_555_555), '55.6 MB');
   assert.equal(formatBytes(2000), '2 KB');
   assert.equal(formatBytes(999), '999 B');
+  assert.equal(formatBytes(1e12), '1 TB', 'exactly 1,000 GB is the next unit');
   assert.equal(formatBytes(1_234_567), '1.23 MB');
   assert.equal(formatBytes(3.2e18), '3200 PB');
 });
@@ -94,4 +98,5 @@ test('model names the first input that is missing', () => {
   const { peakFactor, ...rest } = NOTES_APP;
   assert.throws(() => model(rest), /missing input: peakFactor/);
   assert.throws(() => model({ ...NOTES_APP, years: null }), /missing input: years/);
+  assert.throws(() => model({ ...NOTES_APP, spares: '1' }), /missing input: spares/, 'a number written as a string is still missing');
 });

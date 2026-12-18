@@ -26,8 +26,8 @@ test('the worked example in estimates/notes-app.md checks out', () => {
 });
 
 test('a claim within 10% passes, one further off fails', () => {
-  // 10 million reads a day is 115.7 a second, and 231.5 at a peak factor of 2.
-  const rows = check(doc({ readsPerSecond: 110, peakReadsPerSecond: 115.7 }));
+  // 10 million reads a day is 115.7 a second, and 231.5 at a peak factor of 2. 106 is 8.4% low.
+  const rows = check(doc({ readsPerSecond: 106, peakReadsPerSecond: 115.7 }));
   assert.deepEqual(rows.map((r) => [r.name, r.ok]), [['readsPerSecond', true], ['peakReadsPerSecond', false]]);
   assert.ok(Math.abs(rows[1].computed - 231.48) < 0.01, `computed ${rows[1].computed}`);
 });
@@ -44,6 +44,9 @@ test('a claim that names no estimate is reported, not ignored', () => {
   const rows = check(doc({ reads: 115, servers: 3 }));
   assert.equal(rows[0].ok, false);
   assert.match(rows[0].problem, /no such estimate: reads/);
+  assert.match(check(doc({ constructor: 1 }))[0].problem, /no such estimate: constructor/, 'only the model\'s own results count');
+  const none = check(doc({ writesPerSecond: 0, peakWritesPerSecond: 1 }, { writesPerUser: 0 }));
+  assert.deepEqual(none.map((r) => r.ok), [true, false], 'a claim of 0 is right when the model says 0, and 1 is wrong');
   assert.equal(rows[1].ok, true, '231.5 + 23.1 at the peak, on servers that do 250 each: 2 servers, plus 1 spare is 3');
 });
 

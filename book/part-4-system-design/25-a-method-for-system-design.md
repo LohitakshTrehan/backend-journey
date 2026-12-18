@@ -135,19 +135,19 @@ Two laws turn rates into machines. Both are simple, and both hold for any system
 | --- | --- | --- | --- |
 | The Node process | 1 thread | 0.85 ms of CPU | about 1,180 a second |
 | Postgres | 4 cores | 1.2 ms of CPU | about 3,300 a second |
-| The connection pool | 10 connections | less than the whole request, under 3 ms at the median | over 3,300 a second |
+| The connection pool | 10 connections | at most the whole request: under 3 ms at the median, though the law wants the mean, which slow requests raise | about 3,300 a second, or fewer |
 
 **Why nobody runs at 100%.** A ceiling is where the queue grows without end, but latency rises well before it. When requests arrive at random, the time a request waits grows like ρ / (1 − ρ) times its service time, where ρ is the busy share. At 50% busy, a request waits about as long as its own work takes; at 70%, 2.3 times as long; at 90%, 9 times; at 95%, 19 times. Queueing delays are why high percentiles fall apart first, and why a slow request holds up fast ones behind it (Ref: DDIA: chapter 1 page 15-16). This simple queueing model is approximate, but it's why capacity plans run servers at about 70% of their measured ceiling.
 
 ## The estimate meets the load test
 
-The lab measures the notes app's demand at a low rate, predicts a ceiling, and then finds the real one with Chapter 12's load test. Its `RATE` sets the reads a second, and writes and imports add a tenth more: `RATE=1000` sends about 1,100 requests a second in all, and the rates below count them all. In this book's sandbox, with the app as one Node process, the reference measured about 0.85 ms of app CPU per request and predicted a ceiling near 1,180 requests a second. Then it ran k6 at increasing rates:
+The lab measures the notes app's demand at a low rate, predicts a ceiling, and then finds the real one with Chapter 12's load test. Its `RATE` sets the reads a second, and writes and imports add a tenth more: `RATE=1000` sends about 1,100 requests a second in all, and the rates below count them all. In this book's sandbox, with the app as one Node process, the reference measured 0.82 to 0.89 ms of app CPU per request in runs at three rates, about 0.85 on average, and predicted a ceiling near 1,180 requests a second. Then it ran k6 at increasing rates:
 
 ![Latency climbed well before the estimated ceiling, and blew up just past it](../images/ch25-knee.png)
 
 The estimate was close, and a little high. At about 1,100 requests a second, two runs of three passed every threshold, and the third failed with p99s near 1 second. At about 1,210, all three runs failed, with p99s of 1 to 4 seconds. So the real knee sat at about 93% of the predicted ceiling: the prediction ignored that k6 and Postgres take CPU from the same 4 cores, and that queues grow before 100%. Notice where latency started to climb: at 880 a second, 75% of the ceiling, the tag pages' p99 was already nearly four times what it was at low load.
 
-Chapter 12 measured a lower knee, failing at `RATE=800`. Two things differed there. Telemetry was on, which in this chapter's runs raised the app's CPU per request at `RATE=100` from about 0.87 ms to 1.22 ms. And Grafana's container ran on the same 4 cores. With telemetry on but no Grafana, `RATE=800` passed here, so neither one explains the difference alone. Same code, different conditions, different ceiling: write the conditions down next to every number you measure.
+Chapter 12 measured a lower knee, failing at `RATE=800`. Two things differed there. Telemetry was on, which in this chapter's runs raised the app's CPU per request at `RATE=100` from 0.89 ms to 1.22 ms. And Grafana's container ran on the same 4 cores. With telemetry on but no Grafana, `RATE=800` passed here, so telemetry alone doesn't explain it; this chapter didn't test Grafana's share. Same code, different conditions, different ceiling: write the conditions down next to every number you measure.
 
 ## How this shows up at work
 
@@ -201,7 +201,7 @@ Write them one at a time, and run the tests for each as you go:
 node --test --test-name-pattern="perSecond|storageBytes" estimate.test.mjs
 ```
 
-Then write `model`, which composes them into one estimate for a product. Its comment lists the inputs and the eight results. Two of the results are easy to get subtly wrong: `storageBytes` counts writes, not reads, and `servers` sizes for the peak reads and writes together.
+Then write `model`, which composes them into one estimate for a product. Its comment lists the inputs and the eight results. Two of the results are easy to get subtly wrong: `storageBytes` counts writes, not reads, and `servers` sizes for the peak reads and writes together. Three inputs need a word. `hotFraction` sizes the cache by the 80/20 rule of thumb, that a fifth of what's read gets most of the reads; it counts a note read twice as two reads, so the cache it gives is an upper bound. `spares` are servers beyond what the peak needs, so one can fail or be deployed without overloading the rest. And `peakEgressBytesPerSecond`, egress, is the bytes a second the reads send out at the peak, which a network or CDN bill charges for.
 
 <details><summary>Hint 1: parseQuantity</summary>
 
@@ -222,8 +222,9 @@ An estimate is a document people read, with its arithmetic in it. `check.mjs` re
 ```js
 // One row per claim: { name, claimed, computed, ok }, plus a `problem` when the claim can't be checked.
 // A claim is either a number or a string for parseQuantity. It's ok when it's within TOLERANCE of the
-// model's number: |claimed / computed - 1| <= TOLERANCE. A claim whose name isn't one of model()'s results
-// gets ok: false, computed: null and problem: `no such estimate: <name>`.
+// model's number: |claimed / computed - 1| <= TOLERANCE, or, when the model's number is 0, when it's 0
+// too. A claim whose name isn't one of model()'s own results (Object.hasOwn) gets ok: false, computed:
+// null and problem: `no such estimate: <name>`.
 export function check(markdown) {
   throw new Error('TODO: check');
 }
@@ -256,7 +257,7 @@ wait
 
 In those 30 seconds, k6 sent 30 × (100 + 10 + 0.2) = 3,306 requests. Divide each label's CPU seconds by that. The reference's sandbox printed `{"app":2.93,"postgres":4,"k6":2.32}`: 0.89 ms of app CPU, 1.2 ms of Postgres CPU and 0.70 ms of k6's own per request. Runs at 200 and 400 gave 0.82 to 0.83 ms for the app, so the cost per request barely depends on the rate, as the utilization law assumes.
 
-Now predict. Feed your demands to `maxThroughput`, with the app's one thread and your machine's cores for Postgres. `os.availableParallelism()` in Node tells you how many cores you have:
+Now predict, back in `labs/ch25-estimation/`. Feed your demands to `maxThroughput`, with the app's one thread and your machine's cores for Postgres. `os.availableParallelism()` in Node tells you how many cores you have:
 
 ```bash
 node -e "import('./estimate.mjs').then((m) => console.log(m.maxThroughput([
@@ -265,11 +266,11 @@ node -e "import('./estimate.mjs').then((m) => console.log(m.maxThroughput([
 ])))"
 ```
 
-Use your own numbers. With the reference's, it prints a ceiling of about 1,124 requests a second, with the app as the bottleneck. k6 and Postgres share the same machine's cores, so on a laptop the real ceiling can be lower: write down that the prediction ignores this.
+Use your own numbers. With the reference's numbers from this run, it prints a ceiling of about 1,124 requests a second, with the app as the bottleneck. The average of its runs at three rates, 0.85 ms, gives the 1,180 the lesson uses. k6 and Postgres share the same machine's cores, so on a laptop the real ceiling can be lower: write down that the prediction ignores this.
 
 ### Step 4: find the real knee
 
-Run k6 at rising rates, a minute each, and note the p99s and whether the thresholds pass. Start well below your prediction, and step up past it:
+From `notes-app/` again, run k6 at rising rates, a minute each, and note the p99s and whether the thresholds pass. Start well below your prediction, and step up past it:
 
 ```bash
 for R in 200 400 600 800 1000 1100 1200; do
@@ -300,7 +301,7 @@ Fill in the assumptions table first, with a reason for every input. Then work ou
 
 1. **Forget the peak factor.** `testdata/forgot-the-peak.md` claims the day's averages as the peak. `node check.mjs testdata/forgot-the-peak.md` prints `WRONG peakReadsPerSecond: you wrote 2315, the model says 6,944` and exits with 1. Servers sized for 2,315 a second would be about a third of what the busiest hour needs.
 2. **Forget the copies.** In a copy of `estimates/notes-app.md`, claim `"storageBytes": "73 TB"`, the data before replication. The checker prints `WRONG storageBytes: you wrote 73 TB, the model says 219 TB`. Replicas, backups and indexes each multiply storage, and they're the easiest inputs to leave out.
-3. **Measure the whole run.** Take the first snapshot before starting k6, and the second after it ends. The reference then measured 12.8 seconds of app CPU for 6,714 requests, 1.9 ms each, more than twice the 0.85 ms its windows gave, and a predicted ceiling of about 525 requests a second. Most of the difference is the 50 sign-ins in k6's setup. Each checks a password with scrypt, which is slow on purpose (Chapter 6): on their own, the 50 cost about 4.5 seconds of CPU, 90 ms each. Measure in a window of steady load.
+3. **Measure the whole run.** Take the first snapshot before starting k6 with `-e RATE=100 -e DURATION=1m`, and the second after it ends. The reference then measured 12.8 seconds of app CPU for 6,714 requests, 1.9 ms each, more than twice the 0.85 ms its windows gave, and a predicted ceiling of about 525 requests a second. Most of the difference is the 50 sign-ins in k6's setup. Each checks a password with scrypt, which is slow on purpose (Chapter 6): on their own, the 50 cost about 4.5 seconds of CPU, 90 ms each. Measure in a window of steady load.
 4. **Run past the ceiling.** At `RATE=1200`, k6 prints `level=error msg="thresholds on metrics 'http_req_duration{name:GET /notes/:id}, http_req_duration{name:GET /notes?limit}, http_req_duration{name:GET /notes?tag}, http_req_duration{name:POST /notes}' have been crossed"` and exits with 99. In the reference's run, every p99 was over 2 seconds, and k6 dropped 20,214 iterations, because its virtual users were all waiting for answers. Past the ceiling, the queue grows for as long as the load lasts.
 
 ## Check
@@ -325,7 +326,7 @@ By Little's law, 3,000 × 0.040 = 120 requests in progress at any moment. That's
 
 <details><summary>Answer</summary>
 
-Because latency rises long before a resource is 100% busy. With requests arriving at random, the time a request waits grows like ρ / (1 − ρ) times its service time: at 70% busy it waits about 2.3 times as long as its own work takes, at 90% about 9 times, and at 100% the queue grows without end. Running at about 70% keeps p99 flat and leaves room for a bad minute, a slow dependency, or a server lost in a deploy.
+Because latency rises long before a resource is 100% busy. With requests arriving at random, the time a request waits grows like ρ / (1 − ρ) times its service time: at 70% busy it waits about 2.3 times as long as its own work takes, at 90% about 9 times, and at 100% the queue grows without end. Running at about 70% keeps p99 within a few times its low-load value, and leaves room for a bad minute, a slow dependency, or a server lost in a deploy.
 
 </details>
 
@@ -347,7 +348,7 @@ Fan-out: how many followers each tweet reaches. Writing each tweet into every fo
 
 ## Hard problems
 
-**1. Put queueing into the model.** Add `waitSeconds(utilization, serviceSeconds)` to `estimate.mjs`, from the ρ / (1 − ρ) formula, and use it to predict the median latency of tag pages at each rate you ran in Step 4, from their latency at `RATE=100`. Done when your write-up has a table of predicted and measured medians at five rates, and says where the model stops matching and why: the app isn't one simple queue, and Postgres shares its cores.
+**1. Put queueing into the model.** Add `waitSeconds(utilization, serviceSeconds)` to `estimate.mjs`, from the ρ / (1 − ρ) formula, and use it to predict the average latency of tag pages at each rate you ran in Step 4, from their latency at `RATE=100`. Done when your write-up has a table of predicted and measured averages at five rates (k6's `avg`: the formula gives a mean, not a median), and says where the model stops matching and why: the app isn't one simple queue, and Postgres shares its cores.
 
 **2. Predict three copies.** Use `maxThroughput` to predict the ceiling of Chapter 13's stack: three app copies, Postgres, Redis and nginx on one machine, which all share its cores. Measure nginx's demand too. Then load-test it, with k6 against port 8080. Done when your prediction is within 25% of the measured knee, or your write-up names the resource that made them differ, with the numbers that show it.
 

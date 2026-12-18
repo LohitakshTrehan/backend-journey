@@ -16,8 +16,9 @@ export function jsonBlock(markdown) {
 
 // One row per claim: { name, claimed, computed, ok }, plus a `problem` when the claim can't be checked.
 // A claim is either a number or a string for parseQuantity. It's ok when it's within TOLERANCE of the
-// model's number: |claimed / computed - 1| <= TOLERANCE. A claim whose name isn't one of model()'s results
-// gets ok: false, computed: null and problem: `no such estimate: <name>`.
+// model's number: |claimed / computed - 1| <= TOLERANCE, or, when the model's number is 0, when it's 0
+// too. A claim whose name isn't one of model()'s own results (Object.hasOwn) gets ok: false, computed:
+// null and problem: `no such estimate: <name>`.
 export function check(markdown) {
   throw new Error('TODO: check');
 }
@@ -26,7 +27,7 @@ const BYTES = new Set(['storageBytes', 'peakEgressBytesPerSecond', 'cacheBytes']
 const show = (name, n) => (BYTES.has(name) ? formatBytes(n) + (name.endsWith('PerSecond') ? '/s' : '')
   : Number(n.toPrecision(4)).toLocaleString('en-US'));
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.filename === process.argv[1]) { // run as a command, not imported
   const rows = check(readFileSync(process.argv[2], 'utf8'));
   for (const r of rows) {
     if (r.problem) console.log(`WRONG ${r.name}: ${r.problem}`);

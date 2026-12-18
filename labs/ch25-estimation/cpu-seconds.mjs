@@ -59,7 +59,7 @@ export function used(before, now) {
   }));
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.filename === process.argv[1]) { // run as a command, not imported
   const args = process.argv.slice(2);
   const sinceAt = args.indexOf('--since');
   const before = sinceAt === -1 ? null : JSON.parse(readFileSync(args.splice(sinceAt, 2)[1], 'utf8'));
