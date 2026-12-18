@@ -19,6 +19,8 @@ services:
       toxiproxy: { condition: service_started }
 
   lgtm:
+    # The version whose Prometheus settings deploy/prometheus-gameday.yaml copies, with two lines added.
+    image: grafana/otel-lgtm:0.44.0
     ports: ["127.0.0.1:9090:9090"]   # Prometheus, for gameday.mjs to watch the alerts
     volumes:
       - ./deploy/prometheus-gameday.yaml:/otel-lgtm/prometheus.yaml:ro

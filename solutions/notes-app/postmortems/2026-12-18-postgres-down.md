@@ -10,7 +10,7 @@ During a planned game day, the app's connection to Postgres was cut for 90 secon
 
 ## Impact
 
-For 90 seconds, 100% of API requests failed: reading, listing and saving notes, and signing in, since sessions live in Postgres too. Over the whole 11-minute run, 27.3% of reads failed. At Chapter 25's 220 million requests a day, 90 seconds of a full outage would fail about 229,000 requests: 3.5% of the month's error budget of 6.6 million.
+For 90 seconds, 100% of API requests failed: reading, listing and saving notes, and signing in, since sessions live in Postgres too. Over the whole 5.5-minute run, 27.3% of reads failed. At Chapter 25's 220 million requests a day, 90 seconds of a full outage would fail about 229,000 requests: 3.5% of the month's error budget of 6.6 million.
 
 ## Timeline
 

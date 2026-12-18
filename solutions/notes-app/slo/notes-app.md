@@ -26,8 +26,8 @@ From the SRE workbook's multiwindow, multi-burn-rate alerts, for the availabilit
 
 | Alert | Fires when | Severity |
 | --- | --- | --- |
-| `NotesErrorBudgetBurn` | the burn rate is at least 14.4 over 1 hour and 5 minutes (2% of the budget in an hour), or at least 6 over 6 hours and 30 minutes (5% in six hours) | page |
-| `NotesErrorBudgetTicket` | the burn rate is at least 1 over 3 days and 6 hours (10% of the budget in three days) | ticket |
+| `NotesErrorBudgetBurn` | the burn rate is above 14.4 over 1 hour and 5 minutes (2% of the budget in an hour), or above 6 over 6 hours and 30 minutes (5% in six hours) | page |
+| `NotesErrorBudgetTicket` | the burn rate is above 1 over 3 days and 6 hours (10% of the budget in three days) | ticket |
 
 ## Error budget policy
 

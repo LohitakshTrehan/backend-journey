@@ -1,18 +1,27 @@
 # Chapter 38: unit tests for deploy/slo-rules.yaml, on made-up counters, one sample a minute.
 #   promtool test rules deploy/slo-rules.test.yaml
+# Each case runs as if Prometheus had scraped the counters for the minutes its values cover. The
+# alerts read the recording rules' results, so the ratios must be evaluated first: promtool runs the
+# groups in this order only when the test file says so.
 rule_files:
   - slo-rules.yaml
 evaluation_interval: 1m
+group_eval_order:
+  - notes-slo-ratios
+  - notes-slo-alerts
 tests:
-  # 600 requests a minute for 8 hours, then a full outage for 30 minutes, then all good again.
+  # 600 requests a minute for 8 hours, then a full outage from minute 480 to 510, then all good again.
+  # 429s are answers the SLO counts as good, and /health isn't part of it.
   - interval: 1m
     input_series:
       - series: 'http_server_request_duration_seconds_count{http_route="/notes/:id", http_response_status_code="200"}'
-        values: '0+600x480 288000x30 288000+600x120'
+        values: '0+600x480 288000x29 288600+600x120'
       - series: 'http_server_request_duration_seconds_count{http_route="/notes/:id", http_response_status_code="500"}'
-        values: '0x480 0+600x30 18000x120'
+        values: '0x480 600+600x29 18000x120'
+      - series: 'http_server_request_duration_seconds_count{http_route="/notes/:id", http_response_status_code="429"}'
+        values: '0+30x631' # rate-limited: not an error of the app
       - series: 'http_server_request_duration_seconds_count{http_route="/health", http_response_status_code="503"}'
-        values: '0+60x630' # health checks fail all along, but they aren't part of the SLO
+        values: '0+60x631' # health checks fail all along, but they aren't part of the SLO
     alert_rule_test:
       - eval_time: 470m
         alertname: NotesErrorBudgetBurn
@@ -31,6 +40,14 @@ tests:
       # Ten minutes after the errors stop, the fast window has cleared, but six hours with 5% of
       # the budget gone, and errors in the last 30 minutes, still page.
       - eval_time: 520m
+        alertname: NotesErrorBudgetBurn
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: The notes app is spending its error budget fast
+      # 25 minutes after, the last 30 minutes still hold 5 minutes of errors: still a page.
+      - eval_time: 535m
         alertname: NotesErrorBudgetBurn
         exp_alerts:
           - exp_labels:
@@ -71,3 +88,185 @@ tests:
       - eval_time: 20h
         alertname: NotesErrorBudgetBurn
         exp_alerts: []
+
+  # The same slow burn stops after 20 hours. Two hours later, the last hour is clean, but the last
+  # six hours still hold errors: the ticket stays open.
+  - interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{http_route="/notes", http_response_status_code="200"}'
+        values: '0+998x1200 1198600+1000x119'
+      - series: 'http_server_request_duration_seconds_count{http_route="/notes", http_response_status_code="502"}'
+        values: '0+2x1200 2400x119'
+    alert_rule_test:
+      - eval_time: 22h
+        alertname: NotesErrorBudgetTicket
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+            exp_annotations:
+              summary: The notes app is spending its error budget faster than it earns it
+
+  # After five hours of good traffic, a burn rate of 13, just under the fast alert's 14.4, for 70
+  # minutes. Six hours of it would page, but 70 minutes is too short to: no page.
+  - interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{http_route="/notes", http_response_status_code="200"}'
+        values: '0+10000x300 3009870+9870x69'
+      - series: 'http_server_request_duration_seconds_count{http_route="/notes", http_response_status_code="500"}'
+        values: '0x300 130+130x69'
+    alert_rule_test:
+      - eval_time: 370m
+        alertname: NotesErrorBudgetBurn
+        exp_alerts: []
+
+  # The same, at a burn rate of 15: the fast alert pages.
+  - interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{http_route="/notes", http_response_status_code="200"}'
+        values: '0+10000x300 3009850+9850x69'
+      - series: 'http_server_request_duration_seconds_count{http_route="/notes", http_response_status_code="500"}'
+        values: '0x300 150+150x69'
+    alert_rule_test:
+      - eval_time: 370m
+        alertname: NotesErrorBudgetBurn
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: The notes app is spending its error budget fast
+
+  # The same burn rate of 15 for only 50 minutes: the last hour burns at 12.5, under 14.4, and 50
+  # minutes have spent about 1.7% of the budget: no page yet.
+  - interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{http_route="/notes", http_response_status_code="200"}'
+        values: '0+10000x300 3009850+9850x49'
+      - series: 'http_server_request_duration_seconds_count{http_route="/notes", http_response_status_code="500"}'
+        values: '0x300 150+150x49'
+    alert_rule_test:
+      - eval_time: 350m
+        alertname: NotesErrorBudgetBurn
+        exp_alerts: []
+
+  # After five hours of good traffic, 25 minutes at a burn rate of 20: the last 5 and 30 minutes burn
+  # fast, but the last hour only at about 8, and 25 minutes have spent about 1.2% of the budget: no page yet.
+  - interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{http_route="/notes", http_response_status_code="200"}'
+        values: '0+10000x300 3009800+9800x24'
+      - series: 'http_server_request_duration_seconds_count{http_route="/notes", http_response_status_code="500"}'
+        values: '0x300 200+200x24'
+    alert_rule_test:
+      - eval_time: 325m
+        alertname: NotesErrorBudgetBurn
+        exp_alerts: []
+
+  # A burn rate of 5.5 for seven hours, just under the slow alert's 6: no page.
+  - interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{http_route="/notes", http_response_status_code="200"}'
+        values: '0+9945x420'
+      - series: 'http_server_request_duration_seconds_count{http_route="/notes", http_response_status_code="500"}'
+        values: '0+55x420'
+    alert_rule_test:
+      - eval_time: 420m
+        alertname: NotesErrorBudgetBurn
+        exp_alerts: []
+
+  # A burn rate of 6.5 for seven hours: the slow alert pages.
+  - interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{http_route="/notes", http_response_status_code="200"}'
+        values: '0+9935x420'
+      - series: 'http_server_request_duration_seconds_count{http_route="/notes", http_response_status_code="500"}'
+        values: '0+65x420'
+    alert_rule_test:
+      - eval_time: 420m
+        alertname: NotesErrorBudgetBurn
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: The notes app is spending its error budget fast
+
+  # A burn rate of 0.9 for three days and more, just under the ticket's 1: no ticket. The ticket reads
+  # only the 3-day and 6-hour ratios, so a sample every 5 minutes is enough, and quicker to test.
+  - interval: 5m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{http_route="/notes", http_response_status_code="200"}'
+        values: '0+49955x880'
+      - series: 'http_server_request_duration_seconds_count{http_route="/notes", http_response_status_code="500"}'
+        values: '0+45x880'
+    alert_rule_test:
+      - eval_time: 4400m
+        alertname: NotesErrorBudgetTicket
+        exp_alerts: []
+
+  # A burn rate of 1.1 for three days and more: a ticket.
+  - interval: 5m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{http_route="/notes", http_response_status_code="200"}'
+        values: '0+49945x880'
+      - series: 'http_server_request_duration_seconds_count{http_route="/notes", http_response_status_code="500"}'
+        values: '0+55x880'
+    alert_rule_test:
+      - eval_time: 4400m
+        alertname: NotesErrorBudgetTicket
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+            exp_annotations:
+              summary: The notes app is spending its error budget faster than it earns it
+
+  # Three good days, then 12 hours at a burn rate of 2. The last six hours burn at 2, but the last
+  # three days only at about 0.33: no ticket yet.
+  - interval: 5m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{http_route="/notes", http_response_status_code="200"}'
+        values: '0+50000x864 43249900+49900x143'
+      - series: 'http_server_request_duration_seconds_count{http_route="/notes", http_response_status_code="500"}'
+        values: '0x864 100+100x143'
+    alert_rule_test:
+      - eval_time: 5040m
+        alertname: NotesErrorBudgetTicket
+        exp_alerts: []
+
+  # After six hours of good traffic, a four-minute burst in which 30% of requests fail, a burn rate of
+  # 300. The last hour burns at 20 and the last 5 minutes far faster: a page. Six minutes after the
+  # burst, the 5-minute window is clean, so the page stops; six hours have spent too little to page.
+  - interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{http_route="/notes", http_response_status_code="200"}'
+        values: '0+1000x360 360700+700x3 363800+1000x20'
+      - series: 'http_server_request_duration_seconds_count{http_route="/notes", http_response_status_code="500"}'
+        values: '0x360 300+300x3 1200x20'
+    alert_rule_test:
+      - eval_time: 364m
+        alertname: NotesErrorBudgetBurn
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: The notes app is spending its error budget fast
+      - eval_time: 370m
+        alertname: NotesErrorBudgetBurn
+        exp_alerts: []
+
+  # Health checks, which aren't part of the SLO, outnumber the app's requests about 17 to 1. 2% of the
+  # app's requests fail, a burn rate of 20: the page fires, with /health in neither half of the ratio.
+  - interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{http_route="/notes", http_response_status_code="200"}'
+        values: '0+588x120'
+      - series: 'http_server_request_duration_seconds_count{http_route="/notes", http_response_status_code="500"}'
+        values: '0+12x120'
+      - series: 'http_server_request_duration_seconds_count{http_route="/health", http_response_status_code="200"}'
+        values: '0+10000x120'
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: NotesErrorBudgetBurn
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: The notes app is spending its error budget fast
