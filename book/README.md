@@ -48,7 +48,8 @@ This folder is a Markdown snapshot of the living book at https://claude.ai/artif
   35. [Search and autocomplete: inverted indexes, BM25 and an index fed by events](part-4-system-design/35-search-and-autocomplete.md)
   36. [Media upload and CDN: presigned uploads, thumbnails and a caching edge](part-4-system-design/36-media-upload-and-cdn.md)
   37. [Batch and stream processing: MapReduce, windows and watermarks](part-4-system-design/37-batch-and-stream-processing.md)
+  38. [Reliability and operations: timeouts, breakers, SLOs and postmortems](part-4-system-design/38-reliability-and-operations.md)
 
-Chapters 38 and 39 of Part IV, and Parts V to VII (Chapters 40 to 60), are not written yet. [Start here](00-start-here.md) lists them all.
+Chapter 39 of Part IV, and Parts V to VII (Chapters 40 to 60), are not written yet. [Start here](00-start-here.md) lists them all.
 
 Known gaps and corrections: [ERRATA.md](ERRATA.md).

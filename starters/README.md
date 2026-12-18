@@ -118,4 +118,10 @@ cd notes-app && npm install @aws-sdk/client-s3@3.1193.0 @aws-sdk/s3-request-pres
 docker compose -f compose.media.yaml up -d --wait
 ```
 
+**Chapter 38** adds the resilience and SLO starters, a circuit breaker for the cache's Redis calls, the SLO's Prometheus rules and their promtool tests, the game day (a Compose file that adds toxiproxy and loads the rules into Prometheus, its configs in `deploy/` and `gameday.mjs`), the SLO document, the postmortem template and checker, and the tests. You add the breaker to `server.mjs`, as the chapter shows. It needs no new packages; the promtool test runs only with `PROMTOOL` set:
+
+```bash
+cp -R starters/ch38/. notes-app/
+```
+
 Each chapter in the book says which of these files are complete and which you finish.

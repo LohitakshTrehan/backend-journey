@@ -1,0 +1,25 @@
+# Chapter 38: a game day on Chapter 13's stack. toxiproxy sits between the app and Redis and Postgres,
+# so gameday.mjs can slow them down or cut them off, and Prometheus in the lgtm container evaluates
+# the SLO's rules. From notes-app/:
+#   docker compose -f compose.yaml -f compose.gameday.yaml up --build -d --wait
+# REDIS_GUARD=true before the command puts Chapter 38's circuit breaker in front of the cache.
+services:
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.12.0
+    command: ["-host=0.0.0.0", "-config=/config/toxiproxy.json"]
+    ports: ["127.0.0.1:8474:8474"]   # its API, which gameday.mjs calls
+    volumes: ["./deploy/toxiproxy.json:/config/toxiproxy.json:ro"]
+
+  app:
+    environment:
+      DATABASE_URL: postgres://postgres:dev-only-password@toxiproxy:15432/notes
+      REDIS_URL: redis://toxiproxy:16379
+      REDIS_GUARD: ${REDIS_GUARD:-false}
+    depends_on:
+      toxiproxy: { condition: service_started }
+
+  lgtm:
+    ports: ["127.0.0.1:9090:9090"]   # Prometheus, for gameday.mjs to watch the alerts
+    volumes:
+      - ./deploy/prometheus-gameday.yaml:/otel-lgtm/prometheus.yaml:ro
+      - ./deploy/slo-rules.yaml:/otel-lgtm/slo-rules.yaml:ro

@@ -50,6 +50,7 @@ DIAGRAMS = {
     'A reindex builds the next generation beside the live one': 'ch35-reindex.png',
     'The bytes go straight to the store': 'ch36-media.png',
     'Each reduce task reads one file from every map task': 'ch37-mapreduce.png',
+    'A circuit breaker has three states': 'ch38-breaker.png',
 }
 
 
@@ -152,6 +153,7 @@ LINKS = {
             ('35 \u00b7 Search and autocomplete', '35-search-and-autocomplete.md'),
             ('36 \u00b7 Media upload and CDN', '36-media-upload-and-cdn.md'),
             ('37 \u00b7 Batch and stream processing', '37-batch-and-stream-processing.md'),
+            ('38 \u00b7 Reliability and operations', '38-reliability-and-operations.md'),
         ]
     ],
 }

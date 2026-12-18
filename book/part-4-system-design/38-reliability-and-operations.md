@@ -1,0 +1,580 @@
+# 38 · Reliability and operations: timeouts, breakers, SLOs and postmortems
+
+A reliable service still fails, but a slow or broken dependency costs it little, its own alerts find the problem before users report it, and every outage leaves it stronger. Over two weeks you'll build the patterns that contain a failure, write the notes app's SLO with burn-rate alerts, then break the app on purpose and write the postmortem.
+
+## You already know this
+
+The frontend has the same problems, on a smaller scale:
+
+| On the frontend | In a service |
+| --- | --- |
+| `fetch(url, { signal: AbortSignal.timeout(5000) })` | A timeout on every call to a dependency |
+| A "Try again" button that waits longer each time | Retries with backoff, and a budget so they can't multiply the load |
+| A React error boundary, so one broken widget doesn't blank the page | A bulkhead: one dependency's trouble stays in its own pool |
+| A service worker serving the cached page while offline | A fallback: degrade instead of failing |
+| A performance budget in Lighthouse | An error budget: how much failure the month can afford |
+| An error-tracking alert when errors spike | A burn-rate alert on the SLO |
+| A retro after a bad release | A blameless postmortem |
+
+## How one dependency takes down a service
+
+A dependency that's slow does more damage than one that's down. A dead Redis refuses each connection at once, and the caller moves on. A Redis that answers in 5 seconds instead of 5 ms holds every caller for 5 seconds. Chapter 25's `inFlight` gives the cost: requests in flight are the arrival rate times the time each one takes. At 40 requests a second, 5 ms means 0.2 requests in flight; 5 seconds means 200. The connection pool, the memory and the open sockets fill, and requests that never needed Redis wait behind them.
+
+Retries make it worse. Each retry is another request to a dependency that's already struggling, so the load rises just as capacity falls. If every layer of a three-layer stack tries each call up to four times, one user request can become 4 × 4 × 4 = 64 calls at the bottom, as the SRE book's chapter on cascading failures works out. Failures that spread like this, one fault setting off the next, are *cascading failures* (Ref: DDIA: chapter 1 page 9).
+
+Four patterns contain them, and each answers one question:
+
+| Pattern | The question it answers | In the lab |
+| --- | --- | --- |
+| Timeout | How long will I wait? | `withTimeout` |
+| Retry budget | How many extra calls may retries add? | `createRetryBudget` |
+| Circuit breaker | Should I call at all right now? | `createCircuitBreaker` |
+| Bulkhead | How many calls may wait on this one dependency? | `createBulkhead` |
+
+## Timeouts
+
+Every call over a network needs a timeout, because the network can't tell you whether an answer is coming. A request that got no answer may have been lost, may be queued, or may have been processed with the answer lost (Ref: DDIA: chapter 8 page 278-279). No timeout is right for every case (Ref: DDIA: chapter 8 page 281): too long, and callers pile up; too short, and you give up on calls that would have succeeded, and retry them, adding load.
+
+A good start is the dependency's own latency, measured over a long period: pick a percentile you can afford to give up on, such as the 99.9th, and wait somewhat longer than that (Ref: DDIA: chapter 8 page 284). Chapter 8's cache waits 50 ms for Redis, which normally answers in under 1 ms. Three ways to set timeouts:
+
+**A fixed timeout per call.** Example: the cache's 50 ms for every Redis command.
+
+- Pros: simple, and easy to reason about.
+- Cons: blind to the caller's own deadline: a request with 20 ms left still waits 50 for Redis.
+
+**A deadline that travels with the request.** Example: a request arrives with 2 seconds to live. It spends 300 ms, then calls the next service with 1.7 seconds left. gRPC sends a deadline with every call, and a server that hands its incoming context to its own calls passes the deadline on.
+
+- Pros: no work continues after the user has given up.
+- Cons: every service must pass it on, and clocks or headers must agree on what it means.
+
+**An adaptive timeout,** from latency you measured. Example: TCP's retransmission timeout follows the round trips it sees (Ref: DDIA: chapter 8 page 284).
+
+- Pros: follows the dependency as it changes.
+- Cons: a dependency that slows down gradually teaches it to wait longer and longer.
+
+A timeout frees the caller, not the work. When `withTimeout` gives up, the query or HTTP request it started may still be running, and holding a connection. Pass the timeout's `AbortSignal` on to anything that accepts one, such as `fetch`, so the work stops too.
+
+## Retries, and a budget for them
+
+Retry only what can succeed the second time and is safe to repeat: a timeout or a 503, not a 400; a `GET`, or a `POST` with Chapter 10's idempotency key. Spread retries with Chapter 28's jittered backoff, so clients don't all return at once. Then cap them, three ways:
+
+**A cap per request.** Example: the SRE book's three attempts per request.
+
+- Pros: simple, and bounds the damage of one request.
+- Cons: when everything fails, load still multiplies by the number of attempts, at every layer.
+
+**A budget per client, as a ratio.** Example: the SRE book's rule that retries stay below 10% of a client's requests, or Finagle's default of about 20% plus 10 retries a second. The lab's `createRetryBudget` counts first attempts over a sliding window, allows retries up to `ratio` of them plus a floor of `minPerSecond`, and refuses the rest.
+
+- Pros: when a dependency fails completely, retries add at most 10% to its load, not 200%; when it fails now and then, every failure can still be retried.
+- Cons: the window and the counts are more state to keep, and a quiet client needs the floor.
+
+**A token bucket for retries.** Example: gRPC's retry throttling. Each failure takes a token and each success adds a fraction of one, and retries stop while fewer than half the tokens remain.
+
+- Pros: one number of state, and it recovers as successes return.
+- Cons: harder to reason about as a share of traffic.
+
+## Circuit breakers
+
+A breaker stops calling a dependency that's failing, so callers stop waiting on it and it gets a chance to recover. Chapter 8's Hard problem 3 sketched one for the cache; this chapter builds it fully.
+
+![A circuit breaker has three states](../images/ch38-breaker.png)
+
+It has three states. **Closed**, it lets calls through and records how they ended over the last `windowMs`. Once at least `minimumCalls` are recorded and `failureRate` of them failed, it **opens**: every call is refused at once, without touching the dependency. After `openMs` it's **half-open**: one call goes through as a probe while the rest are still refused. If the probe succeeds the breaker closes, and if it fails it opens again.
+
+Three ways to decide when to open:
+
+**Consecutive failures.** Example: Chapter 8's sketch, 5 errors within 10 seconds.
+
+- Pros: the simplest state.
+- Cons: under heavy traffic, 5 failures is a tiny share; under light traffic, it may take minutes to see 5.
+
+**A failure rate over a count of calls.** Example: half of the last 20 calls.
+
+- Pros: adapts to traffic.
+- Cons: under light traffic, the last 20 calls may be from an hour ago.
+
+**A failure rate over a time window,** the lab's. Example: half of the calls in the last 10 seconds, if there were at least 10.
+
+- Pros: reflects only recent behavior, and `minimumCalls` keeps one failure from tripping it at night.
+- Cons: two settings to tune instead of one.
+
+What counts as a failure matters as much. A timeout or a 503 says the dependency is in trouble; a 404 says it works and the thing isn't there, so `isFailure` decides. A call that started before the breaker last changed state measured the old state, so the lab's breaker ignores it when it ends.
+
+A breaker needs a fallback: what does a refused call do instead? The lab's cache treats a refusal as a miss and reads Postgres, which is the right fallback for a cache. A recommendation service might return a default list, and a payment can only fail. Each copy of the app has its own breaker, so copies open and close at slightly different times. That's usually fine, and it's simpler than sharing state through the very systems that might be failing.
+
+## Bulkheads
+
+Ships are split into watertight compartments, so one hole floods one compartment. A bulkhead in software gives each dependency its own limited pool of connections or concurrent calls, so a slow one fills its own pool and leaves the rest free. Chapter 28's concurrency limit is a bulkhead for incoming requests; the lab's `createBulkhead` limits outgoing calls, with a short queue. Two kinds:
+
+**A semaphore, the lab's.** Example: at most 10 calls to the thumbnail service at once, 20 waiting, and the rest refused.
+
+- Pros: costs nothing, and works in one Node process.
+- Cons: a call stuck forever holds its slot forever, so it needs a timeout inside it.
+
+**Separate pools of workers, or separate processes.** Example: Chapter 36's thumbnail worker runs in its own process, so a huge image can't take memory from the web server.
+
+- Pros: real isolation of memory and CPU.
+- Cons: more processes to run, and capacity that sits idle in one pool while another is full.
+
+The lab's `resilient` puts the patterns together in an order that makes each one useful. The retry loop, with its budget, is outside. A refusal from a full bulkhead or an open breaker is never retried, since retrying would only add load. Inside it, the bulkhead comes before the breaker, so waiting for a slot doesn't count as a failure of the dependency. The timeout applies to each attempt.
+
+The game day measured the breaker on the notes app's cache. With Redis made 300 ms slow, every read waited out the cache's 50 ms timeout twice, once to get and once to set, and the median read went from 7 ms to 109 ms. With the breaker in front of Redis, the median stayed at 7 ms. The 99th percentile was 58 ms: each copy sent one probe every 5 seconds, and each probe waited out its timeout.
+
+## SLIs, SLOs and error budgets
+
+Chapter 25 promised an SLO for the notes app. Three terms first:
+
+- A **service level indicator** (SLI) is a measurement of how users are served, best written as a ratio of good events to all events. Example: the proportion of API requests answered without a 5xx.
+- A **service level objective** (SLO) is a target for an SLI over a period. Example: 99.9% over a rolling 30 days (Ref: DDIA: chapter 1 page 15).
+- The **error budget** is what the objective leaves over: 0.1% of requests may fail. At Chapter 25's 220 million requests a day, that's 6.6 million failed requests in 30 days, or 43 minutes and 12 seconds of a total outage.
+
+The budget turns reliability into a number both sides of an argument can use. While budget remains, the team ships features and takes risks, such as a database migration. When it's spent, releases stop except for fixes, until it recovers. 100% is the wrong target. The SRE book notes that each step closer to it can cost up to 100 times more than the step before, and that a user on a phone that works 99% of the time can't tell 99.99% from 99.999%.
+
+The notes app's SLO lives in `slo/notes-app.md`: availability at 99.9%, and 99% of `GET /notes/:id` within 250 ms, chosen because 250 ms is a bucket boundary of Chapter 11's histogram. Two ways to count:
+
+**Count requests,** the lab's. Example: 99.9% of requests in 30 days get no 5xx.
+
+- Pros: a busy hour counts for more than a quiet one, as it does for users.
+- Cons: a short outage at night costs little budget, though some users still saw it.
+
+**Count good minutes.** Example: Chapter 25's "p99 under 200 ms in 99.9% of the 5-minute windows each month".
+
+- Pros: easy to explain as time, and every window counts the same.
+- Cons: a window just over the threshold counts as fully bad, and the result depends on the window's length.
+
+Where you measure matters too. The app's own metrics, the lab's choice, miss requests that never reached the app, such as nginx being down. A load balancer's logs catch those, and a prober that calls the app from outside catches DNS and network failures as well (Hard problem 4).
+
+## Alerting on the SLO
+
+An alert should page a person only when the SLO is at risk, and soon enough to save it. Four ways to write one, from Google's SRE workbook:
+
+**Error rate above the SLO, over a short window.** Example: page when more than 0.1% of the last 10 minutes' requests failed.
+
+- Pros: fast.
+- Cons: pages on blips that cost almost no budget: at 0.2% for 10 minutes, a 30-day budget barely notices.
+
+**Burn rate over one window.** The burn rate is how fast errors spend the budget: the error rate divided by the rate the objective allows. A burn rate of 1 spends the whole budget in exactly 30 days. Example: page when the burn rate over the last hour is above 14.4, which spends 2% of the month's budget in that hour.
+
+- Pros: pages only on what matters to the budget.
+- Cons: slow to stop: an hour of errors keeps the hourly rate high for an hour after they end.
+
+**Burn rate over two windows.** Example: page when the burn rate is above 14.4 over both the last hour and the last 5 minutes. The short window, a twelfth of the long one, makes the alert stop about 5 minutes after the errors do.
+
+- Pros: pages on what matters, and stops soon after it's over.
+- Cons: still misses a slow burn that never reaches 14.4.
+
+**Several burn rates, each over two windows,** the workbook's recommendation and the lab's:
+
+| Severity | Long window | Short window | Burn rate | Budget spent |
+| --- | --- | --- | --- | --- |
+| Page | 1 hour | 5 minutes | 14.4 | 2% |
+| Page | 6 hours | 30 minutes | 6 | 5% |
+| Ticket | 3 days | 6 hours | 1 | 10% |
+
+- Pros: a full outage pages in about a minute; a slow leak opens a ticket in a day or two; neither pages for blips.
+- Cons: five windows to compute, and the rules are hard to get right without tests.
+
+The arithmetic for a full outage: with 99.9%, the hourly error rate passes 14.4 × 0.1% = 1.44% after 0.864 minutes of every request failing, about 52 seconds. The lab's `createSloMonitor` computes these rates in code, tested on simulated time, and `deploy/slo-rules.yaml` writes the same rules for Prometheus, tested with `promtool test rules`.
+
+## Game days
+
+A *game day* breaks part of the system on purpose, at a planned time, to learn how it fails and whether the alerts and the people respond. It starts with a hypothesis, such as "if Redis gets slow, reads stay fast because the breaker opens", a limit on the damage, and a way to stop at once. Three ways to break things:
+
+**A fault-injecting proxy,** the lab's. Example: toxiproxy between the app and Redis, adding 300 ms to every reply, or refusing every connection to Postgres.
+
+- Pros: precise and repeatable, and it needs no change to the app.
+- Cons: only breaks the network paths you routed through it.
+
+**Killing instances.** Example: Netflix's Chaos Monkey kills production processes at random, without warning, so the fault tolerance is exercised all the time (Ref: DDIA: chapter 1 page 7).
+
+- Pros: tests the real system, all the time, so recovery has to be automatic.
+- Cons: needs a mature system; started too early, it just causes outages.
+
+**A rehearsal on paper.** Example: a tabletop exercise, where the team talks through "the primary database is gone: what do we do?"
+
+- Pros: costs an hour and no risk, and finds missing runbooks and access.
+- Cons: tests what people think happens, not what does.
+
+The lab's second game day cut the app off from Postgres for 90 seconds. Every API request failed, quickly, at about 5 ms each, so nothing piled up. Prometheus fired the page 32 seconds after the cut. That's the time for the app's metrics to arrive, every 10 seconds, for the new error counter to have two samples to compute a rate from, and for the rule's next evaluation, every 15 seconds. The page was still firing 12 minutes after recovery, held on by its 6-hour and 30-minute clause, as designed: that clause lets go once the outage leaves its 30-minute window, as the promtool tests check.
+
+## Postmortems
+
+After an incident, the team writes down what happened, why, and what will change. Google's SRE book makes it *blameless*: it describes what the system allowed, never who was at fault. People who fear blame hide what they did, and the causes stay. "The deploy script let a config with no database host through" leads to a check in the script; "an engineer forgot the host" leads to nothing but a more careful engineer, until the next one.
+
+A postmortem has a summary, the impact in numbers, a timeline, root causes, the trigger, how it was detected and resolved, and action items, each with a type, an owner and a priority. It ends with lessons: what went well, what went wrong, and where you got lucky. The lab's `postmortems/check.mjs` checks the structure, that the timeline is in order and agrees with the stated time to detect and to mitigate, and the language. It can't check that the causes are right; a review by people who weren't there does that.
+
+## What the lab builds
+
+The lab adds to the notes app, from the end of Chapter 36, without changing any earlier file but the lines you add to `server.mjs`:
+
+- `resilience.mjs`: `withTimeout`, `createRetryBudget`, `createCircuitBreaker` and `createBulkhead`, which you write, and `resilient`, which puts them together, complete.
+- `guard-redis.mjs`: the cache's Redis calls behind a breaker, complete; you wire it in.
+- `slo.mjs`: `errorBudget`, `burnRate` and `createSloMonitor`, which you write; the alert table, complete.
+- `deploy/slo-rules.yaml`: the SLI ratios, complete, and the two alerts, which you write; `deploy/slo-rules.test.yaml`, complete.
+- `compose.gameday.yaml`, `deploy/toxiproxy.json`, `deploy/prometheus-gameday.yaml` and `gameday.mjs`: the game day, complete.
+- `slo/notes-app.md`: the SLO itself; `postmortems/TEMPLATE.md` and `postmortems/check.mjs`, complete.
+
+## Read alongside
+
+**Core, this week:**
+
+- **Google's SRE book**, free online: [Service Level Objectives](https://sre.google/sre-book/service-level-objectives/) and [Postmortem Culture: Learning from Failure](https://sre.google/sre-book/postmortem-culture/). Its workbook: [Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/), where the burn-rate table comes from.
+- **DDIA** chapter 1, "Reliability", page 6-10, and "Describing Performance", page 13-17, on percentiles and SLOs; chapter 8, "Unreliable Networks", page 277-287, on detecting faults and choosing timeouts.
+- **AlgoMaster** System Design: [Availability](https://algomaster.io/learn/system-design/availability), [Reliability](https://algomaster.io/learn/system-design/reliability), [Circuit Breaker Pattern](https://algomaster.io/learn/system-design/circuit-breaker-pattern) and [Bulkhead Pattern](https://algomaster.io/learn/system-design/bulkhead-pattern). Microservices: [Timeouts, Retries, and Exponential Backoff](https://algomaster.io/learn/microservices/timeouts-retries-backoff) and [Cascading Failures and How to Prevent Them](https://algomaster.io/learn/microservices/cascading-failures). API Design: [SLIs, SLOs, and Error Budgets](https://algomaster.io/learn/api-design/slis-slos-and-error-budgets).
+- **Free:** the AWS Builders' Library's [Timeouts, retries, and backoff with jitter](https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/).
+
+**Go deeper:**
+
+- **Google's SRE book:** [Embracing Risk](https://sre.google/sre-book/embracing-risk/), [Handling Overload](https://sre.google/sre-book/handling-overload/), [Addressing Cascading Failures](https://sre.google/sre-book/addressing-cascading-failures/) and an [Example Postmortem](https://sre.google/sre-book/example-postmortem/). Its workbook: [Implementing SLOs](https://sre.google/workbook/implementing-slos/), an [Example Error Budget Policy](https://sre.google/workbook/error-budget-policy/) and [Postmortem Culture](https://sre.google/workbook/postmortem-culture/).
+- **DDIA** chapter 8, "Faults and Partial Failures", page 274-277.
+- **AlgoMaster** Microservices: [Circuit Breaker Pattern](https://algomaster.io/learn/microservices/circuit-breaker), [Bulkhead Pattern](https://algomaster.io/learn/microservices/bulkhead-pattern) and [Graceful Degradation and Fallbacks](https://algomaster.io/learn/microservices/graceful-degradation). System Design: [Alerts and Monitoring](https://algomaster.io/learn/system-design/alert-monitoring). Computer Networks: [Circuit Breakers](https://algomaster.io/learn/computer-networks/circuit-breakers) and [Retry Strategies and Exponential Backoff](https://algomaster.io/learn/computer-networks/retries-and-backoff). Practice: [Simulate a Circuit Breaker](https://algomaster.io/practice/system-design/simulate-a-circuit-breaker) and [Calculate System Availability](https://algomaster.io/practice/system-design/calculate-system-availability).
+- **Free:** Martin Fowler's [CircuitBreaker](https://martinfowler.com/bliki/CircuitBreaker.html). Microsoft's [Bulkhead pattern](https://learn.microsoft.com/en-us/azure/architecture/patterns/bulkhead) and [Circuit Breaker pattern](https://learn.microsoft.com/en-us/azure/architecture/patterns/circuit-breaker). Finagle's [client guide](https://twitter.github.io/finagle/guide/Clients.html), on its retry budget, and gRPC's [Retry](https://grpc.io/docs/guides/retry/) guide, on retry throttling. Prometheus's [Unit testing for rules](https://prometheus.io/docs/prometheus/latest/configuration/unit_testing_rules/). The [Principles of Chaos Engineering](https://principlesofchaos.org/).
+
+## Lab
+
+The lab extends the notes app, from the end of Chapter 36. Copy the starter in; it needs no new packages:
+
+```bash
+cp -R starters/ch38/. notes-app/
+cd notes-app
+node --test test/ch38.test.mjs
+```
+
+The starter has these files:
+
+- `resilience.mjs`: `withTimeout`, `createRetryBudget`, `createCircuitBreaker` and `createBulkhead`, which you write; `ResilienceError`, `isRetryable` and `resilient`, complete
+- `slo.mjs`: `errorBudget`, `burnRate` and `createSloMonitor`, which you write; `BURN_RATE_ALERTS`, complete
+- `deploy/slo-rules.yaml`: the error ratios, complete, and the alerts, which you write
+- `guard-redis.mjs`, `gameday.mjs`, `compose.gameday.yaml`, `deploy/slo-rules.test.yaml`, `deploy/toxiproxy.json`, `deploy/prometheus-gameday.yaml`, `slo/notes-app.md`, `postmortems/TEMPLATE.md` and `postmortems/check.mjs`: complete
+- `test/ch38.test.mjs`: 16 tests, on fake clocks and fakes, with no Postgres or Redis
+- `test/ch38-promtool.test.mjs`: 1 test, which runs only when `PROMTOOL` names a promtool command
+
+All 16 tests fail at the start. Week 1 is Steps 1 to 5; week 2 is Steps 6 to 9.
+
+### Step 1: timeouts
+
+Write `withTimeout` in `resilience.mjs`:
+
+```js
+// Runs fn(signal) and gives up after ms: it rejects with a ResilienceError whose code is 'timeout',
+// and aborts the signal it passed to fn, with that error as the reason, so fn can stop its work. If
+// the caller's own signal aborts first, it rejects at once with that signal's reason. Either way, no
+// timer or listener is left behind once it settles.
+export async function withTimeout(fn, ms, { signal } = {}) {
+  throw new Error('withTimeout is not written yet (Step 1)');
+}
+```
+
+Race `fn`'s promise against a timer. When the timer wins, abort the controller you passed to `fn`, then reject with `new ResilienceError('timeout', ...)`. Listen for the caller's signal too, and clean up in `finally`: clear the timer and remove the listener, whichever way it ended.
+
+<details><summary>Hint 1: one promise for both ways to stop</summary>
+
+Make one promise that only rejects: from the timer, or from an `abort` listener on the caller's signal. Then `Promise.race([Promise.resolve().then(() => fn(controller.signal)), stop])`. Calling `fn` inside `then` turns a synchronous throw, or a plain value, into a promise too.
+
+</details>
+
+<details><summary>Hint 2: an already aborted signal</summary>
+
+Check `signal?.aborted` first, and throw `signal.reason` before calling `fn`: an `abort` listener added after the abort never fires.
+
+</details>
+
+After this step, 3 tests pass. The first counts Node's pending timers with `process.getActiveResourcesInfo()`, so a timer left behind fails it.
+
+### Step 2: a retry budget
+
+Write `createRetryBudget`:
+
+```js
+// A retry budget, as Finagle and the SRE book describe it: retries may add at most `ratio` to the
+// requests of the last windowMs, plus a floor of minPerSecond so a quiet client can still retry.
+// recordRequest() counts a first attempt. tryRetry() says whether one more retry fits, and counts
+// it if so. Without a budget, every client retrying three times turns an overloaded server's 1,000
+// requests a second into 4,000.
+export function createRetryBudget({ ratio = 0.1, minPerSecond = 1, windowMs = 10_000, now = Date.now } = {}) {
+  throw new Error('createRetryBudget is not written yet (Step 2)');
+}
+```
+
+Keep the times of first attempts and of retries in two arrays, oldest first. Before each decision, drop the entries at or before `now() - windowMs`. A retry is allowed if, counting it, the retries stay within `minPerSecond * windowMs / 1000 + ratio * requests`.
+
+<details><summary>Hint: what stats returns</summary>
+
+`{ requests, retries, allowed }`: the counts still in the window, and the allowance they give, after pruning. A refused retry isn't added.
+
+</details>
+
+After this step, 5 tests pass.
+
+### Step 3: a circuit breaker
+
+Write `createCircuitBreaker`:
+
+```js
+// A circuit breaker. Closed, it lets calls through and remembers how each of the last windowMs ended.
+// Once at least minimumCalls are in the window and failureRate of them failed, it opens: every call
+// is refused at once with code 'breaker_open', so a broken dependency costs nothing and gets a rest.
+// After openMs it is half-open: one call goes through as a probe, and the others are still refused.
+// If the probe succeeds, the breaker closes with an empty window; if it fails, it opens again.
+// isFailure(err) decides which errors count: a 404 means the dependency works. A call that started
+// before the breaker last changed state doesn't count when it ends: it measured the old state.
+export function createCircuitBreaker({
+  failureRate = 0.5,
+  minimumCalls = 10,
+  windowMs = 10_000,
+  openMs = 5_000,
+  isFailure = () => true,
+  now = Date.now,
+  onStateChange = () => {},
+} = {}) {
+  throw new Error('createCircuitBreaker is not written yet (Step 3)');
+}
+```
+
+Keep the state, when it opened, whether a probe is running, a list of `{ at, failed }` outcomes, and a `generation` counter that goes up on every change of state. `state()` turns open into half-open once `openMs` has passed, so time moves the breaker even when nobody calls. `call(fn)` refuses while open, or while half-open with a probe running; otherwise it records the call's outcome, but only if the generation is still the one it started in.
+
+<details><summary>Hint 1: one place that changes state</summary>
+
+Write `moveTo(next)`: it sets the state, adds one to the generation, empties the outcomes, notes the time if it's opening, and calls `onStateChange(from, next)`. Every transition goes through it, so none forgets a step.
+
+</details>
+
+<details><summary>Hint 2: the probe</summary>
+
+In half-open, set `probing = true`, run `fn`, and clear `probing` in `finally`. On success move to closed. On an error, move to open if `isFailure(err)` says it counts, and to closed if not: a 404 proves the dependency answers. Either way, rethrow it.
+
+</details>
+
+After this step, 11 tests pass: the breaker's 4, and 2 that use it. `resilient` retries timeouts within the budget, and the guarded cache stops calling a slow fake Redis.
+
+### Step 4: a bulkhead
+
+Write `createBulkhead`:
+
+```js
+// A bulkhead: at most `limit` calls run at once, and at most `queue` more wait for a slot, in order.
+// Any more are refused at once with code 'bulkhead_full'. Give each dependency its own, so a slow
+// one fills only its own slots and leaves the rest of the app its connections, memory and time.
+export function createBulkhead({ limit, queue = 0 }) {
+  throw new Error('createBulkhead is not written yet (Step 4)');
+}
+```
+
+Count the calls running. If there's room, run. If not and the queue has room, wait on a promise whose `resolve` you push onto the queue. Otherwise throw `bulkhead_full`. When a call ends, either way, hand its slot to the first waiter, or count one fewer running.
+
+After this step, 12 tests pass.
+
+### Step 5: guard the cache, and break Redis
+
+Add the breaker to the cache in `server.mjs`. Import the two modules, and replace the line that creates the cache with these:
+
+```js
+import { guardRedis } from './guard-redis.mjs';
+import { createCircuitBreaker } from './resilience.mjs';
+```
+
+```js
+  // Chapter 38: with REDIS_GUARD=true, a circuit breaker stops the cache from calling a slow or broken Redis.
+  const breaker = createCircuitBreaker({ minimumCalls: 20, onStateChange: (from, to) => logger.warn(`cache breaker: ${from} -> ${to}`) });
+  const cacheRedis = process.env.REDIS_GUARD === 'true' ? guardRedis(redis, { breaker }) : redis;
+  const log = (message) => {
+    if (!message.endsWith('circuit breaker is open')) logger.warn(message); // log the breaker's changes, not each refusal
+  };
+  cache = createCachedStore(store, { redis: cacheRedis, log });
+```
+
+Now run Chapter 13's stack with the game day's additions: toxiproxy between the app and Redis and Postgres, and Prometheus loading the SLO's rules. Then make Redis slow, first without the breaker, then with it:
+
+```bash
+docker compose -f compose.yaml -f compose.gameday.yaml up --build -d --wait
+node gameday.mjs redis-slow
+REDIS_GUARD=true docker compose -f compose.yaml -f compose.gameday.yaml up -d --wait app
+node gameday.mjs redis-slow
+docker compose -f compose.yaml -f compose.gameday.yaml logs app | grep 'cache breaker'
+```
+
+The script signs up, makes 50 notes, then reads them at 40 a second for 4 minutes, adding 300 ms to every Redis reply for the middle two. Every 10 seconds it prints the reads, failures, p50 and p99. Here, without the breaker, the median read went from 7 ms to 109 ms while Redis was slow, and with it, the median stayed at 7 ms and the p99 at about 58 ms. The logs show each copy's breaker opening, probing every 5 seconds, and closing once the delay was removed.
+
+### Step 6: an error budget
+
+Week 2 turns to the SLO. Read `slo/notes-app.md`, then write `errorBudget` and `burnRate` in `slo.mjs`:
+
+```js
+// The error budget for `total` requests at an objective such as 0.999: how many may fail, how many
+// of those are left after `bad`, and what fraction of the budget is spent (more than 1 when overspent).
+export function errorBudget({ objective, total, bad }) {
+  throw new Error('errorBudget is not written yet (Step 6)');
+}
+```
+
+```js
+// How fast errors spend the budget: the error rate divided by the rate the objective allows. A burn
+// rate of 1 spends exactly the whole budget over the SLO's period; 0 when there were no requests.
+export function burnRate({ objective, total, bad }) {
+  throw new Error('burnRate is not written yet (Step 6)');
+}
+```
+
+After this step, 13 tests pass.
+
+### Step 7: burn-rate alerts on simulated time
+
+Write `createSloMonitor`:
+
+```js
+// Counts good and bad requests in buckets of bucketMs, keeps periodMs of them, and answers burn
+// rates and alerts as of now(). A window of w ms holds the buckets that start after now() - w: the
+// current bucket, partly filled, and the full ones before it.
+export function createSloMonitor({ objective, alerts = BURN_RATE_ALERTS, periodMs = 30 * DAY, bucketMs = MINUTE, now = Date.now }) {
+  throw new Error('createSloMonitor is not written yet (Step 7)');
+}
+```
+
+Keep a `Map` from each bucket's start to its counts. A `Map` remembers insertion order, and time only moves forward, so the oldest bucket is always first: pruning stops at the first bucket still inside the period. `evaluate()` returns each alert of `alerts` whose burn rate reaches its threshold over both its long and its short window.
+
+<details><summary>Hint: evaluate and budget</summary>
+
+`burn(windowMs)` sums the buckets whose start is after `now() - windowMs` and calls `burnRate`. `evaluate()` returns `{ name, severity, long, short }` for each alert that fires. `budget()` calls `errorBudget` on the sums over the whole period. Prune in `record`, `evaluate` and `budget`.
+
+</details>
+
+After this step, all 16 tests pass. The outage test feeds three days of good traffic and ten minutes of total failure, minute by minute: the page fires within 2 minutes, and stops within 6 of recovery, while the hourly rate is still high. The slow-burn test fails 0.2% of requests for 48 hours: no page, and a ticket at 36 hours.
+
+### Step 8: the same alerts for Prometheus
+
+Write the two alerts in `deploy/slo-rules.yaml`, using the ratios above them, as the workbook's table gives them:
+
+```yaml
+  - name: notes-slo-alerts
+    # TODO (Step 8): two alerts on the ratios above. NotesErrorBudgetBurn, severity page: the burn rate
+    # is at least 14.4 over 1h and 5m, or at least 6 over 6h and 30m. NotesErrorBudgetTicket, severity
+    # ticket: at least 1 over 3d and 6h. Each with the summary annotation deploy/slo-rules.test.yaml expects.
+    rules: []
+```
+
+Then run promtool's unit tests, which feed made-up counters, minute by minute, and check which alerts fire when. `brew install prometheus` installs promtool; or run it from Prometheus's image:
+
+```bash
+PROMTOOL=promtool node --test test/ch38-promtool.test.mjs
+docker run --rm -v "$PWD/deploy:/deploy" --entrypoint promtool prom/prometheus test rules /deploy/slo-rules.test.yaml
+```
+
+<details><summary>Hint: the shape of an alert</summary>
+
+Each is an item with `alert`, `expr`, `labels` (`severity: page` or `ticket`) and `annotations` (a `summary`, word for word as the test file expects it). The page's `expr` is two `and` clauses joined by `or`, such as `(notes:http_errors:ratio_rate1h > (14.4 * 0.001) and notes:http_errors:ratio_rate5m > (14.4 * 0.001))`.
+
+</details>
+
+### Step 9: an outage, and its postmortem
+
+Restart the lgtm container so Prometheus loads your rules (its data survives a restart), then cut the app off from Postgres for 90 seconds:
+
+```bash
+docker compose -f compose.yaml -f compose.gameday.yaml restart lgtm
+docker compose -f compose.yaml -f compose.gameday.yaml up -d --wait
+node gameday.mjs postgres-down
+curl -s localhost:9090/api/v1/alerts
+```
+
+Here, every read failed for 90 seconds, each in about 5 ms. The script's 10-second reports first showed the page firing 40 seconds after the cut, and Prometheus gave its `activeAt` as 32 seconds after it. The page went on firing for a while after recovery: say in your postmortem why.
+
+Copy `postmortems/TEMPLATE.md` to `postmortems/<date>-postgres-down.md`, fill it in from the script's output and Prometheus's times, and check it:
+
+```bash
+node postmortems/check.mjs postmortems/<date>-postgres-down.md
+```
+
+It passes when every section is there, the timeline's times are in order and agree with your time to detect and to mitigate, the impact has numbers, there are at least three typed and owned action items, and nothing reads as blame. Stop the stack with `docker compose -f compose.yaml -f compose.gameday.yaml down` when you're done.
+
+## Break it
+
+1. **Free the slot twice.** In `createBulkhead`'s `finally`, count one fewer running every time, then hand the slot to a waiter: `active--; waiting.shift()?.();`. The bulkhead test fails with `the waiting call took the freed slot: still two running, none waiting`, and `active: 1` where it wants 2: the count now says one call runs while two do, so the next caller gets a third slot.
+2. **Count the old calls.** In `createCircuitBreaker`, record every closed-state failure, dropping the generation check: `record(isFailure(err))`. The stale-call test fails with `the old call measured the old state: it must not count in the new window` and `1 !== 0`: a call that timed out before the breaker opened counts against the dependency after it recovered.
+3. **Page on the long window alone.** In `createSloMonitor`'s `evaluate`, fire on `long >= a.burnRate` only. The outage test fails with `the page went on for more than 30 minutes after the errors stopped, not at most 6: does the short window stop it?`: the hourly rate stays high for an hour after a 10-minute outage.
+4. **Count the health checks.** In `deploy/slo-rules.yaml`, delete `http_route!="/health"` from every ratio, and run promtool. Its test fails at `alertname: NotesErrorBudgetBurn, time: 7h50m, exp:[], got:[...]`: the test's health checks fail all along, and counted in the SLO, they page before the outage starts.
+
+## Check
+
+**1. Redis normally answers in 1 ms. One day it takes 2 seconds. Why is that worse for the app than Redis being down?**
+
+<details><summary>Answer</summary>
+
+Down, Redis refuses connections at once, so each call fails in a millisecond and the app moves on. Slow, each call holds its caller for 2 seconds, so the requests in flight rise from the arrival rate times 1 ms to the arrival rate times 2 seconds: from 0.04 to 80 at 40 a second. Connections, memory and sockets fill, and requests that never needed Redis queue behind them. A timeout caps the wait, and a breaker stops the calls altogether.
+
+</details>
+
+**2. A database is overloaded. The backend, the frontend and the browser each retry a failed call 3 times. How many attempts can one click cause, and what would a 10% retry budget at each client change?**
+
+<details><summary>Answer</summary>
+
+Each layer makes up to 4 attempts for each call it receives, so one click can become 4 × 4 × 4 = 64 attempts at the database, just when it can least afford them. With a budget, each client retries at most 10% of its own requests, so while everything fails, the load grows by about 10% per layer instead of fourfold. Better still, only the layer just above the failing one retries.
+
+</details>
+
+**3. Why does a breaker go half-open, with one probe, instead of simply closing after `openMs`?**
+
+<details><summary>Answer</summary>
+
+Closing at once would send every waiting caller to a dependency that may still be broken, or just barely recovering: a burst that can knock it over again. One probe tests it at the cost of one call. If the probe succeeds, traffic returns; if not, the breaker opens for another `openMs`, and nobody else paid for the test.
+
+</details>
+
+**4. The notes app's SLO is 99.9% over 30 days. Every request fails for 10 minutes, at steady traffic. How much of the budget is gone, and which alerts fire?**
+
+<details><summary>Answer</summary>
+
+The budget is 43.2 minutes of a full outage, so 10 minutes spends 10 / 43.2, about 23%. The 1-hour page fires within about a minute: the hour's error rate passes 1.44% after 52 seconds. The 6-hour page fires after about 2.2 minutes, when the 6-hour rate passes 0.6%: 360 minutes × 0.6% is 2.16 minutes of errors, and the 30-minute rate is far above it by then. The ticket fires too: 3 days at a burn rate of 1 is 0.1%, about 4.3 minutes of errors.
+
+</details>
+
+**5. A postmortem says "the on-call engineer should have noticed the disk filling up". What's wrong with it, and how would you rewrite it?**
+
+<details><summary>Answer</summary>
+
+It blames a person, so the fix it implies is "be more careful", which changes nothing, and people who expect blame stop reporting what they did. Rewrite it as what the system allowed: "no alert fired as the disk filled, because disk usage wasn't monitored". That leads to an action item someone can own: alert when the disk is 80% full, or delete old logs automatically.
+
+</details>
+
+## Hard problems
+
+**1. Degrade instead of failing.** The postmortem's root cause: nothing works without Postgres, because every request reads its session there. Cache sessions in Redis, and while the store's breaker is open, serve notes from the cache read-only, with a `Warning` header, and refuse writes with a 503 at once. Done when the `postgres-down` game day shows reads of cached notes succeeding once the breaker has opened, writes failing in under 10 ms, and nothing returned that its owner shouldn't see.
+
+<details><summary>Answer</summary>
+
+Two parts. Sessions: write each session to Redis as well as Postgres, with the same expiry, and read Redis first; a session deleted at logout is deleted in both. Notes: wrap the Postgres store in a breaker (`resilient` with `isFailure` for connection errors), and when it refuses, let the cache answer gets and refuse everything else. The owner check still runs on every cached read. The trade-off is staleness: a note changed seconds before the outage may show its old version, and the `Warning` header says so.
+
+</details>
+
+**2. The latency SLO in Prometheus.** Write recording rules and alerts for the second SLI, 99% of `GET /notes/:id` within 250 ms, from `http_server_request_duration_seconds_bucket{le="0.25"}` and its `_count`, and promtool tests with a slow period. Done when the tests pass, and a new game day scenario that adds 300 ms to every Postgres reply pages. (Slowing Redis can't: the cache's own timeouts cap what it costs at about 100 ms.)
+
+<details><summary>Answer</summary>
+
+The bad events are the requests slower than 250 ms: the count minus the 0.25 bucket. So the ratio is `1 - sum(rate(..._bucket{le="0.25", http_route="/notes/:id"}[1h])) / sum(rate(..._count{http_route="/notes/:id"}[1h]))`, with an allowance of 1% instead of 0.1%. The burn rates and windows are the same. A threshold that isn't a bucket boundary can't be measured exactly: that's why the SLO says 250 ms.
+
+</details>
+
+**3. A database that never answers.** toxiproxy's `timeout` toxic, with a timeout of 0, holds every packet and never answers. Add one to the `postgres` proxy for two minutes in a new scenario, and watch requests pile up. Then add timeouts at every layer: the pool's `connectionTimeoutMillis`, a `statement_timeout` for Postgres, and a client-side `query_timeout`, plus a bulkhead around the store. Done when, during the hang, every request fails within a second, p99 stays under a second, and the app recovers by itself when the toxic is removed.
+
+**4. A prober from outside.** The SLO is measured at the app, so it can't see nginx down. Write a prober that calls `GET /health` and a real read through nginx every 10 seconds, from its own container, and exports success as a metric with Chapter 11's tools; add a rule that pages when it fails for 2 minutes. Done when stopping nginx pages through the prober while the app's own SLO alert stays silent.
+
+**5. Design drill: losing a region.** The notes app runs in one region. Design how it survives that region's loss: Postgres replicated to a second region (Chapter 19), Redis rebuilt or replicated, DNS or a global load balancer switching traffic, and what the SLO allows. Done when your design states the data you can lose (the recovery point objective) and the time to recover (the recovery time objective) in numbers, the order of the failover steps, and how you'd rehearse it in a game day.
+
+<details><summary>Answer</summary>
+
+With asynchronous replication to the second region, the recovery point is the replication lag, seconds, which can lose the last writes; synchronous replication loses nothing, but adds the inter-region round trip, tens of milliseconds, to every commit. The recovery time is the sum of noticing (a few minutes of probes failing), promoting the replica, and DNS caches expiring (the record's TTL, so keep it short). Against a 43-minute monthly budget, a 15-minute failover spends a third of it, which is why some teams run both regions at once instead. Rehearse with a game day that blocks one region's traffic.
+
+</details>
+
+## Write-up
+
+In `notes/ch38.md`, write three things. First, the four patterns in your own words, each with the failure it contains and the order `resilient` uses them in. Second, a table of your two `redis-slow` runs and your `postgres-down` run: p50, p99, failures, and when the page fired. Third, link your postmortem, and say what you'd change in the notes app's SLO after seeing the game days.
+
+## At work
+
+For a service you work on:
+
+1. Find its SLOs, or the closest thing: a dashboard or alert someone treats as one. Say what its SLI measures and where.
+2. Find one call it makes to another service, and its timeout and retry settings. Check whether retries could multiply through layers.
+3. Find how its alerts are written: on error rates, burn rates, or symptoms people noticed.
+
+Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find a critical path with no timeout, or retries at every layer, raise it through your team's usual channel, never in this public repo.

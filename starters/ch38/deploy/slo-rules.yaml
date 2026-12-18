@@ -1,0 +1,37 @@
+# Chapter 38: the notes app's availability SLO, 99.9% of requests answered without a 5xx over 30 days,
+# as Prometheus rules. The recording rules compute the error ratio over each window the alerts need;
+# the alerts are the SRE workbook's multiwindow, multi-burn-rate alerts. Test them with:
+#   promtool test rules deploy/slo-rules.test.yaml
+groups:
+  - name: notes-slo-ratios
+    rules:
+      - record: notes:http_errors:ratio_rate5m
+        expr: |
+          sum(rate(http_server_request_duration_seconds_count{http_route!="/health", http_response_status_code=~"5.."}[5m]))
+          /
+          sum(rate(http_server_request_duration_seconds_count{http_route!="/health"}[5m]))
+      - record: notes:http_errors:ratio_rate30m
+        expr: |
+          sum(rate(http_server_request_duration_seconds_count{http_route!="/health", http_response_status_code=~"5.."}[30m]))
+          /
+          sum(rate(http_server_request_duration_seconds_count{http_route!="/health"}[30m]))
+      - record: notes:http_errors:ratio_rate1h
+        expr: |
+          sum(rate(http_server_request_duration_seconds_count{http_route!="/health", http_response_status_code=~"5.."}[1h]))
+          /
+          sum(rate(http_server_request_duration_seconds_count{http_route!="/health"}[1h]))
+      - record: notes:http_errors:ratio_rate6h
+        expr: |
+          sum(rate(http_server_request_duration_seconds_count{http_route!="/health", http_response_status_code=~"5.."}[6h]))
+          /
+          sum(rate(http_server_request_duration_seconds_count{http_route!="/health"}[6h]))
+      - record: notes:http_errors:ratio_rate3d
+        expr: |
+          sum(rate(http_server_request_duration_seconds_count{http_route!="/health", http_response_status_code=~"5.."}[3d]))
+          /
+          sum(rate(http_server_request_duration_seconds_count{http_route!="/health"}[3d]))
+  - name: notes-slo-alerts
+    # TODO (Step 8): two alerts on the ratios above. NotesErrorBudgetBurn, severity page: the burn rate
+    # is at least 14.4 over 1h and 5m, or at least 6 over 6h and 30m. NotesErrorBudgetTicket, severity
+    # ticket: at least 1 over 3d and 6h. Each with the summary annotation deploy/slo-rules.test.yaml expects.
+    rules: []
