@@ -18,13 +18,13 @@ Live sport makes the extreme case. Hotstar, then India's leading streaming servi
 
 ## What a spike does to a server
 
-Chapter 25's Little's law says that requests in flight equal the arrival rate times the time each one spends inside. While a server keeps up, that's small. Once requests arrive faster than it can finish them, the difference waits in a queue, and the queue grows every second the spike lasts. Every request in it waits behind the ones ahead, so latency grows too, which by Little's law means even more requests in flight (Ref: DDIA: chapter 1 page 15-16). A busy system builds long queues very quickly, and a quiet one drains them easily (Ref: DDIA: chapter 8 page 282-284).
+Chapter 25's Little's law says that, in a stable system, requests in flight equal the arrival rate times the time each one spends inside. While a server keeps up, that's small. Once requests arrive faster than it can finish them, the system is no longer stable: the difference waits in a queue, and the queue grows every second the spike lasts. Every queued request is still in flight, so the number in flight grows with the queue, and each new request waits behind all the ones ahead, so latency grows too (Ref: DDIA: chapter 1 page 15-16). A busy system builds long queues very quickly, and a quiet one drains them easily (Ref: DDIA: chapter 8 page 282-284).
 
 Those queues sit everywhere at once: in nginx's connections, in Node's event loop, in the pool of Postgres connections. This chapter's lab measured it. It ran Chapter 13's stack with three copies of the app, each limited to half a CPU core, and sent reads at 100 a second, then 1,600 a second for 30 seconds, with 20 writes a second throughout.
 
 - **Writes**, which users care most about, took 7.7 to 9.8 seconds at the 99th percentile, in two runs.
-- **17% to 23% of all requests failed.** nginx ran out of connections, logged `4096 worker_connections are not enough`, and closed the rest without an answer. With Chapter 13's `nginx.conf`, which keeps nginx's default of 512, 27% failed.
-- **Six copies did no better** (8.75 seconds, 30% failed). During the spike, Postgres used about 1.3 cores, and each copy only 0.15 to 0.25 of a core, under its limit of half. The copies weren't the bottleneck: they all shared one database and the sandbox's 4 cores. Adding copies of a stateless service is easy, and helps only when that service is what's full (Ref: DDIA: chapter 1 page 17-18).
+- **17% to 23% of all requests failed.** nginx, which the spike config gives 4,096 connections instead of its default 512, ran out of them, logged `4096 worker_connections are not enough`, and closed the rest without an answer. With Chapter 13's `nginx.conf`, which keeps nginx's default of 512, 27% failed.
+- **Six copies did no better** (writes at 8.75 seconds at the 99th percentile, and 30% of requests failed). During the spike, Postgres used about 1.3 cores, and each copy only 0.15 to 0.25 of a core, under its limit of half. The copies weren't the bottleneck: they all shared one database and the sandbox's 4 cores. Adding copies of a stateless service is easy, and helps only when that service is what's full (Ref: DDIA: chapter 1 page 17-18).
 
 The lesson: under a spike, a server that accepts everything serves almost everyone badly. The rest of this chapter is four defenses, from fastest to slowest:
 
@@ -43,11 +43,11 @@ The lab uses three levels for the notes app:
 
 | Priority | Requests | Why |
 | --- | --- | --- |
-| Critical | Signing in, and every write | Someone is waiting to get in, or to save their work |
-| Normal | Reading one note, or who you're signed in as | Someone is waiting to read it, but a retry costs them little |
-| Low | Lists, searches by tag, imports (Chapter 7's and Chapter 9's), job status, static files | They can be retried, or wait for a quieter moment |
+| Critical | Signing up, in and out, and every write to a note | Someone is waiting to get in, or to save their work |
+| Normal | Reading one note, and every `GET` under `/auth/`, such as who you're signed in as | Someone is waiting to read it, but a retry costs them little |
+| Low | Lists, searches by tag, imports (Chapter 7's and Chapter 9's), job status, static files | They can be retried, or wait for a quieter moment. Imports are writes too, but slow, and can wait |
 
-At most `limit` requests run at once in each copy. A request over the limit either waits in its priority's queue or is shed at once with 503 and `Retry-After`. When a slot frees, it goes to the oldest waiter of the highest priority. Low-priority requests never wait: their queue holds 0. And `reserved` slots are kept for critical requests, so a flood of cheap reads can't take every slot. Stripe does the same across its fleet: its fleet usage load shedder keeps a fraction of capacity for critical requests, such as creating charges, and refuses other requests over their share.
+At most `limit` requests run at once in each copy. A request over the limit either waits in its priority's queue or is shed at once with 503 and `Retry-After`. When a slot frees, it goes to the oldest waiter of the highest priority. Low-priority requests never wait: their queue holds 0. And `reserved` slots are kept for critical requests, so a flood of cheap reads can't take every slot. Stripe does the same across its fleet: its fleet usage load shedder keeps a fraction of capacity for critical requests, such as creating charges, and refuses other requests over their share. A sign-in costs about 90 ms of CPU for its password hash (Chapter 25), far more than any read, so a burst of sign-ins, or of password guesses, can fill the reserved slots. The limit runs before Chapter 27's sign-in limit, which refuses a guesser after one Redis round trip, so a refused guess gives its slot back quickly.
 
 How long should a request wait? Not long: a queue only helps if the slot it waits for comes soon. The lab waits at most 100 ms. Three ways to order the waiters:
 
@@ -67,7 +67,7 @@ How big should the limit be? By Little's law, the work a server can have in flig
 - Pros: simple, predictable, easy to test and to explain during an incident.
 - Cons: right only while the bottleneck stays put. In the lab, the runs that went to six copies at 16 each, 96 requests in flight instead of 48, saw writes at 550 to 625 ms at the 99th percentile, against 235 to 299 ms with three: more copies only let more requests queue at the same database. Speed up the database, and the same limit wastes capacity.
 
-**An adaptive limit** measures latency and adjusts itself, borrowing from how TCP avoids congesting a network. AIMD (additive increase, multiplicative decrease) adds one to the limit while requests succeed quickly, and halves it when latency rises or requests time out. Netflix's library also offers Vegas, which compares current latency with the lowest seen, and Gradient2, which compares a short-term average of latency with a long-term one; it recommends a latency-based limit on servers.
+**An adaptive limit** measures latency and adjusts itself, borrowing from how TCP avoids congesting a network. AIMD (additive increase, multiplicative decrease) adds one to the limit while requests succeed quickly, and halves it when latency rises or requests time out. Netflix's library also offers Vegas, which compares current latency with the lowest seen, and Gradient2, which compares a short-term average of latency with a long-term one; it recommends a latency-based limit on servers. Vegas reacts at the first sign of a queue, but rests on that lowest latency, which one unusually fast reading can skew, or time can leave out of date. Gradient2 compares averages, so outliers and bursty traffic don't throw it, but it cuts the limit only once the divergence lasts, so a sudden queue takes it longer to notice.
 
 - Example: a limit might start at 20 and creep up one at a time to 31 while answers stay fast; when Postgres slows and latency jumps, it halves to 15, then creeps up again once latency recovers.
 - Pros: follows the real bottleneck, wherever it moves, with nothing to retune when hardware or copy counts change.
@@ -95,7 +95,7 @@ A refused request is only half the story: what the client does next decides whet
 - **Exponential backoff.** Example: wait 0.2, then 0.4, then 0.8 seconds. Pros: a long outage gets ever fewer retries. Cons: a crowd refused together still retries together, only later.
 - **Exponential backoff with jitter**, the lab's choice. Example: wait a random time between 0 and 0.2, then 0.4, then 0.8 seconds. Pros: the crowd spreads out. AWS's study of the variants found that "full jitter" (a random wait from 0 to the exponential ceiling) did the least work: slightly less than "equal jitter", which also took much longer, and less than "decorrelated jitter", which finished slightly sooner. Cons: an unlucky client waits longer than it had to.
 
-The lab's `fetchWithRetry` waits for the server's `Retry-After`, if it sent one, plus full jitter, and the server's shedding middleware picks `Retry-After` at random from 1 to 3 seconds. It never waits longer than `capMs` (20 seconds), whatever `Retry-After` says, and stops at once when its caller aborts. Two more rules keep retries safe. Retry only what's safe to repeat: methods that HTTP defines as idempotent (`GET`, `HEAD`, `OPTIONS`, `PUT` and `DELETE`), or a `POST` with Chapter 10's `Idempotency-Key`. And limit how much a client retries at all. Google's SRE book describes a retry budget of three attempts per request, the helper's default of 2 retries, which alone can still grow the load to almost 3 times in the worst case. A second limit, retries for at most 10% of each client's requests, brings that down to about 1.1 times.
+The lab's `fetchWithRetry` waits for the server's `Retry-After`, if it sent one, plus full jitter, and the server's shedding middleware picks `Retry-After` at random from 1 to 3 seconds. Jitter spreads a crowd only across its own range, 0 to 200 ms on a first retry; the random whole seconds of `Retry-After` are what split a refused crowd into three smaller waves. It never waits longer than `capMs` (20 seconds), whatever `Retry-After` says, and stops at once when its caller aborts. When `Retry-After` asks for longer than `capMs`, a retry before then is likely to be refused again, so a client that can't wait that long should give up and tell its user. Two more rules keep retries safe. Retry only what's safe to repeat: methods that HTTP defines as idempotent (`GET`, `HEAD`, `OPTIONS`, `PUT` and `DELETE`), or a `POST` with Chapter 10's `Idempotency-Key`. And limit how much a client retries at all. Google's SRE book describes a retry budget of three attempts per request, the helper's default of 2 retries, which alone can still grow the load to almost 3 times in the worst case. A second limit, retries for at most 10% of each client's requests, brings that down to about 1.1 times.
 
 ## Degrade: the panic switch
 
@@ -121,7 +121,7 @@ Shedding protects the server you have. Scaling gives you a bigger one, and the q
 
 **Reactive scaling.** Measure the load, and add capacity when it rises.
 
-- Example: Kubernetes' Horizontal Pod Autoscaler checks every 15 seconds, and scales up at once, by up to 4 pods or double the count every 15 seconds. The lab's scaler ran the same way against Docker Compose, checking every 15 seconds. In the spike, it saw the rise about 15 seconds after it began, and its new copies answered their first request 11 seconds after that. The container had started after 1 second and Node was listening after 2; the rest was waiting for nginx, which looks up the copies in Docker's DNS every 10 seconds. With 30 seconds of peak, the new copies arrived with about 9 seconds of it left.
+- Example: Kubernetes' Horizontal Pod Autoscaler checks every 15 seconds, and scales up at once, by up to 4 pods or double the count every 15 seconds. The lab's scaler ran the same way against Docker Compose, checking every 15 seconds. In the spike, it saw the rise about 15 seconds after it began, and its new copies answered their first request 11 seconds after that. The container had started after 1 second and Node was listening after 2; the rest was waiting for nginx, which looks up the copies in Docker's DNS every 10 seconds. The spike rises over 5 seconds and then holds its peak for 30, so the new copies arrived with about 9 seconds of the peak left.
 - Pros: no forecast needed, and quiet days cost less.
 - Cons: always late, and the first minutes of a spike hit the old fleet. Hotstar measured about a minute to boot a server and 90 seconds to react, while viewers arrived at over a million a minute. It didn't use AWS's auto scaling groups for matches, citing errors when the cloud had no spare capacity, one instance type per group, and the size of each step.
 
@@ -136,7 +136,7 @@ Shedding protects the server you have. Scaling gives you a bigger one, and the q
 Say you learn of a surge 5 to 10 seconds before it hits, as when a match turns: what can you do in that time? Not boot servers that take a minute. Use the warning for what's fast, and have prepared the rest:
 
 1. **Headroom for the whole event.** Scheduled scaling sets the floor to the biggest surge you expect during the match, not the average. That's what absorbs a surge you hear about 10 seconds early.
-2. **Shed and degrade on cue.** Flip the panic switch for expensive extras, and lower the queues of low-priority work, before the wave arrives instead of after.
+2. **Shed and degrade on cue.** Flip the panic switch for expensive extras, and shed sooner, by shortening the queue for normal requests or reserving more slots for critical ones, before the wave arrives instead of after.
 3. **Serve the hot answer from cache.** Refresh the scorecard, or whatever everyone is about to ask for, and let a CDN serve it for a second or two.
 4. **Spread the herd you control.** If you're the one sending the push notification, send it in batches over 30 seconds instead of all at once.
 5. **Make clients wait politely.** Jitter, `Retry-After` and retry budgets turn the refused part of the surge into a slope instead of a wall.
@@ -153,7 +153,7 @@ A surge during the step-down gets every copy back at once, because scaling up ne
 
 ## What the lab builds
 
-`concurrency-limit.mjs` holds the priority limit and its middleware, which `createApp` takes as a new `concurrency` option, before any route but `/health`. `backoff.mjs` holds the client's backoff with full jitter and `fetchWithRetry`. `scaler.mjs` decides how many copies to run from a schedule, the load and warnings; its tests run on simulated time, so a 5-hour match takes milliseconds. `scale.mjs` runs it against Chapter 13's stack, and `load/spike.js` is the k6 spike, both complete. `compose.spike.yaml` gives each copy half a core and turns telemetry off, and `deploy/nginx-spike.conf` fixes both nginx problems above.
+`concurrency-limit.mjs` holds the priority limit and its middleware, which `createApp` takes as a new `concurrency` option, before any route but `/health`. `backoff.mjs` holds the client's backoff with full jitter and `fetchWithRetry`. `scaler.mjs` decides how many copies to run from a schedule, the load and warnings; its tests run on simulated time, so a 5-hour match takes milliseconds. `scale.mjs` runs it against Chapter 13's stack, and `load/spike.js` is the k6 spike, both complete. `compose.spike.yaml` gives each copy half a core and turns telemetry off, and `deploy/nginx-spike.conf` raises nginx's connections to 4,096 and stops it counting a 503 as a broken copy; without the limit, even 4,096 connections fill up.
 
 ## Read alongside
 
@@ -322,7 +322,7 @@ export function retryAfterMs(value, now = Date.now()) {
 export async function fetchWithRetry(url, init = {}, { retries = 2, baseMs = 200, capMs = 20_000, random = Math.random, now = Date.now, sleep = pause, fetch: send = fetch } = {}) {
   // TODO (Chapter 28): a loop over attempts 0, 1, 2 ...
   // - Call send(url, init); a throw is a network error, unless init.signal is aborted: then the caller
-  //   cancelled the request, so throw at once.
+  //   canceled the request, so throw at once.
   // - Return the response (or throw the error) when it succeeded, when the request isn't retryable
   //   (not in IDEMPOTENT and no Idempotency-Key header), or when attempt has reached `retries`.
   //   RETRY_STATUSES and network errors are what failed.
@@ -400,7 +400,7 @@ In a second terminal, run the scaler against the stack, with the same `CONCURREN
 CONCURRENCY_LIMIT=16 MIN=3 MAX=6 PER_COPY=150 node scale.mjs
 ```
 
-Run the spike again, and watch its log: the load, the decision and its reason every 15 seconds. When the spike ends, it holds 6 copies for its cooldown (2 minutes here), then removes one every 30 seconds. Then try a warning, a few seconds before you start the next spike:
+Run the spike again, and watch its log: the load, the decision and its reason every 15 seconds. When the spike ends, it holds 6 copies for its cooldown, then removes one at a time: `scale.mjs` shortens the lesson's 10-minute cooldown to 2 minutes and its 2-minute steps to 30 seconds (`COOLDOWN_MS` and `STEP_DOWN_EVERY_MS` set them), so you can watch it. Then try a warning, a few seconds before you start the next spike:
 
 ```bash
 curl -X POST 'http://127.0.0.1:8090/warn?copies=6&seconds=300'
@@ -421,7 +421,7 @@ To time the new copies, find each one's first request in its log with `docker co
 
 <details><summary>Answer</summary>
 
-Because the queue grows every second that requests arrive faster than they're served. Each new request waits behind all the ones already queued, so its wait is longer than the last one's, for as long as the spike lasts. By Little's law, longer waits mean more requests in flight, which fills connection limits and memory, until something breaks: in the lab, nginx's connections. Only a lower arrival rate, more capacity or refused requests stop it.
+Because the queue grows every second that requests arrive faster than they're served. Each new request waits behind all the ones already queued, so its wait is longer than the last one's, for as long as the spike lasts. Every queued request is still in flight, so the number in flight grows with the queue and fills connection limits and memory, until something breaks: in the lab, nginx's connections. Only a lower arrival rate, more capacity or refused requests stop it.
 
 </details>
 
@@ -437,7 +437,7 @@ Going to the front helps only when a slot comes free. If low-priority requests h
 
 <details><summary>Answer</summary>
 
-Without jitter, they all retry one second later, at the same moment, as a new spike as large as the first; refused again, they come back together again, in waves. With jitter, each waits a different random time, so the retries arrive spread over a second or more, at a rate the server may be able to take. That's why the lab's server also picks `Retry-After` at random from 1 to 3 seconds.
+Without jitter, they all retry one second later, at the same moment, as a new spike as large as the first; refused again, they come back together again, in waves. With the lab's jitter, each adds a random 0 to 200 ms to the second it was told, so the thousand still come back within a fifth of a second, 5,000 a second: barely spread at all. That's why the lab's server picks `Retry-After` at random from 1 to 3 seconds instead of always 1: it splits the crowd into three waves of about 333, each spread over 0.2 seconds, which a server near its limit may be able to take.
 
 </details>
 
@@ -463,15 +463,15 @@ Because the drop may not last: a post-match show, a ceremony or a close finish c
 
 **2. A panic switch.** Store a flag in Redis that every copy reads at most once a second. When it's on, `GET /notes?tag=` answers from a cache of the last minute's answers, or 503 if there is none, and nothing else changes. Done when flipping it during the lab's spike lowers Postgres's CPU, every other route keeps working, and a test shows the switch's behavior with a fake clock.
 
-**3. One query for many requests.** Make concurrent requests for the same note share one database query: the first starts it, and the others wait for its answer (request coalescing, or "single flight"). Done when 100 concurrent requests for one note run 1 query, a failure reaches every waiter, and the next request after it runs a fresh query.
+**3. One query for many requests.** Make concurrent requests for the same note share one database query: the first starts it, and the others wait for its answer (request coalescing, or "single flight"). Chapter 8's stampede guard did this for cache misses; here there is no cache, so coalesce at the store, and keep nothing once the query returns. Done when 100 concurrent requests for one note run 1 query, a failure reaches every waiter, and the next request after it runs a fresh query.
 
-**4. Drain before you stop.** Make scaling down safe for writes: before removing a copy, stop sending it new requests, wait for its in-flight requests to finish, then stop it. Done when scaling from 6 copies to 3 during a load of writes fails none of them in three runs, and your write-up says what nginx's 10-second DNS lookup did before and after.
+**4. Drain before you stop.** The lesson's scale-down lost nothing, because nginx retried each request that found a copy gone. But `scale.mjs` stops copies first, nginx keeps sending them requests until its next DNS lookup, up to 10 seconds later, and a write already sent to a copy that then fails isn't retried, because `non_idempotent` isn't listed. Drain in the right order instead: stop sending a copy new requests, wait for its in-flight requests to finish, then stop it. Done when, while scaling from 6 copies to 3 during a load of writes, nginx sends no request to a stopped copy and no write fails, in three runs, and your write-up says what nginx's 10-second DNS lookup did before and after.
 
 **5. Design: live comments for a final.** Design the comments under a live stream of the final: 20 million viewers, and 10,000 comments a second after a wicket. Work through AlgoMaster's [Design Live Comments](https://algomaster.io/learn/system-design-interviews/design-live-comments) and Jordan has no life's [25: Live Streaming (Twitch)](https://www.youtube.com/watch?v=MWjQs9I7clo). Done when your design says how a comment reaches viewers, what each viewer is shown when 10,000 arrive a second, what's shed first, and what happens at the final ball.
 
 <details><summary>Answer</summary>
 
-No viewer can read 10,000 comments a second, so don't send them all: sample. Comments go to a partitioned log (Chapter 26), keyed by stream; fan-out servers subscribe to it and push a sample, a few comments a second, to each connected viewer over WebSockets or server-sent events (Chapter 31), preferring friends' comments and the ones others react to. Rate-limit each viewer's comments (Chapter 27), and shed in order: reactions and comment counts first, then comments, never the video or payments. The fan-out tier is scheduled to the final's size beforehand; at the final ball, expect the biggest burst of the match and then a sudden drop, so scale down slowly.
+No viewer can read 10,000 comments a second, so don't send them all: sample. Comments go to a partitioned log (Chapter 26), keyed by stream; fan-out servers subscribe to it and push a sample, a few comments a second, to each connected viewer over WebSockets or server-sent events (Chapter 31), preferring friends' comments and the ones others react to. A final's 10,000 small comments a second fit one partition; a bigger event would key by stream plus a shard number, and each fan-out server would read every shard. Rate-limit each viewer's comments (Chapter 27), and shed in order: reactions and comment counts first, then comments, never the video or payments. The fan-out tier is scheduled to the final's size beforehand; at the final ball, expect the biggest burst of the match and then a sudden drop, so scale down slowly.
 
 </details>
 

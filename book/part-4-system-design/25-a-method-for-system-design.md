@@ -1,6 +1,6 @@
 # 25 · A method for system design
 
-A system design starts with numbers: how many requests, how much data, and how fast it must answer. You'll learn a method that runs from requirements to trade-offs, build a tested estimator, and check its estimate of the notes app against a load test. Then you'll estimate your own product.
+A system design starts with numbers: how many requests, how much data, and how fast it must answer. You'll learn a method that runs from requirements to trade-offs, build a tested estimator, check its estimate of the notes app against a load test, and then estimate your own product.
 
 ## You already work to a budget
 
@@ -17,7 +17,7 @@ An estimate doesn't need to be exact. It needs to be right to within a factor of
 
 ## The method
 
-Every design in Part IV follows the same seven steps. Each produces something the next one uses:
+Part IV's designs draw on the same seven steps, and Chapter 29's URL shortener goes through all seven in order. Each step produces something the next one uses:
 
 1. **Requirements.** What the system does (functional) and how well (non-functional): latency, availability, durability and consistency, each with a number. You get a short list, and the targets you'll hold the design to.
 2. **Estimate.** The load: requests a second, reads against writes, data size and growth, all at the peak. You get a table of numbers.
@@ -47,8 +47,8 @@ Functional requirements are the features: a user posts a note, sees notes by tag
 
 - **Latency.** Say which percentile. The median says what a typical request gets; the 99th percentile, p99, says what the slowest 1 in 100 get, and users with the most data often land there. The time a client sees includes the time a request waits in queues, not only the time spent working on it (Ref: DDIA: chapter 1 page 14-15).
 - **Availability.** The share of time the service answers correctly, usually written in nines.
-- **Durability.** How unlikely it is that data, once acknowledged, is lost.
-- **Consistency.** Whether every read sees the latest write, or may briefly see an older one, as Chapter 19's replicas did.
+- **Durability.** How unlikely it is that data, once acknowledged, is lost. Example: Amazon S3 is designed to keep 99.999999999% of objects, "eleven nines", through a given year, so with 10 million objects stored, you'd expect to lose one about every 10,000 years.
+- **Consistency.** Whether every read sees the latest write, or may briefly see an older one, as Chapter 19's replicas did. Example: you always see your own writes, and others see them within 1 second.
 
 Each extra nine of availability costs more and allows less downtime:
 
@@ -59,7 +59,7 @@ Each extra nine of availability costs more and allows less downtime:
 | 99.99% | 53 minutes | 4.3 minutes |
 | 99.999% | 5.3 minutes | 26 seconds |
 
-A target like "p99 under 200 ms, 99.9% of the time" is a service level objective, SLO. When it's written into a contract with consequences, it's a service level agreement, SLA (Ref: DDIA: chapter 1 page 15). Chapter 38 writes one for the notes app.
+A target like "p99 under 200 ms in 99.9% of the 5-minute windows each month" is a service level objective, SLO. When it's written into a contract with consequences, it's a service level agreement, SLA (Ref: DDIA: chapter 1 page 15). Chapter 38 writes one for the notes app.
 
 ## Load parameters
 
@@ -96,7 +96,7 @@ A few numbers make most estimates quick.
 | Read 1 MB sequentially from disk | 20 ms | 2.3 days |
 | Packet from California to the Netherlands and back | 150 ms | 17 days |
 
-Memory and networks within a data center have changed little since. Spinning disks have mostly given way to SSDs, which read a random block in tens of microseconds instead of a 10 ms seek. The point that survives: a network round trip costs thousands of memory reads, so a design that makes fewer calls usually beats one with faster code.
+Memory references and round trips within a data center take about as long as they did then. Bandwidth has grown, though, so the rows that move 1 MB are now much faster; Colin Scott's page in Go deeper projects every row to the current year. Spinning disks have mostly given way to SSDs, which read a random block in tens of microseconds instead of a 10 ms seek. The point that survives: a network round trip costs thousands of memory reads, so a design that makes fewer calls usually beats one with faster code.
 
 **Your own numbers.** The most useful numbers are ones you measured. In this chapter's lab, one request to the notes app cost about 0.85 ms of its Node process's CPU and 1.2 ms of Postgres's, on a 4-core machine. Numbers like these turn a traffic estimate into a count of machines.
 
@@ -114,14 +114,14 @@ The peak factors in this chapter are rules of thumb, so the worked example label
 
 ## Two ways to estimate, and why you need both
 
-An estimate has two halves: demand, how much work the users create, and supply, how much work one server does.
+An estimate has two halves: the load, how much work the users create, and the supply, how much work one server does.
 
 | Approach | How | Pros | Cons |
 | --- | --- | --- | --- |
 | Top-down | Users × actions per user × bytes per action, then divide by 86,400 | Works on a whiteboard, before anything exists | Every input is a guess, and the errors multiply |
-| Bottom-up | Load-test one server, and multiply servers until the total covers the demand | Real numbers from real code | Needs running code, and a realistic mix of requests |
+| Bottom-up | Load-test one server, and multiply servers until the total covers the load | Real numbers from real code | Needs running code, and a realistic mix of requests |
 
-Top-down gives the demand: 7,600 requests a second at the peak, for the worked example below. Bottom-up gives the supply: about 1,000 a second per Node process, from this chapter's load test. The design needs both. A top-down supply number, such as "a server does 10,000 requests a second", is a guess about someone else's code; a bottom-up demand number is impossible until the product exists.
+Top-down gives the load: 7,600 requests a second at the peak, for the worked example in the lab's `estimates/notes-app.md`. It assumes 10 million daily users who each read 20 times and write twice a day, and a busiest hour three times the day's average. Its 219 TB is 5 years of those writes, at 2 KB each, with three copies of everything. Bottom-up gives the supply: about 1,000 a second per Node process, from this chapter's load test. The design needs both. A top-down supply number, such as "a server does 10,000 requests a second", is a guess about someone else's code; a bottom-up load number is impossible until the product exists.
 
 ## From a rate to machines
 
@@ -129,13 +129,13 @@ Two laws turn rates into machines. Both are simple, and both hold for any system
 
 **Little's law: in flight = arrival rate × time in the system.** At 2,000 requests a second, each taking 25 ms, 50 requests are in progress at any moment. That number sizes everything that holds a request: a connection pool, a thread pool, Chapter 15's in-flight limit of 64. If each of those 50 requests holds a database connection, a pool of 10 can't keep up.
 
-**The utilization law: busy share = rate × work per request.** Measure how much of a resource one request uses, its demand, while the load is low. If one request costs 0.85 ms of the app's CPU, then 1,000 requests a second keep the app's single thread 85% busy, and about 1,180 a second keep it 100% busy. Do that for each resource, and the one that reaches 100% at the lowest rate is the bottleneck:
+**The utilization law: busy share = rate × work per request.** Measure how much of a resource one request uses, its demand (`demandSeconds` in the lab), while the load is low. If one request costs 0.85 ms of the app's CPU, then 1,000 requests a second keep the app's single thread 85% busy, and about 1,180 a second keep it 100% busy. That 0.85 ms is the whole process's CPU, and a little of it runs on other threads, such as the garbage collector's, so charging it all to the one main thread makes the ceiling a little low. Do that for each resource, and the one that reaches 100% at the lowest rate is the bottleneck:
 
 | Resource | Units | Demand per request | Ceiling |
 | --- | --- | --- | --- |
 | The Node process | 1 thread | 0.85 ms of CPU | about 1,180 a second |
 | Postgres | 4 cores | 1.2 ms of CPU | about 3,300 a second |
-| The connection pool | 10 connections | at most the whole request: under 3 ms at the median, though the law wants the mean, which slow requests raise | about 3,300 a second, or fewer |
+| The connection pool | 10 connections | the whole request at most: under 3 ms at the median. The law needs the mean, which slow requests push up | about 3,300 a second, or fewer |
 
 **Why nobody runs at 100%.** A ceiling is where the queue grows without end, but latency rises well before it. When requests arrive at random, the time a request waits grows like ρ / (1 − ρ) times its service time, where ρ is the busy share. At 50% busy, a request waits about as long as its own work takes; at 70%, 2.3 times as long; at 90%, 9 times; at 95%, 19 times. Queueing delays are why high percentiles fall apart first, and why a slow request holds up fast ones behind it (Ref: DDIA: chapter 1 page 15-16). This simple queueing model is approximate, but it's why capacity plans run servers at about 70% of their measured ceiling.
 
@@ -318,7 +318,7 @@ Fill in the assumptions table first, with a reason for every input. Then work ou
 
 <details><summary>Answer</summary>
 
-By Little's law, 3,000 × 0.040 = 120 requests in progress at any moment. That's the number of things that must exist to hold them: connections in a pool, threads, sockets, or slots in an in-flight limit. If each request holds a database connection for its whole 40 ms, a pool of 20 would make the other 100 wait, and the wait would add to the 40 ms, which raises the number in progress further.
+By Little's law, 3,000 × 0.040 = 120 requests in progress at any moment. That's the number of things that must exist to hold them: connections in a pool, threads, sockets, or slots in an in-flight limit. If each request holds a database connection for its whole 40 ms, a pool of 20 can't keep up at all. By the utilization law, 20 connections held for 40 ms each serve at most 20 / 0.040 = 500 requests a second, a sixth of the 3,000 arriving, so the queue for a connection grows every second until requests time out. Holding 120 at once takes at least 120 connections, plus headroom, or less time on each connection.
 
 </details>
 

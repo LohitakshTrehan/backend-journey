@@ -47,7 +47,7 @@ const IDEMPOTENT = new Set(['GET', 'HEAD', 'OPTIONS', 'PUT', 'DELETE']);
 export async function fetchWithRetry(url, init = {}, { retries = 2, baseMs = 200, capMs = 20_000, random = Math.random, now = Date.now, sleep = pause, fetch: send = fetch } = {}) {
   // TODO (Chapter 28): a loop over attempts 0, 1, 2 ...
   // - Call send(url, init); a throw is a network error, unless init.signal is aborted: then the caller
-  //   cancelled the request, so throw at once.
+  //   canceled the request, so throw at once.
   // - Return the response (or throw the error) when it succeeded, when the request isn't retryable
   //   (not in IDEMPOTENT and no Idempotency-Key header), or when attempt has reached `retries`.
   //   RETRY_STATUSES and network errors are what failed.

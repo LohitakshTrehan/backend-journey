@@ -36,7 +36,7 @@ No scheme has every property. A random ID is unguessable but not sorted; a time-
 
 - Example: every new row asks the database for the next number: 1, 2, 3.
 - Pros: compact, ordered and simple.
-- Cons: one database hands out every number, so it's on the path of every write, and shards (Chapter 20) would each count from 1 without a plan. Numbers go out in the order inserts start, not the order they commit, and a rolled-back insert leaves a gap. The numbers also tell outsiders how many rows you have, and how fast they grow.
+- Cons: one database hands out every number, so it's on the path of every write, and shards (Chapter 20) would each count from 1 without a plan. Numbers go out in the order inserts start, not the order they commit, and a rolled-back insert leaves a gap. So "everything since this ID" can miss a row with a smaller number that commits later: Chapter 26's polling relay looks for unpublished rows, not ids above the last one, for that reason. Its history service can compare ids only because each note's writes lock the note's row first, so one note's ids follow commit order. The numbers also tell outsiders how many rows you have, and how fast they grow.
 
 **Blocks of numbers.** Each server reserves a range, such as 1,001 to 2,000, and hands numbers out locally until it needs another. Flickr's "ticket servers", in production since 2006, split the numbers by odd and even instead: each ID is still a round trip, but to either of two MySQL servers, so one can fail.
 
@@ -56,26 +56,26 @@ No scheme has every property. A random ID is unguessable but not sorted; a time-
 - Pros: no coordination, sorted by time, a standard that libraries and databases support; ULID is an older format with the same idea.
 - Cons: still 128 bits, and the time in it is readable.
 
-**Snowflake IDs.** Twitter's design from 2010, built as it moved from MySQL to Cassandra, which has no way to hand out sequential IDs. An ID is 41 bits of milliseconds since a chosen epoch, 10 bits of worker ID and 12 bits of sequence, in a 64-bit number. The lab builds this one.
+**Snowflake IDs.** Twitter's design from 2010, built as it moved from MySQL to Cassandra, which has no way to hand out sequential IDs. An ID is 41 bits of milliseconds since a chosen epoch, 10 bits of worker ID and 12 bits of sequence, in a 64-bit number. The 41 bits of milliseconds last about 69 years, so each system picks a recent epoch: the lab's is 2026-01-01, so its IDs run out in 2095. The top bit stays 0, so the ID is a positive signed 64-bit integer, as Postgres's `bigint` and Java's `long` expect. The lab builds this one.
 
 - Example: worker 174 makes up to 4,096 IDs in each millisecond, numbered 0 to 4,095, and no other worker can make the same ones.
 - Pros: 64 bits, roughly sorted by time (Twitter promised within a second across machines, aiming for tens of milliseconds), and no coordination per ID. Discord uses them for every message, as part of the key that orders a channel's history.
 - Cons: every running worker needs a unique worker ID, the clock can step backwards, an ID reveals its creation time and worker, and one worker can't make more than 4,096 IDs a millisecond.
 
-**Short random codes.** For a URL shortener, a few random characters: 7 characters of 62 kinds (`a-z`, `A-Z`, `0-9`) give 62^7, about 3.5 trillion codes. The last section of this chapter compares them with the other ways to make a short code.
+**Short random codes.** For a URL shortener, a few random characters: 7 characters of 62 kinds (`a-z`, `A-Z`, `0-9`) give 62^7, about 3.5 trillion codes. The last section of this chapter compares them with the other ways to make a short code. In the table below, "unguessable" assumes a secure random source, such as the one `crypto.randomUUID()` uses, and even then RFC 9562 says no UUID should be the only thing that grants access. A Snowflake ID is easy to guess: a known time, one of 1,024 workers, and a sequence that's usually 0.
 
-|  | Bits | Sorted by time | Coordination | Reveals |
-| --- | --- | --- | --- | --- |
-| Database counter | 64 | Yes | Every ID | Count and growth |
-| Blocks | 64 | Within a server | Every block | Roughly the count |
-| UUIDv4 | 128 | No | None | Nothing |
-| UUIDv7 | 128 | Yes, to the millisecond | None | Creation time |
-| Snowflake | 64 | Yes, roughly | A worker ID per process | Creation time and worker |
-| Random short code | About 42 for 7 characters | No | A uniqueness check | Nothing |
+|  | Bits | Sorted by time | Coordination | Reveals | Unguessable |
+| --- | --- | --- | --- | --- | --- |
+| Database counter | 64 | Yes | Every ID | Count and growth | No |
+| Blocks | 64 | Within a server | Every block | Roughly the count | No |
+| UUIDv4 | 128 | No | None | Nothing | Yes, from a secure random source |
+| UUIDv7 | 128 | Yes, to the millisecond | None | Creation time | Mostly: up to 74 random bits |
+| Snowflake | 64 | Yes, roughly | A worker ID per process | Creation time and worker | No |
+| Random short code | About 42 for 7 characters | No | A uniqueness check | Nothing | Against counting, not guessing |
 
 ![A Snowflake ID: 41 bits of time, 10 of worker, 12 of sequence](../images/ch29-layout.png)
 
-Only the database counter orders events by what caused what, because one server hands out every number; none of the others does. A worker with a slow clock gives a later event a smaller ID, and so do two servers with blocks handed out at different times (Ref: DDIA: chapter 9 page 344-345). Snowflake's order is only approximate for the same reason (Ref: DDIA: chapter 8 page 295). When an effect must sort after its cause, use a logical clock, such as Chapter 23's Lamport timestamps. When every node must agree on one order as it happens, you need a single leader or consensus, as Chapter 23's log did, and their costs.
+Only the database counter orders events by what caused what, because one server hands out every number; none of the others does. A worker with a slow clock gives a later event a smaller ID, and so do two servers with blocks handed out at different times (Ref: DDIA: chapter 9 page 344-345). Snowflake's order is only approximate for the same reason (Ref: DDIA: chapter 8 page 295). When an effect must sort after its cause, use a logical clock, such as Chapter 23's Lamport timestamps. When every node must agree on one order as it happens, you need a single leader or consensus, as Chapter 23's log did, and you pay for it: every number needs a round trip to the leader.
 
 ## Worker IDs
 
@@ -88,7 +88,7 @@ A Snowflake generator is only as unique as its worker ID: two processes with the
 
 Losing the lease is the subtle part. DDIA's own example of a process pause is a lease. A node checks that its lease is valid, then pauses, for garbage collection or because its virtual machine was suspended, and wakes up after the lease has expired, when another node may hold it (Ref: DDIA: chapter 8 page 295-297). The lab defends against it three ways. The lease is valid until the time of its last renewal plus four fifths of the TTL, a margin for pauses and for clocks that disagree, Redis's included: Redis times the key's expiry with its own clock. A renewal that finds the key gone or taken ends the lease at once. And the generator checks the lease before every ID, against both of Go's clock readings: the monotonic one can stop while the machine is suspended, but the time of day keeps counting, so a lease that ran out during a suspend reads as expired. A pause just after that check does no harm, because the ID carries the time of the check, which is earlier than any ID the next holder can make, as long as the two machines' clocks agree within the margin. In the lab's run, a process frozen with `kill -STOP` for 12 seconds, past its 10-second TTL, logged `lost worker ID 365: ids: the worker ID's lease was lost` the moment it woke, and exited.
 
-A lease in one Redis isn't proof against every failure. If Redis fails over and loses the write that recorded a lease, two processes can hold the same worker ID. Chapter 22 explained why a lock needs a fencing token, and Chapter 23 built a lock service on consensus. Where duplicate IDs would be costly, take worker IDs from a consensus store such as etcd or ZooKeeper instead.
+A lease in one Redis isn't proof against every failure. If Redis fails over and loses the write that recorded a lease, two processes can hold the same worker ID. A fencing token (Chapter 22) doesn't help here: it needs a resource that checks it, and nothing checks a worker ID when an ID is made. So where duplicate IDs would be costly, take worker IDs from a consensus store such as etcd or ZooKeeper (Chapter 23), which keeps an acknowledged write when its leader fails.
 
 ## Clocks that step back
 
@@ -107,12 +107,24 @@ The fix is to send IDs as strings, `"id":"127186195276554241"`, and to treat the
 
 ## Designing a URL shortener
 
-A shortener turns `https://example.com/a/very/long/path?with=parameters` into `https://sho.rt/aZ3kQ9x`, and sends anyone who follows the short link to the long one. Chapter 25's method starts with numbers. Example: 100 million new links a month is about 40 a second; if each link is followed 100 times, that's 4,000 redirects a second on average, more at peak. Five years of links at 500 bytes each is 6 billion links and 3 TB.
+A shortener turns `https://example.com/a/very/long/path?with=parameters` into `https://sho.rt/aZ3kQ9x`, and sends anyone who follows the short link to the long one. Here it is in Chapter 25's seven steps.
+
+**1. Requirements.** Make a short link, with an optional custom code and expiry, and send anyone who follows it to the long URL. Redirects are the hot path: say under 50 ms at p99, and 99.99% available. A link, once made, must never be lost or point somewhere else.
+
+**2. Estimate.** 100 million new links a month is about 40 a second. If each link is followed 100 times, that's 4,000 redirects a second on average, more at peak. Five years of links at 500 bytes each is 6 billion links and 3 TB, 9 TB with three copies.
+
+**3. API.** `POST /links`, given a long URL and optionally a custom code and an expiry, answers 201 with the short link. `GET /{code}` answers with a redirect, 404 for a code that doesn't exist, or 410 for one that has expired.
+
+**4. Data model.** One row per link, found by its code: `links (code, url, owner_id, created_at, expires_at)`, with an index on `owner_id` for a user's own list.
+
+**5. High-level design.** Clients reach redirect servers through a load balancer. A redirect looks its code up in a cache, then in the store, and each click goes out as an event to a separate analytics service (Chapter 26), so a slow analytics database never slows a redirect. New links go through the same servers, which make the code and write the row.
+
+**6. Deep dives.** Three parts decide whether the design holds at these numbers: how codes are made, how the redirect answers, and where the links live.
 
 **Four ways to make the short code:**
 
 - **A hash of the URL.** Example: take the first 7 base-62 characters of the URL's SHA-256. Pros: no state to make a code, and the same URL always gets the same code. Cons: two different URLs can share 7 characters, so every new code needs a check and a fallback; and two users shortening the same URL share one code, so neither gets their own statistics or can delete it alone.
-- **An ID, encoded in base 62.** Example: a Snowflake ID in base 62 is at most 11 characters; a database counter needs only 7 characters for its first 3.5 trillion links. Pros: unique without any check. Cons: a counter's codes are sequential, so anyone can count your links or walk through them; a Snowflake's are long and reveal when they were made. Shuffling a counter's bits with a reversible function hides the order and keeps the codes short.
+- **An ID, encoded in base 62.** Example: a Snowflake ID in base 62 is at most 11 characters; a database counter needs only 7 characters for its first 3.5 trillion links. Pros: unique without any check. Cons: a counter's codes are sequential, so anyone can count your links or walk through them; a Snowflake's are long and reveal when they were made. Shuffling a counter's bits with a reversible function hides the order and keeps the codes short. Example: run the counter through a small cipher, keyed with a secret, that maps the 62^7 codes onto themselves (format-preserving encryption, such as NIST's FF1). Pros: codes as short as a counter's, unique without a check, and in no visible order. Cons: a weak function, such as multiplying by a constant, can be worked out from a few codes; a keyed cipher can't, but its key is one more secret to guard.
 - **Random characters, checked.** Example: pick 7 random characters and insert them with a unique constraint, trying again on a clash. With 6 billion links stored, a new random code clashes about 0.17% of the time. Pros: short, impossible to count or walk through, and no coordination beyond the insert. They resist counting, not guessing: with 6 billion links stored, about 1 random guess in 590 finds one, so private links need longer codes. Cons: an extra attempt now and then, more often as the space fills.
 - **A pool of codes made ahead.** Example: a key-generation service fills a table with unused random codes, and each server takes 1,000 at a time. Pros: the write path does no checking. Cons: another service to run, and codes held by a server that crashes are lost, which costs nothing but space.
 
@@ -121,11 +133,11 @@ A shortener turns `https://example.com/a/very/long/path?with=parameters` into `h
 **Where to store it.** The data is one lookup by code, read far more often than written. Two choices:
 
 - **A key-value store**, such as DynamoDB or Cassandra (Chapter 17). Example: the code is the partition key and the long URL the value. Pros: a lookup by key at any size, with sharding built in. Cons: listing one user's links needs a second table or index, and it's another system to run.
-- **Postgres**, with the code as primary key. Example: `links (code, url, owner_id, created_at, expires_at)`. Pros: the team already runs it, and a user's links are one more index. Cons: one primary takes every write, so at 6 billion rows it needs shards (Chapter 20).
+- **Postgres**, with the code as primary key. Example: step 4's `links` table. Pros: the team already runs it, and a user's links are one more index. Cons: about 40 writes a second is easy for one primary, but 6 billion rows, 3 TB in each copy, make backups, index builds and vacuum slow, so past some size it needs shards (Chapter 20). Reads go to replicas and the cache.
 
-Either way, spread the links across shards by a hash of the code (Ref: DDIA: chapter 6 page 203-205), put Chapter 8's cache in front for the hot links, and a CDN (Chapter 36) at the edge for the hottest.
+Either way, spread the links across shards by a hash of the code (Ref: DDIA: chapter 6 page 203-205), put Chapter 8's cache in front for the hot links, and a CDN (Chapter 36) at the edge for the hottest. A CDN that answers the redirect hides those clicks, as a 301 does, and keeps serving a changed or disabled link until its copy expires: count clicks from its logs, or let it keep a redirect for only a few seconds.
 
-**The rest of the design.** Custom codes (`sho.rt/launch`) need the same uniqueness check. Expiry is a column, or a TTL. Abuse needs checks against lists of malicious sites, and Chapter 27's rate limits per user. Counting clicks belongs off the redirect path, as an event to a separate service (Chapter 26), so a slow analytics database never slows a redirect. Hard problem 1 builds it.
+**7. Trade-offs and next steps.** The design trades cost for control: a 302 brings every click back, a request each time, so you can count clicks and change links, and random codes cost an extra insert now and then. Custom codes (`sho.rt/launch`) need the same uniqueness check, and expiry is a column, or a TTL. Next: abuse needs checks against lists of malicious sites, and Chapter 27's rate limits per user. At 10 times the load, most redirects must come from the cache and the CDN, and the analytics service must keep up with 40,000 click events a second. Hard problem 1 builds it.
 
 ## What the lab builds
 
