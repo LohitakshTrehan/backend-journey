@@ -1,0 +1,65 @@
+# Chapter 37: Spark, Kafka and Flink, to run the same jobs as your Go code.
+#   docker compose run --rm spark /opt/spark/bin/spark-submit /jobs/wordcount.py /data /out/spark-wordcount
+#   flink/fetch-connector.sh && docker compose up -d --wait kafka jobmanager taskmanager
+# Flink's web UI is on http://localhost:8088. Stop everything with: docker compose down
+services:
+  spark:
+    image: spark:4.3.0-python3
+    profiles: ["spark"]
+    user: root
+    volumes:
+      - ./spark:/jobs:ro
+      - ${CORPUS:-../ch35-search/corpus}:/data:ro
+      - ./out:/out
+  kafka:
+    image: apache/kafka:4.1.1
+    # One broker that is its own controller. It tells clients to reach it as kafka:9092, the name the
+    # other containers know it by; the defaults would advertise localhost, which Flink can't reach.
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+    volumes:
+      - ./out:/out
+    healthcheck:
+      test: ["CMD", "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "localhost:9092", "--list"]
+      interval: 2s
+      timeout: 10s
+      retries: 30
+  jobmanager:
+    image: flink:2.3.1
+    command: jobmanager
+    ports:
+      - "127.0.0.1:8088:8081"
+    environment:
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: jobmanager
+    volumes:
+      - ./flink:/jobs:ro
+      - ./flink/lib/flink-sql-connector-kafka-5.1.0-2.3.jar:/opt/flink/lib/flink-sql-connector-kafka-5.1.0-2.3.jar:ro
+      - ./out:/out
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:8081/overview"]
+      interval: 2s
+      retries: 30
+  taskmanager:
+    image: flink:2.3.1
+    command: taskmanager
+    depends_on:
+      jobmanager:
+        condition: service_healthy
+    environment:
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: jobmanager
+        taskmanager.numberOfTaskSlots: 2
+    volumes:
+      - ./flink/lib/flink-sql-connector-kafka-5.1.0-2.3.jar:/opt/flink/lib/flink-sql-connector-kafka-5.1.0-2.3.jar:ro
+      - ./out:/out
