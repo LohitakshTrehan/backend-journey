@@ -23,24 +23,30 @@ type Window struct {
 }
 
 // A Result is a window's count. Update is false the first time a window fires, and true when a
-// late event changes a window that has already fired.
+// late event changes a window that has already fired. A Result with Late set reports instead one
+// event that came too late even for that, and was dropped: like Flink's side output for late data,
+// it goes to the sink rather than into the processor's state, which would grow forever. Its Window
+// is the event's, and its Count is 0. After a restore, a replayed late event is reported again with
+// the same offset, so a sink can keep each once.
 type Result struct {
 	Window Window
 	Count  int
 	Update bool
+	Late   *Event
 }
 
 // Config sets the windows and how long to wait for stragglers.
 type Config struct {
 	Size            time.Duration // each window's length
 	MaxDelay        time.Duration // the watermark trails the newest event time seen by this much
-	AllowedLateness time.Duration // after a window fires, keep it open this long for late events
+	AllowedLateness time.Duration // keep a window open this long after the watermark reaches its end
 }
 
-// Processor counts events per key per window. A window fires when the watermark passes its end;
-// an event for a window that has fired, and whose end is no more than AllowedLateness behind the
-// watermark, updates it; an event later than that is dropped, and counted in Dropped. Not safe for
-// concurrent use: a partition is read by one processor.
+// Processor counts events per key per window. A window fires when the watermark reaches its end.
+// An event for a window whose end is less than AllowedLateness behind the watermark is counted: it
+// updates the window if it has fired. An event for a window whose end is AllowedLateness or more
+// behind the watermark is dropped: it's reported to the sink as Late, and counted in Dropped. Not
+// safe for concurrent use: a partition is read by one processor.
 type Processor struct {
 	cfg  Config
 	emit func(Result)
@@ -55,28 +61,29 @@ type state struct {
 	MaxSeen   time.Time         `json:"maxSeen"`   // the newest event time so far
 	Watermark time.Time         `json:"watermark"` // no event older than this is expected
 	Next      int64             `json:"next"`      // the offset to read next
-	Dropped   map[string]int    `json:"dropped"`   // windowKey(w) -> events dropped as too late
-	DropWin   map[string]Window `json:"dropWin"`
+	Dropped   int64             `json:"dropped"`   // how many events were dropped as too late
 }
 
 func windowKey(w Window) string { return w.Start.UTC().Format(time.RFC3339Nano) + "|" + w.Key }
 
 // New returns a processor that sends each result to emit.
 func New(cfg Config, emit func(Result)) *Processor {
-	return &Processor{cfg: cfg, emit: emit, st: state{
-		Counts: map[string]int{}, Windows: map[string]Window{}, Fired: map[string]bool{},
-		Dropped: map[string]int{}, DropWin: map[string]Window{},
-	}}
+	return &Processor{cfg: cfg, emit: emit, st: state{Counts: map[string]int{}, Windows: map[string]Window{}, Fired: map[string]bool{}}}
 }
 
 // WindowOf returns the window an event belongs to: its time rounded down to a multiple of Size,
-// counted from the Unix epoch.
+// counted from the Unix epoch, as Flink aligns its windows.
 func (p *Processor) WindowOf(e Event) Window {
-	return Window{Start: e.Time.UTC().Truncate(p.cfg.Size), Key: e.Key}
+	return Window{Start: windowStart(e.Time, p.cfg.Size), Key: e.Key}
+}
+
+func windowStart(t time.Time, size time.Duration) time.Time {
+	ns, n := t.UnixNano(), int64(size)
+	return time.Unix(0, ns-((ns%n)+n)%n).UTC()
 }
 
 // Process handles one event: it counts it in its window (or drops it, or updates a fired window),
-// moves the watermark, fires every window whose end the watermark has passed, in order of start
+// moves the watermark, fires every window whose end the watermark has reached, in order of start
 // then key, and forgets windows that are past their allowed lateness. Events must arrive in offset
 // order; an event below the next offset was handled before a checkpoint, and is skipped.
 func (p *Processor) Process(e Event) {
@@ -89,8 +96,9 @@ func (p *Processor) Process(e Event) {
 	end := w.Start.Add(p.cfg.Size)
 	switch {
 	case !end.After(p.st.Watermark.Add(-p.cfg.AllowedLateness)) && !p.st.Watermark.IsZero():
-		p.st.Dropped[k]++
-		p.st.DropWin[k] = w
+		p.st.Dropped++
+		late := e
+		p.emit(Result{Window: w, Late: &late})
 	case p.st.Fired[k]:
 		p.st.Counts[k]++
 		p.emit(Result{Window: w, Count: p.st.Counts[k], Update: true})
@@ -151,14 +159,8 @@ func (p *Processor) Next() int64 { return p.st.Next }
 // OpenWindows returns how many windows the processor keeps state for.
 func (p *Processor) OpenWindows() int { return len(p.st.Windows) }
 
-// Dropped returns the events dropped as too late, by window.
-func (p *Processor) Dropped() map[Window]int {
-	out := map[Window]int{}
-	for k, n := range p.st.Dropped {
-		out[p.st.DropWin[k]] += n
-	}
-	return out
-}
+// Dropped returns how many events were dropped as too late.
+func (p *Processor) Dropped() int64 { return p.st.Dropped }
 
 // Checkpoint returns the processor's state, to restore from after a crash.
 func (p *Processor) Checkpoint() ([]byte, error) { return json.Marshal(p.st) }
@@ -177,7 +179,7 @@ func Restore(cfg Config, emit func(Result), checkpoint []byte) (*Processor, erro
 func Batch(cfg Config, events []Event) map[Window]int {
 	out := map[Window]int{}
 	for _, e := range events {
-		out[Window{Start: e.Time.UTC().Truncate(cfg.Size), Key: e.Key}]++
+		out[Window{Start: windowStart(e.Time, cfg.Size), Key: e.Key}]++
 	}
 	return out
 }

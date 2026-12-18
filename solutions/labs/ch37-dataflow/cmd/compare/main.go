@@ -84,6 +84,12 @@ func read(path string) map[string]string {
 		sc.Buffer(make([]byte, 1<<20), 1<<24)
 		for sc.Scan() {
 			line := strings.ReplaceAll(sc.Text(), `"`, "") // Flink's CSV quotes its timestamps
+			// An inverted index line, "word 3 book1,book2": the word is the key.
+			if f := strings.Fields(line); len(f) == 3 && !strings.Contains(f[0], ",") && strings.Trim(f[1], "0123456789") == "" {
+				out[f[0]] = f[1] + " " + f[2]
+				continue
+			}
+			// Otherwise the value is the last field: "word 57", or "start,key,count".
 			i := strings.LastIndexAny(line, " ,")
 			if i < 0 {
 				continue

@@ -24,7 +24,7 @@ import (
 func main() {
 	n := flag.Int("n", 100_000, "events")
 	late := flag.Int("late", 2, "percent of events that arrive minutes late")
-	stragglers := flag.Int("stragglers", 5, "percent of events that arrive 5 to 60 seconds late")
+	stragglers := flag.Int("stragglers", 5, "percent of events that arrive 5 to 59 seconds late")
 	seed := flag.Uint64("seed", 37, "random seed")
 	flag.Parse()
 	if err := os.MkdirAll("out", 0o755); err != nil {
@@ -36,17 +36,18 @@ func main() {
 	}
 	cfg := stream.Config{Size: time.Minute, MaxDelay: 10 * time.Second}
 	counts := map[stream.Window]int{}
-	p := stream.New(cfg, func(r stream.Result) { counts[r.Window] = r.Count })
+	p := stream.New(cfg, func(r stream.Result) {
+		if r.Late == nil { // a late event, dropped, is only counted
+			counts[r.Window] = r.Count
+		}
+	})
 	start := time.Now()
 	for _, e := range events {
 		p.Process(e)
 	}
 	p.Flush()
 	took := time.Since(start)
-	dropped := 0
-	for _, d := range p.Dropped() {
-		dropped += d
-	}
+	dropped := p.Dropped()
 	batch := stream.Batch(cfg, events)
 	if err := writeCSV("out/go-clicks.csv", counts); err != nil {
 		log.Fatal(err)
@@ -99,7 +100,8 @@ func lastTime(events []stream.Event) time.Time {
 	return last
 }
 
-// writeJSONL writes one event per line, its time in milliseconds, as Flink's JSON format reads it.
+// writeJSONL writes one event per line, its time as an ISO-8601 string with milliseconds, as Flink's
+// JSON format reads it.
 func writeJSONL(path string, events []stream.Event) error {
 	f, err := os.Create(path)
 	if err != nil {
