@@ -81,8 +81,8 @@ func setup(ctx context.Context, base string) error {
 	return err
 }
 
-// reset drops the tables, with any index a test added, and creates them again, so every test
-// starts from schema.sql. It also puts testHook back afterwards.
+// reset drops the tables, with any index or trigger a test added, and creates them again, so every
+// test starts from schema.sql. It also puts testHook back afterwards.
 func reset(t *testing.T) context.Context {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -91,6 +91,10 @@ func reset(t *testing.T) context.Context {
 		t.Fatal(err)
 	}
 	if err := Migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	// Ticket ids start at 1001, so a ticket's id can't pass for its seat number.
+	if _, err := db.Exec(ctx, `SELECT setval(pg_get_serial_sequence('tickets', 'id'), 1000)`); err != nil {
 		t.Fatal(err)
 	}
 	old := testHook
@@ -105,6 +109,125 @@ func newShow(t *testing.T, ctx context.Context, capacity int) Show {
 		t.Fatal(err)
 	}
 	return show
+}
+
+// bystander adds a show of 100 seats whose seats 1 to 10 are sold, as a show a test doesn't sell.
+// A sale that changes other shows, or forgets which show a ticket is for, shows up in it.
+func bystander(t *testing.T, ctx context.Context) Show {
+	t.Helper()
+	b := newShow(t, ctx, 100)
+	for _, q := range []string{
+		`INSERT INTO tickets (show_id, seat_no, buyer_id) SELECT $1, n, 0 FROM generate_series(1, 10) AS n`,
+		`UPDATE seats SET status = 'sold' WHERE show_id = $1 AND seat_no <= 10`,
+		`UPDATE shows SET sold = 10 WHERE id = $1`,
+	} {
+		if _, err := db.Exec(ctx, q, b.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return b
+}
+
+// checkBystander checks that nothing touched the bystander show.
+func checkBystander(t *testing.T, ctx context.Context, b Show) {
+	t.Helper()
+	r, err := ReportFor(ctx, db, b.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sold, held int
+	if err := db.QueryRow(ctx, `
+		SELECT count(*) FILTER (WHERE status = 'sold'), count(*) FILTER (WHERE status = 'held')
+		FROM seats WHERE show_id = $1`, b.ID).Scan(&sold, &held); err != nil {
+		t.Fatal(err)
+	}
+	if r != (Report{Tickets: 10, Counter: 10}) || sold != 10 || held != 0 {
+		t.Fatalf("show %d, which nobody was buying, changed: %v, %d seats sold and %d held, want 10 tickets, the counter at 10, 10 sold and none held",
+			b.ID, r, sold, held)
+	}
+}
+
+// refused is a buyer whose tickets the database refuses, once refuseBuyer has run: a stand-in for
+// any failure partway through a write.
+const refused = 666
+
+// refuseBuyer adds a trigger that refuses every ticket for the refused buyer.
+func refuseBuyer(t *testing.T, ctx context.Context) {
+	t.Helper()
+	_, err := db.Exec(ctx, `
+		CREATE OR REPLACE FUNCTION refuse_buyer() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN RAISE EXCEPTION 'the test refuses tickets for buyer %', NEW.buyer_id; END $$;
+		CREATE TRIGGER refuse_buyer BEFORE INSERT ON tickets FOR EACH ROW
+		  WHEN (NEW.buyer_id = 666) EXECUTE FUNCTION refuse_buyer();`)
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// isRefusal reports whether an error is the refuse_buyer trigger's.
+func isRefusal(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "P0001"
+}
+
+// canceled returns a context that is already canceled.
+func canceled(ctx context.Context) context.Context {
+	c, cancel := context.WithCancel(ctx)
+	cancel()
+	return c
+}
+
+// whileLocked locks the rows lockQuery selects, from a connection of its own, and runs f, which
+// starts its calls and waits for them. It lets the rows go once `waiting` connections are waiting
+// for a lock (or after 3 seconds), so every call f starts has made its reads before any can
+// write. It reports whether that many waited.
+func whileLocked(t *testing.T, ctx context.Context, waiting int, lockQuery string, args []any, f func()) bool {
+	t.Helper()
+	conn, err := db.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, lockQuery, args...); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f()
+	}()
+	reached := false
+	deadline := time.After(3 * time.Second)
+wait:
+	for {
+		var n int
+		if err := db.QueryRow(ctx, `
+			SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&n); err != nil {
+			t.Error(err)
+			break
+		}
+		if n >= waiting {
+			reached = true
+			break
+		}
+		select {
+		case <-done:
+			break wait
+		case <-deadline:
+			break wait
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Error(err)
+	}
+	<-done
+	return reached
 }
 
 // pairUp returns a test hook that makes the first two calls with this event wait for each other, for

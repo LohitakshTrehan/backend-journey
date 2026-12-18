@@ -62,8 +62,8 @@ func BuyThroughGate(ctx context.Context, g *Gate, showID int64, buy func(context
 	return Ticket{}, errNotWritten
 }
 
-// ReturnExpired sweeps the holds that have run out by now, and gives their tokens back to the
-// gate. It returns how many it gave back.
+// ReturnExpired sweeps the holds that have ended by now, and gives their tokens back to the gate.
+// It returns how many it gave back.
 //
 // TODO (Step 5).
 func ReturnExpired(ctx context.Context, db *pgxpool.Pool, g *Gate, now time.Time) (int, error) {

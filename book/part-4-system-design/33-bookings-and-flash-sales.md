@@ -22,8 +22,8 @@ A sale has a few parts, and the lab builds each of them.
 1. A buyer presses Buy. A gate in Redis hands out one token per seat, and a buyer who gets none is told "sold out" at once.
 2. A buyer with a token reaches Postgres, which sells a seat in a way that can't sell it twice: a row lock, a conditional `UPDATE`, or a unique constraint.
 3. For reserved seating, the buyer first holds a seat for ten minutes while paying.
-4. Confirming the hold turns it into a ticket. A hold that runs out frees its seat.
-5. A sweeper frees expired holds, and gives their tokens back to the gate.
+4. Confirming the hold turns it into a ticket. A hold that runs out, or that the buyer releases, keeps its seat until the sweeper comes.
+5. The sweeper frees every hold that has ended, and gives its token back to the gate.
 
 ![A sale passes the gate, then Postgres decides](../images/ch33-sale-path.png)
 
@@ -39,13 +39,13 @@ Alone, it's correct. With two buyers at once, both can read 57 before either wri
 
 Postgres's default isolation, Read Committed, allows it. Each statement sees the rows committed before it starts, so both reads see 57. The second `UPDATE` waits for the first buyer's row lock, then writes 58 anyway: it was told to write a number, not to add one.
 
-In the lab's run, 1,000 buyers for 100 seats on 20 connections all got a ticket: 1,000 tickets. Between 57 and 69 seats were sold twice or more, in three runs. The counter ended between 48 and 56, below the highest seat sold, so it even went backwards: a buyer who read an old value wrote it after others had written newer ones.
+In the lab's run, 1,000 buyers for 100 seats on 20 connections all got a ticket: 1,000 tickets. Between 57 and 71 seats were sold twice or more, in eleven runs. The counter ended between 41 and 62. Each time it was checked, it was below the highest seat sold, so it even went backwards: a buyer who read an old value wrote it after others had written newer ones.
 
 A second form of the bug counts rows instead of reading a counter: `SELECT count(*) FROM tickets`, and insert if the count is below capacity. Two buyers who count 99 both insert. Neither changed a row the other read, so no lock helps unless you lock something both touch. This is write skew, with a phantom: the row that would change the decision doesn't exist yet when each buyer reads (Ref: DDIA: chapter 7 page 246-251).
 
 ## Three ways to sell each seat once
 
-Each fix makes the second buyer see the first buyer's sale before deciding.
+Each fix stops the second buyer from acting on what it read before the first buyer's sale.
 
 **A row lock (pessimistic).** Read the counter with `SELECT ... FOR UPDATE`, which locks the show's row until the transaction ends. The next buyer's `SELECT ... FOR UPDATE` waits, then reads the new value (Ref: DDIA: chapter 7 page 244).
 
@@ -55,22 +55,17 @@ Each fix makes the second buyer see the first buyer's sale before deciding.
 
 **A conditional `UPDATE` (an atomic operation).** Put the check inside the write: add one to the counter only while seats are left, and return the new value as the seat number. With the ticket's `INSERT` in the same statement, a buy is one round trip (Ref: DDIA: chapter 7 page 243-244).
 
-- Example: `BuyConditional`, Step 2:
+- Example: `BuyConditional`, Step 2. Its heart is this `UPDATE`, which returns the new count as the seat number, or no row when the show is sold out:
 
 ```sql
-WITH seat AS (
-  UPDATE shows SET sold = sold + 1 WHERE id = $1 AND sold < capacity RETURNING sold
-)
-INSERT INTO tickets (show_id, seat_no, buyer_id)
-SELECT $1, sold, $2 FROM seat
-RETURNING id, seat_no
+UPDATE shows SET sold = sold + 1 WHERE id = $1 AND sold < capacity RETURNING sold
 ```
 
-- Why it's safe under Read Committed: when the `UPDATE` waits for another buyer's lock on the row, Postgres then checks the `WHERE` clause again against the row as that buyer left it. If that buyer took the last seat, `sold < capacity` is now false, and this `UPDATE` changes nothing.
+- Why it's safe under Read Committed: when the `UPDATE` waits for another buyer's lock on the row, Postgres then checks the `WHERE` clause again against the row as that buyer left it. If that buyer took the last seat, `sold < capacity` is now false, and this `UPDATE` changes nothing. Only the row being changed is checked again: a condition read through a subquery, such as `(SELECT sold FROM shows WHERE id = 7) < capacity`, keeps the value it read before the wait. Written that way, the lab's 1,000 buyers got 118 or 119 tickets for 100 seats, in three runs.
 - Pros: the fastest of the three: one round trip, and the row stays locked only while one statement runs. Nothing can forget a lock.
 - Cons: the rule must fit in SQL. Every buyer still waits for one hot row, one at a time. The counter is a second copy of the truth, so every path that sells must go through it.
 
-**A unique constraint per seat (let the database refuse).** Give each seat a row, and make `tickets` unique on `(show_id, seat_no)`. A buyer picks a free seat and inserts a ticket for it; if another buyer got there first, the database refuses the insert, and the buyer picks again. The seats table turns an invisible conflict into a row both buyers write, which is how to cure the phantom above (Ref: DDIA: chapter 7 page 251).
+**A unique constraint per seat (let the database refuse).** Give each seat a row, and make `tickets` unique on `(show_id, seat_no)`. A buyer picks a free seat and inserts a ticket for it; if another buyer got there first, the database refuses the insert, and the buyer picks again. Choosing a numbered seat turns "are any seats left?" into "is seat 17 taken?": one key in the unique index, which both buyers write, so the second is refused. Turning a check on rows that may not exist yet into something both writers touch is how to cure the phantom above (Ref: DDIA: chapter 7 page 251).
 
 - Example: `AddSeatConstraint` and `BuyUnique`, Step 3. `INSERT ... ON CONFLICT (show_id, seat_no) DO NOTHING RETURNING id` returns no row when the seat was taken.
 - Pros: no shared hot row. The rule holds for every code path, even a buggy one: the lab's naive buyer with the constraint in place sold exactly 100 tickets, and between 386 and 468 of its buyers got an error instead of a double-booked seat. It fits reserved seating, where buyers choose a seat.
@@ -78,15 +73,15 @@ RETURNING id, seat_no
 
 Three more options, each with a place:
 
-- **Serializable isolation** (Chapter 21). Keep `BuyNaive`, run it at `SERIALIZABLE`, and retry the transactions Postgres aborts. Pros: no locks or conditions to remember. Cons: under a crowd, most transactions abort and retry, so the database does the work many times over.
-- **Repeatable Read**, which in Postgres detects a lost update and aborts the second writer (Ref: DDIA: chapter 7 page 245). Pros: as above, the code stays simple. Cons: the same storm of retries, and it doesn't catch the counting form of the bug, write skew.
-- **A version check (compare-and-set).** Read the counter with a version number, and update only where the version is still the one you read (Ref: DDIA: chapter 7 page 245). Pros: no lock held while the user thinks, which suits a form open for minutes. Cons: under a crowd, almost every check fails and retries, as with the unique constraint.
+- **Serializable isolation** (Chapter 21). Keep `BuyNaive`, run it at `SERIALIZABLE`, and retry the transactions Postgres aborts. Example: a buyer whose read went stale gets `could not serialize access`, error 40001, and runs again. Pros: no locks or conditions to remember, and it also catches the counting form of the bug. Cons: with the lab's 1,000 buyers, about 10 transactions aborted for each seat sold, and the database ran 7,261 to 7,417 statements, against the row lock's 3,200. It took 177 to 212 ms, about as long as the row lock, because each retry is short; the waste grows with what each transaction does.
+- **Repeatable Read**, which in Postgres detects a lost update and aborts the second writer (Ref: DDIA: chapter 7 page 245). Example: the second buyer's `UPDATE` of the counter fails with `could not serialize access due to concurrent update`, and the code retries. Pros: as above, the code stays simple. Cons: about as many retries (10 to 11 aborts per seat sold, in the same runs), and it doesn't catch the counting form of the bug, write skew: counting tickets at Repeatable Read still sold a seat twice.
+- **A version check (compare-and-set).** Read the counter with a version number, and update only where the version is still the one you read (Ref: DDIA: chapter 7 page 245). Example: `UPDATE shows SET sold = 58, version = 13 WHERE id = 7 AND version = 12`; if it changes no row, another buyer got there first, so read again. Pros: no lock held while the user thinks, which suits a form open for minutes. Cons: under a crowd, almost every check fails and retries, as with the unique constraint.
 
 A uniqueness rule needs one place that decides which request came first. On one Postgres, that's its lock manager. Across many machines, it takes consensus, or routing every request for one seat to one partition (Ref: DDIA: chapter 12 page 521). That's one reason to shard a ticketing system by event: all of one show's seats live together, and one database decides for them.
 
 ## What contention costs
 
-`cmd/race` runs 1,000 buyers at once for 100 seats on 20 connections, once for each way, and counts the statements each way sends. These are three runs on the 4-core sandbox, with Postgres on the same machine; your numbers will differ, but the order shouldn't.
+`cmd/race` runs 1,000 buyers at once for 100 seats on 20 connections, once for each way, and counts the statements each way sends. These are three runs on the 4-core sandbox, which other work shares, with Postgres on the same machine. Three more runs at a busier time took up to a quarter longer, in the same order. Your numbers will differ, but the order shouldn't.
 
 | Way | Time for 1,000 buyers | p99 per buyer | Statements | Tickets | Seats sold twice |
 | --- | --- | --- | --- | --- | --- |
@@ -102,7 +97,7 @@ The p99 is close to the total time for every way, because all 1,000 buyers arriv
 
 ## Holds that expire
 
-With reserved seating, a buyer chooses seat 17, then spends a few minutes paying. Three ways to handle those minutes:
+With reserved seating, a buyer chooses seat 17, then spends a few minutes paying. Four ways to handle those minutes:
 
 **Sell only after payment, with no hold.** Take the payment, then try to take the seat.
 
@@ -110,11 +105,17 @@ With reserved seating, a buyer chooses seat 17, then spends a few minutes paying
 - Pros: no held inventory, nothing to expire.
 - Cons: buyers pay for seats they don't get, and you refund them. In a busy sale, that's most buyers.
 
-**A hold with an expiry in Postgres**, the lab's choice. One conditional `UPDATE` marks the seat held by this buyer until a time; it succeeds only if the seat is free, or held by a hold that has run out. `Confirm` turns the hold into a ticket only before that time.
+**A hold in Postgres, ended by the sweeper**, the lab's choice. One conditional `UPDATE` marks a free seat held by this buyer until a time. `Confirm` turns the hold into a ticket only before that time. A hold that runs out, or that the buyer releases, can't be confirmed, but keeps its seat until the sweeper frees it.
 
-- Example: `HoldSeat` at 10:00 with ten minutes; another buyer's `HoldSeat` at 10:09 gets `ErrSeatTaken`; at 10:10 it succeeds, and the first buyer's `Confirm` then gets `ErrHoldExpired`.
-- Pros: the buyer knows the seat is theirs while paying. An expired hold counts as free at once, with no sweeper needed for correctness. The same row lock that protects a sale protects a hold, so a confirm and an expiry can't both win.
-- Cons: held seats can't be sold, so a bot can hold seats to block real buyers (limit holds per buyer). The expiry needs one clock: in production, let Postgres's `now()` decide. The lab passes `now` in, so its tests can move time instead of sleeping.
+- Example: `HoldSeat` at 10:00 with ten minutes; another buyer's `HoldSeat` at 10:09 gets `ErrSeatTaken`, and so does one at 10:10. The sweep at 10:11 frees the seat, the next `HoldSeat` succeeds, and the first buyer's late `Confirm` gets `ErrHoldExpired`.
+- Pros: the buyer knows the seat is theirs while paying. Every hold ends in one place, the sweep, which gives its token back to the gate. The same row lock that protects a sale protects a hold, so a late confirm and the sweep can't both win.
+- Cons: a seat whose hold has ended waits for the next sweep, so run the sweeper every few seconds. Held seats can't be sold, so a bot can hold seats to block real buyers (limit holds per buyer). The expiry needs one clock: in production, let Postgres's `now()` decide. The lab passes `now` in, so its tests can move time instead of sleeping.
+
+**A hold in Postgres that ends by itself.** `HoldSeat` treats a hold that has run out as free, and takes the seat over at once.
+
+- Example: the seat held until 10:10 goes to the next buyer who asks at 10:10, with no sweep in between.
+- Pros: no seat waits for a sweeper, and holds stay correct with no background job.
+- Cons: a hold now ends in two places, a takeover and the sweep. With a gate in front, a takeover must give the old hold's token back itself. If it doesn't, the sweep later finds nothing to free, the token is lost, and the sale ends with an empty seat that the gate calls sold out.
 
 **A hold in Redis with a time to live**, such as `SET` with `NX` and `PX 600000` on a key per seat.
 
@@ -122,27 +123,34 @@ With reserved seating, a buyer chooses seat 17, then spends a few minutes paying
 - Pros: fast, and expiry comes free.
 - Cons: two stores must agree. If Redis loses the key early, in a failover, two buyers can pay for one seat, so Postgres's constraint must still have the final word.
 
-A sweeper isn't needed to keep holds correct, because an expired hold already counts as free. It's needed for two other reasons: the seat map should show the seat as free, and the gate should get its token back. The lab's `Sweep` frees every hold that ran out, and `ReturnExpired` gives their tokens back.
+In the lab, the sweep is the only way a hold ends. `Release` sets the hold's end in the past, so it can't be confirmed, and the next sweep frees the seat. `Sweep` frees every hold that has ended, and `ReturnExpired` gives their tokens back to the gate.
 
 `Confirm` is also safe to call twice. A payment provider can report one success twice (Chapter 34), and the second call must return the same ticket, not sell the seat again or fail. Each hold has its own id, and the ticket records it.
 
 ## A flash sale: keep the crowd off the database
 
-In a flash sale, 10,000 buyers or more arrive in a second for 100 seats. Every way above keeps the database correct. The problem is load: 9,900 buyers who will hear "sold out" still each cost a database round trip, a connection from the pool, and a place in line. Four ways to keep them away:
+In a flash sale, 10,000 buyers or more arrive in a second for 100 seats. Every way above keeps the database correct. The problem is load: 9,900 buyers who will hear "sold out" still each cost a database round trip, a connection from the pool, and a place in line. Four options:
 
 **Let them all reach Postgres.** The conditional `UPDATE` is fast, and it's correct.
 
-- Example: the lab's "no gate" row: 10,000 buyers, 10,000 statements, done in 210 to 222 ms on the sandbox.
+- Example: the "no gate" row in the table below: 10,000 buyers, 10,000 statements, done in 210 to 222 ms.
 - Pros: one system, one source of truth.
 - Cons: the database does 99 refusals for every sale. With 100,000 buyers, connections run out, and every other page that needs the database slows down too.
 
 **A token counter in Redis, as a gate** (the lab's Step 5). Put one token per seat in a Redis key. Each buyer runs a small Lua script that takes a token only if one is left; only buyers with a token reach Postgres.
 
-- Example: the lab's "Redis gate" row: the same 10,000 buyers sent 100 statements to Postgres instead of 10,000, and the p99 was 96 to 117 ms instead of 174 to 183 ms.
+- Example: the "Redis gate" row below: the same 10,000 buyers sent 100 statements to Postgres instead of 10,000, and the p99 was 96 to 117 ms instead of 174 to 183 ms.
 - Pros: a Redis script is one step in memory, far cheaper than a Postgres transaction, and no other command runs during it, so two buyers can't take one token. Postgres stays the judge; the gate only filters.
-- Cons: the gate is a second copy of the count. A buyer who takes a token and then crashes loses a seat, so the sale undersells until something puts the token back: a resync from Postgres. Every hold that expires must give its token back, which is `ReturnExpired`.
+- Cons: the gate is a second copy of the count. A buyer who takes a token and then crashes loses a seat, so the sale undersells until something puts the token back: a resync from Postgres. Every hold that ends must give its token back, which `ReturnExpired` does after each sweep.
 
 A plain `DECR` looks simpler than a script, but it takes a token even from buyers it turns away. After 500 refusals the counter reads -500, and a token given back makes it -499, still refusing everyone (Break it 4).
+
+The gate's two rows, from the same three runs of `cmd/race`, with 10,000 buyers for 100 seats and the conditional `UPDATE`:
+
+| Way | Time for 10,000 buyers | p99 per buyer | Statements | Tickets |
+| --- | --- | --- | --- | --- |
+| No gate | 210 to 222 ms | 174 to 183 ms | 10,000 | 100 |
+| Redis gate | 160 to 165 ms | 96 to 117 ms | 100 | 100 |
 
 **A waiting room.** Buyers who arrive wait on a page with their place in line, and a fixed number per second are let into the purchase flow.
 
@@ -162,11 +170,11 @@ When Redis is down, a gate must fail open (send everyone to Postgres) or closed 
 
 Not every system needs the strict rule. Airlines and hotels overbook on purpose, expecting some people not to come, and pay those they turn away (Ref: DDIA: chapter 12 page 526-527). A shop that sells one item too many can apologize and offer a discount, as it would if a forklift had crushed the last one. Such systems may check the limit after the fact and correct the rare mistake.
 
-A concert seat is different: two people with tickets for seat 17 meet at the door, and no discount fixes that. So the lab enforces the rule before the sale. Make the choice on purpose, by asking what a mistake costs and how it gets fixed.
+A concert seat is different. Found the week before, a double booking costs an apology and another seat; found at the door, when two people hold tickets for seat 17, no discount fixes it. So the lab enforces the rule before the sale. Make the choice on purpose, by asking what a mistake costs and how it gets fixed.
 
 ## What the lab builds
 
-`labs/ch33-bookings/` is a Go module, `bookings`, with pgx and go-redis. `bookings.go` is complete: the schema, `CreateShow`, `TicketsFor` and `ReportFor`, which counts tickets and double-booked seats. `naive.go` has the complete `BuyNaive`, which oversells. You write, in `sell.go`, `BuyLocked`, `BuyConditional`, `AddSeatConstraint` and `BuyUnique`; in `holds.go`, `HoldSeat`, `Confirm`, `Release` and `Sweep`; in `gate.go`, `Enter`, `BuyThroughGate` and `ReturnExpired`. `cmd/race` is complete: it races every way and prints the table above.
+`labs/ch33-bookings/` is a Go module, `bookings`, with pgx and go-redis. `schema.sql` and `bookings.go` are complete: the tables, `Migrate`, `CreateShow`, `TicketsFor` and `ReportFor`, which counts tickets and double-booked seats. `naive.go` has the complete `BuyNaive`, which oversells. You write, in `sell.go`, `BuyLocked`, `BuyConditional`, `AddSeatConstraint` and `BuyUnique`; in `holds.go`, `HoldSeat`, `Confirm`, `Release` and `Sweep`; in `gate.go`, `Enter`, `BuyThroughGate` and `ReturnExpired`. `cmd/race` is complete: it races every way and prints the table above.
 
 ## Read alongside
 
@@ -200,9 +208,9 @@ The starter has these files:
 - `gate.go`: `Enter`, `BuyThroughGate` and `ReturnExpired`, which you write; `NewGate`, `Open`, `Left` and `GiveBack`, complete
 - `bookings.go`, `naive.go` and `schema.sql`, complete
 - `cmd/race/main.go`, complete: the race between every way, and the gate
-- `helpers_test.go` and `bookings_test.go`: 15 tests, 2 to 4 per step
+- `helpers_test.go` and `bookings_test.go`: 16 tests, 2 to 5 per step
 
-At the start, all 15 fail. The tests rush 1,000 buyers at once on 20 connections, and pause two buyers at chosen points through `testHook`, as Chapter 21's tests did, so each race happens on every run. Run them with `-race` too.
+At the start, all 16 fail. The tests rush 1,000 buyers at once on 20 connections. To make each race happen on every run, they pause two buyers at chosen points through `testHook`, as Chapter 21's tests did, or hold a seat's row lock until both buyers have read it. Ticket ids start at 1001, so they never match seat numbers by chance, and five of them sell beside a second show, which must stay as it was. Run them with `-race` too.
 
 ### Step 1: a row lock
 
@@ -297,7 +305,9 @@ RETURNING id, seat_no
 Write `AddSeatConstraint` and `BuyUnique`:
 
 ```go
-// AddSeatConstraint makes Postgres refuse a second ticket for any seat. It's safe to run again.
+// AddSeatConstraint makes Postgres refuse a second ticket for any seat. It's safe to run again,
+// and it rebuilds the index if a failed CREATE INDEX CONCURRENTLY left it invalid. It fails if a
+// seat already has two tickets.
 //
 // TODO (Step 3).
 func AddSeatConstraint(ctx context.Context, db *pgxpool.Pool) error {
@@ -320,7 +330,7 @@ func BuyUnique(ctx context.Context, db *pgxpool.Pool, showID, buyerID int64) (Ti
 go test -run 'TestSeatConstraint|TestUnique' ./...
 ```
 
-`TestUniqueTwoBuyersForOneSeat` pauses two buyers after both chose seat 2. One gets it; the other must choose again and get seat 3. `TestUniqueThousandBuyers` takes a few seconds: that's the herd the lesson measured.
+`TestUniqueTwoBuyersForOneSeat` pauses two buyers after both chose seat 2. One gets it; the other must choose again and get seat 3. `TestUniqueThousandBuyers` takes a few seconds: that's the herd the lesson measured. `TestSeatConstraint` expects `AddSeatConstraint` to return Postgres's error when a seat already has two tickets. It also leaves the trap Break it 3 shows, an invalid index that enforces nothing, and expects `AddSeatConstraint` to replace it: look it up with `SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass('tickets_one_per_seat')`, and drop it if that says false.
 
 <details><summary>Hint 1: the lowest free seat</summary>
 
@@ -348,8 +358,8 @@ No row means sold out.
 Write `HoldSeat`, `Confirm`, `Release` and `Sweep` in `holds.go`:
 
 ```go
-// HoldSeat holds a seat for a buyer for ttl from now. The seat must be free, or held by a hold
-// that has run out. Otherwise it returns ErrSeatTaken.
+// HoldSeat holds a free seat for a buyer for ttl from now. A held or sold seat returns
+// ErrSeatTaken, even when its hold has run out: such a seat stays held until Sweep frees it.
 //
 // TODO (Step 4): one conditional UPDATE. The hold's ID comes from the hold_ids sequence.
 func HoldSeat(ctx context.Context, db *pgxpool.Pool, showID int64, seatNo int, buyerID int64, now time.Time, ttl time.Duration) (Hold, error) {
@@ -368,22 +378,42 @@ func Confirm(ctx context.Context, db *pgxpool.Pool, h Hold, now time.Time) (Tick
 }
 ```
 
+```go
+// Release ends a hold at once, as when the buyer closes the page: it can no longer be confirmed,
+// and the next Sweep frees the seat, whose token ReturnExpired then gives back to the gate. It
+// changes nothing if the hold is no longer the seat's, or was confirmed.
+//
+// TODO (Step 4): one UPDATE that sets the hold's end in the past.
+func Release(ctx context.Context, db *pgxpool.Pool, h Hold) error {
+	return errNotWritten
+}
+```
+
+```go
+// Sweep frees every seat whose hold has ended by now, run out or released, and returns how many
+// it freed per show.
+//
+// TODO (Step 4): free and count in one statement, so two sweepers never free one seat twice.
+func Sweep(ctx context.Context, db *pgxpool.Pool, now time.Time) (map[int64]int, error) {
+	return nil, errNotWritten
+}
+```
+
 ```bash
 go test -run 'TestHold|TestConfirm|TestSweep' ./...
 ```
 
-A hold is good up to, but not at, its end: `HoldSeat` treats a hold that ends at or before `now` as free, and `Confirm` needs the end to be after `now`. Match a hold by its id, not by its buyer: a buyer whose hold ran out may hold the seat again, and the first hold's payment must not confirm the second.
+`HoldSeat` takes only a free seat: a hold that has run out keeps its seat until `Sweep` frees it. A hold is good up to, but not at, its end, so `Confirm` needs the end to be after `now`. Match a hold by its id, not by its seat or buyer: a buyer may hold the seat again after a sweep, and the first hold's late payment must not confirm the second. `Release` is one `UPDATE` that sets `held_until` to `'-infinity'` where the seat is still held by this hold. `Sweep` frees and counts in one statement: a `WITH` that runs the `UPDATE ... RETURNING show_id`, and a `SELECT` that groups what it returned. `TestHoldOneBuyerAtATime`, `TestConfirmTwiceAndRelease` and `TestSweep` hold a seat's row lock until two calls have both read it, so a check made in one statement and a write made in the next always collide.
 
 <details><summary>Hint 1: the hold is one UPDATE</summary>
 
 ```sql
 UPDATE seats SET status = 'held', hold_id = nextval('hold_ids'), held_by = $3, held_until = $4
-WHERE show_id = $1 AND seat_no = $2
-  AND (status = 'free' OR (status = 'held' AND held_until <= $5))
+WHERE show_id = $1 AND seat_no = $2 AND status = 'free'
 RETURNING hold_id, held_until
 ```
 
-Pass `now.Add(ttl)` and `now`. When 50 buyers run it at once, Postgres checks the `WHERE` clause again for each after the one before commits, so only the first matches.
+Pass `now.Add(ttl)`. When 50 buyers run it at once, Postgres checks the `WHERE` clause again for each after the one before commits, so only the first matches.
 
 </details>
 
@@ -401,7 +431,7 @@ Write `Enter`, `BuyThroughGate` and `ReturnExpired` in `gate.go`. The tests need
 TEST_REDIS_URL=redis://localhost:6379 go test -run 'TestGate|TestBuyThroughGate|TestReturnExpired' ./...
 ```
 
-`TestBuyThroughGate` rushes 2,000 buyers at a gate with 100 tokens, and expects exactly 100 statements to reach Postgres. `TestGateGivesBack` checks when a token goes back: after a failed buy, even one whose request was cancelled, but not after a sale or a "sold out" from Postgres. It also checks that the gate refuses everyone when Redis is down.
+`TestBuyThroughGate` rushes 2,000 buyers at a gate with 100 tokens, and expects exactly 100 statements to reach Postgres. `TestGateGivesBack` checks when a token goes back: after a failed buy, even one whose request was canceled, but not after a sale or a "sold out" from Postgres. A sold-out answer means the token stood for a seat that doesn't exist, so keeping it brings the gate down to the truth. The test also checks that the gate refuses everyone when Redis is down, and that a `GiveBack` that fails is reported. `TestGateKeepsEveryToken` follows one seat through a hold that runs out, a buyer turned away before the sweep, the sweep, and a release. `TestReturnExpired` also runs two of them at once, and each token must come back once.
 
 <details><summary>Hint 1: a token only if there is one</summary>
 
@@ -418,9 +448,9 @@ Load it once with `redis.NewScript`, and call `Run`. Redis runs a script as one 
 
 </details>
 
-<details><summary>Hint 2: giving back after a cancelled request</summary>
+<details><summary>Hint 2: giving back after a canceled request</summary>
 
-If the buyer's context is cancelled, a `GiveBack` with that context fails at once, and the token is lost. `context.WithoutCancel(ctx)` keeps its values but not its cancellation.
+If the buyer's context is canceled, a `GiveBack` with that context fails at once, and the token is lost. `context.WithoutCancel(ctx)` keeps its values but not its cancellation.
 
 </details>
 
@@ -432,12 +462,12 @@ With every test passing, run the race against a database it may empty:
 DATABASE_URL=postgres://localhost/bookings_race go run ./cmd/race
 ```
 
-It creates the database if it's missing. It prints a row per way with its time, p50 and p99, statements, sales, refusals, errors, tickets, the counter, and double-booked seats, then the gate's two rows. Compare yours with the lesson's table, then try `-conns 5` and `-conns 50`, and `-buyers 5000`.
+It creates the database if it's missing. It prints a row per way with its time, p50 and p99, statements, sales, refusals, errors, tickets, the counter, and double-booked seats, then the gate's two rows. Compare yours with the lesson's table, then try `-conns 5` and `-conns 50`, and `-buyers 5000`, which takes 15 to 25 seconds, most of it in the unique-constraint way.
 
 ## Break it
 
 1. **Take the lock away.** In `BuyLocked`, drop `FOR UPDATE`. `TestLockedTwoBuyersForTheLastSeat` fails with `when the first buyer had chosen a seat, nothing held a lock on the show's row: lock it with FOR UPDATE when you read the counter`. `TestLockedThousandBuyers` fails with a message like `1000 buyers, 100 seats: Postgres has 1000 tickets (1000 tickets, 70 seats sold twice or more, counter at 52), want 100`; the numbers vary from run to run.
-2. **Drop the condition.** In `BuyConditional`, remove `AND sold < capacity`. `TestConditionalOneStatement` fails with `a fourth buyer for 3 seats got {ID:4 ShowID:1 SeatNo:4 BuyerID:4}, <nil>, want ErrSoldOut`: an atomic update keeps the counter right, but only the condition keeps it below capacity.
+2. **Drop the condition.** In `BuyConditional`, remove `AND sold < capacity`. `TestConditionalOneStatement` fails with `a fourth buyer for 3 seats got {ID:1014 ShowID:2 SeatNo:4 BuyerID:4}, <nil>, want ErrSoldOut`, and `TestConditionalThousandBuyers` with 1,000 tickets. An atomic update keeps the counter right, but only the condition keeps it below capacity.
 3. **Add the constraint too late.** After `cmd/race` has run (its last tables have no constraint), sell one seat twice by hand, then add the constraint, in `psql bookings_race`:
 
    ```sql
@@ -445,12 +475,12 @@ It creates the database if it's missing. It prints a row per way with its time, 
    CREATE UNIQUE INDEX tickets_one_per_seat ON tickets (show_id, seat_no);
    ```
 
-   Postgres refuses with `ERROR:  could not create unique index "tickets_one_per_seat"` and `DETAIL:  Key (show_id, seat_no)=(1, 7) is duplicated.` Clean up the duplicates first. On a live table you'd build it with `CREATE UNIQUE INDEX CONCURRENTLY`, which doesn't block writes. Run that instead: it fails the same way, but leaves an invalid index behind (`\d tickets` marks it `INVALID`). Now `CREATE UNIQUE INDEX IF NOT EXISTS` answers `NOTICE:  relation "tickets_one_per_seat" already exists, skipping`, and a second ticket for seat 8 goes in without complaint. Drop an invalid index before trying again.
-4. **Count down with DECR.** In `Enter`, replace the script with `DECR`, letting a buyer in when the result is 0 or more. `TestGateEnter` fails with `5 buyers at a gate with 3 tokens: 3 got in and -2 tokens are left, want 3 and 0`: each refusal took a token that wasn't there, and a token given back now only brings the count closer to zero.
+   Postgres refuses with `ERROR:  could not create unique index "tickets_one_per_seat"` and `DETAIL:  Key (show_id, seat_no)=(1, 7) is duplicated.` On a live table you'd build the index with `CREATE UNIQUE INDEX CONCURRENTLY`, which doesn't block writes. Run that before cleaning up: it fails the same way, but leaves an invalid index behind (`\d tickets` marks it `INVALID`). Now `CREATE UNIQUE INDEX IF NOT EXISTS` answers `NOTICE:  relation "tickets_one_per_seat" already exists, skipping`, and a second ticket for seat 8 goes in without complaint. To recover, drop the invalid index, delete the duplicates with `DELETE FROM tickets t USING tickets u WHERE t.show_id = u.show_id AND t.seat_no = u.seat_no AND t.id > u.id`, and build the index again. The lab's `AddSeatConstraint` drops an invalid index itself.
+4. **Count down with DECR.** In `Enter`, replace the script with `DECR`, letting a buyer in when the result is 0 or more. `TestGateEnter` fails with `5 buyers at a gate with 3 tokens: 3 got in and -2 tokens are left, want 3 and 0`. Each refusal took a token that wasn't there, and a token given back now only brings the count closer to zero.
 
 ## Check
 
-**1. Two buyers run `BuyNaive` at once for the last two seats of a show, 98 of 100 sold. What does each read and write, and what do the tables hold afterwards?**
+**1. Two buyers run `BuyNaive` at once for the last two seats of a show, 98 of 100 sold. What does each read and write, and what do the tables hold afterward?**
 
 <details><summary>Answer</summary>
 
@@ -486,7 +516,7 @@ Every buyer chooses the lowest free seat, so all of those still buying fight for
 
 <details><summary>Answer</summary>
 
-A buyer took a token and never gave it back: the process crashed between `Enter` and the buy, or the buy failed and so did the `GiveBack`, or a sweep freed a hold and crashed before giving its token back. The gate then refuses buyers for a seat that's free. Repair it from Postgres, which is the truth: the right count is the capacity, minus tickets, minus live holds. Set the gate to that when no buyer is between `Enter` and the database, such as during a short pause, or run it often and accept a brief error.
+A buyer took a token and never gave it back: the process crashed between `Enter` and the buy, or the buy failed and so did the `GiveBack`, or a sweep freed a hold and crashed before giving its token back. The gate then refuses buyers for a seat that's free. The lab's design closes two other leaks: no buyer takes over a hold that has run out, and `Release` leaves the seat for the sweep, so every hold's token comes back through `ReturnExpired`. Repair it from Postgres, which is the truth: the right count is the capacity, minus tickets, minus seats still held. Set the gate to that when no buyer is between `Enter` and the database, such as during a short pause, or run it often and accept a brief error.
 
 </details>
 
@@ -496,7 +526,7 @@ A buyer took a token and never gave it back: the process crashed between `Enter`
 
 <details><summary>Answer</summary>
 
-With random seats, two buyers collide only when they pick the same seat, which is rare while many seats are free and common near the end; retries cluster in the last few seats. With `SKIP LOCKED`, a buyer never waits for a seat another buyer is taking: each locks a different free row, so almost nobody retries, and the statements per buyer fall close to the conditional `UPDATE`'s. `SKIP LOCKED` is also how Chapter 32's dispatcher claimed deliveries: it's a queue pattern, and a pile of free seats is a queue.
+With random seats, two buyers collide only when they pick the same seat, which is rare while many seats are free and common near the end; retries cluster in the last few seats. With `SKIP LOCKED`, a buyer never waits for a seat another buyer is taking: each locks a different free row, so almost nobody retries. Measured with the lab's 1,000 buyers, the statements per buyer fell from about 100 to 3.2, the row lock's count (begin, select, update, insert and commit for a sale), and would be one if you wrote it as a single statement. `SKIP LOCKED` is also how Chapter 32's dispatcher claimed deliveries: it's a queue pattern, and a pile of free seats is a queue.
 
 </details>
 
@@ -512,7 +542,7 @@ Counting first is write skew: 50 transactions each count 3 and each insert a fou
 
 <details><summary>Answer</summary>
 
-`ZADD` with `NX` records each arrival once; the ticker reads the next 100 with `ZRANGE ... 0 99` and removes them, in one Lua script so two tickers can't admit the same buyers. A buyer's position is `ZRANK`, which the waiting page polls. The token is an HMAC of the buyer's id and an expiry, checked without a lookup. The waiting room keeps the crowd away from everything, and the gate and Postgres still decide the sale.
+`ZADD` with `NX` records each arrival once; the ticker takes the next 100 with `ZPOPMIN` and a count of 100, which reads and removes them in one command, so two tickers can't admit the same buyers. A buyer's position is `ZRANK`, which the waiting page polls. The token is an HMAC of the buyer's id and an expiry, checked without a lookup. The waiting room keeps the crowd away from everything, and the gate and Postgres still decide the sale.
 
 </details>
 
@@ -541,7 +571,7 @@ In `notes/ch33.md`, write three things. First, your `cmd/race` table, and which 
 For a feature at work with a limit (stock, seats, quotas, a "max per user" rule):
 
 1. Find where the limit is checked, and whether a lock, a condition in the write, or a constraint enforces it, or only a read before the write.
-2. Find a "check, then act" in the code (if it doesn't exist, create it) and whether a unique constraint backs it.
+2. Find a "check, then act" in the code ("if it doesn't exist, create it") and whether a unique constraint backs it; if none does, propose one.
 3. Find how a launch or a sale with a sudden crowd is handled: a gate, a queue, or nothing.
 
 Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find a security gap or a race that can lose money, report it through your team's usual channel, never in this public repo.

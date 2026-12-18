@@ -27,7 +27,9 @@ func BuyConditional(ctx context.Context, db *pgxpool.Pool, showID, buyerID int64
 	return Ticket{}, errNotWritten
 }
 
-// AddSeatConstraint makes Postgres refuse a second ticket for any seat. It's safe to run again.
+// AddSeatConstraint makes Postgres refuse a second ticket for any seat. It's safe to run again,
+// and it rebuilds the index if a failed CREATE INDEX CONCURRENTLY left it invalid. It fails if a
+// seat already has two tickets.
 //
 // TODO (Step 3).
 func AddSeatConstraint(ctx context.Context, db *pgxpool.Pool) error {

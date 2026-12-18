@@ -16,8 +16,8 @@ type Hold struct {
 	ExpiresAt time.Time
 }
 
-// HoldSeat holds a seat for a buyer for ttl from now. The seat must be free, or held by a hold
-// that has run out. Otherwise it returns ErrSeatTaken.
+// HoldSeat holds a free seat for a buyer for ttl from now. A held or sold seat returns
+// ErrSeatTaken, even when its hold has run out: such a seat stays held until Sweep frees it.
 //
 // TODO (Step 4): one conditional UPDATE. The hold's ID comes from the hold_ids sequence.
 func HoldSeat(ctx context.Context, db *pgxpool.Pool, showID int64, seatNo int, buyerID int64, now time.Time, ttl time.Duration) (Hold, error) {
@@ -33,17 +33,19 @@ func Confirm(ctx context.Context, db *pgxpool.Pool, h Hold, now time.Time) (Tick
 	return Ticket{}, errNotWritten
 }
 
-// Release gives a held seat back before its hold runs out, as when the buyer closes the page.
-// It changes nothing if the hold is no longer the seat's.
+// Release ends a hold at once, as when the buyer closes the page: it can no longer be confirmed,
+// and the next Sweep frees the seat, whose token ReturnExpired then gives back to the gate. It
+// changes nothing if the hold is no longer the seat's, or was confirmed.
 //
-// TODO (Step 4).
+// TODO (Step 4): one UPDATE that sets the hold's end in the past.
 func Release(ctx context.Context, db *pgxpool.Pool, h Hold) error {
 	return errNotWritten
 }
 
-// Sweep frees every seat whose hold has run out by now, and returns how many it freed per show.
+// Sweep frees every seat whose hold has ended by now, run out or released, and returns how many
+// it freed per show.
 //
-// TODO (Step 4).
+// TODO (Step 4): free and count in one statement, so two sweepers never free one seat twice.
 func Sweep(ctx context.Context, db *pgxpool.Pool, now time.Time) (map[int64]int, error) {
 	return nil, errNotWritten
 }
