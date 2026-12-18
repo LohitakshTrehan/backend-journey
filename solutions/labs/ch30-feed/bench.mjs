@@ -3,8 +3,8 @@
 //
 //   DATABASE_URL=postgres://localhost/feed_bench REDIS_URL=redis://localhost:6379 node bench.mjs
 //
-// It seeds the database the first time (or with --seed): 100,001 users, about 2.5 million follows
-// and 500,000 posts, which takes about a minute. Its Redis keys start with bench:feed:.
+// It seeds the database the first time (or with --seed): 100,001 users, about 2.6 million follows
+// and 500,000 posts, which takes under a minute. Its Redis keys start with bench:feed:.
 import pg from 'pg';
 import { createClient } from 'redis';
 import { performance } from 'node:perf_hooks';
@@ -133,9 +133,10 @@ for (const feed of [read, write]) {
   console.log(`${feed.name.padEnd(6)}${String(Math.round(reads / 3)).padStart(8)} reads a second`);
 }
 
-const biggest = groups.heavy[0].id;
-const bytes = await redis.memoryUsage(`${prefix}feed:${biggest}`);
-const entries = await redis.zCard(`${prefix}feed:${biggest}`);
+// Every heavy reader's feed is full (keep posts), so any one of them is a fair sample.
+const sample = groups.heavy[0].id;
+const bytes = await redis.memoryUsage(`${prefix}feed:${sample}`);
+const entries = await redis.zCard(`${prefix}feed:${sample}`);
 console.log(`\none feed of ${entries} post ids takes ${bytes} bytes in Redis (MEMORY USAGE)`);
 
 await redis.close();
