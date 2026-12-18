@@ -43,6 +43,27 @@ async function reset() {
 }
 const outboxRows = async () => (await pool.query('SELECT * FROM outbox ORDER BY id')).rows;
 
+// Runs fn on a connection of its own, outside the pool the relays use.
+async function onOwnConnection(fn) {
+  const probe = new pg.Client({ connectionString: pool.options.connectionString });
+  await probe.connect();
+  try {
+    return await fn(probe);
+  } finally {
+    await probe.end();
+  }
+}
+// Whether another connection could take the relay's lock now.
+const relayLockFree = () => onOwnConnection(async (probe) => {
+  await probe.query('BEGIN');
+  const { rows: [{ locked }] } = await probe.query('SELECT pg_try_advisory_xact_lock(26026) AS locked');
+  await probe.query('ROLLBACK');
+  return locked;
+});
+// How many connections to this database sit inside a transaction, doing nothing.
+const idleInTransaction = () => onOwnConnection(async (probe) => (await probe.query(
+  "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND state LIKE 'idle in transaction%' AND pid <> pg_backend_pid()")).rows[0].n);
+
 // A bus that keeps what it's given. failNext makes the next publish throw.
 function memoryBus() {
   const events = [];
@@ -110,19 +131,24 @@ test('a write that fails or finds nothing adds no outbox row', async () => {
   assert.equal(await store.remove(note.id, { ownerId: BOB.id }), false);
   assert.deepEqual((await outboxRows()).map((r) => r.type), ['note.created'], 'only the one write that happened');
 
-  // A note refused at COMMIT, by a deferred trigger: the outbox row must go with it, so it can't be
-  // written on a connection of its own.
+  // Writes refused at COMMIT, by a deferred trigger: each outbox row must go with its write, so it
+  // can't be written on a connection of its own.
+  const doomed = await store.create({ body: '', title: 'Refused at commit', ownerId: ADA.id }); // before the trigger exists
   await pool.query(`CREATE FUNCTION refuse_at_commit() RETURNS trigger LANGUAGE plpgsql AS
-    'BEGIN IF NEW.title = ''Refused at commit'' THEN RAISE EXCEPTION ''refused at commit''; END IF; RETURN NULL; END'`);
-  await pool.query(`CREATE CONSTRAINT TRIGGER refuse_at_commit AFTER INSERT ON notes
+    'BEGIN IF (CASE WHEN TG_OP = ''DELETE'' THEN OLD.title ELSE NEW.title END) = ''Refused at commit'' THEN
+       RAISE EXCEPTION ''refused at commit''; END IF; RETURN NULL; END'`);
+  await pool.query(`CREATE CONSTRAINT TRIGGER refuse_at_commit AFTER INSERT OR UPDATE OR DELETE ON notes
     DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION refuse_at_commit()`);
   try {
     await assert.rejects(store.create({ body: '', title: 'Refused at commit', ownerId: ADA.id }), /refused at commit/);
+    await assert.rejects(store.update(note.id, { title: 'Refused at commit' }, { ownerId: ADA.id }), /refused at commit/);
+    await assert.rejects(store.remove(doomed.id, { ownerId: ADA.id }), /refused at commit/);
   } finally {
     await pool.query('DROP TRIGGER refuse_at_commit ON notes');
     await pool.query('DROP FUNCTION refuse_at_commit');
   }
-  assert.deepEqual((await outboxRows()).map((r) => r.type), ['note.created'], 'the refused note left no outbox row');
+  assert.deepEqual((await outboxRows()).map((r) => r.type), ['note.created', 'note.created'],
+    'the refused create, update and delete left no outbox rows');
 });
 
 test('the relay publishes unpublished rows in id order, in batches, and each once', async () => {
@@ -150,6 +176,36 @@ test('the relay publishes unpublished rows in id order, in batches, and each onc
   assert.equal(await relay.runOnce(), 2);
   assert.equal(await relay.runOnce(), 1);
   assert.deepEqual(bus.events.map((e) => e.id), ['9000001', '9000002', '9000003'], 'in id order');
+
+  // A transaction that took a lower id commits while the relay is publishing: the relay must mark
+  // only the rows it published, or that row is marked without ever being sent.
+  let entered;
+  const inPublish = new Promise((r) => { entered = r; });
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const gatedBus = { events: [], async publish(batch) { entered(); await gate; this.events.push(...batch); } };
+  const late = await pool.connect();
+  try {
+    await late.query('BEGIN');
+    await late.query("INSERT INTO outbox (id, note_id, owner_id, type, payload) VALUES (9000010, gen_random_uuid(), $1, 'note.created', '{}')", [ADA.id]);
+    await pool.query("INSERT INTO outbox (id, note_id, owner_id, type, payload) VALUES (9000011, gen_random_uuid(), $1, 'note.created', '{}')", [ADA.id]);
+    const run = createPollingRelay({ pool, bus: gatedBus, log: () => {} }).runOnce();
+    try {
+      await within(2_000, inPublish, 'the relay to start publishing');
+      await late.query('COMMIT'); // row 9000010 commits now, after the relay read the outbox
+    } finally {
+      release();
+    }
+    assert.equal(await run, 1);
+  } finally {
+    await late.query('ROLLBACK').catch(() => {});
+    late.release();
+  }
+  assert.deepEqual(gatedBus.events.map((e) => e.id), ['9000011']);
+  bus.events.length = 0;
+  assert.equal(await relay.runOnce(), 1, 'the row that committed late is still unpublished: mark only the ids you published');
+  assert.deepEqual(bus.events.map((e) => e.id), ['9000010']);
+  assert.equal(await relayLockFree(), true, 'each run lets go of the relay lock when its transaction ends');
 });
 
 test('a failed publish marks nothing, and the next run publishes the same events', async () => {
@@ -162,16 +218,7 @@ test('a failed publish marks nothing, and the next run publishes the same events
   bus.failNext = true;
   await assert.rejects(relay.runOnce(), /bus is down/);
   assert.ok((await outboxRows()).every((r) => r.published_at === null), 'nothing marked after the failure');
-  const probe = new pg.Client({ connectionString: pool.options.connectionString });
-  await probe.connect();
-  try {
-    await probe.query('BEGIN');
-    const { rows: [{ locked }] } = await probe.query('SELECT pg_try_advisory_xact_lock(26026) AS locked');
-    await probe.query('ROLLBACK');
-    assert.equal(locked, true, 'the failed run rolled back, and let go of the relay lock');
-  } finally {
-    await probe.end();
-  }
+  assert.equal(await relayLockFree(), true, 'the failed run rolled back, and let go of the relay lock');
   assert.equal(await relay.runOnce(), 2);
   assert.deepEqual(bus.events.map((e) => e.note.title), ['One', 'Two']);
 });
@@ -196,6 +243,7 @@ test('one relay publishes at a time, so two relays never send the same rows', { 
     release(); // even when the check fails, so the first relay gives its connection back
   }
   assert.equal(await firstRun, 1);
+  assert.equal(await idleInTransaction(), 0, 'a relay that finds the lock taken ends its transaction before it gives its connection back');
   assert.equal(await second.runOnce(), 0, 'and nothing afterwards: the row is marked');
   assert.equal(slowBus.events.length, 1);
   assert.equal(fastBus.events.length, 0);
@@ -247,6 +295,13 @@ test('an older event that arrives late joins the history, but leaves the newer s
   assert.equal(await applyEvent(historyPool, event(12, 'note.deleted', n)), 'applied');
   assert.equal(await applyEvent(historyPool, event(10, 'note.updated', n, ['b'])), 'duplicate');
   assert.deepEqual(await tagCounts(historyPool, ADA.id), [], 'a deleted note counts no tags');
+
+  // Ids past 2^53, where a JavaScript number can't tell 9007199254740993 from 9007199254740992.
+  const m = randomUUID();
+  const big = (id, tags) => ({ ...event(1, 'note.updated', m, tags), id });
+  assert.equal(await applyEvent(historyPool, big('9007199254740993', ['newer'])), 'applied');
+  assert.equal(await applyEvent(historyPool, big('9007199254740992', ['older'])), 'stale', 'ids compared as BigInt, not as numbers');
+  assert.deepEqual(await tagCounts(historyPool, ADA.id), [{ tag: 'newer', count: 1 }]);
 });
 
 test('two copies of one event applied at the same moment apply once', { timeout: 10_000 }, async () => {

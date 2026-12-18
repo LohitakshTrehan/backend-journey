@@ -75,8 +75,16 @@ func TestIDsIncreaseOnTheRealClock(t *testing.T) {
 	}
 }
 
+// countingClock counts Sleep calls, to tell one wait from many small ones.
+type countingClock struct {
+	*FakeClock
+	sleeps int
+}
+
+func (c *countingClock) Sleep(d time.Duration) { c.sleeps++; c.FakeClock.Sleep(d) }
+
 func TestFullSequenceWaitsForTheNextMillisecond(t *testing.T) {
-	clock := NewFakeClock(at(5_000).Add(300 * time.Microsecond)) // 0.3 ms into a millisecond
+	clock := &countingClock{FakeClock: NewFakeClock(at(5_000).Add(300 * time.Microsecond))} // 0.3 ms into a millisecond
 	g, _ := NewGenerator(3, WithClock(clock))
 	for i := 0; i <= MaxSequence; i++ {
 		if p := Decode(mustNext(t, g)); p.Sequence != int64(i) || !p.Time.Equal(at(5_000)) {
@@ -89,6 +97,9 @@ func TestFullSequenceWaitsForTheNextMillisecond(t *testing.T) {
 	}
 	if clock.Slept() != 700*time.Microsecond {
 		t.Fatalf("slept %v, want 700µs: until the next millisecond starts, no longer", clock.Slept())
+	}
+	if clock.sleeps != 1 {
+		t.Fatalf("slept in %d waits, want one: sleep until the next millisecond starts, not in small steps", clock.sleeps)
 	}
 }
 
@@ -103,6 +114,10 @@ func TestSmallStepBackIsWaitedOut(t *testing.T) {
 	}
 	if clock.Slept() != 5*time.Millisecond {
 		t.Fatalf("slept %v, want 5ms: wait until the clock is back where it was", clock.Slept())
+	}
+	clock.Set(at(8_990)) // a step back of exactly the 10 ms limit is still waited out
+	if third, err := g.Next(); err != nil || third <= second {
+		t.Fatalf("after a step back of exactly the 10 ms limit: %d, %v; want a wait, then an ID above %d", third, err, second)
 	}
 }
 
@@ -184,6 +199,10 @@ func TestTimeOutsideTheEpochIsRefused(t *testing.T) {
 	g, _ = NewGenerator(1, WithClock(NewFakeClock(at(1<<41))))
 	if _, err := g.Next(); !errors.Is(err, ErrTimeOutOfRange) {
 		t.Errorf("past 41 bits of milliseconds: err = %v, want ErrTimeOutOfRange", err)
+	}
+	g, _ = NewGenerator(1, WithClock(NewFakeClock(at(1<<41-1))))
+	if _, err := g.Next(); err != nil {
+		t.Errorf("in the last millisecond 41 bits can hold: err = %v, want an ID", err)
 	}
 }
 
@@ -371,7 +390,16 @@ func TestGeneratorRefusesOnceTheLeaseExpires(t *testing.T) {
 	mustNext(t, g)
 	clock.Advance(7 * time.Second)
 	mustNext(t, g)
-	clock.Advance(1 * time.Second) // 8 s: the TTL, less its fifth of margin
+	// Fill the lease's last millisecond, 7.999 s in, with 4,096 IDs: the next ID waits into 8 s,
+	// where the lease has run out, so Next must check the lease again after it waits.
+	clock.Set(at(67_999).Add(500 * time.Microsecond))
+	for range MaxSequence + 1 {
+		mustNext(t, g)
+	}
+	if _, err := g.Next(); err == nil && !lease.ValidAt(clock.Now()) {
+		t.Fatalf("made an ID at %v, after waiting past the lease's end: check the lease after every wait", clock.Now().Sub(at(60_000)))
+	}
+	clock.Set(at(68_000)) // 8 s: the TTL, less its fifth of margin
 	if _, err := g.Next(); !errors.Is(err, ErrLeaseExpired) {
 		t.Fatalf("8 s into a 10 s lease that was never renewed: err = %v, want ErrLeaseExpired", err)
 	}
@@ -469,6 +497,9 @@ func TestLosingTheKeyEndsTheLeaseAtOnce(t *testing.T) {
 	down := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1, DialTimeout: 100 * time.Millisecond})
 	defer down.Close()
 	other.rdb = down
+	if _, err := Acquire(ctx, down, p, 10*time.Second, LeaseWorkers(2)); err == nil || errors.Is(err, ErrNoWorkerID) {
+		t.Fatalf("Acquire with Redis unreachable: err = %v, want the connection error, not ErrNoWorkerID", err)
+	}
 	clock.Advance(5 * time.Second)
 	if err := other.Renew(ctx); err == nil {
 		t.Fatal("Renew with Redis unreachable returned nil")
