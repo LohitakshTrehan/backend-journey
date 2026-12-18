@@ -19,9 +19,10 @@ export function check(markdown) {
   const { inputs, claims } = jsonBlock(markdown);
   const computed = model(inputs);
   return Object.entries(claims).map(([name, claimed]) => {
-    if (!(name in computed)) return { name, claimed, computed: null, ok: false, problem: `no such estimate: ${name}` };
+    if (!Object.hasOwn(computed, name)) return { name, claimed, computed: null, ok: false, problem: `no such estimate: ${name}` };
     const value = typeof claimed === 'number' ? claimed : parseQuantity(claimed);
-    return { name, claimed, computed: computed[name], ok: Math.abs(value / computed[name] - 1) <= TOLERANCE };
+    const want = computed[name];
+    return { name, claimed, computed: want, ok: want === 0 ? value === 0 : Math.abs(value / want - 1) <= TOLERANCE };
   });
 }
 
@@ -29,7 +30,7 @@ const BYTES = new Set(['storageBytes', 'peakEgressBytesPerSecond', 'cacheBytes']
 const show = (name, n) => (BYTES.has(name) ? formatBytes(n) + (name.endsWith('PerSecond') ? '/s' : '')
   : Number(n.toPrecision(4)).toLocaleString('en-US'));
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.filename === process.argv[1]) { // run as a command, not imported
   const rows = check(readFileSync(process.argv[2], 'utf8'));
   for (const r of rows) {
     if (r.problem) console.log(`WRONG ${r.name}: ${r.problem}`);
