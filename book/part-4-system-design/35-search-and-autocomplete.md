@@ -454,7 +454,7 @@ cp -R starters/ch35/. notes-app/
 cd notes-app
 ```
 
-It needs no new packages. Its database needs the `btree_gin` extension, which ships with Postgres. Its tests, in `test/ch35.test.mjs`, make two databases from `TEST_DATABASE_URL`, one for the notes app and one for the search service, and drive the app's store, the polling relay and the in-memory bus from Chapter 32. At the start, all 13 fail.
+It needs no new packages. Its database needs the `btree_gin` extension, which ships with Postgres. Its tests, in `test/ch35.test.mjs`, make two databases from `TEST_DATABASE_URL`, one for the notes app and one for the search service, and drive the app's store, the polling relay and the in-memory bus from Chapter 32. At the start, all 13 fail. Each test also checks that your code released every client it took from the search pool: one that wasn't is closed, so the run still ends, and the test fails.
 
 Write `upsertNote`, `tombstone` and `applyEvent` in `search/store.mjs`:
 
@@ -592,7 +592,7 @@ export async function reindex({ pool, notesPool, batchSize = 500, hook = async (
 node --test --test-name-pattern='reindex|backfill|keep answering' test/ch35.test.mjs
 ```
 
-`readNotesSnapshot` is complete: it reads every note with an owner, with its version, at one snapshot, a batch at a time, then passes `onDeleted` each note whose newest event is a delete. One test wraps the notes pool, and checks that the new generation was marked building when the snapshot's transaction began. Another pauses the backfill after its first batch, then updates, deletes and creates notes, and checks that the new generation ends with all of it. Others deliver an event just as the new table is created, make a reindex fail partway, and check that no connection still holds the lock afterward.
+`readNotesSnapshot` is complete: it reads every note with an owner, with its version, at one snapshot, a batch at a time, then passes `onDeleted` each note whose newest event is a delete. One test wraps the notes pool, and checks that the new generation was marked building when the snapshot's transaction began. Another pauses the backfill after its first batch, then updates, deletes and creates notes, and checks that the new generation ends with all of it. Others deliver an event just as the new table is created, make a reindex fail partway, and check that no connection still holds the lock afterward. The reindex test also checks that you ran `VACUUM (ANALYZE)` on the new table. A table just filled has no statistics until autovacuum reaches it, so the planner guesses its plans, and none of its pages is marked all-visible yet, so the statistics query reads the table instead of only its index.
 
 <details><summary>Hint 1: the order</summary>
 
