@@ -51,7 +51,7 @@ The book has 60 chapters in seven parts. Part V, AI engineering, comes after Par
 **Tabs, in order:**
 
 1. Start here: this tab
-2. One tab per part, with its chapters nested under it. Written so far: [Part I · Behind the API](part-1-behind-the-api/README.md) (Chapters 1 to 5), [Part II · Backend toolkit](part-2-backend-toolkit/README.md) (Chapters 6 to 14), [Part III · How systems scale](part-3-how-systems-scale/README.md) (Chapters 15 to 24) and [Part IV · System design](part-4-system-design/README.md) (Chapters 25 to 38 so far).
+2. One tab per part, with its chapters nested under it. Written so far: [Part I · Behind the API](part-1-behind-the-api/README.md) (Chapters 1 to 5), [Part II · Backend toolkit](part-2-backend-toolkit/README.md) (Chapters 6 to 14), [Part III · How systems scale](part-3-how-systems-scale/README.md) (Chapters 15 to 24) and [Part IV · System design](part-4-system-design/README.md) (Chapters 25 to 39).
 
 | # | Part | Chapter | Lab | Read alongside | Status |
 | --- | --- | --- | --- | --- | --- |
@@ -93,7 +93,7 @@ The book has 60 chapters in seven parts. Part V, AI engineering, comes after Par
 | 36 | IV | Media upload and CDN | Resumable uploads straight to S3-compatible storage, a thumbnail worker, and a caching edge with signed URLs | HPBN ch. 10; DDIA ch. 10, page 397-398, and ch. 6, page 204; AlgoMaster System Design: Content Delivery Network (CDN), Object Storage | Not started |
 | 37 | IV | Batch and stream processing | A MapReduce and a stream processor built in Go, then the same jobs in Spark and Flink | DDIA ch. 10, page 399-403 and 414-424, ch. 11, page 465-472 and 476-479, and ch. 12, page 494-499; AlgoMaster System Design: Batch vs Stream Processing, MapReduce, Streaming Engines | Not started |
 | 38 | IV | Reliability and operations | Timeouts, retry budgets, a circuit breaker and bulkheads; an SLO with burn-rate alerts; an outage and its postmortem | DDIA ch. 1, page 6-17, and ch. 8, page 277-287; SRE book: Service Level Objectives, Postmortem Culture; SRE workbook: Alerting on SLOs; AlgoMaster System Design: Circuit Breaker Pattern, Bulkhead Pattern | Not started |
-| 39 | IV | Leading a design at Google | A design-doc kit, a reviewed practice design and timed design drills; then your real cross-stack design doc | DDIA ch. 12, page 489-552 | Not started |
+| 39 | IV | Leading a design at Google | A design-doc kit, a reviewed practice design and timed design drills; then your real cross-stack design doc | DDIA ch. 12, page 490-494 and 516-521; Malte Ubl: Design Docs at Google; AlgoMaster System Design Interviews: Answering Framework, Expectations by Experience Level | Not started |
 | 40 | V | How LLMs work, for engineers | Experiments with tokens, context windows, sampling and images as input | AlgoMaster Generative AI: Foundations | Not started |
 | 41 | V | Calling models from a backend | A streaming endpoint with server-side keys and cost tracking | AlgoMaster Generative AI: Tooling & Frameworks | Not started |
 | 42 | V | Embeddings and vector search | Semantic search over your notes with pgvector, then hybrid search with BM25 | AlgoMaster RAG: Embeddings, Vector Databases | Not started |
@@ -135,7 +135,7 @@ Labs run on a personal laptop under a personal GitHub account, not on a corp mac
 
 On Linux, use your package manager's packages of the same names.
 
-**The labs repo** is [LohitakshTrehan/backend-journey](https://github.com/LohitakshTrehan/backend-journey). Every starter file and test in the labs is already there: `labs/` for the standalone labs (Chapters 1, 2, 14, 16 to 25, 29 to 31, 33 to 35 and 37), `notes-app/` from Chapter 3 on, and `starters/` for the files each later chapter adds. The book itself is in `book/` as Markdown. Work each chapter on its own branch, write `notes/chNN.md`, then push and open a pull request. Claude pulls it, runs the tests and reviews your code.
+**The labs repo** is [LohitakshTrehan/backend-journey](https://github.com/LohitakshTrehan/backend-journey). Every starter file and test in the labs is already there: `labs/` for the standalone labs (Chapters 1, 2, 14, 16 to 25, 29 to 31, 33 to 35, 37 and 39), `notes-app/` from Chapter 3 on, and `starters/` for the files each later chapter adds. The book itself is in `book/` as Markdown. Work each chapter on its own branch, write `notes/chNN.md`, then push and open a pull request. Claude pulls it, runs the tests and reviews your code.
 
 ## Companions
 
