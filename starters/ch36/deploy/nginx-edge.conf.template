@@ -12,6 +12,10 @@ server {
     secure_link_md5 "$secure_link_expires$uri ${EDGE_SECRET}";
     if ($secure_link = "") { return 403; }
     if ($secure_link = "0") { return 410; }
+    # Only reads, and nothing the cache key leaves out: the filer behind it writes and deletes without
+    # credentials, and answers ?metadata=true with the object's details instead of its bytes.
+    limit_except GET { deny all; }   # GET allows HEAD too; anything else gets 403
+    set $args "";
 
     # The origin: SeaweedFS's filer, which serves the bucket's objects inside the Docker network only.
     proxy_pass http://s3:8888/buckets/attachments/;

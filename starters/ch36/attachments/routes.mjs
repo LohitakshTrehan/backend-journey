@@ -2,7 +2,8 @@
 //   POST /notes/:id/attachments     { filename, contentType, size } -> 201, the upload's part URLs
 //   GET  /attachments/:id/upload     what the store has, and fresh URLs for the missing parts
 //   POST /attachments/:id/complete   finish the upload -> 200, or 409 with the missing parts
-//   GET  /notes/:id/attachments      the note's attachments, with signed URLs through the edge
+//   GET  /notes/:id/attachments      the note's attachments, with signed URLs through the edge for those
+//                                    the worker has checked (ready)
 import express from 'express';
 import { startUpload, uploadStatus, completeUpload } from './uploads.mjs';
 import { signMediaUrl } from './signing.mjs';
@@ -57,7 +58,7 @@ export function attachmentsRouter({ pool, s3, edge = { secret: 'dev-edge-secret'
           size: Number(a.size),
           status: a.status,
           ...(a.reason ? { reason: a.reason } : {}),
-          url: a.status === 'uploaded' || a.status === 'ready' ? sign(a.object_key) : null,
+          url: a.status === 'ready' ? sign(a.object_key) : null, // only once the worker has checked its bytes
           thumbnails: a.thumbs.map((t) => ({ width: t.width, height: t.height, url: sign(t.key) })),
         })),
       });

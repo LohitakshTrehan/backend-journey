@@ -31,11 +31,17 @@ export const expectedSize = (a, partNumber) =>
   (partNumber < partCountOf(a) ? a.part_size : Number(a.size) - (partCountOf(a) - 1) * a.part_size);
 export const partCountOf = (a) => Math.ceil(Number(a.size) / a.part_size);
 
-// One presigned PUT URL per part number.
-export async function presignParts(s3, { key, uploadId, partNumbers, expiresIn = URL_TTL }) {
+// One presigned PUT URL per part number, for an upload of size bytes in parts of partSize. Each URL
+// is signed for its part's exact size (its Content-Length), so the store refuses a body of any other
+// size: a client can't park gigabytes in a part meant for 5 MiB.
+export async function presignParts(s3, { key, uploadId, size, partSize, partNumbers, expiresIn = URL_TTL }) {
+  const count = Math.ceil(size / partSize);
   return Promise.all(partNumbers.map(async (partNumber) => ({
     partNumber,
-    url: await getSignedUrl(s3.client, new UploadPartCommand({ Bucket: s3.bucket, Key: key, UploadId: uploadId, PartNumber: partNumber }), { expiresIn }),
+    url: await getSignedUrl(s3.client, new UploadPartCommand({
+      Bucket: s3.bucket, Key: key, UploadId: uploadId, PartNumber: partNumber,
+      ContentLength: partNumber < count ? partSize : size - (count - 1) * partSize,
+    }), { expiresIn, signableHeaders: new Set(['content-length']) }),
   })));
 }
 
@@ -65,7 +71,8 @@ export async function attachmentOf(db, ownerId, attachmentId, { lock = false } =
 //
 // TODO (Step 2): check the request in the order the tests expect (filename, size, type, then the
 // note), plan the parts, create the multipart upload under originals/<a new id>, insert the row with
-// its upload id (aborting the upload if the insert fails), and presign every part.
+// its upload id (aborting the upload if the insert fails), and presign every part with
+// presignParts, which signs each part for its size, so give it the size and the part size.
 export async function startUpload({ pool, s3, ownerId, noteId, filename, contentType, size, minPart = MIN_PART, expiresIn = URL_TTL }) {
   throw new Error('startUpload: not written yet (Step 2)');
 }
@@ -74,7 +81,8 @@ export async function startUpload({ pool, s3, ownerId, noteId, filename, content
 // uploaded: [{ partNumber, size }], missing: [{ partNumber, url }] }. A part of the wrong size counts
 // as missing, and its new upload replaces it. An upload that's finished has nothing missing.
 //
-// TODO (Step 3): list the parts the store has, keep those of the right size, and presign the rest.
+// TODO (Step 3): list the parts the store has, keep those of the right size, and presign the rest
+// (the row's size is a bigint, which pg returns as a string: Number(a.size)).
 export async function uploadStatus({ pool, s3, ownerId, attachmentId, expiresIn = URL_TTL }) {
   throw new Error('uploadStatus: not written yet (Step 3)');
 }
@@ -92,17 +100,30 @@ export async function completeUpload({ pool, s3, ownerId, attachmentId }) {
 }
 
 // Aborts uploads started more than olderThanMs ago and never finished, and deletes their rows, so the
-// store drops their parts. Returns how many. A store's lifecycle rule (AbortIncompleteMultipartUpload)
-// does the same for uploads this table never heard of.
+// store drops their parts. An upload the store already finished, because the app stopped between
+// completing it and committing, is completed instead, as a retried completeUpload would. Returns
+// { aborted, completed }. The thumbnail worker runs it every hour. A store's lifecycle rule
+// (AbortIncompleteMultipartUpload) does the same for uploads this table never heard of.
 export async function abortStaleUploads({ pool, s3, olderThanMs = 24 * 3600 * 1000 }) {
   const { rows } = await pool.query(
-    "SELECT id, object_key, upload_id FROM attachments WHERE status = 'uploading' AND created_at < now() - make_interval(secs => $1)",
+    "SELECT id, owner_id, object_key, upload_id FROM attachments WHERE status = 'uploading' AND created_at < now() - make_interval(secs => $1)",
     [olderThanMs / 1000]);
+  let aborted = 0;
+  let completed = 0;
   for (const a of rows) {
-    await s3.client.send(new AbortMultipartUploadCommand({ Bucket: s3.bucket, Key: a.object_key, UploadId: a.upload_id })).catch((err) => {
+    try {
+      await s3.client.send(new AbortMultipartUploadCommand({ Bucket: s3.bucket, Key: a.object_key, UploadId: a.upload_id }));
+    } catch (err) {
       if (err.name !== 'NoSuchUpload') throw err;
-    });
+      const head = await s3.client.send(new HeadObjectCommand({ Bucket: s3.bucket, Key: a.object_key })).catch(() => null);
+      if (head) {
+        await completeUpload({ pool, s3, ownerId: a.owner_id, attachmentId: a.id });
+        completed++;
+        continue;
+      }
+    }
     await pool.query("DELETE FROM attachments WHERE id = $1 AND status = 'uploading'", [a.id]);
+    aborted++;
   }
-  return rows.length;
+  return { aborted, completed };
 }
