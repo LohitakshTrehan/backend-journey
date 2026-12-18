@@ -104,4 +104,10 @@ cp -R starters/ch28/. notes-app/
 cp -R starters/ch32/. notes-app/
 ```
 
+**Chapter 35** adds the `search/` service (its own database, like `history/`), with the store's starter, its server, its reindex, seed and lag scripts, and the tests. It changes no existing file and needs no new packages; its database needs the `btree_gin` extension, which ships with Postgres. Its first week is a Go lab in `labs/ch35-search/`, whose corpus `seed.mjs` reads:
+
+```bash
+cp -R starters/ch35/. notes-app/
+```
+
 Each chapter in the book says which of these files are complete and which you finish.
