@@ -18,16 +18,15 @@ type Hold struct {
 	ExpiresAt time.Time
 }
 
-// HoldSeat holds a seat for a buyer for ttl from now. The seat must be free, or held by a hold
-// that has run out. Otherwise it returns ErrSeatTaken.
+// HoldSeat holds a free seat for a buyer for ttl from now. A held or sold seat returns
+// ErrSeatTaken, even when its hold has run out: such a seat stays held until Sweep frees it.
 func HoldSeat(ctx context.Context, db *pgxpool.Pool, showID int64, seatNo int, buyerID int64, now time.Time, ttl time.Duration) (Hold, error) {
 	h := Hold{ShowID: showID, SeatNo: seatNo, BuyerID: buyerID}
 	err := db.QueryRow(ctx, `
 		UPDATE seats SET status = 'held', hold_id = nextval('hold_ids'), held_by = $3, held_until = $4
-		WHERE show_id = $1 AND seat_no = $2
-		  AND (status = 'free' OR (status = 'held' AND held_until <= $5))
+		WHERE show_id = $1 AND seat_no = $2 AND status = 'free'
 		RETURNING hold_id, held_until`,
-		showID, seatNo, buyerID, now.Add(ttl), now).Scan(&h.ID, &h.ExpiresAt)
+		showID, seatNo, buyerID, now.Add(ttl)).Scan(&h.ID, &h.ExpiresAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Hold{}, ErrSeatTaken
 	}
@@ -67,17 +66,19 @@ func Confirm(ctx context.Context, db *pgxpool.Pool, h Hold, now time.Time) (Tick
 	return t, nil
 }
 
-// Release gives a held seat back before its hold runs out, as when the buyer closes the page.
-// It changes nothing if the hold is no longer the seat's.
+// Release ends a hold at once, as when the buyer closes the page: it can no longer be confirmed,
+// and the next Sweep frees the seat, whose token ReturnExpired then gives back to the gate. It
+// changes nothing if the hold is no longer the seat's, or was confirmed.
 func Release(ctx context.Context, db *pgxpool.Pool, h Hold) error {
 	_, err := db.Exec(ctx, `
-		UPDATE seats SET status = 'free', hold_id = NULL, held_by = NULL, held_until = NULL
+		UPDATE seats SET held_until = '-infinity'
 		WHERE show_id = $1 AND seat_no = $2 AND status = 'held' AND hold_id = $3`,
 		h.ShowID, h.SeatNo, h.ID)
 	return err
 }
 
-// Sweep frees every seat whose hold has run out by now, and returns how many it freed per show.
+// Sweep frees every seat whose hold has ended by now, run out or released, and returns how many
+// it freed per show.
 func Sweep(ctx context.Context, db *pgxpool.Pool, now time.Time) (map[int64]int, error) {
 	rows, err := db.Query(ctx, `
 		WITH freed AS (

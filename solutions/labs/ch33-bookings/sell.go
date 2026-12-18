@@ -56,9 +56,22 @@ func BuyConditional(ctx context.Context, db *pgxpool.Pool, showID, buyerID int64
 	return t, nil
 }
 
-// AddSeatConstraint makes Postgres refuse a second ticket for any seat. It's safe to run again.
+// AddSeatConstraint makes Postgres refuse a second ticket for any seat. It's safe to run again,
+// and it rebuilds the index if a failed CREATE INDEX CONCURRENTLY left it invalid. It fails if a
+// seat already has two tickets.
 func AddSeatConstraint(ctx context.Context, db *pgxpool.Pool) error {
-	_, err := db.Exec(ctx, `CREATE UNIQUE INDEX IF NOT EXISTS tickets_one_per_seat ON tickets (show_id, seat_no)`)
+	var valid bool
+	err := db.QueryRow(ctx, `
+		SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass('tickets_one_per_seat')`).Scan(&valid)
+	if err == nil && !valid {
+		// IF NOT EXISTS would skip an invalid index, and it enforces nothing.
+		if _, err := db.Exec(ctx, `DROP INDEX tickets_one_per_seat`); err != nil {
+			return err
+		}
+	} else if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	_, err = db.Exec(ctx, `CREATE UNIQUE INDEX IF NOT EXISTS tickets_one_per_seat ON tickets (show_id, seat_no)`)
 	return err
 }
 
