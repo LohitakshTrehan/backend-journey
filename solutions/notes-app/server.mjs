@@ -12,7 +12,7 @@ import { createIdempotency } from './idempotency.mjs';
 import { createGrpcServer, startGrpcServer } from './grpc-server.mjs';
 import { startTelemetry } from './otel.mjs';
 import { createLogger, traceCalls, registerAppMetrics } from './telemetry.mjs';
-import { createLimiter, rateLimit } from './rate-limit.mjs';
+import { createLimiter, loginKey, rateLimit } from './rate-limit.mjs';
 import { createConcurrencyLimit, concurrencyLimit } from './concurrency-limit.mjs';
 
 const config = loadConfig(); // crashes now, with a clear message, if the environment is wrong
@@ -47,11 +47,11 @@ let limits = null;
 if (redis && process.env.RATE_LIMITS === 'true') {
   const log = (message) => logger.warn(message);
   limits = {
-    // 5 sign-in attempts per email and address in 15 minutes. The email is cut to 254 characters,
-    // the longest an address can be, so a huge body can't make a huge key.
+    // 5 sign-in attempts per email and address in 15 minutes, keyed by loginKey: the email as sign-in
+    // reads it, cut to 254 characters, and the address, an IPv6 one by its /64 block.
     login: rateLimit({
       limiter: createLimiter({ redis, name: 'login', algorithm: 'sliding-window', limit: 5, windowMs: 15 * 60_000 }),
-      key: (req) => `${String(req.body?.email ?? '').trim().toLowerCase().slice(0, 254)}|${req.ip}`, log,
+      key: loginKey, log,
     }),
     // Each signed-in user: bursts of up to 20 requests, 10 a second after that.
     requests: rateLimit({ limiter: createLimiter({ redis, name: 'api', algorithm: 'token-bucket', limit: 20, refillPerSecond: 10 }), key: (req) => req.user.id, log }),

@@ -68,8 +68,10 @@ return { 1, current }
 // 'fixed-window' take limit and windowMs. `now` is the clock, a function for the tests to control.
 export function createLimiter({ redis, name, algorithm, limit, windowMs, refillPerSecond, prefix = 'rl:', now = Date.now }) {
   if (!['token-bucket', 'sliding-window', 'fixed-window'].includes(algorithm)) throw new Error(`unknown algorithm ${algorithm}`);
-  // The braces are a Redis Cluster hash tag: a key's window counters hash to one slot, so one script can use both.
-  const base = (key) => `${prefix}${name}:{${key}}`;
+  // The braces are a Redis Cluster hash tag: a key's window counters hash to one slot, so one script
+  // can use both. Braces in the key are escaped, or an email such as "}x@y" would end the tag early.
+  const tag = (key) => String(key).replace(/[%{}]/g, (c) => `%${c.charCodeAt(0).toString(16)}`);
+  const base = (key) => `${prefix}${name}:{${tag(key)}}`;
 
   async function take(key, cost = 1) {
     if (cost > limit) throw new RangeError(`a cost of ${cost} can never fit a limit of ${limit}`);
@@ -121,19 +123,43 @@ export function slidingRetryMs({ limit, windowMs, elapsed, current, previous, co
   return Math.max(1, Math.ceil(windowMs - elapsed + intoNext));
 }
 
+// The sign-in limit's key: the email exactly as sign-in reads it (trimmed and lowercased, or "ADA@"
+// and " ada@" would each get fresh tries), cut to 254 characters, the longest an address can be, so
+// a big body can't make a big key, and the client's address, an IPv6 one by its /64 block.
+export function loginKey(req) {
+  return `${String(req.body?.email ?? '').trim().toLowerCase().slice(0, 254)}|${addressBlock(req.ip)}`;
+}
+
+// An IPv4 address as it is. An IPv6 address by its /64 block, the block a home or a server is
+// usually given, so a client can't get fresh tries by changing the last 64 bits of its address.
+export function addressBlock(ip = '') {
+  const v4 = /^(?:::ffff:)?(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(ip);
+  if (v4 || !ip.includes(':')) return v4 ? v4[1] : ip;
+  const [head, tail] = ip.split('%')[0].split('::'); // drop a zone such as %eth0, then expand ::
+  const left = head ? head.split(':') : [];
+  const right = tail ? tail.split(':') : [];
+  const groups = tail === undefined ? left : [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill('0'), ...right];
+  return `${groups.slice(0, 4).map((g) => parseInt(g, 16).toString(16)).join(':')}::/64`;
+}
+
 // Express middleware for one limiter. key(req) picks what the limit applies to. Every response it
 // lets through or refuses carries the RateLimit-Policy and RateLimit headers (IETF draft 12); a
-// refusal is a 429 with Retry-After, in whole seconds. If Redis can't be reached, it lets the
-// request through and logs (failOpen, the default), or refuses with 503 when failOpen is false.
-export function rateLimit({ limiter, key, policy = limiter.name, failOpen = true, log = console.warn }) {
+// refusal is a 429 with Retry-After, in whole seconds. If Redis can't be reached, or doesn't answer
+// within timeoutMs, it lets the request through and logs (failOpen, the default), or refuses with
+// 503 when failOpen is false.
+export function rateLimit({ limiter, key, policy = limiter.name, failOpen = true, timeoutMs = 100, log = console.warn }) {
   return async (req, res, next) => {
-    let result;
+    let result, timer;
     try {
-      result = await limiter.take(key(req));
+      // A Redis that stops answering without closing the connection would hold every request.
+      const late = new Promise((resolve, reject) => { timer = setTimeout(() => reject(new Error(`no answer in ${timeoutMs} ms`)), timeoutMs); });
+      result = await Promise.race([limiter.take(key(req)), late]);
     } catch (err) {
       log(`rate limiter ${policy} unavailable, ${failOpen ? 'letting the request through' : 'refusing it'}: ${err.message}`);
       if (failOpen) return next();
       return res.status(503).set('Retry-After', '1').json({ error: { code: 'unavailable', message: 'Try again in a moment.' } });
+    } finally {
+      clearTimeout(timer);
     }
     res.set('RateLimit-Policy', `${policy};q=${result.limit};w=${Math.ceil(result.windowMs / 1000)}`);
     if (result.allowed) {
