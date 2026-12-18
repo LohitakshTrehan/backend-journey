@@ -12,7 +12,8 @@ import { createStore, migrate } from './store.mjs';
 // any other.
 //
 // Frames are JSON. From a client: send, sync, heartbeat and presence. To a client: ack, message,
-// synced, presence and error.
+// synced, presence and error. An error names the request it answers: a send's clientMsgId, a
+// sync's conversationId, or a presence request's requestId.
 export async function startServer({
   port = 0,
   pool,
@@ -36,6 +37,14 @@ export async function startServer({
 
   function sendFrame(ws, frame) {
     if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(frame));
+  }
+
+  // An error frame for a request that failed, naming that request so the client knows which one.
+  function errorFor(frame, code) {
+    if (frame.type === 'send') return { type: 'error', code, clientMsgId: frame.clientMsgId };
+    if (frame.type === 'sync') return { type: 'error', code, conversationId: frame.conversationId };
+    if (frame.type === 'presence') return { type: 'error', code, requestId: frame.requestId };
+    return { type: 'error', code };
   }
 
   // Stores the message, publishes it for every server, then acks the sender with its seq. A retry of
@@ -84,7 +93,8 @@ export async function startServer({
   // { userId: true or false } for each id: online means a heartbeat arrived within presenceTtlMs.
   async function isOnline(userIds) {
     // TODO (Chapter 31): read every user's presence key in one round trip (pub.mGet), and map each
-    // id to whether its key exists (mGet gives null for a missing key).
+    // id to whether its key exists (mGet gives null for a missing key). For an empty list, return {}
+    // without asking: Redis refuses an MGET with no keys.
     return Object.fromEntries(userIds.map((userId) => [userId, false]));
   }
 
@@ -92,7 +102,7 @@ export async function startServer({
     switch (frame.type) {
       case 'send':
         if (typeof frame.clientMsgId !== 'string' || typeof frame.body !== 'string' || !frame.body || frame.body.length > 4000) {
-          sendFrame(ws, { type: 'error', code: 'bad_message', clientMsgId: frame.clientMsgId });
+          sendFrame(ws, errorFor(frame, 'bad_message'));
           return;
         }
         return onSend(ws, userId, frame);
@@ -100,9 +110,11 @@ export async function startServer({
         return onSync(ws, userId, frame);
       case 'heartbeat':
         return onHeartbeat(userId);
-      case 'presence':
-        sendFrame(ws, { type: 'presence', online: await isOnline(Array.isArray(frame.userIds) ? frame.userIds.map(String) : []) });
+      case 'presence': {
+        const online = await isOnline(Array.isArray(frame.userIds) ? frame.userIds.map(String) : []);
+        sendFrame(ws, { type: 'presence', requestId: frame.requestId, online });
         return;
+      }
       default:
         sendFrame(ws, { type: 'error', code: 'unknown_type' });
     }
@@ -116,7 +128,9 @@ export async function startServer({
   const wss = new WebSocketServer({ server: httpServer, maxPayload: 64 * 1024 });
 
   wss.on('connection', (ws, req) => {
-    // A stand-in for real sign-in: Chapter 6's session cookie would arrive with this request.
+    // A stand-in for real sign-in: Chapter 6's session cookie would arrive with this request. With
+    // cookies, also refuse an upgrade whose Origin header isn't your own site's (ws's verifyClient):
+    // WebSockets aren't covered by CORS, so any page could otherwise open a socket as its visitor.
     const userId = new URL(req.url, 'http://chat').searchParams.get('user');
     if (!userId) {
       ws.close(1008, 'say who you are: ?user=<id>');
@@ -140,7 +154,7 @@ export async function startServer({
       ws.queue = ws.queue.then(() =>
         handle(ws, userId, frame).catch((err) => {
           log(`${frame.type}: ${err.message}`);
-          sendFrame(ws, { type: 'error', code: 'internal', clientMsgId: frame.clientMsgId });
+          sendFrame(ws, errorFor(frame, 'internal'));
         }),
       );
     });

@@ -6,6 +6,8 @@ import { backoffDelay } from './backoff.mjs';
 // acks it, and sends them again after it reconnects; the server stores a repeat once. It hands
 // received messages to onMessage exactly once each, in seq order, per conversation: it drops
 // repeats, and when a seq is missing it asks the server for everything after the last one it has.
+// Only a refusal ends a message (not a member, or a bad message); after any other error, which a
+// server can send even when the message was stored, it sends the message again, after a backoff.
 //
 // urls: the servers to try, in turn. After a lost connection it waits (Chapter 28's backoff) and
 // connects to the next one.
@@ -20,7 +22,9 @@ export function createChatClient({
   const lastSeq = new Map(); // conversationId -> the last seq handed to onMessage
   const syncing = new Set(); // conversations with a sync in flight
   const resync = new Set(); // conversations that saw a gap while syncing: sync again after
-  const presenceWaiters = [];
+  const syncFailures = new Map(); // conversationId -> failed syncs in a row
+  const presenceWaiters = new Map(); // requestId -> { frame, resolve, reject }, until the answer
+  const timers = new Set();
   const stats = { delivered: 0, duplicates: 0, gaps: 0, reconnects: 0 };
   let ws = null;
   let attempt = 0;
@@ -34,6 +38,15 @@ export function createChatClient({
 
   function write(frame) {
     if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(frame));
+  }
+
+  // Runs fn after the backoff for the n-th failure in a row (counting from 1), unless closed first.
+  function later(n, fn) {
+    const timer = setTimeout(() => {
+      timers.delete(timer);
+      if (!closed) fn();
+    }, backoffDelay(n - 1, reconnect));
+    timers.add(timer);
   }
 
   // Asks for everything after the last seq handed on. If a sync is already in flight, its answer
@@ -78,22 +91,57 @@ export function createChatClient({
       }
       case 'synced':
         syncing.delete(frame.conversationId);
+        syncFailures.delete(frame.conversationId);
         if (resync.delete(frame.conversationId)) requestSync(frame.conversationId);
         break;
-      case 'presence':
-        presenceWaiters.shift()?.(frame.online);
-        break;
-      case 'error': {
-        const sent = pending.get(frame.clientMsgId);
-        if (sent) {
-          pending.delete(frame.clientMsgId);
-          sent.reject(Object.assign(new Error(`server refused the message: ${frame.code}`), { code: frame.code }));
-        } else if (frame.conversationId !== undefined) {
-          syncing.delete(frame.conversationId);
-        }
+      case 'presence': {
+        const waiter = presenceWaiters.get(frame.requestId);
+        presenceWaiters.delete(frame.requestId);
+        waiter?.resolve(frame.online);
         break;
       }
+      case 'error':
+        if (frame.clientMsgId !== undefined) onSendError(frame);
+        else if (frame.requestId !== undefined) onPresenceError(frame);
+        else if (frame.conversationId !== undefined) onSyncError(frame);
+        break;
     }
+  }
+
+  // A refusal ends the message: the server will never take it. Any other error may have come after
+  // the message was stored (the publish failed, say), so send it again, with its clientMsgId.
+  function onSendError(frame) {
+    const sent = pending.get(frame.clientMsgId);
+    if (!sent) return;
+    if (frame.code === 'not_a_member' || frame.code === 'bad_message') {
+      pending.delete(frame.clientMsgId);
+      sent.reject(Object.assign(new Error(`server refused the message: ${frame.code}`), { code: frame.code }));
+      return;
+    }
+    sent.failures = (sent.failures ?? 0) + 1;
+    later(sent.failures, () => {
+      if (pending.get(frame.clientMsgId) === sent) write(sent.frame);
+    });
+  }
+
+  // A failed sync frees the conversation for the next one: try again after a backoff, unless the
+  // user isn't a member, which no retry will change.
+  function onSyncError(frame) {
+    const { conversationId } = frame;
+    syncing.delete(conversationId);
+    if (frame.code === 'not_a_member') {
+      resync.delete(conversationId);
+      return;
+    }
+    const failures = (syncFailures.get(conversationId) ?? 0) + 1;
+    syncFailures.set(conversationId, failures);
+    later(failures, () => requestSync(conversationId));
+  }
+
+  function onPresenceError(frame) {
+    const waiter = presenceWaiters.get(frame.requestId);
+    presenceWaiters.delete(frame.requestId);
+    waiter?.reject(Object.assign(new Error(`presence failed: ${frame.code}`), { code: frame.code }));
   }
 
   function connect() {
@@ -105,6 +153,7 @@ export function createChatClient({
       syncing.clear(); // syncs sent on the old connection will never be answered
       heartbeat = setInterval(() => write({ type: 'heartbeat' }), heartbeatMs);
       onOpen();
+      for (const { frame } of presenceWaiters.values()) write(frame); // nor will presence requests
       opened();
     });
     socket.on('message', (data) => onFrame(JSON.parse(data)));
@@ -138,16 +187,18 @@ export function createChatClient({
       });
     },
     unacked: () => pending.size,
-    // { userId: online } for each id.
+    // { userId: online } for each id. Each answer carries the requestId of the request it answers.
     presence(userIds) {
-      return new Promise((resolve) => {
-        presenceWaiters.push(resolve);
-        write({ type: 'presence', userIds });
+      const frame = { type: 'presence', requestId: randomUUID(), userIds };
+      return new Promise((resolve, reject) => {
+        presenceWaiters.set(frame.requestId, { frame, resolve, reject });
+        write(frame);
       });
     },
     close() {
       closed = true;
       clearInterval(heartbeat);
+      for (const timer of timers) clearTimeout(timer);
       ws?.terminate();
     },
   };

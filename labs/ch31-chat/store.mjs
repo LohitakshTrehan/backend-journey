@@ -75,6 +75,8 @@ export function createStore(pool) {
       //    retry: return { message: toMessage(row), duplicate: true }, and write nothing.
       // 3. Otherwise seq = last_seq + 1: set the conversation's last_seq to it, insert the message
       //    with RETURNING ${COLUMNS}, and return { message: toMessage(row), duplicate: false }.
+      // Inside the transaction, query with client only: pool.query would take a second connection,
+      // and appends waiting for one while holding another can use up the pool.
       throw new Error('TODO: append');
     },
 
