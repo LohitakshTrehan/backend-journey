@@ -33,7 +33,7 @@ MapReduce, Google's framework from 2004, runs the same shape on thousands of mac
 
 ![Each reduce task reads one file from every map task](../images/ch37-mapreduce.png)
 
-The lab's word count over Chapter 35's twelve books shows where the work goes. 12.9 MB of text became 2.29 million pairs, 48.5 MB of intermediate files, which reduced to 422 KB of output: 38,275 distinct words. The shuffle, not the map or the reduce, is the expensive part. MapReduce's *combiner* runs the reduce function on each map task's own output before the shuffle, so a map task sends `("whale", "57")` once instead of `("whale", "1")` 57 times (Hard problem 1).
+The lab's word count over Chapter 35's twelve books shows where the work goes. 12.9 MB of text became 2.29 million pairs, 48.5 MB of intermediate files, which reduced to 422 KB of output: 38,275 distinct words. The shuffle moved almost four times the input's bytes: on a cluster that's network traffic, and usually the expensive part. MapReduce's *combiner* runs the reduce function on each map task's own output before the shuffle, so a map task sends `("whale", "57")` once instead of `("whale", "1")` 57 times (Hard problem 1). The same shape builds Chapter 35's table of suggestions from a query log: map each logged query to each of its prefixes, and reduce each prefix to its ten most frequent queries.
 
 ## Faults: run the task again, not the job
 
@@ -44,7 +44,7 @@ On thousands of machines for an hour, something fails. At Google, a MapReduce ta
 - Pros: simple, and fine for queries of seconds or minutes.
 - Cons: a job of hours that loses a machine every hour never finishes.
 
-**Run the lost task again,** MapReduce's way, and the lab's. The coordinator *leases* each task: a worker that doesn't report it done within a timeout is presumed dead, and the task goes to another worker.
+**Run the lost task again,** MapReduce's way, and the lab's. The lab's coordinator *leases* each task: a worker that doesn't report it done within a timeout is presumed dead, and the task goes to another worker. Google's master pings its workers instead, and when one dies it runs even that worker's finished map tasks again, because their output lived on the dead machine's disk; the lab's workers share one folder, so a finished task's files survive.
 
 - Example: worker 0 dies after writing map task 3's files but before reporting; 10 seconds later, worker 2 runs map task 3 again.
 - Pros: a failure costs one task, not the job.
@@ -52,7 +52,7 @@ On thousands of machines for an hour, something fails. At Google, a MapReduce ta
 
 **Recompute from lineage,** Spark's way. Spark keeps intermediate data in memory, and records how each piece was computed from its inputs, so a lost piece is recomputed from them (Ref: DDIA: chapter 10 page 422).
 
-- Pros: no disk writes between steps.
+- Pros: no replicated writes to a distributed filesystem between steps: data passes in memory, or through local disk at a shuffle.
 - Cons: a long chain of steps can mean a long recomputation, so long jobs still checkpoint now and then.
 
 Two details make re-running safe in the lab. A task's output is written to a temporary file and renamed into place, so a reader sees all of it or none: a rename within one filesystem is atomic. And the coordinator accepts the report of any attempt, since every attempt writes the same bytes, and ignores a report for a task already done. A slow worker that finishes after its task was handed out again simply writes the same file a second time.
@@ -61,7 +61,7 @@ A worker that's slow without being dead, a *straggler*, holds up the whole job, 
 
 ## Beyond MapReduce
 
-MapReduce writes every intermediate result to disk, and a job of ten steps is ten jobs, each starting from files. Dataflow engines such as Spark and Flink treat the whole job as one graph of operators, pass data between them in memory, and plan the work themselves (Ref: DDIA: chapter 10 page 419-424). Three ways to write a batch job today:
+MapReduce writes every intermediate result to disk, and a job of ten steps is ten jobs, each starting from files. Dataflow engines such as Spark and Flink treat the whole job as one graph of operators, pass data between them in memory or through local disk rather than a distributed filesystem, and plan the work themselves (Ref: DDIA: chapter 10 page 419-424). Three ways to write a batch job today:
 
 |  | Hand-written MapReduce (the lab) | Spark | SQL in a warehouse (BigQuery, Snowflake) |
 | --- | --- | --- | --- |
@@ -69,7 +69,7 @@ MapReduce writes every intermediate result to disk, and a job of ten steps is te
 | Pros | You see every step: partitions, files, retries | Many steps in one plan, in memory; Python, Scala or SQL | No cluster to run; the planner picks the algorithm |
 | Cons | Every step is code and files; joins are hard | A cluster to run and tune; startup costs seconds | Less control over how it runs; you pay for the data scanned or the compute used |
 
-Spark ran the lab's word count and inverted index in 16 to 20 seconds each, against 0.3 to 2.2 seconds for the Go MapReduce, on 13 MB. Almost all of Spark's time was starting the JVM and its session; on terabytes, that fixed cost disappears, and its planner and memory win. Both engines produced exactly the same 38,275 words and counts.
+Spark ran the lab's word count and inverted index in 16 to 20 seconds each, against 0.3 to 2.2 seconds for the Go MapReduce, on 13 MB. Most of Spark's time, judging by the input's small size, was starting the JVM and its session; on terabytes, that fixed cost disappears, and its planner and memory win. Both engines produced exactly the same 38,275 words and counts.
 
 ## Streams: input that never ends
 
@@ -101,14 +101,14 @@ A window can be cut four ways (Ref: DDIA: chapter 11 page 472):
 
 ## Watermarks: when is a window done?
 
-A *watermark* is the processor's claim that no more events older than some time t will arrive. When the watermark passes a window's end, the window fires: its count is emitted. The lab's watermark trails the newest event time seen by `MaxDelay`, a bound on how out of order events usually are.
+A *watermark* is the processor's claim that no more events older than some time t will arrive. When the watermark reaches a window's end, the window fires: its count is emitted. The lab's watermark trails the newest event time seen by `MaxDelay`, a bound on how out of order events usually are.
 
 The choice of delay is a trade-off between waiting and being right. With a delay of 10 seconds, the 9:00 window fires when the first event from 9:01:10 or later arrives, and an event for 9:00 that arrives after that misses it. A longer delay is more complete and later; a shorter one is fresher and misses more.
 
 Late events still arrive. There are two things to do with one (Ref: DDIA: chapter 11 page 470-471):
 
 - **Drop it, and count it.** Example: the lab's `Dropped`. Pros: each window is emitted once, and simple consumers can trust it. Cons: the counts are low by the dropped events, so alert if that number grows.
-- **Publish a correction.** Example: the lab keeps each window open for `AllowedLateness` after it fires, and emits an update, with `Update` set, for each late event. Pros: the answer converges on the truth. Cons: consumers must accept updates, by upserting a window's count rather than appending it, and the processor holds every window's state for longer.
+- **Publish a correction.** Example: the lab keeps each window open for `AllowedLateness` after the watermark reaches its end, and emits an update, with `Update` set, for each late event. Pros: the answer converges on the truth. Cons: consumers must accept updates, by upserting a window's count rather than appending it, and the processor holds every window's state for longer.
 
 The window's state has to go eventually, or memory grows forever. The lab forgets a window once the watermark is `AllowedLateness` past its end; an event for it after that is dropped.
 
@@ -118,19 +118,19 @@ On the lab's stream of 100,000 clicks over almost three hours, with 2% of them 2
 
 A stream processor's state, the open windows' counts, lives in memory, and a crash loses it. Restarting from the beginning of the log is too slow when the log holds months. Three ways to recover:
 
-- **Microbatching,** Spark Streaming's way: cut the stream into batches of about a second, and treat each as a small batch job (Ref: DDIA: chapter 11 page 477). Pros: batch's simple recovery. Cons: a second of latency at least, and windows by processing time unless you carry state between batches.
+- **Microbatching,** Spark's way: cut the stream into batches of about a second, and treat each as a small batch job (Ref: DDIA: chapter 11 page 477). Pros: batch's simple recovery. Cons: a second of latency at least. Spark's older DStream API windowed by processing time unless you carried state between batches yourself; its Structured Streaming keeps event-time windows and watermarks across batches for you.
 - **Checkpoints,** Flink's way and the lab's: now and then, save every operator's state together with the log offset it reflects. After a crash, restore the state and read the log again from that offset (Ref: DDIA: chapter 11 page 477-479). Pros: low latency, and the state is exactly as if nothing failed. Cons: the events between the checkpoint and the crash are processed twice.
-- **Rebuild the state from the log or a compacted topic.** Pros: nothing extra to save. Cons: slow for large state.
+- **Rebuild from a changelog.** Example: Kafka Streams writes every change to its state to a compacted Kafka topic, and replays that topic after a crash (Ref: DDIA: chapter 11 page 479). Pros: no snapshots to coordinate. Cons: every state change is written twice, and a large state takes long to replay.
 
-Processing those events twice is harmless inside the engine: its state was restored from before them. It matters at the edge, where results leave. The lab's sink upserts each window's newest count, so a result emitted twice leaves the same row. An appending sink would count twice; Kafka's transactions or Flink's two-phase commit sinks make the output and the offset commit together instead (Ref: DDIA: chapter 11 page 477-478).
+Processing those events twice is harmless inside the engine: its state was restored from before them. It matters at the edge, where results leave. The lab's sink upserts each window's newest count, so a result emitted twice leaves the same row, and keeps each dropped event by its offset. That works because the Go processor's results are a function of the log's order: a replay emits the same results again. An appending sink would count twice; Kafka's transactions or Flink's two-phase commit sinks make the output and the offset commit together instead (Ref: DDIA: chapter 11 page 477-478).
 
 ## Three engines, one stream
 
 Week 3 sends the same clicks through Kafka to Flink, whose SQL job counts them in the same one-minute windows with the same 10-second watermark. On a stream with no late events, the Go processor, Flink and the batch recompute gave exactly the same 668 window counts. On the stream with late events they disagreed. The Go processor dropped 3,724 events, Flink only 197, and the batch none.
 
-Neither engine is wrong. The Go processor moves its watermark after every event. Flink moves it periodically, every 200 ms by default, and it read the backlog of three hours of clicks in seconds, so many events went by between two watermarks: many late events arrived while their windows were still open (Ref: DDIA: chapter 11 page 470-471). Set to emit a watermark every millisecond, it dropped 2,723. A stream's answer depends on when its watermark moved, which depends on how fast it read; replaying the same log can give a different answer. Only the batch recompute is a function of the data alone.
+Neither engine is wrong. The Go processor moves its watermark after every event. Flink moves it periodically, every 200 ms by default, and it read the backlog of three hours of clicks in seconds, so many events went by between two watermarks: many late events arrived while their windows were still open. Set to emit a watermark every millisecond, it dropped 2,723. A stream's answer depends on when its watermark moved, which depends on how fast it read; replaying the same log can give a different answer, which is one reason Flink's exactly-once sinks hold output back until a checkpoint commits (Ref: DDIA: chapter 11 page 470-471). Only the batch recompute, and a processor like the lab's that moves its watermark by the log alone, is a function of the data.
 
-That's why many systems run both. The *lambda architecture* runs a fast stream job for fresh, approximate answers, and a batch job later that replaces them with exact ones. The *kappa architecture* runs only the stream, and recomputes by replaying the log through a new version of the job (Ref: DDIA: chapter 12 page 497-498).
+That's why many systems run both. The *lambda architecture* runs a fast stream job for fresh, approximate answers, and a batch job later that replaces them with exact ones. The *kappa architecture* runs only the stream, and recomputes by replaying the log through a new version of the job (Ref: DDIA: chapter 12 page 497-498). Lambda's pros: exact answers in the end, and fresh ones now. Its cons: the same logic written twice, for two systems, which drift apart. Kappa's pros: one codebase. Its cons: the log must be kept long enough to replay, a replay takes time, and, as above, it can give another answer unless the replay runs with enough allowed lateness or in Flink's batch mode.
 
 ## What the lab builds
 
@@ -171,7 +171,7 @@ The starter has these files:
 - `cmd/wordcount`, `cmd/clicks` and `cmd/compare`, `spark/`, `flink/` and `compose.yaml`: complete
 - `mapreduce/mapreduce_test.go` (8 tests) and `stream/stream_test.go` (7 tests)
 
-All 15 tests fail at the start. The MapReduce tests run the job on a small set of files in a temporary folder, and crash or stall workers with a test hook; the stream tests feed events by hand.
+All 16 tests fail at the start. The MapReduce tests run the job on a small set of files in a temporary folder, and crash or stall workers with a test hook; the stream tests feed events by hand.
 
 ### Step 1: the coordinator
 
@@ -256,7 +256,7 @@ Read `IntermediateName(m, t.Number)` for every `m` below `t.NMap` with `readInte
 
 </details>
 
-After this step, the 8 MapReduce tests pass. `TestCrashedWorkersTasksRunAgain` kills one worker after it writes a map task's files and another after it writes a reduce task's, before either reports. It checks that those two tasks, and only those, ran twice. `TestStragglerFinishesLate` stalls one worker past the timeout, lets another redo its task, then lets the slow one finish and report too.
+After this step, the 9 MapReduce tests pass. `TestCrashedWorkersTasksRunAgain` kills one worker after it writes a map task's files and another after it writes a reduce task's, before either reports. It checks that those two tasks ran again. `TestRerunReplacesFiles` checks that the second attempt replaced the files by rename, never in place. `TestStragglerFinishesLate` stalls one worker past the timeout, lets another redo its task, then lets the slow one finish and report too.
 
 ### Step 3: run it on the books, and in Spark
 
@@ -283,7 +283,7 @@ wordcount: 12 books, 12 map tasks, 8 reduce tasks, 4 workers: 38275 keys in 2.06
   it       29371
 ```
 
-Look in `out/go-wordcount/`: the `mr-<m>-<r>` files are the shuffle, and `mr-out-<r>` the output. Run it with `-workers 1` and compare the time. On a 4-core machine, four workers took 1.7 to 2.2 seconds and one took 4.1.
+Look in `out/go-wordcount/`: the `mr-<m>-<r>` files are the shuffle, and `mr-out-<r>` the output. Run it with `-workers 1` and compare the time. On a 4-core machine, four workers took 1.4 to 2.2 seconds and one took 3.4 to 4.1.
 
 Then run the same jobs in Spark, from the official image, and compare the answers. The first run downloads the image, about 1 GB:
 
@@ -314,7 +314,7 @@ print(f"{counts.count()} words")
 spark.stop()
 ```
 
-Spark took 16 to 20 seconds a job here, almost all of it starting the JVM and the session. In your write-up, say how big the input would have to be before Spark wins, and why.
+Spark took 16 to 20 seconds a job here, most of it, judging by the input's size, starting the JVM and the session. In your write-up, say how big the input would have to be before Spark wins, and why.
 
 ### Step 4: windows and watermarks
 
@@ -322,12 +322,13 @@ Week 2 starts on `Process` and `fire` in `stream/stream.go`:
 
 ```go
 // Process handles one event: it counts it in its window (or drops it, or updates a fired window),
-// moves the watermark, fires every window whose end the watermark has passed, in order of start
+// moves the watermark, fires every window whose end the watermark has reached, in order of start
 // then key, and forgets windows that are past their allowed lateness. Events must arrive in offset
 // order; an event below the next offset was handled before a checkpoint, and is skipped.
 //
 // TODO (Step 4): count the event in its window, move MaxSeen and the watermark, and call fire.
-// TODO (Step 5): drop an event too late for its window, and update a window that has fired.
+// TODO (Step 5): drop an event too late for its window (count it, and send the sink a Late result),
+// and update a window that has fired.
 // TODO (Step 6): skip an event below p.st.Next, and move Next past each one you handle.
 func (p *Processor) Process(e Event) {
 }
@@ -356,11 +357,11 @@ Collect every window that hasn't fired and whose end, `w.Start.Add(p.cfg.Size)`,
 
 </details>
 
-After this step, 10 tests pass.
+After this step, 11 tests pass.
 
 ### Step 5: late events, and bounded state
 
-Now handle an event for a window that has already fired. If the window's end is more than `AllowedLateness` behind the watermark, drop the event, and count it in `Dropped` and `DropWin`. If not, count it and emit the new count as an update. At the end of `fire`, forget every fired window whose end is more than `AllowedLateness` behind the watermark, so the state stays small however long the stream runs.
+Now handle an event for a window that has already fired. If the window's end is `AllowedLateness` or more behind the watermark, drop the event: add one to `Dropped`, and send the sink a `Result` with `Late` set to the event. If not, count it and emit the new count as an update. At the end of `fire`, forget every fired window whose end is `AllowedLateness` or more behind the watermark, from every map, so the state stays small however long the stream runs: nothing is kept for a dropped event but the total.
 
 <details><summary>Hint 1: which watermark</summary>
 
@@ -374,13 +375,13 @@ An event for a window that fired and was forgotten finds no state, and it's too 
 
 </details>
 
-After this step, 13 tests pass. `TestStreamPlusDroppedEqualsBatch` checks that for every window, the stream's count plus its dropped events equals the batch count, on five streams of 5,000 out-of-order events.
+After this step, 14 tests pass. `TestStreamPlusDroppedEqualsBatch` checks that for every window, the stream's count plus its dropped events equals the batch count, on five streams of 5,000 out-of-order events.
 
 ### Step 6: checkpoints
 
 `Checkpoint` saves the state, including `Next`, the offset to read next. After a crash, `Restore` loads it, and the caller reads the log again from `Next`. A log may still hand you an event you've seen, so skip any event below `Next`, and move `Next` past each event you handle.
 
-After this step, all 15 tests pass. `TestRestoreFromCheckpoint` crashes a processor at several offsets, restores a checkpoint taken at or before the crash, replays the log from its `Next`, and checks that the sink holds what a run without a crash gave. `TestReplayedEventsAreSkipped` reads offsets it has handled already, as a consumer that restarts from an older offset would.
+After this step, all 16 tests pass. `TestRestoreFromCheckpoint` crashes a processor at several offsets, restores a checkpoint taken at or before the crash, replays the log from its `Next`, and checks that the sink holds what a run without a crash gave. `TestReplayedEventsAreSkipped` reads offsets it has handled already, as a consumer that restarts from an older offset would.
 
 ### Step 7: the same stream in Flink
 
@@ -450,7 +451,7 @@ GROUP BY window_start, window_end, `key`;
 Then run three experiments, and record each comparison in your write-up:
 
 1. Count what Flink dropped: 100,000 minus the sum of its counts. It was 197 here, against your processor's 3,724.
-2. Copy `clicks.sql` to `out/`, add `SET 'pipeline.auto-watermark-interval' = '1 ms';` after the other `SET` lines, change the sink's path, and run it with `-f /out/<name>.sql`. Flink now moves its watermark almost after every event: here it dropped 2,723.
+2. Copy `clicks.sql` to `out/`, add `SET 'pipeline.auto-watermark-interval' = '1 ms';` after the other `SET` lines, change the sink's path, and run it with `-f /out/<name>.sql`. Flink now moves its watermark every millisecond, still after a few dozen events at this speed rather than hundreds: here it dropped 2,723, closer to your processor's 3,724.
 3. Make a stream with no late events, `go run ./cmd/clicks -late 0 -stragglers 0`, load it into a new topic, `clicks-clean`, and run a copy of the job that reads that topic and writes to a new path. All three counts should be `same answer`.
 
 Stop everything with `docker compose down` when you're done.
@@ -510,7 +511,7 @@ Both, by their own rules: a stream engine decides an event is late by its waterm
 
 <details><summary>Answer</summary>
 
-Group each bucket's pairs by key, call `Combine(key, values)`, and write one pair per key. It's safe only when reducing partial results gives the same answer as reducing all values at once: counts and sums are; an average isn't, unless you carry the sum and the count instead. The inverted index gains nothing, since each map task already emits a word once per book. Expect the word count's intermediate files to shrink about 15 times, to roughly 3.3 MB (an estimate from counting each book's distinct words), since each book repeats its common words thousands of times.
+Group each bucket's pairs by key, call `Combine(key, values)`, and write one pair per key. It's safe only when reducing partial results gives the same answer as reducing all values at once: counts and sums are; an average isn't, unless you carry the sum and the count instead. Mind the lab's `WordCountReduce`, though: it returns how many values it got, not their sum, so as a combiner it would make the reduce after it count map tasks ("the" would come out 12). Give the job a reduce that adds the values, and use it for both. The inverted index gains nothing, since each map task already emits a word once per book. With one map task per book, the word count's intermediate files shrink from 2,287,500 pairs and 48.5 MB to 119,819 pairs and 2.9 MB, about 17 times smaller, since each book repeats its common words thousands of times.
 
 </details>
 
@@ -533,6 +534,12 @@ For top K, partition the view stream by video, count per window in each partitio
 </details>
 
 **5. Design drill: a web crawler.** Design a crawler for a billion pages a month that is polite to each site. Done when your design covers the frontier queue partitioned by host, robots.txt, deduplication of URLs and of content, recrawl priority, and a batch job that builds Chapter 35's inverted index from what it fetched. Compare it with AlgoMaster's [Design a Web Crawler](https://algomaster.io/learn/system-design-interviews/design-web-crawler) and Jordan has no life's [8: Design a Web Crawler](https://www.youtube.com/watch?v=MdWvMX4J-Vc).
+
+<details><summary>Answer</summary>
+
+A billion pages a month is about 390 a second. Keep the frontier, the URLs still to fetch, partitioned by host, so one worker owns each host: it fetches robots.txt first and caches it, and spaces its requests by the site's crawl delay, or about a second. A set of URLs already seen, in a Bloom filter backed by a store, skips repeats; a hash of each page's content, or SimHash for near copies, skips duplicate pages. Recrawl a page sooner when it changed on the last visit and when many pages link to it. Write fetched pages to an object store, and let a batch job, this chapter's MapReduce at larger scale, build Chapter 35's inverted index from them: map each page to (term, URL) pairs, and reduce each term to its posting list.
+
+</details>
 
 ## Write-up
 

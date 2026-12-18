@@ -67,11 +67,26 @@ func writeAtomically(path string, write func(*bufio.Writer) error) error {
 		os.Remove(tmp.Name())
 		return err
 	}
+	// Sync the bytes before the rename, and the folder after it (Chapter 16): a rename alone is
+	// atomic if the process crashes, but after a power cut the new name could point at nothing.
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		os.Remove(tmp.Name())
+		return err
+	}
 	if err := tmp.Close(); err != nil {
 		os.Remove(tmp.Name())
 		return err
 	}
-	return os.Rename(tmp.Name(), path)
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return err
+	}
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
 }
 
 // ReadOutput reads every output file of a finished job into a map from key to value. Each line is a
