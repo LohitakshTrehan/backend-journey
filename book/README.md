@@ -44,7 +44,8 @@ This folder is a Markdown snapshot of the living book at https://claude.ai/artif
   31. [Chat and realtime: WebSockets, ordering and presence](part-4-system-design/31-chat-and-realtime.md)
   32. [Notifications: watches, retries and the dead-letter queue](part-4-system-design/32-notifications.md)
   33. [Bookings and flash sales: no oversell, holds that expire](part-4-system-design/33-bookings-and-flash-sales.md)
+  34. [Payments and ledgers: double entry, retries and reconciliation](part-4-system-design/34-payments-and-ledgers.md)
 
-Chapters 34 to 39 of Part IV, and Parts V to VII (Chapters 40 to 60), are not written yet. [Start here](00-start-here.md) lists them all.
+Chapters 35 to 39 of Part IV, and Parts V to VII (Chapters 40 to 60), are not written yet. [Start here](00-start-here.md) lists them all.
 
 Known gaps and corrections: [ERRATA.md](ERRATA.md).

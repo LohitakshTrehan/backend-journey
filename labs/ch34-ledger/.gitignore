@@ -1,0 +1,2 @@
+# go build -o simulate ./cmd/simulate, from the lab
+/simulate
