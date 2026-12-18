@@ -287,7 +287,7 @@ test('fetchWithRetry waits at least Retry-After, plus jitter, and gives up after
   const day = async (url, init) => (answers.length === 1 && !waits.length ? new Response('', { status: 503, headers: { 'retry-after': '86400' } }) : send(url, init));
   await fetchWithRetry('http://x/notes', {}, { ...options, fetch: day });
   assert.deepEqual(waits, [20_050], 'a Retry-After of a day waits no more than capMs, plus jitter');
-  // Against a real server: the 503's body is never read, so it's cancelled, which frees its connection.
+  // Against a real server: the 503's body is never read, so it's canceled, which frees its connection.
   let first = null;
   let closed = false;
   const base = await listen(express().get('/x', (req, res) => {
@@ -297,7 +297,7 @@ test('fetchWithRetry waits at least Retry-After, plus jitter, and gives up after
     res.status(503).set('retry-after', '0').write('a body that never ends');
   }));
   assert.equal((await fetchWithRetry(`${base}/x`, {}, { sleep: async () => {} })).status, 200);
-  await until(() => closed, 'the unread 503 body was cancelled, and its response closed', 1_000);
+  await until(() => closed, 'the unread 503 body was canceled, and its response closed', 1_000);
 });
 
 test('fetchWithRetry retries a POST only when it carries an Idempotency-Key', { timeout: 5_000 }, async () => {
@@ -342,13 +342,13 @@ test('fetchWithRetry retries a POST only when it carries an Idempotency-Key', { 
   calls = 0;
   const controller = new AbortController();
   controller.abort();
-  const cancelled = async (url, init) => {
+  const canceled = async (url, init) => {
     calls++;
     init.signal.throwIfAborted();
     return new Response('');
   };
-  await assert.rejects(fetchWithRetry('http://x/notes', { signal: controller.signal }, { ...options, fetch: cancelled }), { name: 'AbortError' });
-  assert.equal(calls, 1, 'a request the caller cancelled is not retried');
+  await assert.rejects(fetchWithRetry('http://x/notes', { signal: controller.signal }, { ...options, fetch: canceled }), { name: 'AbortError' });
+  assert.equal(calls, 1, 'a request the caller canceled is not retried');
 });
 
 // The scaler on simulated time: one decision every 15 seconds, and the copies change at once.

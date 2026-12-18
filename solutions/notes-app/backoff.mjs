@@ -53,7 +53,7 @@ export async function fetchWithRetry(url, init = {}, { retries = 2, baseMs = 200
     try {
       res = await send(url, init);
     } catch (err) {
-      if (init.signal?.aborted) throw err; // the caller gave up: don't retry what they cancelled
+      if (init.signal?.aborted) throw err; // the caller gave up: don't retry what they canceled
       error = err;
     }
     const failed = error !== null || RETRY_STATUSES.has(res.status);
