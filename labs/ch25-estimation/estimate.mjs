@@ -44,7 +44,8 @@ export function maxThroughput(resources) {
 }
 
 // Servers for the peak, each run at targetUtilization of what it can do, plus spares for failures and deploys.
-// Round up: 10.2 servers' worth of work needs 11.
+// Round up: 10.2 servers' worth of work needs 11. But first round to 12 significant digits, with
+// Number(x.toPrecision(12)): 0.7 has no exact binary form, so 245 / (350 * 0.7) is 1.0000000000000002.
 export function serversNeeded({ peakPerSecond, perServerPerSecond, targetUtilization = 0.7, spares = 1 }) {
   throw new Error('TODO: serversNeeded');
 }

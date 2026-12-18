@@ -183,7 +183,7 @@ From the repo root, `cd labs/ch25-estimation` and run `node --test`. All 16 test
 
 ### Step 1: the estimator
 
-Each function in `estimate.mjs` is one line or a short loop. The comments say what each returns:
+Each function in `estimate.mjs` is one line or a short loop. Watch for one trap in `serversNeeded`: 0.7 has no exact binary form, so `245 / (350 * 0.7)` comes out 1.0000000000000002, and rounding that up asks for 2 servers where 1 is enough. Its comment says how to trim that noise first. The comments say what each returns:
 
 ```js
 // The utilization law: a resource with `units` workers (cores, connections) that each request uses for

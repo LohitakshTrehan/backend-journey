@@ -51,6 +51,8 @@ test('serversNeeded runs each server at the target utilization, plus spares', ()
   assert.equal(serversNeeded({ peakPerSecond: 7638.9, perServerPerSecond: 1000 }), 12);
   assert.equal(serversNeeded({ peakPerSecond: 1400, perServerPerSecond: 1000, targetUtilization: 0.7, spares: 0 }), 2);
   assert.equal(serversNeeded({ peakPerSecond: 1401, perServerPerSecond: 1000, targetUtilization: 0.7, spares: 2 }), 5);
+  // 350 * 0.7 is 244.99999999999997 in floating point, so rounding up 245 / (350 * 0.7) as it is gives 2.
+  assert.equal(serversNeeded({ peakPerSecond: 245, perServerPerSecond: 350, targetUtilization: 0.7, spares: 0 }), 1, "exactly one server's worth of work needs one server");
 });
 
 test('parseQuantity reads the numbers people write', () => {
