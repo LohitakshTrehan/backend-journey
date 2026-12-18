@@ -1,0 +1,52 @@
+// Chapter 39: a design drill on the clock, as in an interview.
+//   node drill.mjs                    a drill you haven't recorded in milestone.md, at random
+//   node drill.mjs "Web crawler"      that drill
+//   node drill.mjs --list             every drill
+// Optional: MINUTES (default 45). It prints each phase as it starts; work on paper or a whiteboard.
+import { readFileSync } from 'node:fs';
+
+const here = (file) => new URL(file, import.meta.url);
+const rows = (markdown) => markdown
+  .split('\n')
+  .filter((l) => l.startsWith('|') && !/^\|\s*-/.test(l))
+  .map((l) => l.replace(/^\||\|$/g, '').split('|').map((c) => c.trim()))
+  .slice(1);
+
+const drills = rows(readFileSync(here('drills.md'), 'utf8')).map(([name, chapter, question, algomaster, jordan]) => ({ name, chapter, question, algomaster, jordan }));
+const done = new Set(rows(readFileSync(here('milestone.md'), 'utf8')).map((r) => r[1]?.toLowerCase()));
+
+// The phases of a 45-minute design interview, scaled to MINUTES.
+const PHASES = [
+  ['Requirements and scope: ask, then write down what you will and won\'t build', 5],
+  ['Estimates: users, requests a second, storage, bandwidth (Chapter 25)', 5],
+  ['API and data model', 8],
+  ['High-level design: the boxes, and one request through them', 10],
+  ['Deep dives: the two hardest parts, with alternatives', 12],
+  ['Wrap-up: bottlenecks, failures, what you would do next', 5],
+];
+
+const arg = process.argv[2];
+if (arg === '--list') {
+  for (const d of drills) console.log(`${done.has(d.name.toLowerCase()) ? 'done' : '    '}  ${d.name} (Chapter ${d.chapter}): ${d.question}`);
+  process.exit(0);
+}
+const choices = arg ? drills.filter((d) => d.name.toLowerCase() === arg.toLowerCase()) : drills.filter((d) => !done.has(d.name.toLowerCase()));
+if (!choices.length) {
+  console.error(arg ? `no drill named "${arg}": see node drill.mjs --list` : 'every drill is in milestone.md already');
+  process.exit(1);
+}
+const drill = choices[Math.floor(Math.random() * choices.length)];
+const minutes = Number(process.env.MINUTES ?? 45);
+const scale = minutes / PHASES.reduce((sum, [, m]) => sum + m, 0);
+const clock = () => new Date().toTimeString().slice(0, 8);
+
+console.log(`\n${drill.name}: ${drill.question}\n${minutes} minutes, starting ${clock()}.\n`);
+let at = 0;
+for (const [phase, m] of PHASES) {
+  setTimeout(() => console.log(`${clock()}  ${phase} (${Math.round(m * scale)} min)`), at * 60_000);
+  at += m * scale;
+}
+setTimeout(() => {
+  console.log(`${clock()}  Time. Now compare with the references, score the rubric, and add a row to milestone.md:`);
+  console.log(`  AlgoMaster: ${drill.algomaster}\n  Jordan has no life: ${drill.jordan}`);
+}, at * 60_000);
