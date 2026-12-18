@@ -1,0 +1,212 @@
+import http from 'node:http';
+import { randomUUID } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
+import pg from 'pg';
+import { createClient } from 'redis';
+import { WebSocketServer } from 'ws';
+import { createStore, migrate } from './store.mjs';
+
+// A chat server: clients hold a WebSocket open to it, and it holds two Redis connections, one to
+// publish and one to listen. Every server listens to every conversation's channel and passes each
+// message to the members connected to it, so a message sent through one server reaches members on
+// any other.
+//
+// Frames are JSON. From a client: send, sync, heartbeat and presence. To a client: ack, message,
+// synced, presence and error.
+export async function startServer({
+  port = 0,
+  pool,
+  redisUrl = 'redis://localhost:6379',
+  prefix = '',
+  serverId = randomUUID().slice(0, 8),
+  presenceTtlMs = 15_000,
+  hooks = {},
+  log = () => {},
+} = {}) {
+  const store = createStore(pool);
+  const pub = createClient({ url: redisUrl });
+  const sub = pub.duplicate();
+  pub.on('error', (err) => log(`redis: ${err.message}`));
+  sub.on('error', (err) => log(`redis: ${err.message}`));
+  await Promise.all([pub.connect(), sub.connect()]);
+
+  const local = new Map(); // userId -> the Set of that user's sockets on this server
+  const channel = (conversationId) => `${prefix}conversation:${conversationId}`;
+  const presenceKey = (userId) => `${prefix}presence:${userId}`;
+
+  function sendFrame(ws, frame) {
+    if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(frame));
+  }
+
+  // Stores the message, publishes it for every server, then acks the sender with its seq. A retry of
+  // a message already stored gets the same seq, and is published again: receivers drop repeats.
+  async function onSend(ws, userId, { conversationId, clientMsgId, body }) {
+    if (!(await store.isMember(conversationId, userId))) {
+      sendFrame(ws, { type: 'error', code: 'not_a_member', clientMsgId });
+      return;
+    }
+    const { message } = await store.append({ conversationId, senderId: userId, clientMsgId, body });
+    const to = await store.members(conversationId);
+    await pub.publish(channel(conversationId), JSON.stringify({ message, to }));
+    await hooks.beforeAck?.({ userId, message, ws });
+    sendFrame(ws, { type: 'ack', clientMsgId, conversationId, seq: message.seq });
+  }
+
+  // Called with each event published on any conversation's channel, by any server: sends the message
+  // to every socket on this server whose user is in event.to.
+  function deliver(event) {
+    for (const userId of event.to) {
+      for (const ws of local.get(userId) ?? []) sendFrame(ws, { type: 'message', ...event.message });
+    }
+  }
+
+  // Sends the messages after afterSeq, in order, then a synced frame with the last seq sent.
+  async function onSync(ws, userId, { conversationId, afterSeq = 0 }) {
+    if (!(await store.isMember(conversationId, userId))) {
+      sendFrame(ws, { type: 'error', code: 'not_a_member', conversationId });
+      return;
+    }
+    let seq = afterSeq;
+    for (;;) {
+      const page = await store.since(conversationId, seq, 500);
+      for (const message of page) sendFrame(ws, { type: 'message', ...message });
+      if (page.length) seq = page.at(-1).seq;
+      if (page.length < 500) break;
+    }
+    sendFrame(ws, { type: 'synced', conversationId, seq });
+  }
+
+  // A heartbeat keeps the user's presence key alive for presenceTtlMs more.
+  async function onHeartbeat(userId) {
+    await pub.set(presenceKey(userId), serverId, { expiration: { type: 'PX', value: presenceTtlMs } });
+  }
+
+  // { userId: true or false } for each id: online means a heartbeat arrived within presenceTtlMs.
+  async function isOnline(userIds) {
+    if (!userIds.length) return {};
+    const values = await pub.mGet(userIds.map(presenceKey));
+    return Object.fromEntries(userIds.map((userId, i) => [userId, values[i] !== null]));
+  }
+
+  async function handle(ws, userId, frame) {
+    switch (frame.type) {
+      case 'send':
+        if (typeof frame.clientMsgId !== 'string' || typeof frame.body !== 'string' || !frame.body || frame.body.length > 4000) {
+          sendFrame(ws, { type: 'error', code: 'bad_message', clientMsgId: frame.clientMsgId });
+          return;
+        }
+        return onSend(ws, userId, frame);
+      case 'sync':
+        return onSync(ws, userId, frame);
+      case 'heartbeat':
+        return onHeartbeat(userId);
+      case 'presence':
+        sendFrame(ws, { type: 'presence', online: await isOnline(Array.isArray(frame.userIds) ? frame.userIds.map(String) : []) });
+        return;
+      default:
+        sendFrame(ws, { type: 'error', code: 'unknown_type' });
+    }
+  }
+
+  const httpServer = http.createServer((req, res) => {
+    const ok = req.url === '/health';
+    res.writeHead(ok ? 200 : 426, { 'content-type': 'text/plain' });
+    res.end(ok ? 'ok\n' : 'connect with a WebSocket\n');
+  });
+  const wss = new WebSocketServer({ server: httpServer, maxPayload: 64 * 1024 });
+
+  wss.on('connection', (ws, req) => {
+    // A stand-in for real sign-in: Chapter 6's session cookie would arrive with this request.
+    const userId = new URL(req.url, 'http://chat').searchParams.get('user');
+    if (!userId) {
+      ws.close(1008, 'say who you are: ?user=<id>');
+      return;
+    }
+    if (!local.has(userId)) local.set(userId, new Set());
+    local.get(userId).add(ws);
+    ws.lastSeen = Date.now();
+    ws.queue = onHeartbeat(userId).catch((err) => log(`heartbeat: ${err.message}`));
+    ws.on('message', (data) => {
+      ws.lastSeen = Date.now();
+      let frame;
+      try {
+        frame = JSON.parse(data);
+      } catch {
+        sendFrame(ws, { type: 'error', code: 'bad_json' });
+        return;
+      }
+      // One connection's frames are handled one at a time, in the order they came, so a sender's
+      // messages are stored in the order they were sent.
+      ws.queue = ws.queue.then(() =>
+        handle(ws, userId, frame).catch((err) => {
+          log(`${frame.type}: ${err.message}`);
+          sendFrame(ws, { type: 'error', code: 'internal', clientMsgId: frame.clientMsgId });
+        }),
+      );
+    });
+    ws.on('error', (err) => log(`socket: ${err.message}`));
+    ws.on('close', () => {
+      local.get(userId)?.delete(ws);
+      if (!local.get(userId)?.size) local.delete(userId);
+    });
+  });
+
+  // A client sends a heartbeat every few seconds. A socket silent for presenceTtlMs belongs to a
+  // client that's gone without closing (a laptop lid shut, a phone in a tunnel): drop it.
+  const sweep = setInterval(() => {
+    for (const ws of wss.clients) if (Date.now() - ws.lastSeen > presenceTtlMs) ws.terminate();
+  }, Math.max(25, Math.floor(presenceTtlMs / 4)));
+
+  await sub.pSubscribe(`${prefix}conversation:*`, (message) => {
+    try {
+      deliver(JSON.parse(message));
+    } catch (err) {
+      log(`deliver: ${err.message}`);
+    }
+  });
+  await new Promise((resolve) => httpServer.listen(port, '127.0.0.1', resolve));
+  const actualPort = httpServer.address().port;
+
+  return {
+    serverId,
+    port: actualPort,
+    url: `ws://127.0.0.1:${actualPort}`,
+    // How many sockets this server holds for a user.
+    connections: (userId) => local.get(userId)?.size ?? 0,
+    // Cuts a user's connections without a closing handshake, as a network failure would.
+    dropConnections(userId) {
+      for (const ws of local.get(userId) ?? []) ws.terminate();
+    },
+    async close() {
+      clearInterval(sweep);
+      for (const ws of wss.clients) ws.terminate();
+      await new Promise((resolve) => wss.close(resolve));
+      await new Promise((resolve) => httpServer.close(resolve));
+      await sub.close().catch(() => {});
+      await pub.close().catch(() => {});
+    },
+  };
+}
+
+// node server.mjs: one chat server. Run two, on two ports, to chat across them.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL ?? 'postgres://localhost/chat' });
+  await migrate(pool);
+  const server = await startServer({
+    port: Number(process.env.PORT ?? 8031),
+    pool,
+    redisUrl: process.env.REDIS_URL ?? 'redis://localhost:6379',
+    prefix: process.env.PREFIX ?? 'chat:',
+    serverId: process.env.SERVER_ID,
+    presenceTtlMs: Number(process.env.PRESENCE_TTL_MS ?? 15_000),
+    log: (line) => console.error(line),
+  });
+  console.log(`server ${server.serverId} listening on ${server.url}`);
+  const stop = async () => {
+    await server.close();
+    await pool.end();
+    process.exit(0);
+  };
+  process.on('SIGINT', stop);
+  process.on('SIGTERM', stop);
+}
