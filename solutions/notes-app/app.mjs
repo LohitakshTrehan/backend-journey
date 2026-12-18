@@ -16,7 +16,7 @@ export function createApp({ store, auth, log = console.log, allowedOrigins = [],
   app.use(csrfGuard({ allowedOrigins }));
   app.use(express.json());
   app.get('/health', (req, res) => res.json({ ok: true }));
-  if (concurrency) app.use(concurrency); // Chapter 28: shed load before doing any work for it
+  if (concurrency) app.use(concurrency); // Chapter 28: shed load before any route but /health
   if (rateLimit?.login) app.post('/auth/login', rateLimit.login); // Chapter 27: before the password check
   app.use(auth.router);
   app.use('/notes', auth.requireUser);

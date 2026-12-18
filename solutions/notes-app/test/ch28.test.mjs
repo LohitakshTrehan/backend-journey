@@ -1,6 +1,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import express from 'express';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createApp } from '../app.mjs';
 import { createMemoryStore } from '../store-memory.mjs';
@@ -39,6 +40,12 @@ const soon = (promise) => Promise.race([promise.then(() => 'ok'), sleep(10).then
 const pick = ({ copies, reason }) => ({ copies, reason });
 // A request that should be shed at once, or within maxWaitMs, fails the test after `ms` instead of hanging.
 const within = (ms, promise, what) => Promise.race([promise, sleep(ms).then(() => assert.fail(`${what}: no answer within ${ms} ms`))]);
+// Polls until check() is true, so a test waits for a request to arrive however busy the machine is.
+async function until(check, what, ms = 2_000) {
+  for (const end = Date.now() + ms; !check(); await sleep(5)) {
+    if (Date.now() > end) assert.fail(`${what}: not within ${ms} ms`);
+  }
+}
 
 test('at most `limit` requests run at once; the next waits for a free slot', { timeout: 5_000 }, async () => {
   const limiter = createConcurrencyLimit({ limit: 2, maxWaitMs: 1_000 });
@@ -119,27 +126,33 @@ test('the notes app sheds low-priority requests first, and still serves writes a
   const { store, open } = gatedStore();
   t.after(open);
   const limiter = createConcurrencyLimit({ limit: 2, reserved: 1, maxWaitMs: 50 });
-  const base = await listen(createApp({ store, auth: fakeAuth(), log: () => {}, concurrency: concurrencyLimit({ limiter }) }));
+  // An auth router with a sign-in route of its own, to check that the limiter runs before it.
+  const auth = { ...fakeAuth(), router: express.Router().post('/auth/login', (req, res) => res.json({ ok: true })) };
+  const base = await listen(createApp({ store, auth, log: () => {}, concurrency: concurrencyLimit({ limiter }) }));
   const list = fetch(`${base}/notes`); // low: takes the one unreserved slot, and waits at the gate
-  await sleep(20);
+  await until(() => limiter.stats().inFlight === 1, 'the list took a slot');
   const shedList = await within(1_000, fetch(`${base}/notes?tag=work`), 'a second list, with every slot for it taken');
   assert.equal(shedList.status, 503, 'a second list is shed at once');
   assert.ok(['1', '2', '3'].includes(shedList.headers.get('retry-after')), `Retry-After ${shedList.headers.get('retry-after')}`);
   assert.deepEqual(await shedList.json(), { error: { code: 'overloaded', message: 'The service is busy. Try again in a moment.' } });
   const waits = new Set();
-  for (let i = 0; i < 20; i++) waits.add((await within(1_000, fetch(`${base}/notes`), 'a shed list')).headers.get('retry-after'));
+  for (let i = 0; i < 20; i++) {
+    const wait = (await within(1_000, fetch(`${base}/notes`), 'a shed list')).headers.get('retry-after');
+    assert.ok(['1', '2', '3'].includes(wait), `Retry-After ${wait}: 1 to 3 seconds`);
+    waits.add(wait);
+  }
   assert.ok(waits.size >= 2, `Retry-After varies, so refused clients don't return together: ${[...waits]}`);
   const write = fetch(`${base}/notes`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: 'Saved under load' }) });
-  await sleep(20);
-  assert.equal(limiter.stats().inFlight, 2, 'the write took the reserved slot');
+  await until(() => limiter.stats().inFlight === 2, 'the write took the reserved slot');
   const read = await within(1_000, fetch(`${base}/notes/no-such-note`), 'a normal read, waiting for a slot');
   assert.equal(read.status, 503, 'a normal read waited 50 ms for a slot, then was shed');
+  const login = await within(1_000, fetch(`${base}/auth/login`, { method: 'POST' }), 'a sign-in, with every slot taken');
+  assert.equal(login.status, 503, 'sign-in waits for a slot too: the limiter runs before the auth routes');
   assert.equal((await fetch(`${base}/health`)).status, 200, 'the health check is never limited');
   open();
   assert.equal((await list).status, 200);
   assert.equal((await write).status, 201);
-  await sleep(20);
-  assert.equal(limiter.stats().inFlight, 0, 'every slot came back');
+  await until(() => limiter.stats().inFlight === 0, 'every slot came back');
 });
 
 test('requests whose clients give up free their slots', { timeout: 5_000 }, async () => {
@@ -149,17 +162,17 @@ test('requests whose clients give up free their slots', { timeout: 5_000 }, asyn
   const running = new AbortController();
   const queued = new AbortController();
   const a = fetch(`${base}/notes/x`, { signal: running.signal }).catch(() => 'aborted');
-  await sleep(20);
+  await until(() => limiter.stats().inFlight === 1, 'the first request took the slot');
   const b = fetch(`${base}/notes/y`, { signal: queued.signal }).catch(() => 'aborted');
-  await sleep(20);
-  assert.deepEqual(limiter.stats().waiting.normal, 1);
+  await until(() => limiter.stats().waiting.normal === 1, 'the second request queued');
   queued.abort();
+  assert.equal(await b, 'aborted');
+  // Well before its 1-second wait runs out: the abort, not the timeout, takes it out of the queue.
+  await until(() => limiter.stats().waiting.normal === 0, 'the queued request left the queue when its client went away', 500);
+  assert.equal(limiter.stats().inFlight, 1, 'while the running one still holds its slot');
   running.abort();
   assert.equal(await a, 'aborted');
-  assert.equal(await b, 'aborted');
-  await sleep(50);
-  assert.equal(limiter.stats().waiting.normal, 0, 'the queued request left the queue');
-  assert.equal(limiter.stats().inFlight, 0, 'the running one gave its slot back');
+  await until(() => limiter.stats().inFlight === 0, 'the running one gave its slot back');
   open();
   assert.equal((await fetch(`${base}/notes/z`)).status, 404, 'the next request runs');
 });
@@ -183,6 +196,9 @@ test('defaultPriority: sign-in and writes are critical, one note is normal, the 
   assert.equal(defaultPriority(req('GET', '/notes')), 'low');
   assert.equal(defaultPriority(req('POST', '/imports')), 'low');
   assert.equal(defaultPriority(req('GET', '/jobs/1')), 'low');
+  assert.equal(defaultPriority(req('POST', '/notes/import')), 'low', "Chapter 7's import fetches a page: low, like Chapter 9's");
+  assert.equal(defaultPriority(req('GET', '/auth/me')), 'normal');
+  assert.equal(defaultPriority(req('OPTIONS', '/notes')), 'critical', 'a preflight goes with its write');
 });
 
 test('backoffDelay is full jitter: random below an exponential ceiling, capped', () => {
@@ -203,6 +219,16 @@ test('retryAfterMs reads seconds and HTTP dates', () => {
   assert.equal(retryAfterMs('Sun, 01 Aug 2027 11:59:00 GMT', now), 0);
   assert.equal(retryAfterMs(null, now), null);
   assert.equal(retryAfterMs('soon', now), null);
+  assert.equal(retryAfterMs('1.5', now), null, 'not whole seconds, and not a date');
+  assert.equal(retryAfterMs('-1', now), null);
+  const zone = process.env.TZ;
+  process.env.TZ = 'Asia/Kolkata'; // the asctime form has no zone, and means GMT wherever the client runs
+  try {
+    assert.equal(retryAfterMs('Sun Aug  1 12:00:05 2027', now), 5_000);
+  } finally {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
 });
 
 test('fetchWithRetry waits at least Retry-After, plus jitter, and gives up after `retries`', { timeout: 5_000 }, async () => {
@@ -222,6 +248,18 @@ test('fetchWithRetry waits at least Retry-After, plus jitter, and gives up after
   const last = await fetchWithRetry('http://x/notes', {}, { ...options, retries: 2 });
   assert.equal(last.status, 503, 'after 2 retries, the last answer comes back');
   assert.equal(waits.length, 2);
+  waits.length = 0;
+  calls.length = 0;
+  answers.length = 0;
+  answers.push(503, 503, 503, 503);
+  await fetchWithRetry('http://x/notes', {}, options);
+  assert.equal(calls.length, 3, 'by default, 2 retries: three attempts in all');
+  waits.length = 0;
+  answers.length = 0;
+  answers.push(200);
+  const day = async (url, init) => (answers.length === 1 && !waits.length ? new Response('', { status: 503, headers: { 'retry-after': '86400' } }) : send(url, init));
+  await fetchWithRetry('http://x/notes', {}, { ...options, fetch: day });
+  assert.deepEqual(waits, [20_050], 'a Retry-After of a day waits no more than capMs, plus jitter');
 });
 
 test('fetchWithRetry retries a POST only when it carries an Idempotency-Key', { timeout: 5_000 }, async () => {
@@ -243,6 +281,28 @@ test('fetchWithRetry retries a POST only when it carries an Idempotency-Key', { 
   };
   await assert.rejects(fetchWithRetry('http://x/notes', {}, { ...options, fetch: failing }), /fetch failed/);
   assert.equal(calls, 4, 'a network error on a GET is retried, then thrown');
+  calls = 0;
+  await assert.rejects(fetchWithRetry('http://x/notes', { method: 'POST' }, { ...options, fetch: failing }), /fetch failed/);
+  assert.equal(calls, 1, 'a POST with no answer may have run: it is not sent again');
+  for (const [method, status] of [['GET', 404], ['GET', 500], ['PATCH', 503]]) {
+    calls = 0;
+    const answer = async () => {
+      calls++;
+      return new Response('', { status });
+    };
+    assert.equal((await fetchWithRetry('http://x/notes', { method }, { ...options, fetch: answer })).status, status);
+    assert.equal(calls, 1, `${method} answered ${status}: not retried`);
+  }
+  calls = 0;
+  const controller = new AbortController();
+  controller.abort();
+  const cancelled = async (url, init) => {
+    calls++;
+    init.signal.throwIfAborted();
+    return new Response('');
+  };
+  await assert.rejects(fetchWithRetry('http://x/notes', { signal: controller.signal }, { ...options, fetch: cancelled }), { name: 'AbortError' });
+  assert.equal(calls, 1, 'a request the caller cancelled is not retried');
 });
 
 // The scaler on simulated time: one decision every 15 seconds, and the copies change at once.
@@ -271,6 +331,10 @@ test('the scaler follows the load up at once, up to max', () => {
   const scaler = createScaler({ min: 3, max: 20, perCopy: 100 });
   assert.deepEqual(scaler.decide({ now: at(15, 0), current: 3, rps: 1_250 }), { copies: 13, reason: 'load' });
   assert.deepEqual(scaler.decide({ now: at(15, 0) + 15_000, current: 13, rps: 5_000 }), { copies: 20, reason: 'load' });
+  assert.equal(scaler.decide({ now: at(15, 0) + 30_000, current: 3, rps: 1_201 }).copies, 13, '1,201 a second needs 13 copies of 100, rounded up');
+  const quick = createScaler({ min: 3, max: 30, perCopy: 100, cooldownMs: 0, stepDownEveryMs: 0, stepDown: 5 });
+  assert.equal(quick.decide({ now: at(16, 0), current: 10, rps: 400 }).copies, 5, 'a step of 5');
+  assert.equal(quick.decide({ now: at(16, 1), current: 5, rps: 400 }).copies, 4, 'and never below what the load needs');
 });
 
 test('after a sudden drop, it holds, then steps down slowly, never below the match floor until the grace ends', () => {
