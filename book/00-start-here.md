@@ -2,7 +2,7 @@
 
 Dec 15, 2026 · @Lohitaksh Trehan
 
-This book turns an experienced frontend engineer into someone who can own a feature across the whole stack: backend, distributed systems, system design and AI. It runs about 49 weeks at 6 to 8 hours a week, plus 20 optional weeks of machine learning foundations and low-level design, and every chapter ends in code you wrote and a note you can explain.
+This book turns an experienced frontend engineer into someone who can own a feature across the whole stack: backend, distributed systems, system design and AI. It runs about 53 weeks at 6 to 8 hours a week, plus 20 optional weeks of machine learning foundations and low-level design, and every chapter ends in code you wrote and a note you can explain.
 
 ## How to use this book
 
@@ -24,29 +24,29 @@ Each chapter also has two sections beyond the lab. **Read alongside** lists the 
 
 ## Roadmap
 
-![A cross-stack design by week 41, then AI engineering by week 49](images/roadmap.png)
+![A cross-stack design by week 45, then AI engineering by week 53](images/roadmap.png)
 
 Each part ends in a milestone you can demonstrate. The At work row turns each part into evidence at your job. The AI chapters come after Part IV.
 
 ## Timeline
 
-At 6 to 8 hours a week, the core plan takes 49 weeks, the optional ML part 14 more, and the optional low-level design part 6 more. Dates assume you start on Monday Jan 4, 2027. Ask Claude to shift them for a different start date.
+At 6 to 8 hours a week, the core plan takes 53 weeks, the optional ML part 14 more, and the optional low-level design part 6 more. Dates assume you start on Monday Jan 4, 2027. Ask Claude to shift them for a different start date.
 
 | Part | Chapters | Weeks | Hours in total | Finish by |
 | --- | --- | --- | --- | --- |
 | I · Behind the API | 1–5 | 1–4 | 24–32 | Jan 31, 2027 |
 | II · Backend toolkit | 6–14 | 5–13 | 54–72 | Apr 4, 2027 |
 | III · How systems scale | 15–24 | 14–25 | 72–96 | Jun 27, 2027 |
-| IV · System design | 25–39 | 26–41 | 96–128 | Oct 17, 2027 |
-| V · AI engineering | 40–47 | 42–49 | 48–64 | Dec 12, 2027 |
-| VI · ML foundations, optional | 48–54 | 50–63 | 84–112 | Mar 19, 2028 |
-| VII · Low-level design, optional | 55–60 | 64–69 | 36–48 | Apr 30, 2028 |
+| IV · System design | 25–39 | 26–45 | 120–160 | Nov 14, 2027 |
+| V · AI engineering | 40–47 | 46–53 | 48–64 | Jan 9, 2028 |
+| VI · ML foundations, optional | 48–54 | 54–67 | 84–112 | Apr 16, 2028 |
+| VII · Low-level design, optional | 55–60 | 68–73 | 36–48 | May 28, 2028 |
 
 Expect launches, on-call weeks and holidays to cost a few weeks a year. If you fall behind, drop a stretch goal before you drop a write-up.
 
 ## Contents and progress
 
-The book has 60 chapters in seven parts. Part V, AI engineering, comes after Part IV. Part VI, machine learning foundations, is optional and runs from week 50 to week 63. Part VII, low-level design in detail, is optional too and runs from week 64 to week 69. Each chapter gets its own tab when you reach it, and lists its own readings from DDIA, AlgoMaster and free sources. Update the Status column as you go.
+The book has 60 chapters in seven parts. Part V, AI engineering, comes after Part IV. Part VI, machine learning foundations, is optional and runs from week 54 to week 67. Part VII, low-level design in detail, is optional too and runs from week 68 to week 73. Each chapter gets its own tab when you reach it, and lists its own readings from DDIA, AlgoMaster and free sources. Update the Status column as you go.
 
 **Tabs, in order:**
 
@@ -89,11 +89,11 @@ The book has 60 chapters in seven parts. Part V, AI engineering, comes after Par
 | 32 | IV | Notifications | A notifications service for the notes app: tag watches, fake email, SMS and push providers that fail on cue, retries with backoff, deduplication, quiet hours and a dead-letter queue | DDIA ch. 11, page 441-446 and 478-479, and ch. 12, page 517-519; AlgoMaster System Design Interviews: Design a Scalable Notification Service; AlgoMaster System Design: Dead Letter Queues | Not started |
 | 33 | IV | Bookings and flash sales | 1,000 Go buyers race for 100 seats in Postgres: reproduce the oversell, fix it with a row lock, a conditional update and a unique constraint, hold seats that expire, and gate a flash sale with a Redis counter | DDIA ch. 7, page 242-251, and ch. 12, page 521-524; AlgoMaster System Design Interviews: Preventing Double Booking, Design Flash Sale System | Not started |
 | 34 | IV | Payments and ledgers | A double-entry ledger in Go whose transfers are safe to retry, card top-ups through a fake provider whose webhooks come late, twice and out of order, and reconciliation against its settlement file | DDIA ch. 12, page 516-519, and ch. 11, page 460-461; AlgoMaster System Design Interviews: Design Payment System, Design Digital Wallet Service | Not started |
-| 35 | IV | Search and autocomplete | An inverted index with BM25 ranking, and a prefix-tree autocomplete | DDIA ch. 3, page 69-108; AlgoMaster Backend: Databases (search engines) | Not started |
-| 36 | IV | Media upload and CDN | Resumable upload to MinIO and a thumbnail worker | HPBN ch. 10; AlgoMaster Backend: Scaling & Architecture (CDNs) | Not started |
-| 37 | IV | Batch and stream processing | MapReduce word count; a stream consumer | DDIA ch. 10, page 389-436, and ch. 11, page 439-487 | Not started |
-| 38 | IV | Reliability and operations | Write an SLO; cause an outage and write its postmortem | SRE book: Service Level Objectives, Postmortem Culture | Not started |
-| 39 | IV | Leading a design at Google | Your real cross-stack design doc | DDIA ch. 12, page 489-552 | Not started |
+| 35 | IV | Search and autocomplete | An inverted index with BM25 ranking and a prefix-tree autocomplete, in Go; then a search service for the notes app on Postgres full-text search, fed by events | DDIA ch. 3, page 69-108; AlgoMaster System Design: Full-Text Search Engines; AlgoMaster System Design Interviews: Search and Typeahead | Not started |
+| 36 | IV | Media upload and CDN | Resumable uploads straight to S3-compatible storage, a thumbnail worker, and a caching edge with signed URLs | HPBN ch. 10; AlgoMaster System Design: Content Delivery Network (CDN), Object Storage | Not started |
+| 37 | IV | Batch and stream processing | A MapReduce and a stream processor built in Go, then the same jobs in Spark and Flink | DDIA ch. 10, page 389-436, and ch. 11, page 439-487 | Not started |
+| 38 | IV | Reliability and operations | Timeouts, retry budgets, a circuit breaker and bulkheads; an SLO with burn-rate alerts; an outage and its postmortem | SRE book: Service Level Objectives, Postmortem Culture | Not started |
+| 39 | IV | Leading a design at Google | A design-doc kit, a reviewed practice design and timed design drills; then your real cross-stack design doc | DDIA ch. 12, page 489-552 | Not started |
 | 40 | V | How LLMs work, for engineers | Experiments with tokens, context windows, sampling and images as input | AlgoMaster Generative AI: Foundations | Not started |
 | 41 | V | Calling models from a backend | A streaming endpoint with server-side keys and cost tracking | AlgoMaster Generative AI: Tooling & Frameworks | Not started |
 | 42 | V | Embeddings and vector search | Semantic search over your notes with pgvector, then hybrid search with BM25 | AlgoMaster RAG: Embeddings, Vector Databases | Not started |
@@ -146,6 +146,7 @@ This book is the path through the material. The resources below fill in depth. U
 | *Designing Data-Intensive Applications* (Kleppmann) | Part III's companion, also cited in Part IV where it fits. Each chapter explains the ideas itself and cites the pages to read alongside. Chapter and page numbers follow the first edition. |
 | AlgoMaster roadmaps: Backend, Full-Stack, RAG, Generative AI, Machine Learning, Deep Learning | The roadmaps work as checklists. For the lessons themselves, each chapter's Read alongside section links specific lessons from whichever AlgoMaster course fits, from Computer Networks and API Design to Operating Systems, Go and System Design Interviews, plus newsletter articles. |
 | [Jordan has no life](https://www.youtube.com/@jordanhasnolife5163/playlists) (YouTube) | Free videos by an ex-Google engineer. Systems Design 2.0 covers most of DDIA's topics in 10-minute videos, for Part III. Deep Dives explains one paper or system per video, including all six papers in Chapter 24. Systems Design Questions 3.0 works through interview problems, for Part IV. Each chapter's Read alongside links the videos that fit it. |
+| [Stanford CS329Z, Engineering AI Agents](https://cs329z.stanford.edu/) | The companion for Part V. A Stanford course from fall 2026, with public slides and lecture videos on LLMs, RAG, tool use, agents, memory, evaluation and safety. Each Part V chapter names the lectures to watch. |
 | [roadmap.sh](https://roadmap.sh) Backend, System Design and AI Engineer | Checklists. Tick off topics; don't read them start to finish. |
 | [fanout.sh system design course](https://fanout.sh/system/overview) | Its free module list shaped the Part IV topics. You don't need the paid tier. |
 | [High Performance Browser Networking](https://hpbn.co) | Free. The bridge from the browser to the network, for Parts I and IV. |
