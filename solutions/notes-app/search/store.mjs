@@ -132,13 +132,15 @@ export function toHighlight(raw) {
 // Searches one owner's notes in the live generation. q is what the user typed, in web-search syntax:
 // words must all appear (in any form the english stemmer folds together), "quoted words" must appear
 // together, -word must not appear, and "or" between words accepts either. Matches are ranked by BM25
-// over the query's words, with the owner's own notes as the collection, best first, ties by note id.
+// over the query's words, without the excluded ones (querytree drops them from the query), with the
+// owner's own notes as the collection, best first, ties by note id. The title and snippet come from
+// ts_headline, after removing the two characters it marks matches with from the note's own text.
 // Returns { total, results: [{ noteId, title, snippet, tags, score }] } for one page.
 export async function searchNotes(pool, { ownerId, q, limit = 10, offset = 0 }) {
   const t = docsTable(await liveGeneration(pool));
   const { rows } = await pool.query(`
     WITH query AS (SELECT websearch_to_tsquery('english', $2) AS q),
-    terms AS (SELECT DISTINCT lexeme FROM unnest(to_tsvector('english', $2))),
+    terms AS (SELECT DISTINCT m[1] AS lexeme FROM query, regexp_matches(querytree(query.q), '''([^'']+)''', 'g') m),
     stats AS MATERIALIZED (
       SELECT count(*)::float8 AS n, coalesce(avg(len), 0)::float8 AS avglen
       FROM ${t} WHERE owner_id = $1 AND NOT deleted),
@@ -164,8 +166,8 @@ export async function searchNotes(pool, { ownerId, q, limit = 10, offset = 0 }) 
       SELECT note_id, score, count(*) OVER () AS total FROM scored
       ORDER BY score DESC, note_id LIMIT $3 OFFSET $4)
     SELECT page.note_id, page.score, page.total, d.tags,
-           ts_headline('english', d.title, query.q, $5) AS title,
-           ts_headline('english', d.body, query.q, $6) AS snippet
+           ts_headline('english', translate(d.title, E'\\x02\\x03', ''), query.q, $5) AS title,
+           ts_headline('english', translate(d.body, E'\\x02\\x03', ''), query.q, $6) AS snippet
     FROM page JOIN ${t} d USING (note_id), query
     ORDER BY page.score DESC, page.note_id`,
   [ownerId, q, limit, offset, TITLE_OPTIONS, HEADLINE_OPTIONS]);
@@ -200,8 +202,11 @@ export async function searchStatus(pool) {
 // Every note in the notes app's database that has an owner, as of one snapshot, with its version: the id of its newest
 // outbox event (0 for a note written before the outbox was on). The note and its outbox rows are
 // written in one transaction, so in any snapshot a note's state is exactly what its newest visible
-// event says. Calls onBatch(notes) for each batch of up to batchSize notes, in note id order.
-export async function readNotesSnapshot(notesPool, { batchSize = 500, onBatch }) {
+// event says. Calls onBatch(notes) for each batch of up to batchSize notes, in note id order. Then, in
+// the same snapshot, calls onDeleted(deleted) with [{ id, ownerId, version }] for each batch of notes
+// whose newest event is a delete: the index needs their tombstones too, or an old event for one of
+// them, delivered again later, would bring it back.
+export async function readNotesSnapshot(notesPool, { batchSize = 500, onBatch, onDeleted = async () => {} }) {
   const client = await notesPool.connect();
   try {
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
@@ -219,6 +224,18 @@ export async function readNotesSnapshot(notesPool, { batchSize = 500, onBatch })
       if (rows.length === 0) break;
       await onBatch(rows);
     }
+    await client.query(`DECLARE deleted NO SCROLL CURSOR FOR
+      SELECT id, "ownerId", version FROM (
+        SELECT DISTINCT ON (o.note_id) o.note_id AS id, o.owner_id AS "ownerId", o.id::text AS version, o.type
+        FROM outbox o
+        WHERE o.type LIKE 'note.%' AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.id = o.note_id)
+        ORDER BY o.note_id, o.id DESC) newest
+      WHERE type = 'note.deleted'`);
+    for (;;) {
+      const { rows } = await client.query(`FETCH ${Number(batchSize)} FROM deleted`);
+      if (rows.length === 0) break;
+      await onDeleted(rows);
+    }
     await client.query('COMMIT');
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
@@ -229,11 +246,14 @@ export async function readNotesSnapshot(notesPool, { batchSize = 500, onBatch })
 }
 
 // Rebuilds the index with no downtime, and returns { generation, notes }:
-//   1. Under an advisory lock, drop the retired generations and any half-built one a crash left.
-//   2. Create the next generation's table, marked 'building': from then on, applyEvent writes every
-//      event to it as well as to the live one.
+//   1. Under an advisory lock, taken on a connection of its own and released in a finally, drop the
+//      retired generations and any half-built one a crash left.
+//   2. Create the next generation's table, then mark it 'building': from then on, applyEvent writes
+//      every event to it as well as to the live one.
 //   3. Backfill it from a snapshot of the notes database, taken after step 2 committed, writing each
-//      note with its version, so a newer event already applied is never overwritten.
+//      note with its version, so a newer event already applied is never overwritten, and a tombstone,
+//      with its version, for each note deleted before the snapshot. Then VACUUM (ANALYZE) the table,
+//      so the planner has its statistics and the stats step can read the index alone.
 //   4. Swap, in one transaction: the live generation becomes 'retired', the new one 'live'. The
 //      retired table stays until the next reindex, for searches that started before the swap.
 // hook(stage) is for tests: it's called with 'building' after step 2 and 'batch' after each batch.
@@ -260,8 +280,12 @@ export async function reindex({ pool, notesPool, batchSize = 500, hook = async (
           notes += batch.length;
           await hook('batch');
         },
+        onDeleted: async (batch) => {
+          for (const d of batch) await tombstone(pool, next, d.id, d.ownerId, d.version);
+        },
       });
-      // VACUUM marks every page all-visible, so the statistics query never reads the table itself.
+      // VACUUM marks the pages all-visible, so the statistics query reads only the index, until
+      // events change pages again and the next autovacuum marks them.
       await pool.query(`VACUUM (ANALYZE) ${docsTable(next)}`);
       const client = await pool.connect();
       try {

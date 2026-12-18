@@ -19,13 +19,17 @@ const T = { timeout: 30_000 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let notesPool;
 let pool;
+let searchUrl;
 
 before(async () => {
   const url = await freshDatabase('ch35');
   await migrate(url, { log: () => {} });
   notesPool = new pg.Pool({ connectionString: url });
   for (const user of [ADA, BOB]) await notesPool.query('INSERT INTO users (id, email) VALUES ($1, $2)', [user.id, user.email]);
-  pool = new pg.Pool({ connectionString: await freshDatabase('ch35_search') });
+  searchUrl = await freshDatabase('ch35_search');
+  // Postgres ends a transaction left open for 15 seconds, so a reindex that leaks one fails the run
+  // instead of hanging it.
+  pool = new pg.Pool({ connectionString: searchUrl, options: '-c idle_in_transaction_session_timeout=15s' });
 });
 after(async () => {
   await notesPool.end();
@@ -90,7 +94,8 @@ async function expected(ownerId, q) {
       (SELECT coalesce(json_object_agg(lexeme, array_length(positions, 1)), '{}') FROM unnest(to_tsvector('english', body))) AS b,
       (to_tsvector('english', title) || to_tsvector('english', body)) @@ websearch_to_tsquery('english', $2) AS matches
     FROM notes WHERE owner_id = $1`, [ownerId, q]);
-  const { rows: terms } = await notesPool.query("SELECT DISTINCT lexeme FROM unnest(to_tsvector('english', $1))", [q]);
+  // The query's words, without those it excludes: querytree drops -word from the query.
+  const { rows: terms } = await notesPool.query("SELECT DISTINCT m[1] AS lexeme FROM regexp_matches(querytree(websearch_to_tsquery('english', $1)), '''([^'']+)''', 'g') m", [q]);
   const docs = notes.map((n) => {
     const tf = {};
     for (const [lex, c] of Object.entries(n.t)) tf[lex] = (tf[lex] ?? 0) + TITLE_WEIGHT * c;
@@ -120,14 +125,14 @@ function checkRanking(what, got, want) {
   });
 }
 
-// --- Step 1: the index follows the events -------------------------------------------------------
+// --- Step 7: the index follows the events -------------------------------------------------------
 
 test('creates, updates and deletes reach the index through the outbox, the relay and the bus', T, async () => {
   const p = await pipeline();
   try {
     const plan = await p.notes.create({ title: 'Quarterly plan', body: 'Ship search before the holidays.', tags: ['work'], ...owned(ADA) });
     const gone = await p.notes.create({ title: 'Old idea', body: 'Something to forget.', ...owned(ADA) });
-    await p.notes.update(plan.id, { body: 'Ship search and autocomplete before the holidays.' }, owned(ADA));
+    await p.notes.update(plan.id, { body: 'Ship search and autocomplete before the holidays.', tags: ['work', 'urgent'] }, owned(ADA));
     await p.notes.remove(gone.id, owned(ADA));
     await p.flush();
     const live = await liveGeneration(pool);
@@ -135,7 +140,7 @@ test('creates, updates and deletes reach the index through the outbox, the relay
     const row = await rowOf(live, plan.id);
     assert.ok(row, 'the note is in the live generation');
     assert.equal(row.body, 'Ship search and autocomplete before the holidays.', 'with its newest body');
-    assert.deepEqual(row.tags, ['work']);
+    assert.deepEqual([...row.tags].sort(), ['urgent', 'work'], 'and its newest tags');
     const { rows: [{ newest }] } = await notesPool.query('SELECT max(id)::text AS newest FROM outbox WHERE note_id = $1', [plan.id]);
     assert.equal(row.version, newest, 'its version is the id of the newest event it reflects');
     assert.equal(row.tsv.includes("'autocomplet':"), true, `its tsvector holds the body's stemmed words: ${row.tsv}`);
@@ -162,8 +167,11 @@ test('a repeated event, or one older than what the index has, changes nothing', 
   const row = await rowOf(1, NOTE);
   assert.ok(row.deleted && row.title === '', 'the tombstone keeps the note deleted');
   assert.equal(row.version, '110');
+  assert.equal(await applyEvent(pool, del), 'unchanged', 'a repeated delete changes nothing');
   assert.equal(await applyEvent(pool, event({ id: 120, type: 'note.created', title: 'Back', body: 'again' })), 'applied', 'a newer event can bring it back');
   assert.equal((await rowOf(1, NOTE)).deleted, false);
+  assert.equal(await applyEvent(pool, del), 'unchanged', 'the old delete, delivered again late, is older than the note now');
+  assert.equal((await rowOf(1, NOTE)).deleted, false, 'so the note stays');
   assert.equal(await applyEvent(pool, { ...event(), type: 'note.archived' }), 'ignored', 'an unknown type');
   assert.equal(await applyEvent(pool, event({ id: 50, type: 'note.deleted', noteId: '22222222-2222-4222-8222-222222222222' })), 'applied', 'a delete for a note never seen leaves a tombstone');
   assert.ok((await rowOf(1, '22222222-2222-4222-8222-222222222222')).deleted);
@@ -181,6 +189,20 @@ test('every event goes to the live generation and to the one being built', T, as
   assert.equal(await applyEvent(pool, event({ id: 250, title: 'Middle', body: 'x' })), 'applied', 'it changed the live generation');
   assert.equal((await rowOf(1, NOTE)).title, 'Middle');
   assert.equal((await rowOf(2, NOTE)).title, 'Newer', 'each generation keeps its own newest version');
+  const other = '33333333-3333-4333-8333-333333333333';
+  await pool.query(`INSERT INTO ${docsTable(1)} (note_id, owner_id, title, version) VALUES ($1, $2, 'Live is newer', 500)`, [other, ADA.id]);
+  assert.equal(await applyEvent(pool, event({ id: 450, noteId: other, title: 'Older', body: 'x' })), 'applied', 'it changed only the building generation: that counts as applied too');
+  assert.equal((await rowOf(1, other)).title, 'Live is newer');
+  assert.equal((await rowOf(2, other)).title, 'Older');
+  // One transaction: an event one generation refuses leaves no trace in the other.
+  for (const [refuses, keeps] of [[2, 1], [1, 2]]) {
+    const noteId = `4444444${refuses}-4444-4444-8444-444444444444`;
+    await pool.query(`ALTER TABLE ${docsTable(refuses)} ADD CONSTRAINT refuse_poison CHECK (title <> 'Poison')`);
+    await assert.rejects(applyEvent(pool, event({ id: 700 + refuses, noteId, title: 'Poison' })), /refuse_poison/, `generation ${refuses} refuses the write`);
+    await pool.query(`ALTER TABLE ${docsTable(refuses)} DROP CONSTRAINT refuse_poison`);
+    assert.equal(await rowOf(keeps, noteId), undefined, `generation ${keeps} doesn't keep an event generation ${refuses} refused: write every generation in one transaction`);
+  }
+  assert.equal((await searchStatus(pool)).lastEventId, '450', 'and the progress doesn\'t move past a refused event');
 });
 
 test('the status says how far the index has got, and its lag', T, async () => {
@@ -188,9 +210,10 @@ test('the status says how far the index has got, and its lag', T, async () => {
   const at = '2027-09-20T10:00:00.000Z';
   await applyEvent(pool, event({ id: 400, at }), { now: () => new Date('2027-09-20T10:00:00.250Z') });
   await applyEvent(pool, event({ id: 390, at: '2027-09-20T09:59:59.000Z' }), { now: () => new Date('2027-09-20T10:00:05.000Z') });
+  await applyEvent(pool, event({ id: 400, at }), { now: () => new Date('2027-09-20T10:00:09.000Z') });
   assert.deepEqual(await searchStatus(pool), {
     live: 1, building: null, lastEventId: '400', lastEventAt: at, appliedAt: '2027-09-20T10:00:00.250Z', lagMs: 250,
-  }, 'the newest event applied: an older one that arrives late doesn\'t move the progress back');
+  }, 'the newest event applied: an older one that arrives late, or a repeat of the newest, doesn\'t move the progress');
   const server = createSearchApp({ pool }).listen(0);
   try {
     const res = await fetch(`http://127.0.0.1:${server.address().port}/search/status`);
@@ -200,7 +223,7 @@ test('the status says how far the index has got, and its lag', T, async () => {
   }
 });
 
-// --- Step 2: ranked search ----------------------------------------------------------------------
+// --- Step 8: ranked search ----------------------------------------------------------------------
 
 async function library(p) {
   const docs = [
@@ -272,6 +295,14 @@ test('results carry the title and a snippet, with matches marked and everything 
     assert.deepEqual(r.tags, ['lib']);
     const whale = (await searchNotes(pool, { ownerId: ADA.id, q: 'whale', limit: 10, offset: 0 })).results.find((x) => x.title.startsWith('Moby'));
     assert.match(whale.snippet, /<mark>whale<\/mark>/);
+    await p.notes.create({ title: 'A rather long title of thirteen words, none of them the word we seek', body: 'Here is the needle.', ...owned(ADA) });
+    await p.notes.create({ title: 'Control', body: 'before \u0003 middle \u0002 haystack after', ...owned(ADA) });
+    await p.flush();
+    const [long] = (await searchNotes(pool, { ownerId: ADA.id, q: 'needle', limit: 1, offset: 0 })).results;
+    assert.equal(long.title, 'A rather long title of thirteen words, none of them the word we seek', 'the whole title, even a long one with no match in it');
+    const [ctl] = (await searchNotes(pool, { ownerId: ADA.id, q: 'haystack', limit: 1, offset: 0 })).results;
+    assert.equal(ctl.snippet.match(/<mark>/g)?.length, 1, `the note's own control characters must not become marks: ${ctl.snippet}`);
+    assert.match(ctl.snippet, /<mark>haystack<\/mark>/);
   } finally {
     await p.stop();
   }
@@ -283,13 +314,22 @@ test('pages: limit and offset walk the ranking, and total stays the same', T, as
     for (let i = 0; i < 23; i++) await p.notes.create({ title: `Note ${String(i).padStart(2, '0')}`, body: `paging ${'word '.repeat(i % 5)}test`, ...owned(ADA) });
     await p.flush();
     const want = await expected(ADA.id, 'paging');
-    const seen = [];
-    for (let offset = 0; offset < 30; offset += 10) {
-      const page = await searchNotes(pool, { ownerId: ADA.id, q: 'paging', limit: 10, offset });
-      assert.equal(page.total, 23, `offset ${offset}: total is every match, not the page's size`);
-      seen.push(...page.results.map((r) => r.noteId));
+    // The order mustn't depend on the plan Postgres picks: the second pool turns off the joins that
+    // happen to keep the page's order, so an order only the plan gave shows.
+    const hashJoins = new pg.Pool({ connectionString: searchUrl, options: '-c enable_nestloop=off -c enable_mergejoin=off' });
+    try {
+      for (const [plans, db] of [['default plans', pool], ['hash joins', hashJoins]]) {
+        const seen = [];
+        for (let offset = 0; offset < 30; offset += 10) {
+          const page = await searchNotes(db, { ownerId: ADA.id, q: 'paging', limit: 10, offset });
+          assert.equal(page.total, 23, `${plans}, offset ${offset}: total is every match, not the page's size`);
+          seen.push(...page.results.map((r) => r.noteId));
+        }
+        assert.deepEqual(seen, want.map(([id]) => id), `${plans}: three pages, in ranking order, with no repeats or gaps`);
+      }
+    } finally {
+      await hashJoins.end();
     }
-    assert.deepEqual(seen, want.map(([id]) => id), 'three pages, in ranking order, with no repeats or gaps');
     const past = await searchNotes(pool, { ownerId: ADA.id, q: 'paging', limit: 10, offset: 40 });
     assert.deepEqual(past, { total: 23, results: [] }, 'a page past the end is empty, with the total');
 
@@ -328,7 +368,7 @@ test('deleted notes and other owners\' notes neither match nor count in the stat
   }
 });
 
-// --- Step 3: reindex with no downtime -----------------------------------------------------------
+// --- Step 9: reindex with no downtime -----------------------------------------------------------
 
 // Wraps the notes pool so the test can check when the reindex's snapshot begins: it records whether
 // the new generation was already marked building when the snapshot transaction started.
@@ -355,6 +395,29 @@ function watchedNotesPool() {
   };
 }
 
+// Wraps the search pool so the test can deliver an event just before the reindex creates the new
+// generation's table.
+function eventBeforeCreate(deliver) {
+  let done = false;
+  const before = async (args) => {
+    const sql = typeof args[0] === 'string' ? args[0] : args[0].text;
+    if (!done && /^\s*CREATE TABLE/i.test(sql)) {
+      done = true;
+      await deliver();
+    }
+  };
+  return {
+    query: async (...args) => { await before(args); return pool.query(...args); },
+    connect: async () => {
+      const client = await pool.connect();
+      return {
+        query: async (...args) => { await before(args); return client.query(...args); },
+        release: (...args) => client.release(...args),
+      };
+    },
+  };
+}
+
 test('reindex rebuilds the index from the notes database, and swaps it in', T, async () => {
   const p = await pipeline({ consume: false }); // nothing consumes: the live index stays empty
   try {
@@ -365,16 +428,29 @@ test('reindex rebuilds the index from the notes database, and swaps it in', T, a
     await notesPool.query("INSERT INTO notes (title, body) VALUES ('No owner', 'chapter')"); // only admins can see it
     assert.equal((await searchNotes(pool, { ownerId: ADA.id, q: 'chapter', limit: 50, offset: 0 })).total, 0, 'the live index is empty to start with');
     const watched = watchedNotesPool();
-    const result = await reindex({ pool, notesPool: watched, batchSize: 7 });
+    let midway = 'not delivered';
+    const deliver = async () => {
+      midway = await applyEvent(pool, event({ id: 9_000_000, noteId: '55555555-5555-4555-8555-555555555555', title: 'Arrives mid-reindex' })).catch((err) => err.message);
+    };
+    const result = await reindex({ pool: eventBeforeCreate(deliver), notesPool: watched, batchSize: 7 });
     assert.deepEqual(result, { generation: 2, notes: 39 }, 'generation 2, with the 39 notes that have an owner');
     assert.deepEqual(watched.seen, ['building first'], 'mark the new generation building before the snapshot starts, or events in between are lost');
+    assert.equal(midway, 'applied', 'an event that arrives while the reindex creates its table still applies: mark the generation building only once its table exists');
+    const { rows: [upkeep] } = await pool.query("SELECT last_vacuum IS NOT NULL AS vacuumed, last_analyze IS NOT NULL AS analyzed FROM pg_stat_user_tables WHERE relname = 'search_docs_2'");
+    assert.deepEqual({ ...upkeep }, { vacuumed: true, analyzed: true }, 'the reindex runs VACUUM (ANALYZE) on the new table');
     assert.deepEqual(await searchStatus(pool).then((s) => [s.live, s.building]), [2, null]);
     assert.equal((await searchNotes(pool, { ownerId: ADA.id, q: 'chapter', limit: 50, offset: 0 })).total, 29);
     checkRanking('after the reindex', await searchNotes(pool, { ownerId: BOB.id, q: 'even chapter revised', limit: 50, offset: 0 }), await expected(BOB.id, 'even chapter revised'));
     const row = await rowOf(2, made[0].id);
     const { rows: [{ newest }] } = await notesPool.query('SELECT max(id)::text AS newest FROM outbox WHERE note_id = $1', [made[0].id]);
     assert.equal(row.version, newest, 'each note carries the id of its newest event as its version');
-    assert.equal(await rowOf(2, made[1].id), undefined, 'a note deleted before the snapshot isn\'t there');
+    const gone = await rowOf(2, made[1].id);
+    const { rows: [{ deletedAt }] } = await notesPool.query("SELECT max(id)::text AS \"deletedAt\" FROM outbox WHERE note_id = $1 AND type = 'note.deleted'", [made[1].id]);
+    assert.ok(gone?.deleted && gone.version === deletedAt, 'a note deleted before the snapshot gets a tombstone, at its delete\'s event id');
+    const { rows: [old] } = await notesPool.query("SELECT * FROM outbox WHERE note_id = $1 AND type = 'note.created'", [made[1].id]);
+    const resent = { v: 1, id: String(old.id), type: old.type, noteId: old.note_id, ownerId: old.owner_id, at: old.created_at.toISOString(), note: old.payload };
+    assert.equal(await applyEvent(pool, resent), 'unchanged', 'an old event for it, delivered again after the reindex, can\'t bring it back');
+    assert.equal((await searchNotes(pool, { ownerId: ADA.id, q: 'odd chapter', limit: 50, offset: 0 })).results.some((r) => r.noteId === made[1].id), false);
     const { rows: gens } = await pool.query('SELECT generation, status FROM search_generations ORDER BY generation');
     assert.deepEqual(gens.map((g) => [g.generation, g.status]), [[1, 'retired'], [2, 'live']], 'the old generation is retired, not dropped: a search that began before the swap may still read it');
     assert.ok(await pool.query(`SELECT 1 FROM ${docsTable(1)} LIMIT 1`), 'its table is still there');
@@ -439,6 +515,15 @@ test('searches keep answering, with every note, all through a reindex', T, async
   try {
     for (let i = 0; i < 120; i++) await p.notes.create({ title: `Entry ${i}`, body: 'steady results', ...owned(ADA) });
     await p.flush();
+    // Exactly one live generation whenever a transaction commits: a swap in two commits fails here.
+    await pool.query(`CREATE OR REPLACE FUNCTION one_live() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF (SELECT count(*) FROM search_generations WHERE status = 'live') <> 1 THEN
+          RAISE EXCEPTION 'no live generation at commit: swap in one transaction';
+        END IF;
+        RETURN NULL;
+      END $$`);
+    await pool.query('CREATE CONSTRAINT TRIGGER one_live AFTER INSERT OR UPDATE ON search_generations DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION one_live()');
     let searching = true;
     const totals = [];
     const errors = [];
@@ -467,6 +552,12 @@ test('searches keep answering, with every note, all through a reindex', T, async
   }
 });
 
+// How many advisory locks sessions hold in the search database.
+async function advisoryLocks() {
+  const { rows: [{ n }] } = await pool.query("SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND database = (SELECT oid FROM pg_database WHERE datname = current_database())");
+  return n;
+}
+
 test('one reindex at a time, and one that crashed is cleaned up by the next', T, async () => {
   const p = await pipeline();
   try {
@@ -477,14 +568,23 @@ test('one reindex at a time, and one that crashed is cleaned up by the next', T,
     let paused;
     const pausedAt = new Promise((r) => { paused = r; });
     const first = reindex({ pool, notesPool, batchSize: 10, hook: async (stage) => { if (stage === 'batch') { paused(); await held; } } });
-    await Promise.race([pausedAt, first.then(() => assert.fail('the reindex never reached its first batch'))]);
-    await assert.rejects(reindex({ pool, notesPool }), (err) => err.code === 'reindex_running', 'a second reindex while one runs is refused, with code reindex_running');
-    release();
+    try {
+      await Promise.race([pausedAt, first.then(() => assert.fail('the reindex never reached its first batch'))]);
+      await assert.rejects(reindex({ pool, notesPool }), (err) => err.code === 'reindex_running', 'a second reindex while one runs is refused, with code reindex_running');
+    } finally {
+      release();
+    }
     await first;
-    // A reindex that crashed partway left a building generation behind.
-    await createGenerationTable(pool, 9);
-    await pool.query("INSERT INTO search_generations (generation, status) VALUES (9, 'building')");
-    const result = await reindex({ pool, notesPool, batchSize: 50 });
+    assert.equal(await advisoryLocks(), 0, 'the reindex released its lock');
+    await assert.rejects(reindex({ pool, notesPool, batchSize: 10, hook: async (stage) => { if (stage === 'batch') throw new Error('crashed'); } }), /crashed/);
+    assert.equal(await advisoryLocks(), 0, 'a reindex that fails still releases its lock: unlock in a finally');
+    assert.equal((await searchStatus(pool)).building, 3, 'the reindex that crashed left its half-built generation behind');
+    // While this reindex runs, the test borrows the connection the pool hands out next: a lock taken
+    // through the pool, not on a connection of its own, would be left behind on it.
+    let borrowed;
+    const result = await reindex({ pool, notesPool, batchSize: 50, hook: async (stage) => { if (stage === 'building') borrowed ??= await pool.connect(); } });
+    borrowed?.release();
+    assert.equal(await advisoryLocks(), 0, 'no connection still holds the lock: take it, and release it, on one connection of its own');
     assert.equal(result.generation, 3, 'the leftover is dropped, and the next number after the highest remaining one is used');
     const { rows } = await pool.query('SELECT generation, status FROM search_generations ORDER BY generation');
     assert.deepEqual(rows.map((g) => [g.generation, g.status]), [[2, 'retired'], [3, 'live']]);

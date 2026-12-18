@@ -70,8 +70,9 @@ func (ix *Index) flushLocked() {
 	}
 }
 
-// Merge copies every live document of the sealed segments into one new segment, numbered afresh,
-// and drops the old segments with their tombstones. The buffer isn't touched.
+// Merge copies every live document of the sealed segments, oldest segment first, into one new
+// segment, numbered afresh, and drops the old segments with their tombstones; with no live
+// document, no segment is left. The buffer isn't touched.
 func (ix *Index) Merge() {
 	ix.mu.Lock()
 	defer ix.mu.Unlock()
