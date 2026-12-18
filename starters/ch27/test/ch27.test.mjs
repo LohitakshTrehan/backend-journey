@@ -127,7 +127,7 @@ test('a fixed window lets twice the limit through at its boundary; the sliding w
   const afterwards = [await burst(fixed), await burst(sliding)];
   assert.deepEqual(before, [10, 10]);
   assert.equal(afterwards[0], 10, 'the fixed window starts again from zero: 20 requests in 2 seconds');
-  assert.equal(afterwards[1], 0, 'the sliding window still counts 59 s of the last 10');
+  assert.equal(afterwards[1], 0, "1 s into the new minute, the sliding window still weighs the last minute's 10 requests at 59/60, about 9.8, so none of the new ones fit");
 });
 
 test('three app copies taking from one bucket at once never get more than its capacity', { timeout: 10_000 }, async () => {

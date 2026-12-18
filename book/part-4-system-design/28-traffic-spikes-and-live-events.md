@@ -95,7 +95,7 @@ A refused request is only half the story: what the client does next decides whet
 - **Exponential backoff.** Example: wait 0.2, then 0.4, then 0.8 seconds. Pros: a long outage gets ever fewer retries. Cons: a crowd refused together still retries together, only later.
 - **Exponential backoff with jitter**, the lab's choice. Example: wait a random time between 0 and 0.2, then 0.4, then 0.8 seconds. Pros: the crowd spreads out. AWS's study of the variants found that "full jitter" (a random wait from 0 to the exponential ceiling) did the least work: slightly less than "equal jitter", which also took much longer, and less than "decorrelated jitter", which finished slightly sooner. Cons: an unlucky client waits longer than it had to.
 
-The lab's `fetchWithRetry` waits for the server's `Retry-After`, if it sent one, plus full jitter, and the server's shedding middleware picks `Retry-After` at random from 1 to 3 seconds. Jitter spreads a crowd only across its own range, 0 to 200 ms on a first retry; the random whole seconds of `Retry-After` are what split a refused crowd into three smaller waves. It never waits longer than `capMs` (20 seconds), whatever `Retry-After` says, and stops at once when its caller aborts. When `Retry-After` asks for longer than `capMs`, a retry before then is likely to be refused again, so a client that can't wait that long should give up and tell its user. Two more rules keep retries safe. Retry only what's safe to repeat: methods that HTTP defines as idempotent (`GET`, `HEAD`, `OPTIONS`, `PUT` and `DELETE`), or a `POST` with Chapter 10's `Idempotency-Key`. And limit how much a client retries at all. Google's SRE book describes a retry budget of three attempts per request, the helper's default of 2 retries, which alone can still grow the load to almost 3 times in the worst case. A second limit, retries for at most 10% of each client's requests, brings that down to about 1.1 times.
+The lab's `fetchWithRetry` waits for the server's `Retry-After`, if it sent one, plus jitter, and the server's shedding middleware picks `Retry-After` at random from 1 to 3 seconds. Jitter spreads a crowd only across its own range, and a first retry's exponential ceiling is only 0.2 seconds. So when `Retry-After` is longer, the jitter is spread over it instead: a client told to wait 1 second waits 1 to 2 seconds. In a simulation of a thousand clients refused at once, the busiest 200 ms of their retries held about 80, against about 350 with jitter of 0 to 200 ms. It never waits longer than `capMs` (20 seconds), whatever `Retry-After` says, and stops at once when its caller aborts. When `Retry-After` asks for longer than `capMs`, a retry before then is likely to be refused again, so a client that can't wait that long should give up and tell its user. Two more rules keep retries safe. Retry only what's safe to repeat: methods that HTTP defines as idempotent (`GET`, `HEAD`, `OPTIONS`, `PUT` and `DELETE`), or a `POST` with Chapter 10's `Idempotency-Key`. And limit how much a client retries at all. Google's SRE book describes a retry budget of three attempts per request, the helper's default of 2 retries, which alone can still grow the load to almost 3 times in the worst case. A second limit, retries for at most 10% of each client's requests, brings that down to about 1.1 times.
 
 ## Degrade: the panic switch
 
@@ -294,9 +294,12 @@ node --test --test-name-pattern="notes app|give up|without the concurrency|defau
 Write the three functions in `backoff.mjs`:
 
 ```js
-// Full jitter: a random wait from 0 up to min(capMs, baseMs × 2^attempt), attempt counting from 0.
-export function backoffDelay(attempt, { baseMs = 200, capMs = 20_000, random = Math.random } = {}) {
-  // TODO (Chapter 28): Math.floor of random() times the smaller of capMs and baseMs × 2^attempt.
+// Full jitter: a random wait from 0 up to min(capMs, baseMs × 2^attempt), attempt counting from 0, or up
+// to atLeastMs if that's longer. fetchWithRetry passes the server's Retry-After as atLeastMs, so a crowd
+// told to wait the same time comes back spread over as long again, not all at once.
+export function backoffDelay(attempt, { baseMs = 200, capMs = 20_000, random = Math.random, atLeastMs = 0 } = {}) {
+  // TODO (Chapter 28): Math.floor of random() times the larger of atLeastMs and the smaller of capMs and
+  // baseMs × 2^attempt.
   return 0;
 }
 ```
@@ -317,8 +320,8 @@ export function retryAfterMs(value, now = Date.now()) {
 // fetch, retried up to `retries` times on 429, 502, 503, 504 or a network error: the default of 2 makes
 // three attempts in all. Only an idempotent request is retried, or one with an Idempotency-Key header
 // (Chapter 10), because a POST that failed with no answer may already have run. Each wait is the
-// server's Retry-After, if it sent one, up to capMs, plus full jitter. A request the caller aborts
-// stops at once. Returns the last response, or throws the last network error.
+// server's Retry-After, if it sent one, up to capMs, plus jitter spread over at least as long again. A
+// request the caller aborts stops at once. Returns the last response, or throws the last network error.
 export async function fetchWithRetry(url, init = {}, { retries = 2, baseMs = 200, capMs = 20_000, random = Math.random, now = Date.now, sleep = pause, fetch: send = fetch } = {}) {
   // TODO (Chapter 28): a loop over attempts 0, 1, 2 ...
   // - Call send(url, init); a throw is a network error, unless init.signal is aborted: then the caller
@@ -326,9 +329,9 @@ export async function fetchWithRetry(url, init = {}, { retries = 2, baseMs = 200
   // - Return the response (or throw the error) when it succeeded, when the request isn't retryable
   //   (not in IDEMPOTENT and no Idempotency-Key header), or when attempt has reached `retries`.
   //   RETRY_STATUSES and network errors are what failed.
-  // - Otherwise cancel the response's body, and sleep(ms, init.signal) for retryAfterMs(its Retry-After
-  //   header, now()), or 0 if there was none, but no more than capMs, plus
-  //   backoffDelay(attempt, { baseMs, capMs, random }).
+  // - Otherwise cancel the response's body, and sleep(ms, init.signal) for `asked`, retryAfterMs(its
+  //   Retry-After header, now()), or 0 if there was none, but no more than capMs, plus
+  //   backoffDelay(attempt, { baseMs, capMs, random, atLeastMs: asked }).
   return send(url, init);
 }
 ```
@@ -437,7 +440,7 @@ Going to the front helps only when a slot comes free. If low-priority requests h
 
 <details><summary>Answer</summary>
 
-Without jitter, they all retry one second later, at the same moment, as a new spike as large as the first; refused again, they come back together again, in waves. With the lab's jitter, each adds a random 0 to 200 ms to the second it was told, so the thousand still come back within a fifth of a second, 5,000 a second: barely spread at all. That's why the lab's server picks `Retry-After` at random from 1 to 3 seconds instead of always 1: it splits the crowd into three waves of about 333, each spread over 0.2 seconds, which a server near its limit may be able to take.
+Without jitter, they all retry one second later, at the same moment, as a new spike as large as the first; refused again, they come back together again, in waves. With jitter below the exponential ceiling alone, each would add a random 0 to 200 ms to the second it was told, and the thousand would still come back within a fifth of a second, 5,000 a second. So the lab's client spreads its jitter over the `Retry-After` when that's longer: each waits 1 to 2 seconds, and the thousand return evenly, about 1,000 a second. The lab's server also picks `Retry-After` at random from 1 to 3 seconds, which spreads them over 1 to 6 seconds: in a simulation, the busiest 200 ms held about 80 retries, against about 350 with jitter of 0 to 200 ms.
 
 </details>
 

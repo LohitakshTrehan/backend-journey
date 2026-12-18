@@ -237,6 +237,10 @@ test('backoffDelay is full jitter: random below an exponential ceiling, capped',
   const spread = new Set(Array.from({ length: 200 }, () => backoffDelay(3, { baseMs: 100, capMs: 10_000 })));
   assert.ok(spread.size > 100, 'two clients rarely wait the same time');
   assert.ok([...spread].every((ms) => ms >= 0 && ms < 800));
+  const told = (r, attempt) => backoffDelay(attempt, { baseMs: 100, capMs: 10_000, random: () => r, atLeastMs: 2_000 });
+  assert.equal(told(0.5, 0), 1_000, 'told to wait 2 s, the jitter spreads over 2 s, not 100 ms');
+  assert.equal(told(0.5, 6), 3_200, 'unless the exponential ceiling is longer: 6,400 ms');
+  assert.equal(told(0.9999, 10), 9_999, 'still below the cap');
 });
 
 test('retryAfterMs reads seconds and HTTP dates', () => {
@@ -269,7 +273,7 @@ test('fetchWithRetry waits at least Retry-After, plus jitter, and gives up after
   const options = { fetch: send, sleep: async (ms) => waits.push(ms), random: () => 0.5, baseMs: 100 };
   const res = await fetchWithRetry('http://x/notes', {}, options);
   assert.equal(res.status, 200);
-  assert.deepEqual(waits, [2_050, 2_100], 'Retry-After plus half of 100 ms, then half of 200 ms');
+  assert.deepEqual(waits, [3_000, 3_000], 'Retry-After of 2 s, plus half of 2 s: jitter spread over Retry-After, which is longer than 100 or 200 ms');
   waits.length = 0;
   answers.push(503, 503, 503, 503, 503);
   const last = await fetchWithRetry('http://x/notes', {}, { ...options, retries: 2 });
@@ -286,7 +290,12 @@ test('fetchWithRetry waits at least Retry-After, plus jitter, and gives up after
   answers.push(200);
   const day = async (url, init) => (answers.length === 1 && !waits.length ? new Response('', { status: 503, headers: { 'retry-after': '86400' } }) : send(url, init));
   await fetchWithRetry('http://x/notes', {}, { ...options, fetch: day });
-  assert.deepEqual(waits, [20_050], 'a Retry-After of a day waits no more than capMs, plus jitter');
+  assert.deepEqual(waits, [30_000], 'a Retry-After of a day waits capMs, plus jitter spread over capMs');
+  waits.length = 0;
+  answers.push(503, 503, 200);
+  const silent = async () => new Response('{}', { status: answers.shift() });
+  await fetchWithRetry('http://x/notes', {}, { ...options, fetch: silent });
+  assert.deepEqual(waits, [50, 100], 'without Retry-After, full jitter: half of 100 ms, then half of 200 ms');
   // Against a real server: the 503's body is never read, so it's canceled, which frees its connection.
   let first = null;
   let closed = false;
