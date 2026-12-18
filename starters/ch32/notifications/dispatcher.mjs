@@ -19,10 +19,22 @@ export function localTime(now, timeZone) {
   return { minutes: get('hour') * 60 + get('minute'), intoMinuteMs: now.getUTCSeconds() * 1000 + now.getUTCMilliseconds() };
 }
 
+// Corrects a guess at when the local time in a time zone reaches `minutes` (after local midnight).
+// A guess made by counting minutes forward is an hour off when the clocks change in between: on the
+// night they go back, counting 8 hours from 23:00 reaches 06:00, not 07:00. This moves the guess by
+// the difference it finds. A time the clocks skip, such as 02:30 on the night they go forward, has
+// no moment of its own, so it returns the later of the two it tries.
+export function atLocalMinutes(guess, minutes, timeZone) {
+  const gap = (at) => ((minutes - localTime(new Date(at), timeZone).minutes + 720 + 1440) % 1440) - 720;
+  const off = gap(guess.getTime());
+  if (off === 0) return guess;
+  const moved = guess.getTime() + off * 60_000;
+  return gap(moved) === 0 ? new Date(moved) : new Date(Math.max(guess.getTime(), moved));
+}
+
 // When the user's quiet hours end, if `now` is inside them; null otherwise. quiet is { start, end,
 // timeZone }, with start and end in minutes after local midnight, or null for none. The window
 // includes start and excludes end, and wraps past midnight when start is after end (22:00 to 07:00).
-// It counts minutes forward from now, so a clock change during the night moves the end by an hour.
 export function quietUntil(now, quiet) {
   // TODO (Chapter 32):
   // 1. No quiet hours (quiet is null, or start equals end): return null.
@@ -30,8 +42,9 @@ export function quietUntil(now, quiet) {
   // 3. Decide whether minutes is inside the window: start <= minutes < end when start < end;
   //    when start > end the window wraps past midnight, so minutes >= start or minutes < end.
   //    Outside: return null.
-  // 4. Inside: the end is (end - minutes + 1440) % 1440 minutes ahead, less intoMinuteMs. Return
-  //    that moment as a Date.
+  // 4. Inside: the end is (end - minutes + 1440) % 1440 minutes ahead, less intoMinuteMs. That's a
+  //    guess, an hour off on a night the clocks change: return atLocalMinutes(the guess as a Date,
+  //    quiet.end, quiet.timeZone), which corrects it.
   return null;
 }
 
@@ -62,7 +75,8 @@ export function createDispatcher({
   async function handleEvent(event) {
     // TODO (Chapter 32):
     // 1. const note = await store.rememberNote(event): the note's { title, tags }, for a delete too.
-    //    No tags: return 0.
+    //    Call it for every event, even one with no tags, so a removed tag is forgotten. No tags:
+    //    return 0.
     // 2. The owner's watches on those tags (store.watchesFor(event.ownerId, note.tags)), and their
     //    preferences (store.preferencesOf). No watches or no preferences: return 0.
     // 3. The channels to use: every channel any matched watch names, that prefs.channels allows,
@@ -79,26 +93,41 @@ export function createDispatcher({
   async function attempt(delivery) {
     // TODO (Chapter 32): this is attempt number delivery.attempts + 1.
     // 1. Send with providers[delivery.channel].send({ to: delivery.recipient, title, body,
-    //    idempotencyKey, signal }). The key names the delivery, `${eventId}:${userId}:${channel}`,
-    //    and stays the same on every attempt. The signal is AbortSignal.timeout(timeoutMs).
+    //    idempotencyKey, signal }). The key names the delivery and its generation,
+    //    `${eventId}:${userId}:${channel}:${generation}`, and stays the same on every attempt; a
+    //    redrive adds one to the generation. The signal is AbortSignal.timeout(timeoutMs).
     // 2. Sent: store.markSent(delivery, { attempts, providerId: the provider's id, at: now() }),
     //    and return 'sent'.
     // 3. It threw: if err.retryable === false, or this was attempt maxAttempts, store.markDead(
     //    delivery, { attempts, error: err.message }) and return 'dead'.
-    // 4. Otherwise wait as Chapter 28's fetchWithRetry does: asked = err.retryAfterMs ?? 0, and
-    //    wait = asked + backoffDelay(attempts - 1, { ...backoff, random, atLeastMs: asked }).
+    // 4. Otherwise wait: asked = err.retryAfterMs ?? 0, the provider's own wait, not capped as
+    //    fetchWithRetry caps it, and wait = asked + backoffDelay(attempts - 1, { ...backoff,
+    //    random, atLeastMs: asked }).
     //    store.scheduleRetry(delivery, { attempts, error: err.message, at: now() + wait, as a
     //    Date }), and return 'retry'.
     throw new Error('TODO: attempt');
   }
 
-  // Sends every delivery due now, up to limit, at once, and counts the outcomes.
+  // Sends every delivery due now, up to limit, at once, and counts the outcomes. Quiet hours are
+  // checked again here, with the user's preferences as they are now: a retry, a backlog left by an
+  // outage, or a redrive can come due inside them. A delivery that comes due in quiet hours is put
+  // back until they end, without spending an attempt, and isn't counted.
   async function runOnce({ limit = 50 } = {}) {
     const due = await store.claimDue(now(), { limit, leaseMs: timeoutMs * 2 });
-    const outcomes = await Promise.all(due.map(attempt));
+    const quietEnds = new Map();
+    for (const { userId } of due) {
+      if (!quietEnds.has(userId)) quietEnds.set(userId, quietUntil(now(), (await store.preferencesOf(userId))?.quiet));
+    }
+    const ready = [];
+    for (const delivery of due) {
+      const until = quietEnds.get(delivery.userId);
+      if (until) await store.postpone(delivery, until);
+      else ready.push(delivery);
+    }
+    const outcomes = await Promise.all(ready.map(attempt));
     const count = { sent: 0, retry: 0, dead: 0 };
     for (const outcome of outcomes) count[outcome] += 1;
-    if (due.length) log(`dispatched ${due.length}: ${JSON.stringify(count)}`);
+    if (ready.length) log(`dispatched ${ready.length}: ${JSON.stringify(count)}`);
     return count;
   }
 

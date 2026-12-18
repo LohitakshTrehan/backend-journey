@@ -20,8 +20,10 @@ export class ProviderError extends Error {
 //   { kind: 'rate-limit', retryAfterMs }  a 429: not delivered, wait at least retryAfterMs
 //   'reject'                      a 400, such as a bad address: never try again
 //   'timeout'                     delivered, but the answer never comes: send waits until its signal aborts
-// Like real providers that take an idempotency key, it delivers each key once: a second send with a
-// key it has seen returns the first message's id. `delivered` maps keys to what was delivered.
+// Like the providers that take an idempotency key, it delivers each key once: a second send with a
+// key it has seen returns the first message's id. `delivered` maps keys to what was delivered, and
+// `attempts` lists every send, with its signal. Like fetch, it fails at once if the signal has
+// already aborted.
 export function createFakeProvider(channel) {
   const script = [];
   const delivered = new Map();
@@ -34,7 +36,8 @@ export function createFakeProvider(channel) {
       script.push(...outcomes);
     },
     async send({ to, title, body, idempotencyKey, signal }) {
-      attempts.push({ to, idempotencyKey });
+      attempts.push({ to, idempotencyKey, signal });
+      signal?.throwIfAborted();
       const step = script.shift() ?? 'ok';
       const outcome = typeof step === 'string' ? { kind: step } : step;
       if (outcome.kind === 'fail') {
