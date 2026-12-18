@@ -51,7 +51,7 @@ The book has 60 chapters in seven parts. Part V, AI engineering, comes after Par
 **Tabs, in order:**
 
 1. Start here: this tab
-2. One tab per part, with its chapters nested under it. Written so far: [Part I · Behind the API](part-1-behind-the-api/README.md) (Chapters 1 to 5), [Part II · Backend toolkit](part-2-backend-toolkit/README.md) (Chapters 6 to 14), [Part III · How systems scale](part-3-how-systems-scale/README.md) (Chapters 15 to 24) and [Part IV · System design](part-4-system-design/README.md) (Chapters 25 to 35 so far).
+2. One tab per part, with its chapters nested under it. Written so far: [Part I · Behind the API](part-1-behind-the-api/README.md) (Chapters 1 to 5), [Part II · Backend toolkit](part-2-backend-toolkit/README.md) (Chapters 6 to 14), [Part III · How systems scale](part-3-how-systems-scale/README.md) (Chapters 15 to 24) and [Part IV · System design](part-4-system-design/README.md) (Chapters 25 to 36 so far).
 
 | # | Part | Chapter | Lab | Read alongside | Status |
 | --- | --- | --- | --- | --- | --- |
@@ -90,7 +90,7 @@ The book has 60 chapters in seven parts. Part V, AI engineering, comes after Par
 | 33 | IV | Bookings and flash sales | 1,000 Go buyers race for 100 seats in Postgres: reproduce the oversell, fix it with a row lock, a conditional update and a unique constraint, hold seats that expire, and gate a flash sale with a Redis counter | DDIA ch. 7, page 242-251, and ch. 12, page 521-524; AlgoMaster System Design Interviews: Preventing Double Booking, Design Flash Sale System | Not started |
 | 34 | IV | Payments and ledgers | A double-entry ledger in Go whose transfers are safe to retry, card top-ups through a fake provider whose webhooks come late, twice and out of order, and reconciliation against its settlement file | DDIA ch. 12, page 516-519, and ch. 11, page 460-461; AlgoMaster System Design Interviews: Design Payment System, Design Digital Wallet Service | Not started |
 | 35 | IV | Search and autocomplete | An inverted index with BM25 ranking and a prefix-tree autocomplete, in Go; then a search service for the notes app on Postgres full-text search, fed by events | DDIA ch. 3, page 78-79 and 88, and ch. 11, page 452-455; AlgoMaster System Design: Full-Text Search Engines; AlgoMaster System Design Interviews: Search and Typeahead | Not started |
-| 36 | IV | Media upload and CDN | Resumable uploads straight to S3-compatible storage, a thumbnail worker, and a caching edge with signed URLs | HPBN ch. 10; AlgoMaster System Design: Content Delivery Network (CDN), Object Storage | Not started |
+| 36 | IV | Media upload and CDN | Resumable uploads straight to S3-compatible storage, a thumbnail worker, and a caching edge with signed URLs | HPBN ch. 10; DDIA ch. 10, page 397-398, and ch. 6, page 204; AlgoMaster System Design: Content Delivery Network (CDN), Object Storage | Not started |
 | 37 | IV | Batch and stream processing | A MapReduce and a stream processor built in Go, then the same jobs in Spark and Flink | DDIA ch. 10, page 389-436, and ch. 11, page 439-487 | Not started |
 | 38 | IV | Reliability and operations | Timeouts, retry budgets, a circuit breaker and bulkheads; an SLO with burn-rate alerts; an outage and its postmortem | SRE book: Service Level Objectives, Postmortem Culture | Not started |
 | 39 | IV | Leading a design at Google | A design-doc kit, a reviewed practice design and timed design drills; then your real cross-stack design doc | DDIA ch. 12, page 489-552 | Not started |

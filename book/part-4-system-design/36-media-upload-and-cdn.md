@@ -1,0 +1,492 @@
+# 36 · Media upload and CDN: presigned uploads, thumbnails and a caching edge
+
+Big files should never pass through your app servers: the app signs, and the bytes go straight to an object store, then out through a cache near the reader. You'll add attachments to the notes app: resumable uploads straight to an S3-compatible store, a worker that checks each image and makes thumbnails, and an nginx edge that serves them from its cache to anyone holding a signed URL.
+
+## You already know the other end
+
+Every upload widget and every image on a page you've built had a server side:
+
+| On the frontend | On the server |
+| --- | --- |
+| `fetch(url, { method: 'PUT', body: file.slice(start, end) })` | A presigned multipart upload: the app signs one URL per part, and the browser sends the parts straight to the store |
+| A progress bar, and "retry" after the Wi-Fi drops | Parts sent a few at a time, each retried, and an upload that resumes by asking the store which parts it has |
+| `<img srcset="a-320.webp 320w, a-1280.webp 1280w">` | Thumbnails at fixed widths, made by a worker after the upload |
+| `main.3f9c2a.js`, with `Cache-Control: immutable` | Objects named by the hash of their bytes, so a name always means the same bytes |
+| `X-Cache: HIT` in the Network panel | An edge server's cache, in front of the store |
+| `<input accept="image/png">` | A claim the server checks against the file's actual bytes |
+| A shared Drive link that stops working | A signed URL that expires |
+
+## Where the bytes go
+
+An attachment's bytes travel a path the app server never sees:
+
+1. The browser asks the app to start an upload: name, type and size. The app checks them, starts a multipart upload in the store, and answers with one presigned URL per part.
+2. The browser PUTs each part to its URL, straight to the store, three at a time.
+3. The browser asks the app to complete. The app checks that the store has every part, completes the upload, and writes an `attachment.uploaded` event to the outbox in the same transaction as the status change.
+4. The thumbnail worker hears the event, reads the original from the store, checks it, and writes thumbnails back.
+5. A reader's page gets signed URLs from the app, and fetches the images through the edge, which keeps a copy.
+
+![The bytes go straight to the store; the app only signs and checks](../images/ch36-media.png)
+
+## Object storage
+
+An object store keeps *objects*: a key, such as `originals/3f1c…`, its bytes, and a little metadata such as the content type. There are no folders, only keys that look like paths, and no partial writes: a PUT replaces the whole object. Amazon S3, Google Cloud Storage and Azure Blob Storage are the big ones; SeaweedFS, which the lab runs in Docker, speaks S3's API, so the same code runs against any of them. Underneath, a store spreads objects across many machines and keeps each one safe with copies or erasure codes, which rebuild a lost piece from the others with less storage than full copies (Ref: DDIA: chapter 10 page 397-398).
+
+Three places to keep a file, compared:
+
+|  | In Postgres (`bytea`) | On the app server's disk | In an object store |
+| --- | --- | --- | --- |
+| Example | A `bytea` column, `data`, in a `files` table | `fs.writeFile('/uploads/' + id, data)` | `PUT /attachments/originals/<id>` |
+| Pros | One transaction with the rest of the data; one backup | Simple, fast | Cheap per gigabyte, built for big files, durable across machines, readable straight from a CDN |
+| Cons | Big rows bloat the database, its backups and its replicas; every read passes through it | Lost with the server; a second copy of the app doesn't see it | One more system; no transaction with your database, so you need an order of writes that survives a crash |
+
+The last con shapes the lab. It starts the store's upload, then records the row as `uploading`; the bytes follow; only when the store holds the whole object does the row become `uploaded`. A crash at any point leaves at worst an unfinished upload to clean up, never an `uploaded` row whose object is missing.
+
+## Uploading a big file
+
+Three ways to get a 50 MB video from a browser into the store:
+
+**Through the app server.** Example: a `multipart/form-data` POST to `/upload`, which the app streams on to the store.
+
+- Pros: one request, and the app sees every byte, so it can check them as they pass.
+- Cons: every upload holds an app connection, and its memory or disk, for as long as the user's network takes: minutes on a phone. The app's capacity is now its bandwidth. A dropped connection starts the file again.
+
+**One presigned PUT.** Example: the app signs one URL; the browser PUTs the whole file to the store.
+
+- Pros: the app never touches the bytes, and it's one request. S3 takes up to 5 GiB this way.
+- Cons: a failure at 95% sends the whole file again, and one connection can't fill a fast link.
+
+**A presigned multipart upload,** the lab's choice. The file goes up in parts: S3 allows 1 to 10,000 parts, each of 5 MiB to 5 GiB except the last, which can be smaller. The store keeps each part as it arrives, and the app's completion joins them into one object.
+
+- Example: an 11 MiB file is three parts, of 5, 5 and 1 MiB, sent three at a time.
+- Pros: parts go in parallel, a failed part is sent again alone, and an upload cut off yesterday can resume today.
+- Cons: three kinds of request instead of one, and parts that nobody completes still take space, until something deletes them.
+
+A *presigned URL* lets the browser do one thing the app could do, without ever holding the app's credentials. The app signs, with its secret key, the method, the bucket and key, the query (for a part: the upload's id and the part's number) and an expiry. The store recomputes the signature with the same key and refuses the request if anything differs, or if the time is past. S3 allows up to 7 days; the lab signs part URLs for an hour.
+
+The part size is arithmetic. `planParts` picks the smallest whole number of MiB, and at least 5, that fits the file into 10,000 parts: 100 MiB is 20 parts of 5 MiB, and 60 GiB needs 7 MiB parts. S3's largest object is 48.8 TiB.
+
+A trap waits in the SDK. Since version 3.729, released in January 2025, AWS's JavaScript SDK adds a checksum to every request it can, by default. A presigned part URL then carries the checksum of an empty body, and the store refuses every part with `BadDigest`. The lab's client sets `requestChecksumCalculation: 'WHEN_REQUIRED'`, which asks for checksums only where an operation requires one.
+
+## Resuming, finishing and cleaning up
+
+The store remembers every part it has received, until the upload is completed or aborted. So resuming is a question to the store, not to the client's memory: `uploadStatus` lists the parts, a page of 1,000 at a time, keeps those of the right size, and signs fresh URLs for the rest. `completeUpload` lists them again, refuses with the missing part numbers if any are still missing or the wrong size, and completes with the ETags the store listed. The browser never reads a response header, which matters: a page can read a cross-origin response's `ETag` only if the bucket's CORS rules expose it.
+
+Completing must be safe to repeat, since the client can't tell a lost answer from a failure. The lab locks the attachment's row while it completes, returns a finished upload as it is, and treats "no such upload" as done if the object is already there with the right size: an earlier completion whose database transaction never committed.
+
+Uploads that are started and never finished leave parts behind, and parts cost storage. Two cleanups, from both ends: `abortStaleUploads` aborts uploads the table says are over a day old, and a bucket lifecycle rule, `AbortIncompleteMultipartUpload`, makes S3 drop any upload older than a set number of days, including ones the table never heard of.
+
+## After the upload: checking and thumbnails
+
+A browser sends `Content-Type: image/png` because the file's name ends in `.png`. That's a claim, not a fact. The worker reads the first bytes with sharp, which knows each format by its *magic number* (a PNG starts with `89 50 4E 47`), and rejects a file that isn't an image at all, or is a different format from the one declared. A browser that guesses the type of a mislabeled file can run it as HTML, so the edge sends `X-Content-Type-Options: nosniff` too.
+
+Three ways to make the smaller copies:
+
+- **In the upload request.** Pros: thumbnails exist the moment the upload finishes. Cons: the request is slow, and with direct uploads the app doesn't have the bytes anyway.
+- **In a background worker,** the lab's choice. Pros: uploads stay fast, and a failure is retried. Cons: for a second or two the image has no thumbnails, so the page shows a placeholder.
+- **On demand at the edge,** as image CDNs such as imgix and Cloudinary do: `/media/<key>?w=320` is resized on its first request, then cached. Pros: any size, made only if someone asks. Cons: the first request for each size is slow, and the resizer must refuse sizes nobody should ask for, or anyone can make it work for free.
+
+The worker hears of uploads through the outbox, not Chapter 9's job queue. The event is written in the same transaction as the `uploaded` status, so there's no moment when an upload is finished but its job is lost; enqueueing a job after the commit is a dual write, as Chapter 26 showed. Every earlier consumer of the events, from the history service to the search index, ignores a type it doesn't know.
+
+Three details matter in the worker. A phone stores a photo as the sensor saw it, with an EXIF note saying how to turn it; sharp's output keeps no metadata unless asked, so the worker calls `rotate()` first, or the thumbnail comes out sideways. That loss of metadata is also a feature: the thumbnails don't carry the photo's GPS position, though the original still does. And sharp refuses an image of more than about 268 million pixels by default, so a small file that claims enormous dimensions can't make the worker decode it.
+
+## Naming objects
+
+How an object is named decides how long anything can cache it. Three ways:
+
+**A random id,** the lab's choice for originals: `originals/<attachment id>`.
+
+- Pros: never reused, so a name always holds the same bytes.
+- Cons: the same file uploaded twice is stored twice.
+
+**The hash of the bytes,** the lab's choice for thumbnails: `thumbs/<SHA-256>.webp`.
+
+- Pros: the same image always gets the same name, so it's stored once, and the name can be cached forever.
+- Cons: the name is known only after the bytes are, and deleting a shared object needs a count of who still uses it.
+
+**A name that's overwritten,** such as `avatars/ada.png`.
+
+- Pros: a stable URL anyone can link to.
+- Cons: every cache that holds the old bytes is now wrong, until it expires or you purge it from every edge.
+
+That's the frontend's hashed bundle names again. A URL whose bytes can never change can carry `Cache-Control: public, max-age=31536000, immutable`, and nobody ever needs to invalidate it. Private media can't be `public`, but its edge copy can live for days, because a name never changes its bytes.
+
+## The edge
+
+Most of a page's wait is round trips, and a round trip can't beat the speed of light in fiber: HPBN's table puts New York to Sydney at 160 ms there and back at best, before any server does anything. A content delivery network (CDN) keeps copies in hundreds of *edge* locations near users, so most requests travel a few milliseconds. HPBN's "Primer on Web Performance" shows why latency, not bandwidth, sets the speed of most pages. Earlier chapters left work here: Chapter 25's worked example needed most of its bandwidth for media a CDN would serve, Chapter 28's live event served one answer to everyone, Chapter 29's hottest short links belong at the edge, and Chapter 30's photos need a size for each screen.
+
+An edge server is a cache with a key, an origin to fill it from, and rules for how long a copy lives:
+
+- **The key** says which requests share a copy. The lab keys on the object's path alone, without the query, so two signed URLs for one object share it.
+- **The origin** is where a miss goes. The lab's is SeaweedFS's filer, which serves the bucket only inside Docker's network. An origin anyone can reach lets anyone skip the edge's checks; CloudFront's *origin access control* is the same idea for S3.
+- **The lifetime:** a name never changes its bytes, so the lab keeps a copy for 7 days, and ignores the origin's own `Cache-Control`.
+- **The stampede:** a popular object's first second brings many misses at once. `proxy_cache_lock` sends one of them to the origin and makes the others wait for its copy, which is Chapter 8's stampede guard at the edge.
+
+A big CDN adds layers the lab skips: a *shield* cache between the edges and the origin, so a miss in Sydney and one in Tokyo cost the origin one request, and consistent hashing to spread keys over each location's machines (Ref: DDIA: chapter 6 page 204).
+
+## Private media at the edge
+
+A CDN is built to serve the same bytes to everyone, and a note's photo is for its owner. Four ways to let the right people through:
+
+**An unguessable public URL.** Example: `/media/thumbs/<64 hex digits>.webp`, served to anyone.
+
+- Pros: the simplest, and fully cacheable.
+- Cons: a leaked URL works forever, for anyone it reaches.
+
+**A signed URL, checked at the edge,** the lab's choice. Example: `/media/thumbs/<hash>.webp?exp=1820000000&sig=...`. The edge recomputes the signature from the path, the expiry and a secret it shares with the app, and refuses a bad one with 403 and an old one with 410.
+
+- Pros: the edge decides alone, in microseconds, and a leaked URL dies at its expiry.
+- Cons: a URL can't be revoked before it expires, so keep expiries short; and every page load needs fresh URLs from the app.
+
+**A signed cookie.** Example: CloudFront's signed cookies cover every URL under a path for a while.
+
+- Pros: one signature for a whole gallery, and clean URLs.
+- Cons: cookies go only to the cookie's own domain, and CORS gets harder.
+
+**Ask the app on each request.** Example: nginx's `auth_request` calls the app before serving.
+
+- Pros: revocation is instant.
+- Cons: every image costs a request to the app, which is what the edge was meant to save.
+
+Two details make signed URLs cache well. The signature isn't part of the cache key, so every signed URL for one object shares the edge's copy. And the lab rounds each expiry up to the next whole hour: every page load in the same hour gets the same URL, so the browser's own cache, which keys on the whole URL, can reuse its copy too.
+
+nginx's `secure_link` module signs with MD5, which is no longer considered safe as a hash: it's what nginx offers without an extra module. Production CDNs use stronger signatures: Google Cloud CDN signs with HMAC-SHA1, and CloudFront with an RSA or ECDSA key pair. The app and the edge also need the same secret, so rotating it means accepting the old and the new one for an hour.
+
+Serving what users upload has its own rules. Send `X-Content-Type-Options: nosniff`, so a browser never guesses that a file is HTML. Serve user content from a separate domain, as Google does from googleusercontent.com, so a file that runs a script can't read the app's cookies. And send `Content-Disposition: attachment` for files that should download rather than open.
+
+## Video, briefly
+
+A video is served as many small files. A transcoder cuts it into segments of a few seconds each, at several *renditions* (sizes and bitrates), and writes a playlist that lists them; the player picks a rendition for its network, segment by segment. HLS and DASH are the two formats. Every segment is an immutable object behind the CDN, so a stream to a million viewers is a million cache hits for each segment. Hard problem 1 builds it with ffmpeg.
+
+## What the lab builds
+
+The lab adds an `attachments/` module to the notes app, and a migration. `s3.mjs` (the store's client), `routes.mjs` (the API), `client.mjs` (what a browser does, in Node) and `worker.mjs` (the worker's process) are complete. You write, in `uploads.mjs`, `planParts`, `startUpload`, `uploadStatus` and `completeUpload`; in `thumbnails.mjs`, `makeThumbnails`; and in `signing.mjs`, `signMediaUrl`. `compose.media.yaml` runs SeaweedFS and the nginx edge, configured by the files in `deploy/`.
+
+## Read alongside
+
+**Core, this week:**
+
+- **HPBN** chapter 10, [Primer on Web Performance](https://hpbn.co/primer-on-web-performance/), above all "More Bandwidth Doesn't Matter (Much)".
+- **DDIA** chapter 10, "MapReduce and Distributed Filesystems", page 397-398, on distributed filesystems and object stores, and chapter 6, "Partitioning by Hash of Key", page 204, on consistent hashing for CDNs.
+- **AlgoMaster** System Design: [Object Storage](https://algomaster.io/learn/system-design/object-storage) and [Content Delivery Network (CDN)](https://algomaster.io/learn/system-design/content-delivery-network-cdn). System Design Interviews: [Uploading and Serving Large Files](https://algomaster.io/learn/system-design-interviews/handling-large-files).
+- **Jordan has no life** (YouTube): [What Are Object Stores Used For?](https://www.youtube.com/watch?v=0lO2zEHFoh4) and [Content Delivery Networks](https://www.youtube.com/watch?v=h5YK640kwXY).
+- **Free:** Amazon's [multipart upload overview](https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpuoverview.html), [its limits](https://docs.aws.amazon.com/AmazonS3/latest/userguide/qfacts.html) and [presigned URLs](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html). web.dev's [Prevent unnecessary network requests with the HTTP Cache](https://web.dev/articles/http-cache).
+
+**Go deeper:**
+
+- **AlgoMaster** System Design Interviews: [S3 for System Design Interviews](https://algomaster.io/learn/system-design-interviews/s3), [Design Object Storage (like S3)](https://algomaster.io/learn/system-design-interviews/design-object-storage), [Design a Content Delivery Network (CDN)](https://algomaster.io/learn/system-design-interviews/design-cdn), [Design Instagram](https://algomaster.io/learn/system-design-interviews/design-instagram), [Design YouTube](https://algomaster.io/learn/system-design-interviews/design-youtube) and [Design Google Drive](https://algomaster.io/learn/system-design-interviews/design-google-drive). Computer Networks: [CDNs and Edge Networks](https://algomaster.io/learn/computer-networks/cdns-and-edge) and [HTTP Caching in Browsers, Proxies, and CDNs](https://algomaster.io/learn/computer-networks/http-caching). API Design: [CDN and Edge Caching for APIs](https://algomaster.io/learn/api-design/cdn-and-edge-caching-for-apis). System Design: [Cache Stampede](https://algomaster.io/learn/system-design/cache-stampede).
+- **Jordan has no life:** [Amazon S3 (Object Stores) - In Practice](https://www.youtube.com/watch?v=zplIwqWBhwg), [Design Dropbox/Google Drive](https://www.youtube.com/watch?v=Qi3Kzq_rlKQ), [DropBox Magic Pocket](https://www.youtube.com/watch?v=i_400CkR0lk) and [Netflix + YouTube](https://www.youtube.com/watch?v=43bB7oSn190).
+- **Free:** nginx's [secure\_link](https://nginx.org/en/docs/http/ngx_http_secure_link_module.html) and [proxy](https://nginx.org/en/docs/http/ngx_http_proxy_module.html) modules. Google Cloud CDN's [Use signed URLs](https://cloud.google.com/cdn/docs/using-signed-urls). MDN's [Cache-Control](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cache-Control) and [RFC 9111, HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111). AWS's [Data Integrity Protections for Amazon S3](https://docs.aws.amazon.com/sdkref/latest/guide/feature-dataintegrity.html), on the checksum default, and its [lifecycle rule for incomplete uploads](https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpu-abort-incomplete-mpu-lifecycle-config.html). sharp's [constructor](https://sharp.pixelplumbing.com/api-constructor/) and [output](https://sharp.pixelplumbing.com/api-output/) options. Facebook's [Finding a Needle in Haystack](https://www.usenix.org/legacy/event/osdi10/tech/full_papers/Beaver.pdf), on storing billions of photos.
+
+## Lab
+
+The lab extends the notes app, from the end of Chapter 35. It adds the `attachments/` module, a migration, the media stack and the tests, and three packages:
+
+```bash
+cp -R starters/ch36/. notes-app/
+cd notes-app
+npm install @aws-sdk/client-s3@3.1193.0 @aws-sdk/s3-request-presigner@3.1193.0 sharp@0.35.6
+docker compose -f compose.media.yaml up -d --wait
+```
+
+The starter has these files:
+
+- `attachments/uploads.mjs`: `planParts`, `startUpload`, `uploadStatus` and `completeUpload`, which you write; the limits, `presignParts`, `listParts`, `attachmentOf` and `abortStaleUploads`, complete
+- `attachments/thumbnails.mjs`: `makeThumbnails`, which you write; `consume`, complete
+- `attachments/signing.mjs`: `signMediaUrl`, which you write
+- `attachments/s3.mjs`, `routes.mjs`, `client.mjs` and `worker.mjs`, complete
+- `migrations/006_attachments.sql`, `compose.media.yaml`, `deploy/seaweedfs-s3.json` and `deploy/nginx-edge.conf.template`, complete
+- `test/ch36.test.mjs`: 11 tests
+
+Two of the tests need nothing but Node. The other nine need the media stack, and run only with `MEDIA_TESTS=1`, as Chapter 13's Docker tests run only when asked, so `npm test` still passes without Docker. With it, all 11 fail at the start:
+
+```bash
+MEDIA_TESTS=1 node --test test/ch36.test.mjs
+```
+
+### Step 1: plan the parts, and mount the routes
+
+Write `planParts` in `attachments/uploads.mjs`:
+
+```js
+// The part size and count for an upload of size bytes: the smallest whole number of MiB, and at least
+// minPart, that fits the upload into maxParts parts. The last part holds the rest.
+//
+// TODO (Step 1).
+export function planParts(size, { minPart = MIN_PART, maxParts = MAX_PARTS } = {}) {
+  throw new Error('planParts: not written yet (Step 1)');
+}
+```
+
+Then give `createApp` an `attachments` option, in `app.mjs`. Add it to the options, and mount it before the static files:
+
+```js
+export function createApp({ store, auth, log = console.log, allowedOrigins = [], queue = null, idempotency = null, telemetry = null, rateLimit = null, concurrency = null, attachments = null }) {
+```
+
+```js
+  if (attachments) { // Chapter 36: /notes/:id/attachments is behind sign-in already; /attachments too
+    app.use('/attachments', auth.requireUser);
+    if (rateLimit?.requests) app.use('/attachments', rateLimit.requests);
+    app.use(attachments);
+  }
+```
+
+And in `server.mjs`, build it when the store is configured, and pass it to `createApp`:
+
+```js
+import { createS3 } from './attachments/s3.mjs';
+import { attachmentsRouter } from './attachments/routes.mjs';
+```
+
+```js
+// Chapter 36: attachments, when an object store is configured, with URLs signed for the edge.
+let attachments = null;
+if (process.env.S3_ENDPOINT) {
+  const s3 = createS3();
+  await s3.ensureBucket();
+  attachments = attachmentsRouter({ pool, s3, edge: { secret: process.env.EDGE_SECRET ?? 'dev-edge-secret', base: process.env.EDGE_URL ?? 'http://localhost:8095' } });
+}
+```
+
+```bash
+node --test --test-name-pattern=planParts test/ch36.test.mjs
+```
+
+### Step 2: start an upload
+
+Write `startUpload`:
+
+```js
+// Starts an upload of one file to a note: checks it, starts a multipart upload in the store, records
+// the attachment as uploading, and returns { attachmentId, partSize, partCount, parts: [{ partNumber,
+// url }] }. Errors carry a code: not_found (no such note of this owner's), too_large,
+// unsupported_type or bad_request.
+//
+// TODO (Step 2): check the request in the order the tests expect (filename, size, type, then the
+// note), plan the parts, create the multipart upload under originals/<a new id>, insert the row with
+// its upload id (aborting the upload if the insert fails), and presign every part.
+export async function startUpload({ pool, s3, ownerId, noteId, filename, contentType, size, minPart = MIN_PART, expiresIn = URL_TTL }) {
+  throw new Error('startUpload: not written yet (Step 2)');
+}
+```
+
+```bash
+MEDIA_TESTS=1 node --test --test-name-pattern='starting an upload' test/ch36.test.mjs
+```
+
+<details><summary>Hint 1: the order of the work</summary>
+
+Check the filename, the size, the type, then the note, which must be the owner's:
+
+```sql
+SELECT 1 FROM notes WHERE id = $1 AND owner_id = $2
+```
+
+Throw errors with `fail(code, message)`, which `routes.mjs` turns into statuses. Then `planParts`, a new id from `randomUUID()`, and `CreateMultipartUploadCommand` with the key and the content type. Insert the row with the upload id; if the insert throws, abort the upload before you throw again. Finish with `presignParts` for parts 1 to `partCount`.
+
+</details>
+
+### Step 3: resume and complete
+
+Write `uploadStatus` and `completeUpload`:
+
+```js
+// Finishes an upload once the store has every part, each of the right size: completes the multipart
+// upload with the parts the store lists, then marks the attachment uploaded and adds an
+// attachment.uploaded event to the outbox, in one transaction. Safe to call again: a finished upload
+// returns as it is. Errors: not_found, or incomplete (with missing: [part numbers]).
+//
+// TODO (Step 3): in one transaction, lock the row; return it as it is if it isn't uploading; list
+// the parts, refuse with missing ones, complete the upload with the listed ETags, check the object's
+// size, then mark the row uploaded and insert the attachment.uploaded event into the outbox.
+export async function completeUpload({ pool, s3, ownerId, attachmentId }) {
+  throw new Error('completeUpload: not written yet (Step 3)');
+}
+```
+
+```bash
+MEDIA_TESTS=1 node --test --test-name-pattern='go straight|resumes|wrong size|stops working' test/ch36.test.mjs
+```
+
+The resume test stops the client after one part, as a closed laptop would. Another sends a part that's too short, and checks that it counts as missing.
+
+<details><summary>Hint 1: one transaction around the store's calls</summary>
+
+`BEGIN`, then `attachmentOf(client, ownerId, attachmentId, { lock: true })`. If its status isn't `uploading`, commit and return it. Otherwise `listParts`, and collect every part number from 1 to `partCountOf(a)` whose listed size isn't `expectedSize(a, n)`: if there are any, throw `incomplete` with them as `missing`. Complete with the listed ETags, in part order, then check `HeadObjectCommand`'s `ContentLength`, update the row and insert the outbox row, and commit. The row lock makes a second completion wait for the first, then find it finished.
+
+</details>
+
+### Step 4: thumbnails
+
+Write `makeThumbnails` in `attachments/thumbnails.mjs`:
+
+```js
+// Handles one event. For attachment.uploaded: an image whose bytes are what it says gets one WebP
+// thumbnail per width in WIDTHS (never wider than the original), stored as thumbs/<sha256>.webp and
+// recorded in thumbnails, then the attachment is marked ready; a file that isn't, or whose bytes are
+// another format, is marked rejected with a reason; a PDF is marked ready with no thumbnails.
+// Returns 'ready', 'rejected', 'done' (already ready or rejected: a repeat) or 'ignored' (another
+// type of event, or an attachment that's gone). Safe to run twice for one event.
+//
+// TODO (Step 4): read the attachment by the event's attachmentId; read the original; let sharp read
+// its format; then write one thumbnail per width, named thumbs/<sha256 of its bytes>.webp, record
+// each, and mark the attachment ready. Every write must be safe to repeat.
+export async function makeThumbnails({ pool, s3, event }) {
+  throw new Error('makeThumbnails: not written yet (Step 4)');
+}
+```
+
+```bash
+MEDIA_TESTS=1 node --test --test-name-pattern='worker' test/ch36.test.mjs
+```
+
+The tests send pictures of random pixels, so their thumbnails are new bytes on every run, and a photo stored sideways with an EXIF note to turn it.
+
+<details><summary>Hint 1: sharp in three calls</summary>
+
+`await sharp(original).metadata()` throws for bytes that aren't an image, and its `format` is `jpeg`, `png` or `webp`; compare `FORMATS[meta.format]` with the declared type. Then, for each width, `sharp(original).rotate().resize({ width, withoutEnlargement: true }).webp({ quality: 80 }).toBuffer({ resolveWithObject: true })` gives the bytes and their `info.height`. Hash the bytes for the key, `PutObjectCommand` them, and insert the row with `ON CONFLICT DO NOTHING`, so a repeat writes nothing new.
+
+</details>
+
+### Step 5: sign URLs for the edge
+
+Write `signMediaUrl` in `attachments/signing.mjs`:
+
+```js
+// Returns a URL for the object at key, through the edge, that works until a whole hour at least
+// ttlSeconds from now: `${base}/media/${key}?exp=${exp}&sig=${sig}`. exp is that hour, in Unix
+// seconds, and sig is the MD5 of `${exp}/media/${key} ${secret}`, in base64url without padding: what
+// nginx computes from secure_link_md5 "$secure_link_expires$uri <secret>". Rounding exp to the hour
+// gives every request in that hour the same URL, so a browser can reuse its cached copy.
+//
+// TODO (Step 5).
+export function signMediaUrl(key, { secret, now = Date.now(), ttlSeconds = 3600, base = '' }) {
+  throw new Error('signMediaUrl: not written yet (Step 5)');
+}
+```
+
+```bash
+MEDIA_TESTS=1 node --test test/ch36.test.mjs
+```
+
+All 11 pass. The end-to-end test runs the relay and the worker on the in-memory bus, lists the note's attachments through the API, and fetches a thumbnail through the edge twice: `MISS`, then `HIT`.
+
+<details><summary>Hint 1: the expiry and the signature</summary>
+
+The expiry is the next whole hour at least `ttlSeconds` away, and the signature is an MD5 in base64url, without padding, as the edge's `secure_link_md5` line spells it:
+
+```js
+const exp = Math.ceil((Math.floor(now / 1000) + ttlSeconds) / 3600) * 3600;
+const sig = createHash('md5').update(`${exp}${uri} ${secret}`).digest('base64url');
+```
+
+</details>
+
+### Step 6: look at the edge
+
+Sign a URL for the largest thumbnail the tests made, and fetch it twice:
+
+```bash
+KEY=$(psql -tA notes_test_ch36 -c "SELECT object_key FROM thumbnails ORDER BY bytes DESC LIMIT 1")
+URL=$(node -e "import('./attachments/signing.mjs').then((m) => console.log(m.signMediaUrl(process.argv[1], { secret: 'dev-edge-secret', base: 'http://localhost:8095' })))" "$KEY")
+curl -sI "$URL" | grep -i 'x-cache-status\|content-type\|cache-control'
+curl -sI "$URL" | grep -i x-cache-status
+curl -sI "${URL%?}A" | head -1
+docker compose -f compose.media.yaml exec edge find /var/cache/nginx/media -type f
+```
+
+The first request is a `MISS`, the second a `HIT`, and the URL with one character of its signature changed gets `403 Forbidden`. The cache's files are named by the MD5 of their keys. When you're done, `docker compose -f compose.media.yaml down` stops the stack, and adding `-v` deletes the store's data too.
+
+## Break it
+
+1. **Let the SDK add its checksums.** In `attachments/s3.mjs`, delete the `requestChecksumCalculation` and `responseChecksumValidation` lines. Every upload test fails with a message like `part 3: 400 <?xml version="1.0" encoding="UTF-8"?> <Error><Code>BadDigest</Code><Message>The Content-Md5 you specified did not match what we received.</Message>`: each presigned URL carried the checksum of an empty body.
+2. **Trust the declared type.** In `makeThumbnails`, delete the line that compares `FORMATS[meta.format]` with the content type. The rejection test fails with `a JPEG declared as a PNG: trust the bytes, not the declared type`.
+3. **Forget to turn the photo.** Delete `.rotate()`. The worker test fails with `shown upright the photo is 400 wide and 600 tall, so 320 wide is 480 tall`: the thumbnail came out sideways, and with no metadata left to fix it.
+4. **Key the cache by the whole URL.** In `deploy/nginx-edge.conf.template`, change the `proxy_cache_key` line to key on `request_uri`, the path with its query, then `docker compose -f compose.media.yaml restart edge`. The end-to-end test fails with `a URL signed later shares the cached copy: the signature isn't part of the cache key`, and `'MISS' !== 'HIT'`: every new signature fetched the object from the origin again. Put the line back, and restart the edge.
+
+## Check
+
+**1. Why don't the bytes of an upload pass through the app server?**
+
+<details><summary>Answer</summary>
+
+An upload holds its connection for as long as the user's network takes, minutes on a phone, so an app that relays uploads spends its connections, memory and bandwidth on waiting, and its capacity becomes its bandwidth. With presigned URLs the app does a few small requests per upload (start, perhaps a status, complete) and the store, which is built to take bytes from many clients, takes them directly. The app still decides who may upload what, because only it can sign.
+
+</details>
+
+**2. What can a browser do with a presigned part URL, and what can't it do?**
+
+<details><summary>Answer</summary>
+
+It can PUT one part, of one upload, to one key, until the URL expires: the signature covers the method, the bucket and key, the upload id and the part number, and the expiry. It can't read anything, upload to another key or another upload, or use the URL after it expires, because the store recomputes the signature from all of those and refuses any change. It never sees the app's secret key.
+
+</details>
+
+**3. An upload is cut off after 7 of its 12 parts. What does the client do, and why doesn't it need to remember anything but the attachment's id?**
+
+<details><summary>Answer</summary>
+
+It asks the app for the upload's status. The app lists the parts the store has, keeps those of the right size, and signs fresh URLs for the missing ones; the client sends those, then asks the app to complete. The store is the record of what arrived, and the app completes with the ETags the store lists, so the client never needs its own list of parts or ETags.
+
+</details>
+
+**4. A thumbnail's URL expires within two hours, but the edge keeps its copy for 7 days. Why is that safe, and why doesn't the signature change the cache key?**
+
+<details><summary>Answer</summary>
+
+The thumbnail is named by the hash of its bytes, so its key can never hold other bytes: a copy of it can't go stale. The signature only decides who may have it, and the edge checks that on every request before it looks in its cache. Leaving the signature out of the cache key lets every signed URL for the object share one copy; with it in, each new signature would miss, and fetch the object from the origin again.
+
+</details>
+
+**5. Why does the worker check the image's bytes, when the browser already said it was a PNG?**
+
+<details><summary>Answer</summary>
+
+The content type is whatever the client sent: a renamed file, a mistake, or an attack. An HTML page labeled as an image is one, since a browser that guesses types might run it. sharp reads the format from the bytes themselves, and the worker rejects a file that isn't an image or isn't the one it claims to be. The edge's `nosniff` header stops a browser from guessing, and serving user content from its own domain limits what a file that slips through can do.
+
+</details>
+
+## Hard problems
+
+**1. Video in HLS.** Make the worker turn an uploaded video into HLS with ffmpeg: renditions at 360p and 720p, segments of about 6 seconds, a playlist for each and a master playlist. Store the segments as objects, sign the master playlist's URL, and play it in a browser through the edge, with hls.js or Safari. Done when a 2-minute video plays, the player switches rendition when you slow the network in DevTools, and the edge's log shows the segments as cache hits on a second viewing.
+
+<details><summary>Answer</summary>
+
+Signing is the tricky part: a playlist lists its segments by relative URL, and each segment needs a valid signature too. Either sign a prefix rather than each URL, or rewrite each playlist as it's served, adding a signature to every line. Cloud CDN's signed URL prefixes and CloudFront's signed cookies sign a prefix; with nginx, sign the path up to the video's folder, extracted with a `map`, in `secure_link_md5`. Segments are immutable, so they cache for as long as you like; the master playlist of a live stream changes, so it gets a short lifetime.
+
+</details>
+
+**2. Design drill: Dropbox.** Design file sync for a hundred million users: files split into chunks named by their hash, uploads that send only the chunks the server doesn't have, sync between a user's devices, and conflicts when two devices edit one file. Done when your design covers the chunk store, the metadata database, how a device learns of changes (Chapter 31's realtime path), and what happens to a chunk nobody uses any more; compare it with Jordan has no life's Dropbox and Magic Pocket videos and AlgoMaster's Design Google Drive.
+
+<details><summary>Answer</summary>
+
+Split files into chunks of a few MB and name each by its hash, like the lab's thumbnails: the client hashes its chunks first and asks which ones the server lacks, so an edit to a big file uploads one chunk, and identical files across users are stored once. A file is a list of chunk hashes, with a version, in a metadata database sharded by user; a device subscribes to its user's change log and pulls new versions. Two edits to one version make a conflict copy rather than a merge. Chunks are reference-counted, or swept by a garbage collector, after a grace period.
+
+</details>
+
+**3. Design drill: Instagram and YouTube.** Design the photo path for Instagram, with Chapter 30's feed: sizes for each screen, a CDN, and what a celebrity's new post does to it. Then design YouTube's upload-to-playback path: transcoding, renditions and the CDN's share of the traffic. Done when each design names its storage, its processing queue and its cache keys, with Chapter 25's numbers for bandwidth; compare them with AlgoMaster's Design Instagram and Design YouTube and Jordan has no life's Netflix + YouTube.
+
+**4. A browser uploader.** Write a page in `public/` that uploads a file with a progress bar, three parts at a time, and resumes after the tab is closed: keep the attachment's id in `localStorage`, and slice the file again from the file picker. Done when a 300 MB upload survives closing the tab at 50%, and your write-up says what the store's CORS rules had to allow.
+
+**5. Garbage collection.** Deleting a note deletes its attachment rows but not their objects, and two attachments can share a thumbnail. Write a sweeper: list the store's keys, keep those the tables still name, and delete the rest that are older than a day. Done when a test shows a deleted note's original and its unshared thumbnails gone, a shared thumbnail kept, and an upload in progress untouched.
+
+<details><summary>Answer</summary>
+
+It's mark and sweep: mark every key the tables name (originals, thumbnails, and uploads in progress), list the store by prefix, and sweep the unmarked. The grace period matters because the listing and the tables are read at different moments: an object written just after the marking would otherwise be swept while its row is being written. A thumbnail shared by two attachments is marked while either still exists, so no reference count is needed.
+
+</details>
+
+## Write-up
+
+In `notes/ch36.md`, write three things. First, the path of an attachment's bytes, from the file picker to a cache hit at the edge, as a numbered list in your own words. Second, why a presigned URL, a content-hashed name and a signature left out of the cache key each make the system cheaper or safer. Third, what your Step 6 showed: the headers on a miss and a hit, and what changed when you changed the signature.
+
+## At work
+
+For a feature at work that stores or serves user files:
+
+1. Find whether uploads go through an app server or straight to storage, and whether a cut-off upload can resume.
+2. Find how files are named, and how long a browser and a CDN may cache them.
+3. Find who can read a file, how that's checked at the edge, and how long a leaked link works.
+
+Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find user files that anyone with a link can read forever, or that are served from the app's own domain without `nosniff`, report it through your team's usual channel, never in this public repo.

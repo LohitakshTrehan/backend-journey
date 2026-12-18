@@ -1,0 +1,30 @@
+# Chapter 36: an S3-compatible object store (SeaweedFS) and a caching edge (nginx) in front of it.
+#   docker compose -f compose.media.yaml up -d --wait
+# The store's S3 API is on localhost:8333, for the app and for presigned uploads. The edge is on
+# localhost:8095. The store's filer, which the edge reads from, is reachable only inside Docker.
+services:
+  s3:
+    image: chrislusf/seaweedfs:4.58
+    command: server -dir=/data -s3 -s3.config=/etc/seaweedfs/s3.json
+    ports:
+      - "127.0.0.1:8333:8333"
+    volumes:
+      - media-data:/data
+      - ./deploy/seaweedfs-s3.json:/etc/seaweedfs/s3.json:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:8888/"]
+      interval: 2s
+      retries: 30
+  edge:
+    image: nginx:alpine
+    environment:
+      EDGE_SECRET: ${EDGE_SECRET:-dev-edge-secret}
+    volumes:
+      - ./deploy/nginx-edge.conf.template:/etc/nginx/templates/default.conf.template:ro
+    ports:
+      - "127.0.0.1:8095:80"
+    depends_on:
+      s3:
+        condition: service_healthy
+volumes:
+  media-data:

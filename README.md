@@ -10,8 +10,8 @@ My path from frontend engineer to owning features across the whole stack: backen
 ```
 book/            the book, one Markdown file per chapter, plus its diagrams
 labs/            standalone labs, one folder per chapter (Chapters 1, 2, 14, 16 to 25, 29 to 31 and 33 to 35)
-notes-app/       the app that grows from Chapter 3 on: Parts I and II, Chapter 15 (in Go) and Chapters 26 to 28, 32 and 35
-starters/        files to add to notes-app when you reach Chapters 4 to 13, 15, 26 to 28, 32 and 35
+notes-app/       the app that grows from Chapter 3 on: Parts I and II, Chapter 15 (in Go) and Chapters 26 to 28, 32, 35 and 36
+starters/        files to add to notes-app when you reach Chapters 4 to 13, 15, 26 to 28, 32, 35 and 36
 notes/           your write-ups (ch01.md, ch02.md, ...) and your L6 work log
 tools/           scripts that export the living book to book/ and check it (you don't need them)
 ```
@@ -26,7 +26,7 @@ tools/           scripts that export the living book to book/ and check it (you 
 
 ## Progress
 
-Chapters 1 to 35 are written: tick a chapter's box when you finish it. Chapters 36 to 60 (the rest of Part IV, and Parts V to VII) come later; [Start here](book/00-start-here.md) lists them all.
+Chapters 1 to 36 are written: tick a chapter's box when you finish it. Chapters 37 to 60 (the rest of Part IV, and Parts V to VII) come later; [Start here](book/00-start-here.md) lists them all.
 
 ## Part I progress
 
@@ -74,3 +74,4 @@ Chapters 1 to 35 are written: tick a chapter's box when you finish it. Chapters 
 - [ ] 33 · Bookings and flash sales: no oversell, holds that expire
 - [ ] 34 · Payments and ledgers: double entry, retries and reconciliation
 - [ ] 35 · Search and autocomplete: inverted indexes, BM25 and an index fed by events
+- [ ] 36 · Media upload and CDN: presigned uploads, thumbnails and a caching edge

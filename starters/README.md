@@ -110,4 +110,12 @@ cp -R starters/ch32/. notes-app/
 cp -R starters/ch35/. notes-app/
 ```
 
+**Chapter 36** adds the `attachments/` module with its starters, migration `006_attachments.sql`, a Compose file that runs SeaweedFS and an nginx edge, their configs in `deploy/`, and the tests. You add an optional `attachments` option to `createApp` in `app.mjs`, and the router to `server.mjs`, as the chapter shows. Nine of its tests need the media stack, and run only with `MEDIA_TESTS=1`:
+
+```bash
+cp -R starters/ch36/. notes-app/
+cd notes-app && npm install @aws-sdk/client-s3@3.1193.0 @aws-sdk/s3-request-presigner@3.1193.0 sharp@0.35.6
+docker compose -f compose.media.yaml up -d --wait
+```
+
 Each chapter in the book says which of these files are complete and which you finish.

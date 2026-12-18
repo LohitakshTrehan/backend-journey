@@ -46,7 +46,8 @@ This folder is a Markdown snapshot of the living book at https://claude.ai/artif
   33. [Bookings and flash sales: no oversell, holds that expire](part-4-system-design/33-bookings-and-flash-sales.md)
   34. [Payments and ledgers: double entry, retries and reconciliation](part-4-system-design/34-payments-and-ledgers.md)
   35. [Search and autocomplete: inverted indexes, BM25 and an index fed by events](part-4-system-design/35-search-and-autocomplete.md)
+  36. [Media upload and CDN: presigned uploads, thumbnails and a caching edge](part-4-system-design/36-media-upload-and-cdn.md)
 
-Chapters 36 to 39 of Part IV, and Parts V to VII (Chapters 40 to 60), are not written yet. [Start here](00-start-here.md) lists them all.
+Chapters 37 to 39 of Part IV, and Parts V to VII (Chapters 40 to 60), are not written yet. [Start here](00-start-here.md) lists them all.
 
 Known gaps and corrections: [ERRATA.md](ERRATA.md).

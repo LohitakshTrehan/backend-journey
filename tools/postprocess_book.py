@@ -48,6 +48,7 @@ DIAGRAMS = {
     'A sale passes the gate, then Postgres decides': 'ch33-sale-path.png',
     'The ledger records a top-up only when it is sure': 'ch34-top-up.png',
     'A reindex builds the next generation beside the live one': 'ch35-reindex.png',
+    'The bytes go straight to the store': 'ch36-media.png',
 }
 
 
@@ -148,6 +149,7 @@ LINKS = {
             ('33 \u00b7 Bookings and flash sales', '33-bookings-and-flash-sales.md'),
             ('34 \u00b7 Payments and ledgers', '34-payments-and-ledgers.md'),
             ('35 \u00b7 Search and autocomplete', '35-search-and-autocomplete.md'),
+            ('36 \u00b7 Media upload and CDN', '36-media-upload-and-cdn.md'),
         ]
     ],
 }
