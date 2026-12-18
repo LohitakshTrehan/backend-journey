@@ -24,7 +24,9 @@ const user = (name) => `${name}-${(userNumber += 1)}`;
 
 before(async () => {
   databaseUrl = await freshDatabase('ch31');
-  pool = new pg.Pool({ connectionString: databaseUrl, max: 10 });
+  // A connection not free within 5 seconds is an error, not a wait: an append that takes a second
+  // connection inside its transaction (pool.query instead of client.query) fails instead of hanging.
+  pool = new pg.Pool({ connectionString: databaseUrl, max: 10, connectionTimeoutMillis: 5000 });
   await migrate(pool);
   store = createStore(pool);
   ({ prefix, cleanup } = await testRedis());
@@ -38,16 +40,39 @@ after(async () => {
   await B?.close();
   await cleanup?.();
   await pool?.end();
-});
+}, { timeout: 15_000 });
 
 function later(close) {
   closers.push(close);
 }
 
+// A raw socket that sends a heartbeat every 100 ms, as a client would, so the server's sweep never
+// drops it for silence however slowly a test runs. (The presence test opens one that stops.)
 async function socket(server, name) {
   const s = await rawSocket(server.url, name);
-  later(() => s.close());
+  const beat = setInterval(() => s.ws.readyState === 1 && s.send({ type: 'heartbeat' }), 100);
+  later(() => {
+    clearInterval(beat);
+    s.close();
+  });
   return s;
+}
+
+// A pool that fails the next query whose SQL includes `match`, once: a database error on cue.
+function flakyPool() {
+  const failNext = [];
+  return {
+    failNext: (match) => failNext.push(match),
+    connect: () => pool.connect(),
+    query(text, values) {
+      const i = failNext.findIndex((match) => text.includes(match));
+      if (i >= 0) {
+        failNext.splice(i, 1);
+        return Promise.reject(new Error('connection terminated unexpectedly (on cue)'));
+      }
+      return pool.query(text, values);
+    },
+  };
 }
 
 function client(options) {
@@ -81,7 +106,8 @@ test('store: each conversation numbers its own messages 1, 2, 3', T, async () =>
     { conversationId: one, seq: 1, senderId: ann, clientMsgId: 'c1', body: 'hello', sentAt: 'string' },
   );
   assert.equal((await store.append({ conversationId: one, senderId: bo, clientMsgId: 'c1', body: 'hi' })).message.seq, 2, 'another sender may reuse a clientMsgId');
-  assert.equal((await store.append({ conversationId: two, senderId: ann, clientMsgId: 'c2', body: 'x' })).message.seq, 1, 'each conversation counts from 1');
+  const elsewhere = await store.append({ conversationId: two, senderId: ann, clientMsgId: 'c1', body: 'x' });
+  assert.deepEqual([elsewhere.duplicate, elsewhere.message.conversationId, elsewhere.message.seq], [false, two, 1], 'each conversation counts from 1, and a clientMsgId belongs to its conversation: the same id in another one is a new message');
   assert.equal((await store.append({ conversationId: one, senderId: ann, clientMsgId: 'c3', body: 'y' })).message.seq, 3);
   assert.deepEqual(seqsOf(await store.since(one, 1)), [2, 3]);
   assert.deepEqual(seqsOf(await store.since(one, 0, 2)), [1, 2]);
@@ -131,7 +157,9 @@ test('servers: a message reaches its members on both servers, and the sender get
   assert.equal((await annTab.next('message')).seq, 1, 'and her other tab, on the same server');
   await sleep(200);
   assert.deepEqual(cyA.of('message'), [], 'someone outside the conversation gets nothing');
-  assert.equal(boB.of('message').length, 1, 'bo gets it once');
+  for (const [who, s] of [['bo', boB], ["ann's first socket", annA], ["ann's other device", annB], ["ann's other tab", annTab]]) {
+    assert.equal(s.of('message').length, 1, `${who} gets it once`);
+  }
 });
 
 test('servers: a message from outside the conversation is refused and not stored', T, async () => {
@@ -184,28 +212,97 @@ test("servers: one connection's messages keep their order, and a retry keeps its
   assert.equal((await store.since(id, 0)).length, 30, 'still stored once');
 });
 
-test('presence: online while heartbeats arrive, offline soon after they stop', T, async () => {
+test('servers: the ack goes out only after the message is published', T, async () => {
+  const [ann, bo] = [user('ann'), user('bo')];
+  const id = await store.createConversation('lost ack', [ann, bo]);
+  const boB = await socket(B, bo);
+  let published = null;
+  // A server whose hook, just before the ack, checks that the message has already reached Bo on
+  // server B, then cuts Ann off: the ack is lost, as when her Wi-Fi drops.
+  const C = await startServer({
+    pool, redisUrl: TEST_REDIS_URL, prefix, serverId: 'C', presenceTtlMs: TTL,
+    hooks: {
+      async beforeAck({ message, ws }) {
+        published = await waitFor(() => boB.of('message').some((m) => m.seq === message.seq), 'the message to reach bo', 1000)
+          .then(() => 'yes', () => 'no');
+        ws.terminate();
+      },
+    },
+  });
+  later(() => C.close());
+  const annC = await socket(C, ann);
+  annC.send({ type: 'send', conversationId: id, clientMsgId: 'lost', body: 'did it arrive?' });
+  await waitFor(() => published, 'onSend to call hooks.beforeAck before the ack');
+  assert.equal(published, 'yes', 'when beforeAck runs, the message has already been published to the other server');
+  await sleep(100);
+  assert.deepEqual(annC.of('ack'), [], 'the hook cut the connection, so no ack arrived');
+  const annA = await socket(A, ann);
+  annA.send({ type: 'send', conversationId: id, clientMsgId: 'lost', body: 'did it arrive?' });
+  assert.equal((await annA.next('ack')).seq, 1, 'sent again, it gets its first seq');
+  assert.equal((await store.since(id, 0)).length, 1, 'and is stored once');
+});
+
+test('servers: an error names the request it answers, and a retry then succeeds', T, async () => {
+  const ann = user('ann');
+  const id = await store.createConversation('errors', [ann]);
+  const flaky = flakyPool();
+  const F = await startServer({ pool: flaky, redisUrl: TEST_REDIS_URL, prefix, serverId: 'F', presenceTtlMs: TTL });
+  later(() => F.close());
+  const annF = await socket(F, ann);
+  flaky.failNext('seq > $2'); // the next history read fails
+  annF.send({ type: 'sync', conversationId: id, afterSeq: 0 });
+  assert.deepEqual(await annF.next('error'), { type: 'error', code: 'internal', conversationId: id }, "a failed sync's error names its conversation");
+  annF.send({ type: 'sync', conversationId: id, afterSeq: 0 });
+  assert.deepEqual(await annF.next('synced'), { type: 'synced', conversationId: id, seq: 0 }, 'the next sync works');
+  flaky.failNext('SELECT user_id FROM members'); // fails after the append has committed
+  annF.send({ type: 'send', conversationId: id, clientMsgId: 'e1', body: 'stored, then an error' });
+  assert.deepEqual(await annF.next('error'), { type: 'error', code: 'internal', clientMsgId: 'e1' }, "a failed send's error names its clientMsgId");
+  annF.send({ type: 'send', conversationId: id, clientMsgId: 'e1', body: 'stored, then an error' });
+  assert.equal((await annF.next('ack')).seq, 1, 'sent again, it gets the seq it was stored with');
+  assert.equal((await store.since(id, 0)).length, 1, 'stored once');
+});
+
+test('presence: online while heartbeats arrive, offline one TTL after the last', T, async () => {
   const [ann, eve, nobody] = [user('ann'), user('eve'), user('nobody')];
-  const eveB = await socket(B, eve);
-  const beat = setInterval(() => eveB.send({ type: 'heartbeat' }), 100);
-  let annA;
+  const annA = await socket(A, ann);
+  const ask = async (userIds) => {
+    annA.send({ type: 'presence', userIds });
+    return (await annA.next('presence')).online;
+  };
+  annA.send({ type: 'presence', requestId: 'r1', userIds: [] });
+  assert.deepEqual(await annA.next('presence'), { type: 'presence', requestId: 'r1', online: {} }, 'asking about nobody answers {}, with the requestId it was asked with');
+  const eveB = await rawSocket(B.url, eve); // not socket(): this test decides when eve's heartbeats stop
+  later(() => eveB.close());
+  // Heartbeats every 130 ms, which doesn't divide the 400 ms TTL, for three TTLs: eve must be online
+  // every time we look.
+  const beat = setInterval(() => eveB.send({ type: 'heartbeat' }), 130);
+  const samples = [];
   try {
-    await sleep(TTL * 2);
-    annA = await socket(A, ann);
-    const annBeat = setInterval(() => annA.ws.readyState === 1 && annA.send({ type: 'heartbeat' }), 100);
-    later(() => clearInterval(annBeat)); // a socket silent for the TTL is dropped: ann's stays alive
-    annA.send({ type: 'presence', userIds: [eve, nobody] });
-    assert.deepEqual((await annA.next('presence')).online, { [eve]: true, [nobody]: false }, 'heartbeats keep eve online, past the TTL');
+    const until = Date.now() + 3 * TTL;
+    while (Date.now() < until) {
+      samples.push((await ask([eve, nobody]))[eve]);
+      await sleep(25);
+    }
   } finally {
     clearInterval(beat);
   }
-  const stopped = Date.now();
+  const offline = samples.filter((online) => !online).length;
+  assert.equal(offline, 0, `eve was offline in ${offline} of ${samples.length} looks while her heartbeats arrived every 130 ms`);
+  assert.deepEqual(await ask([nobody]), { [nobody]: false }, 'someone who never connected is offline');
+  // A last heartbeat, then a presence request on eve's own socket: one connection's frames are
+  // handled in order, so when its answer arrives, the last heartbeat's key has been set.
+  eveB.send({ type: 'heartbeat' });
+  eveB.send({ type: 'presence', userIds: [eve] });
+  await eveB.next('presence');
+  const last = Date.now();
+  let after;
+  while (after === undefined && Date.now() - last < 5 * TTL) {
+    if (!(await ask([eve]))[eve]) after = Date.now() - last;
+    else await sleep(10);
+  }
+  assert.ok(after !== undefined, `eve still online ${5 * TTL} ms after her last heartbeat: the key must expire after the TTL`);
+  assert.ok(after >= TTL - 150 && after <= TTL + 300, `eve went offline ${after} ms after her last heartbeat; the key should last the ${TTL} ms TTL`);
   await waitFor(() => B.connections(eve) === 0, 'B drops the silent socket', 3000);
-  await waitFor(async () => {
-    annA.send({ type: 'presence', userIds: [eve] });
-    return (await annA.next('presence')).online[eve] === false;
-  }, 'eve offline', 3000);
-  assert.ok(Date.now() - stopped >= TTL - 50, `eve went offline ${Date.now() - stopped} ms after her last heartbeat, before the ${TTL} ms TTL`);
 });
 
 // --- The client, against a fake server ---------------------------------------------------------
@@ -279,6 +376,7 @@ test('client: after a lost connection it sends unacked messages again and catche
   const ids = one.of('send').map((f) => f.clientMsgId);
   assert.equal(new Set(ids).size, 2, 'each message has its own clientMsgId');
   one.ws.terminate(); // the connection dies before either ack
+  const asked = c.presence(['bo']); // asked while the connection dies: it must be asked again
   const two = await second.connection(1);
   await waitFor(() => two.of('send').length === 2 && two.of('sync').length === 1, 'resends and a sync on the next server');
   assert.deepEqual(two.of('send').map((f) => [f.clientMsgId, f.body]), [[ids[0], 'hello'], [ids[1], 'again']], 'the same ids, in the same order');
@@ -289,6 +387,73 @@ test('client: after a lost connection it sends unacked messages again and catche
   two.push({ type: 'error', code: 'not_a_member', clientMsgId: ids[1] });
   await assert.rejects(again, (err) => err.code === 'not_a_member', 'a refused message rejects');
   await waitFor(() => two.of('heartbeat').length >= 2, 'heartbeats on the new connection');
+  const askedAgain = await waitFor(() => two.of('presence')[0], 'the presence request asked again on the new connection');
+  const askedCy = c.presence(['cy']);
+  const cyFrame = await waitFor(() => two.of('presence')[1], 'a second presence request');
+  assert.deepEqual([askedAgain.userIds, cyFrame.userIds], [['bo'], ['cy']]);
+  two.push({ type: 'presence', requestId: cyFrame.requestId, online: { cy: false } }); // answered out of order
+  two.push({ type: 'presence', requestId: askedAgain.requestId, online: { bo: true } });
+  assert.deepEqual(await asked, { bo: true }, 'each answer goes to the request that asked');
+  assert.deepEqual(await askedCy, { cy: false });
+});
+
+test('client: a reconnect syncs every joined conversation, and stats count what happened', T, async () => {
+  const first = await fakeServer();
+  const second = await fakeServer();
+  later(() => first.close());
+  later(() => second.close());
+  const c = client({ urls: [first.url, second.url], userId: 'ann' });
+  await c.ready();
+  const one = await first.connection(1);
+  c.join('7');
+  c.join('9'); // joined, and nothing received yet
+  one.push({ type: 'message', conversationId: '7', seq: 1, senderId: 'bo', body: 'hi' });
+  one.push({ type: 'synced', conversationId: '7', seq: 1 });
+  await waitFor(() => c.stats.delivered === 1, 'stats.delivered to count the message handed on');
+  one.push({ type: 'message', conversationId: '7', seq: 3, senderId: 'bo', body: 'after a gap' });
+  await waitFor(() => c.stats.gaps === 1, 'stats.gaps to count the gap');
+  one.ws.terminate(); // ann has sent nothing, so nothing is pending
+  const two = await second.connection(1);
+  await waitFor(() => two.of('sync').length === 2, 'a sync for each joined conversation, even with nothing to resend');
+  assert.deepEqual(two.of('sync').map((f) => [f.conversationId, f.afterSeq]).sort(), [['7', 1], ['9', 0]]);
+});
+
+test('client: an error that might pass is tried again, and only a refusal ends a message or a sync', T, async () => {
+  const fake = await fakeServer();
+  later(() => fake.close());
+  const received = [];
+  const c = client({ urls: [fake.url], userId: 'ann', onMessage: (m) => received.push(m.seq) });
+  await c.ready();
+  const conn = await fake.connection(1);
+  const msg = (seq) => conn.push({ type: 'message', conversationId: '7', seq, senderId: 'bo', body: `${seq}` });
+  c.join('7');
+  await waitFor(() => conn.of('sync').length === 1, 'a sync');
+  conn.push({ type: 'error', code: 'internal', conversationId: '7' }); // the server's database blinked
+  await waitFor(() => conn.of('sync').length === 2, 'the failed sync tried again');
+  for (const seq of [1, 2, 2]) msg(seq);
+  conn.push({ type: 'synced', conversationId: '7', seq: 2 });
+  msg(3);
+  await waitFor(() => received.length >= 3, 'the messages after the retried sync');
+  await sleep(50);
+  assert.deepEqual(received, [1, 2, 3], 'each seq once, in order: the conversation goes on after a failed sync');
+  const hello = c.send('7', 'hello');
+  await waitFor(() => conn.of('send').length === 1, 'the send');
+  const { clientMsgId } = conn.of('send')[0];
+  conn.push({ type: 'error', code: 'internal', clientMsgId }); // perhaps after it was stored
+  await waitFor(() => conn.of('send').length === 2, 'the message sent again after an internal error');
+  assert.equal(conn.of('send')[1].clientMsgId, clientMsgId, 'with the same clientMsgId');
+  conn.push({ type: 'ack', clientMsgId, conversationId: '7', seq: 4 });
+  assert.deepEqual(await hello, { seq: 4, clientMsgId });
+  const outsider = c.send('8', 'let me in');
+  await waitFor(() => conn.of('send').length === 3, 'the second send');
+  conn.push({ type: 'error', code: 'not_a_member', clientMsgId: conn.of('send')[2].clientMsgId });
+  await assert.rejects(outsider, (err) => err.code === 'not_a_member', 'a refusal rejects');
+  c.join('8');
+  await waitFor(() => conn.of('sync').some((f) => f.conversationId === '8'), "a sync of '8'");
+  conn.push({ type: 'error', code: 'not_a_member', conversationId: '8' });
+  await sleep(300);
+  assert.equal(conn.of('send').length, 3, 'a refused message is not sent again');
+  assert.equal(conn.of('sync').filter((f) => f.conversationId === '8').length, 1, 'nor is a refused sync');
 });
 
 // --- Both together -----------------------------------------------------------------------------
@@ -302,7 +467,11 @@ test('end to end: three clients on two servers each see every message once, in o
   );
   await Promise.all(clients.map((c) => c.ready()));
   clients.forEach((c) => c.join(id));
-  const acks = await Promise.all(clients.flatMap((c, i) => range(1, 40).map((k) => c.send(id, `${names[i]} ${k}`))));
+  const acks = await within(
+    Promise.all(clients.flatMap((c, i) => range(1, 40).map((k) => c.send(id, `${names[i]} ${k}`)))),
+    15_000,
+    () => `${clients.reduce((n, c) => n + c.unacked(), 0)} of the 120 messages never acked`,
+  );
   assert.deepEqual(acks.map((a) => a.seq).sort((x, y) => x - y), range(1, 120), 'acks carry seqs 1 to 120');
   for (const name of names) {
     await waitFor(() => inbox.get(name).length === 120, `${name} gets all 120`);
@@ -340,7 +509,7 @@ test('end to end: a server process dies, and no message is lost or doubled', T, 
   const fayBeat = setInterval(() => fayA.ws.readyState === 1 && fayA.send({ type: 'heartbeat' }), 100);
   later(() => clearInterval(fayBeat));
   const sends = range(1, 20).map((k) => annClient.send(id, `m${k}`));
-  await sends[0];
+  await within(sends[0], 10_000, () => "ann's first message never acked, with both servers up");
   pa.child.kill('SIGKILL'); // server A dies with some of ann's messages in flight
   const acks = await within(Promise.all(sends), 15_000, () => `${annClient.unacked()} of ann's 20 messages never acked`);
   assert.ok(annClient.stats.reconnects >= 1, 'ann reconnected');

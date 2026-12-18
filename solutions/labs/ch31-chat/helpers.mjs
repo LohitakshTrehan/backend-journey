@@ -75,7 +75,7 @@ export async function rawSocket(url, user) {
         if (i < 0) return null;
         read = i + 1;
         return frames[i];
-      }, `a ${type} frame for ${user}`, ms);
+      }, `a frame of type ${type} for ${user}`, ms);
     },
     close: () => ws.terminate(),
   };
