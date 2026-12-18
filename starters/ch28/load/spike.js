@@ -1,13 +1,16 @@
 // A spike test (Chapter 28): steady traffic, then a sudden jump, as when a match turns, then back down.
 // Reads arrive at BASE a second, jump to PEAK in 5 seconds, hold, and fall back; writes, the requests
 // users care most about, arrive at WRITES a second throughout. A 503 is a shed request, not a failure:
-// the summary counts them by priority. Usage, from notes-app/, against a seeded database:
+// the summary counts them by priority, and http_req_failed leaves them out. Usage, from notes-app/, against a seeded database:
 //   k6 run load/spike.js
 // Optional: BASE_URL (default http://localhost:8080), BASE (requests a second, default 100), PEAK (600),
 //   HOLD (how long the peak lasts, default 40s), WRITES (20), USERS (50), LOAD_PASSWORD.
 import http from 'k6/http';
 import { check, fail } from 'k6';
 import { pickTag } from './tags.js';
+
+// A 503 is an expected answer, so http_req_failed counts only real failures: dropped connections, 502s, 504s.
+http.setResponseCallback(http.expectedStatuses({ min: 200, max: 399 }, 503));
 
 const URL = __ENV.BASE_URL || 'http://localhost:8080';
 const BASE = Number(__ENV.BASE || 100);

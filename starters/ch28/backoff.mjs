@@ -12,26 +12,47 @@ export function backoffDelay(attempt, { baseMs = 200, capMs = 20_000, random = M
 // Retry-After, in milliseconds: either a number of seconds, or an HTTP date (RFC 9110). Null if the
 // header is missing or unreadable.
 export function retryAfterMs(value, now = Date.now()) {
-  // TODO (Chapter 28): null for a missing header; whole seconds ("3") times 1000; otherwise Date.parse
-  // it, and return the milliseconds from now until then (0 if that's past), or null if it isn't a date.
+  // TODO (Chapter 28): null for a missing header; whole seconds ("3") times 1000. Otherwise it should be
+  // a date, which starts with the day's name: return null unless it starts with three letters. Date.parse
+  // it, adding " GMT" when it doesn't end with GMT (the asctime form has no zone, and means GMT), and
+  // return the milliseconds from now until then (0 if that's past), or null if it isn't a date.
   return null;
+}
+
+// A wait that ends early, with the signal's reason, if the caller aborts.
+export function pause(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason);
+    const stop = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', stop);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', stop, { once: true });
+  });
 }
 
 const RETRY_STATUSES = new Set([429, 502, 503, 504]);
 // Methods that RFC 9110 defines as idempotent: sending one twice has the effect of sending it once.
 const IDEMPOTENT = new Set(['GET', 'HEAD', 'OPTIONS', 'PUT', 'DELETE']);
 
-// fetch, retried up to `retries` times on 429, 502, 503, 504 or a network error. Only an idempotent
-// request is retried, or one with an Idempotency-Key header (Chapter 10), because a POST that failed
-// with no answer may already have run. Each wait is the server's Retry-After, if it sent one, plus
-// full jitter. Returns the last response, or throws the last network error.
-export async function fetchWithRetry(url, init = {}, { retries = 3, baseMs = 200, capMs = 20_000, random = Math.random, now = Date.now, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), fetch: send = fetch } = {}) {
+// fetch, retried up to `retries` times on 429, 502, 503, 504 or a network error: the default of 2 makes
+// three attempts in all. Only an idempotent request is retried, or one with an Idempotency-Key header
+// (Chapter 10), because a POST that failed with no answer may already have run. Each wait is the
+// server's Retry-After, if it sent one, up to capMs, plus full jitter. A request the caller aborts
+// stops at once. Returns the last response, or throws the last network error.
+export async function fetchWithRetry(url, init = {}, { retries = 2, baseMs = 200, capMs = 20_000, random = Math.random, now = Date.now, sleep = pause, fetch: send = fetch } = {}) {
   // TODO (Chapter 28): a loop over attempts 0, 1, 2 ...
-  // - Call send(url, init); a throw is a network error.
+  // - Call send(url, init); a throw is a network error, unless init.signal is aborted: then the caller
+  //   cancelled the request, so throw at once.
   // - Return the response (or throw the error) when it succeeded, when the request isn't retryable
   //   (not in IDEMPOTENT and no Idempotency-Key header), or when attempt has reached `retries`.
   //   RETRY_STATUSES and network errors are what failed.
-  // - Otherwise cancel the response's body, and sleep for retryAfterMs(its Retry-After header, now()),
-  //   or 0 if there was none, plus backoffDelay(attempt, { baseMs, capMs, random }).
+  // - Otherwise cancel the response's body, and sleep(ms, init.signal) for retryAfterMs(its Retry-After
+  //   header, now()), or 0 if there was none, but no more than capMs, plus
+  //   backoffDelay(attempt, { baseMs, capMs, random }).
   return send(url, init);
 }

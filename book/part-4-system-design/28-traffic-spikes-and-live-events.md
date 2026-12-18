@@ -44,8 +44,8 @@ The lab uses three levels for the notes app:
 | Priority | Requests | Why |
 | --- | --- | --- |
 | Critical | Signing in, and every write | Someone is waiting to get in, or to save their work |
-| Normal | Reading one note | Someone is waiting to read it, but a retry costs them little |
-| Low | Lists, searches by tag, imports, job status, static files | They can be retried, or wait for a quieter moment |
+| Normal | Reading one note, or who you're signed in as | Someone is waiting to read it, but a retry costs them little |
+| Low | Lists, searches by tag, imports (Chapter 7's and Chapter 9's), job status, static files | They can be retried, or wait for a quieter moment |
 
 At most `limit` requests run at once in each copy. A request over the limit either waits in its priority's queue or is shed at once with 503 and `Retry-After`. When a slot frees, it goes to the oldest waiter of the highest priority. Low-priority requests never wait: their queue holds 0. And `reserved` slots are kept for critical requests, so a flood of cheap reads can't take every slot. Stripe does the same across its fleet: its fleet usage load shedder keeps a fraction of capacity for critical requests, such as creating charges, and refuses other requests over their share.
 
@@ -82,7 +82,7 @@ Chapter 13's `nginx.conf` says `proxy_next_upstream error timeout http_502 http_
 Two ways to make them agree:
 
 - **Don't list `http_503`**, the lab's choice for its spike config. Example: a shed request goes straight back to the client, with its `Retry-After`. Pros: shedding stays cheap, and clients learn the server is busy. Cons: if only one copy is busy and another is idle, the client is refused anyway.
-- **Keep `http_503`, and set `max_fails=0`** on the upstream. Example: a request shed by a busy copy is retried on the next one. Pros: an uneven load evens out. Cons: when every copy is busy, each refused request costs every copy a little work, and `max_fails=0` also stops nginx from noticing a copy that has really died.
+- **Keep `http_503`, and set `max_fails=0`** on the upstream. Example: a `GET` shed by a busy copy is retried on the next one. A `POST` isn't, unless `proxy_next_upstream` also lists `non_idempotent`. Pros: an uneven load evens out. Cons: when every copy is busy, each refused request costs every copy a little work, and `max_fails=0` also stops nginx from noticing a copy that has really died.
 
 The same spike found nginx's own limit: 512 connections per worker by default, and Chapter 13's config keeps it. Each proxied request holds two connections, one from the client and one to a copy. The spike config raises it to 4,096. Whatever the load balancer, check its connection limits and what it counts as a failure before a spike does it for you.
 
@@ -93,9 +93,9 @@ A refused request is only half the story: what the client does next decides whet
 - **At once.** Example: a "try again" button, or a loop with no wait. Pros: none worth having. Cons: a refused crowd returns immediately, and a server at its limit gets more load the harder it struggles: a retry storm.
 - **After a fixed delay.** Example: wait 1 second, every time. Pros: simple. Cons: everyone refused in the same second retries in the same second, so the spike comes back as waves.
 - **Exponential backoff.** Example: wait 0.2, then 0.4, then 0.8 seconds. Pros: a long outage gets ever fewer retries. Cons: a crowd refused together still retries together, only later.
-- **Exponential backoff with jitter**, the lab's choice. Example: wait a random time between 0 and 0.2, then 0.4, then 0.8 seconds. Pros: the crowd spreads out. AWS's study of the variants found that "full jitter" (a random wait from 0 to the exponential ceiling) made about as many calls as "equal jitter" and fewer than "decorrelated jitter", and did the least work, though it took slightly longer. Cons: an unlucky client waits longer than it had to.
+- **Exponential backoff with jitter**, the lab's choice. Example: wait a random time between 0 and 0.2, then 0.4, then 0.8 seconds. Pros: the crowd spreads out. AWS's study of the variants found that "full jitter" (a random wait from 0 to the exponential ceiling) did the least work: slightly less than "equal jitter", which also took much longer, and less than "decorrelated jitter", which finished slightly sooner. Cons: an unlucky client waits longer than it had to.
 
-The lab's `fetchWithRetry` waits for the server's `Retry-After`, if it sent one, plus full jitter, and the server's shedding middleware picks `Retry-After` at random from 1 to 3 seconds. Two more rules keep retries safe. Retry only what's safe to repeat: methods that HTTP defines as idempotent (`GET`, `PUT`, `DELETE`), or a `POST` with Chapter 10's `Idempotency-Key`. And limit how much a client retries at all. Google's SRE book describes a retry budget of 3 attempts per request, which alone can still grow the load to almost 3 times in the worst case. A second limit, retries for at most 10% of each client's requests, brings that down to about 1.1 times.
+The lab's `fetchWithRetry` waits for the server's `Retry-After`, if it sent one, plus full jitter, and the server's shedding middleware picks `Retry-After` at random from 1 to 3 seconds. It never waits longer than `capMs` (20 seconds), whatever `Retry-After` says, and stops at once when its caller aborts. Two more rules keep retries safe. Retry only what's safe to repeat: methods that HTTP defines as idempotent (`GET`, `HEAD`, `OPTIONS`, `PUT` and `DELETE`), or a `POST` with Chapter 10's `Idempotency-Key`. And limit how much a client retries at all. Google's SRE book describes a retry budget of three attempts per request, the helper's default of 2 retries, which alone can still grow the load to almost 3 times in the worst case. A second limit, retries for at most 10% of each client's requests, brings that down to about 1.1 times.
 
 ## Degrade: the panic switch
 
@@ -121,7 +121,7 @@ Shedding protects the server you have. Scaling gives you a bigger one, and the q
 
 **Reactive scaling.** Measure the load, and add capacity when it rises.
 
-- Example: Kubernetes' Horizontal Pod Autoscaler checks every 15 seconds, and scales up at once, by up to 4 pods or double the count every 15 seconds. The lab's scaler ran the same way against Docker Compose, checking every 15 seconds. In the spike, it saw the rise about 15 seconds after it began, and its new copies answered their first request 11 seconds after that. That's 1 second to start the container, 2 seconds for Node to listen, and the rest waiting for nginx, which looks up the copies in Docker's DNS every 10 seconds. With 30 seconds of peak, the new copies arrived with about 9 seconds of it left.
+- Example: Kubernetes' Horizontal Pod Autoscaler checks every 15 seconds, and scales up at once, by up to 4 pods or double the count every 15 seconds. The lab's scaler ran the same way against Docker Compose, checking every 15 seconds. In the spike, it saw the rise about 15 seconds after it began, and its new copies answered their first request 11 seconds after that. The container had started after 1 second and Node was listening after 2; the rest was waiting for nginx, which looks up the copies in Docker's DNS every 10 seconds. With 30 seconds of peak, the new copies arrived with about 9 seconds of it left.
 - Pros: no forecast needed, and quiet days cost less.
 - Cons: always late, and the first minutes of a spike hit the old fleet. Hotstar measured about a minute to boot a server and 90 seconds to react, while viewers arrived at over a million a minute. It didn't use AWS's auto scaling groups for matches, citing errors when the cloud had no spare capacity, one instance type per group, and the size of each step.
 
@@ -169,7 +169,7 @@ A surge during the step-down gets every copy back at once, because scaling up ne
 - **DDIA** chapter 8, "Timeouts and Unbounded Delays", page 281-284. Chapter 11, "Messaging Systems", page 441-446, on what to do when producers outrun consumers: drop, buffer or push back.
 - **AlgoMaster** System Design Interviews: [Design Live Comments](https://algomaster.io/learn/system-design-interviews/design-live-comments). Microservices: [Bulkhead Pattern](https://algomaster.io/learn/microservices/bulkhead-pattern). System Design: [Cache Warming](https://algomaster.io/learn/system-design/cache-warming) and [Cache Stampede](https://algomaster.io/learn/system-design/cache-stampede).
 - **Jordan has no life:** [Content Delivery Networks - You Need Them](https://www.youtube.com/watch?v=h5YK640kwXY).
-- **Free:** AWS Builders' Library, [Using load shedding to avoid overload](https://builder.aws.com/content/3Eun1EEyX6p2e3VYNyRLSJzLuMV/using-load-shedding-to-avoid-overload) and [Timeouts, retries, and backoff with jitter](https://builder.aws.com/content/3EumjoZascWd1oZiEgL8ORlv3qE/timeouts-retries-and-backoff-with-jitter). Kubernetes' [Horizontal Pod Autoscaling](https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/). Netflix's [concurrency-limits](https://github.com/Netflix/concurrency-limits). nginx's [ngx\_http\_upstream\_module](https://nginx.org/en/docs/http/ngx_http_upstream_module.html), for `max_fails` and `fail_timeout`.
+- **Free:** AWS Builders' Library, [Using load shedding to avoid overload](https://builder.aws.com/content/3Eun1EEyX6p2e3VYNyRLSJzLuMV/using-load-shedding-to-avoid-overload) and [Timeouts, retries, and backoff with jitter](https://builder.aws.com/content/3EumjoZascWd1oZiEgL8ORlv3qE/timeouts-retries-and-backoff-with-jitter). AWS's Architecture Blog, [Exponential Backoff and Jitter](https://aws.amazon.com/blogs/architecture/exponential-backoff-and-jitter/), the study the lesson cites. Kubernetes' [Horizontal Pod Autoscaling](https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/). Netflix's [concurrency-limits](https://github.com/Netflix/concurrency-limits). nginx's [ngx\_http\_upstream\_module](https://nginx.org/en/docs/http/ngx_http_upstream_module.html), for `max_fails` and `fail_timeout`.
 
 ## Lab
 
@@ -182,7 +182,7 @@ cp -R starters/ch28/. notes-app/
 The copy adds these files and replaces none:
 
 - `concurrency-limit.mjs`: `acquire`, `admitNext` and the `concurrencyLimit` middleware, which you write; `defaultPriority` and the rest, complete
-- `backoff.mjs`: `backoffDelay`, `retryAfterMs` and `fetchWithRetry`, which you write
+- `backoff.mjs`: `backoffDelay`, `retryAfterMs` and `fetchWithRetry`, which you write, and `pause`, a wait that ends early when its caller aborts, complete
 - `scaler.mjs`: `decide`, which you write; `floorAt` and `warn`, complete
 - `scale.mjs`, `load/spike.js`, `compose.spike.yaml` and `deploy/nginx-spike.conf`, complete
 - `test/ch28.test.mjs`, 19 tests. They need neither Postgres nor Redis, and the scaler's run on simulated time
@@ -259,7 +259,7 @@ export function concurrencyLimit({ limiter, priorityOf = defaultPriority, retryA
 }
 ```
 
-Release on `close`, not `finish`: `close` fires both when the response is done and when the client goes away, and a slot held by a client that left is a slot lost for good. Then add the option to `createApp` in `app.mjs`, and use it right after `/health`, so a health check is never shed and nothing else runs before it:
+Release on `close`, not `finish`: `close` fires both when the response is done and when the client goes away, and a slot held by a client that left is a slot lost for good. Then add the option to `createApp` in `app.mjs`, and use it right after `/health`, so a health check is never shed and no other route runs before it. Only the app's light middlewares run first: security headers, the request log, the CSRF check, and `express.json()`, which parses a body of up to 100 KB:
 
 ```js
 export function createApp({ store, auth, log = console.log, allowedOrigins = [], queue = null, idempotency = null, telemetry = null, rateLimit = null, concurrency = null }) {
@@ -267,7 +267,7 @@ export function createApp({ store, auth, log = console.log, allowedOrigins = [],
 
 ```js
   app.get('/health', (req, res) => res.json({ ok: true }));
-  if (concurrency) app.use(concurrency); // Chapter 28: shed load before doing any work for it
+  if (concurrency) app.use(concurrency); // Chapter 28: shed load before any route but /health
 ```
 
 In `server.mjs`, import it and build it from `CONCURRENCY_LIMIT`, off when that's unset or 0:
@@ -305,25 +305,30 @@ export function backoffDelay(attempt, { baseMs = 200, capMs = 20_000, random = M
 // Retry-After, in milliseconds: either a number of seconds, or an HTTP date (RFC 9110). Null if the
 // header is missing or unreadable.
 export function retryAfterMs(value, now = Date.now()) {
-  // TODO (Chapter 28): null for a missing header; whole seconds ("3") times 1000; otherwise Date.parse
-  // it, and return the milliseconds from now until then (0 if that's past), or null if it isn't a date.
+  // TODO (Chapter 28): null for a missing header; whole seconds ("3") times 1000. Otherwise it should be
+  // a date, which starts with the day's name: return null unless it starts with three letters. Date.parse
+  // it, adding " GMT" when it doesn't end with GMT (the asctime form has no zone, and means GMT), and
+  // return the milliseconds from now until then (0 if that's past), or null if it isn't a date.
   return null;
 }
 ```
 
 ```js
-// fetch, retried up to `retries` times on 429, 502, 503, 504 or a network error. Only an idempotent
-// request is retried, or one with an Idempotency-Key header (Chapter 10), because a POST that failed
-// with no answer may already have run. Each wait is the server's Retry-After, if it sent one, plus
-// full jitter. Returns the last response, or throws the last network error.
-export async function fetchWithRetry(url, init = {}, { retries = 3, baseMs = 200, capMs = 20_000, random = Math.random, now = Date.now, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), fetch: send = fetch } = {}) {
+// fetch, retried up to `retries` times on 429, 502, 503, 504 or a network error: the default of 2 makes
+// three attempts in all. Only an idempotent request is retried, or one with an Idempotency-Key header
+// (Chapter 10), because a POST that failed with no answer may already have run. Each wait is the
+// server's Retry-After, if it sent one, up to capMs, plus full jitter. A request the caller aborts
+// stops at once. Returns the last response, or throws the last network error.
+export async function fetchWithRetry(url, init = {}, { retries = 2, baseMs = 200, capMs = 20_000, random = Math.random, now = Date.now, sleep = pause, fetch: send = fetch } = {}) {
   // TODO (Chapter 28): a loop over attempts 0, 1, 2 ...
-  // - Call send(url, init); a throw is a network error.
+  // - Call send(url, init); a throw is a network error, unless init.signal is aborted: then the caller
+  //   cancelled the request, so throw at once.
   // - Return the response (or throw the error) when it succeeded, when the request isn't retryable
   //   (not in IDEMPOTENT and no Idempotency-Key header), or when attempt has reached `retries`.
   //   RETRY_STATUSES and network errors are what failed.
-  // - Otherwise cancel the response's body, and sleep for retryAfterMs(its Retry-After header, now()),
-  //   or 0 if there was none, plus backoffDelay(attempt, { baseMs, capMs, random }).
+  // - Otherwise cancel the response's body, and sleep(ms, init.signal) for retryAfterMs(its Retry-After
+  //   header, now()), or 0 if there was none, but no more than capMs, plus
+  //   backoffDelay(attempt, { baseMs, capMs, random }).
   return send(url, init);
 }
 ```
@@ -378,7 +383,7 @@ The seed took a minute in the reference's run. Now spike it with the limit off, 
 BASE=100 PEAK=1600 HOLD=30s k6 run load/spike.js
 ```
 
-k6's summary shows the 99th percentile for each priority, and counts the 503s. Then turn the limit on, which recreates the copies, and run the same spike:
+k6's summary shows the 99th percentile for each priority, and counts the 503s. The script tells k6 that a 503 is an expected answer, so its `http_req_failed` line counts only real failures: dropped connections, 502s and 504s. Then turn the limit on, which recreates the copies, and run the same spike:
 
 ```bash
 CONCURRENCY_LIMIT=16 docker compose -f compose.yaml -f compose.spike.yaml up -d --wait --no-deps app
@@ -401,13 +406,13 @@ Run the spike again, and watch its log: the load, the decision and its reason ev
 curl -X POST 'http://127.0.0.1:8090/warn?copies=6&seconds=300'
 ```
 
-To time the new copies, find each one's first request in its log with `docker compose logs app`, and compare it with the scaler's decision. Last, give the scaler a schedule: copy the example in `scale.mjs`'s header into a file, with a start a few minutes from now, and pass its name as the scaler's argument. Stop the stack with `docker compose down` when you're done.
+To time the new copies, find each one's first request in its log with `docker compose logs app`, and compare it with the scaler's decision. Last, give the scaler a schedule: copy the example in `scale.mjs`'s header into a file, with short times: a start 3 minutes from now, an end 5 minutes after that, `leadMinutes` of 1 and `graceMinutes` of 2, and pass its name as the scaler's argument. Stop the stack with `docker compose down` when you're done.
 
 ## Break it
 
 1. **Release on `finish`.** In the middleware, release the slot on `res.on('finish')` instead of `close`. `requests whose clients give up free their slots` fails with `the running one gave its slot back` and `1 !== 0`: a client that went away left its slot taken, for good. Lose enough of them in a spike, and the copy refuses everything.
-2. **Let low priority wait.** In `createConcurrencyLimit`'s defaults, give `low` a queue of 50. `a low-priority request is shed at once when there is no free slot` fails with `Overloaded: overloaded: low request shed, waited too long`: the request waited 100 ms for nothing, then was shed anyway.
-3. **Let nginx count 503 as failure.** Put `http_503` back into `proxy_next_upstream` in `deploy/nginx-spike.conf`, recreate nginx, and spike with the limit on. In the reference's run, 56,870 of 62,400 requests (91%) answered 502, writes included, and nginx logged `no live upstreams while connecting to upstream`.
+2. **Let low priority wait.** In `createConcurrencyLimit`'s defaults, give `low` a queue of 50. `a low-priority request is shed at once when there is no free slot` fails with `The validation function is expected to return "true". Received false`, and below it `Caught error:` and `Overloaded: overloaded: low request shed, waited too long`: the request waited 100 ms for nothing, then was shed anyway.
+3. **Let nginx count 503 as failure.** Put `http_503` back into `proxy_next_upstream` in `deploy/nginx-spike.conf`, recreate nginx with `docker compose -f compose.yaml -f compose.spike.yaml up -d --force-recreate --no-deps nginx`, and spike with the limit on. In the reference's run, 56,870 of 62,400 requests (91%) answered 502, writes included, and nginx logged `no live upstreams while connecting to upstream`.
 4. **Spike Chapter 13's nginx.** Mount Chapter 13's `nginx.conf` instead of the spike config, and spike with the limit off. In the reference's run, 27% of requests failed: k6 logged `Request Failed` with `EOF`, and nginx logged `512 worker_connections are not enough` 5,385 times.
 
 ## Check
@@ -424,7 +429,7 @@ Because the queue grows every second that requests arrive faster than they're se
 
 <details><summary>Answer</summary>
 
-Going to the front helps only when a slot comes free. If low-priority requests hold every slot, a critical one waits until one finishes, which can be a long time if those requests are slow. Reserved slots mean a critical request can always start at once, however many cheaper requests arrived first. The cost is that low-priority requests can never use those slots, even when no critical request needs them.
+Going to the front helps only when a slot comes free. If low-priority requests hold every slot, a critical one waits until one finishes, which can be a long time if those requests are slow. Reserved slots mean a critical request can start at once, however many cheaper requests arrived first, unless other critical requests already hold every slot. The cost is that low-priority requests can never use those slots, even when no critical request needs them.
 
 </details>
 

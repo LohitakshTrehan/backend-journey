@@ -77,11 +77,12 @@ export function createConcurrencyLimit({ limit, reserved = 0, maxWaitMs = 100, q
 }
 
 // Which priority a request of the notes app gets. Signing in and writing are critical: someone is
-// waiting to get in or to save their work. Reading one note is normal. Lists, searches by tag, job
-// status, imports and static files are low: they can be retried, or wait for a quieter moment.
+// waiting to get in or to save their work, and a CORS preflight (OPTIONS) goes with the write it asks
+// about. Reading one note, or who you're signed in as, is normal. Lists, searches by tag, job status,
+// imports (Chapter 7's and Chapter 9's) and static files are low: they can be retried, or wait.
 export function defaultPriority(req) {
-  if (req.path.startsWith('/auth/')) return 'critical';
-  if (req.path.startsWith('/imports') || req.path.startsWith('/jobs')) return 'low';
+  if (req.path.startsWith('/auth/')) return req.method === 'GET' ? 'normal' : 'critical';
+  if (req.path.startsWith('/imports') || req.path.startsWith('/jobs') || req.path === '/notes/import') return 'low';
   if (req.method !== 'GET' && req.method !== 'HEAD') return 'critical';
   if (/^\/notes\/[^/]+$/.test(req.path)) return 'normal';
   return 'low';
