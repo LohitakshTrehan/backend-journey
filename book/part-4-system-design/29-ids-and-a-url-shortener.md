@@ -75,7 +75,7 @@ No scheme has every property. A random ID is unguessable but not sorted; a time-
 
 ![A Snowflake ID: 41 bits of time, 10 of worker, 12 of sequence](../images/ch29-layout.png)
 
-None of these orders events by what caused what. A worker with a slow clock gives a later event a smaller ID, and so do two servers with blocks handed out at different times (Ref: DDIA: chapter 9 page 344-345). Snowflake's order is only approximate for the same reason (Ref: DDIA: chapter 8 page 295). When an effect must sort after its cause, use a logical clock, such as Chapter 23's Lamport timestamps. When every node must agree on one order as it happens, you need a single leader or consensus, as Chapter 23's log did, and their costs.
+Only the database counter orders events by what caused what, because one server hands out every number; none of the others does. A worker with a slow clock gives a later event a smaller ID, and so do two servers with blocks handed out at different times (Ref: DDIA: chapter 9 page 344-345). Snowflake's order is only approximate for the same reason (Ref: DDIA: chapter 8 page 295). When an effect must sort after its cause, use a logical clock, such as Chapter 23's Lamport timestamps. When every node must agree on one order as it happens, you need a single leader or consensus, as Chapter 23's log did, and their costs.
 
 ## Worker IDs
 
@@ -86,7 +86,7 @@ A Snowflake generator is only as unique as its worker ID: two processes with the
 - **From the machine.** Example: the low 10 bits of the server's IP address. Pros: nothing to store. Cons: two machines can share those bits, and a collision makes duplicate IDs silently.
 - **Leased from a coordinator**, the lab's choice. Example: at startup, a process claims a free number in Redis with `SET ... NX` and a TTL, renews it every few seconds, and gives it back when it stops. Pros: automatic, works with any number of copies up to 1,024, and a crashed process's number comes back after its TTL. Cons: Redis is on the startup path, and the lease can be lost.
 
-Losing the lease is the subtle part. DDIA's own example of a process pause is a lease. A node checks that its lease is valid, then pauses, for garbage collection or because its virtual machine was suspended, and wakes up after the lease has expired, when another node may hold it (Ref: DDIA: chapter 8 page 295-296). The lab defends against it three ways. The lease is valid until the time of its last renewal plus four fifths of the TTL, a margin for clock differences and pauses. A renewal that finds the key gone or taken ends the lease at once. And the generator checks the lease before every ID. A pause just after that check does no harm, because the ID carries the time of the check, which is earlier than any ID the next holder can make, as long as the two machines' clocks agree within the margin. In the lab's run, a process frozen with `kill -STOP` for 12 seconds, past its 10-second TTL, logged `lost worker ID 365: ids: the worker ID's lease was lost` the moment it woke, and exited.
+Losing the lease is the subtle part. DDIA's own example of a process pause is a lease. A node checks that its lease is valid, then pauses, for garbage collection or because its virtual machine was suspended, and wakes up after the lease has expired, when another node may hold it (Ref: DDIA: chapter 8 page 295-297). The lab defends against it three ways. The lease is valid until the time of its last renewal plus four fifths of the TTL, a margin for pauses and for clocks that disagree, Redis's included: Redis times the key's expiry with its own clock. A renewal that finds the key gone or taken ends the lease at once. And the generator checks the lease before every ID, against both of Go's clock readings: the monotonic one can stop while the machine is suspended, but the time of day keeps counting, so a lease that ran out during a suspend reads as expired. A pause just after that check does no harm, because the ID carries the time of the check, which is earlier than any ID the next holder can make, as long as the two machines' clocks agree within the margin. In the lab's run, a process frozen with `kill -STOP` for 12 seconds, past its 10-second TTL, logged `lost worker ID 365: ids: the worker ID's lease was lost` the moment it woke, and exited.
 
 A lease in one Redis isn't proof against every failure. If Redis fails over and loses the write that recorded a lease, two processes can hold the same worker ID. Chapter 22 explained why a lock needs a fencing token, and Chapter 23 built a lock service on consensus. Where duplicate IDs would be costly, take worker IDs from a consensus store such as etcd or ZooKeeper instead.
 
@@ -113,12 +113,17 @@ A shortener turns `https://example.com/a/very/long/path?with=parameters` into `h
 
 - **A hash of the URL.** Example: take the first 7 base-62 characters of the URL's SHA-256. Pros: no state to make a code, and the same URL always gets the same code. Cons: two different URLs can share 7 characters, so every new code needs a check and a fallback; and two users shortening the same URL share one code, so neither gets their own statistics or can delete it alone.
 - **An ID, encoded in base 62.** Example: a Snowflake ID in base 62 is at most 11 characters; a database counter needs only 7 characters for its first 3.5 trillion links. Pros: unique without any check. Cons: a counter's codes are sequential, so anyone can count your links or walk through them; a Snowflake's are long and reveal when they were made. Shuffling a counter's bits with a reversible function hides the order and keeps the codes short.
-- **Random characters, checked.** Example: pick 7 random characters and insert them with a unique constraint, trying again on a clash. With 6 billion links stored, a new random code clashes about 0.17% of the time. Pros: short, unguessable, and no coordination beyond the insert. Cons: an extra attempt now and then, more often as the space fills.
+- **Random characters, checked.** Example: pick 7 random characters and insert them with a unique constraint, trying again on a clash. With 6 billion links stored, a new random code clashes about 0.17% of the time. Pros: short, impossible to count or walk through, and no coordination beyond the insert. They resist counting, not guessing: with 6 billion links stored, about 1 random guess in 590 finds one, so private links need longer codes. Cons: an extra attempt now and then, more often as the space fills.
 - **A pool of codes made ahead.** Example: a key-generation service fills a table with unused random codes, and each server takes 1,000 at a time. Pros: the write path does no checking. Cons: another service to run, and codes held by a server that crashes are lost, which costs nothing but space.
 
 **How to redirect.** `301 Moved Permanently` lets browsers and caches remember the redirect, so later clicks may never reach you. `302 Found` (or `307`) isn't cached unless you say so, so every click comes back: that costs more, but lets you count clicks and change or disable a link later. Choose 302 when you need either; a 301 is the cheaper choice for links that never change.
 
-**Where to store it.** The data is one lookup by code, read far more often than written: a key-value store, or Postgres with the code as primary key. Spread across shards by a hash of the code (Ref: DDIA: chapter 6 page 203-205), with Chapter 8's cache in front for the hot links, and a CDN (Chapter 36) at the edge for the hottest.
+**Where to store it.** The data is one lookup by code, read far more often than written. Two choices:
+
+- **A key-value store**, such as DynamoDB or Cassandra (Chapter 17). Example: the code is the partition key and the long URL the value. Pros: a lookup by key at any size, with sharding built in. Cons: listing one user's links needs a second table or index, and it's another system to run.
+- **Postgres**, with the code as primary key. Example: `links (code, url, owner_id, created_at, expires_at)`. Pros: the team already runs it, and a user's links are one more index. Cons: one primary takes every write, so at 6 billion rows it needs shards (Chapter 20).
+
+Either way, spread the links across shards by a hash of the code (Ref: DDIA: chapter 6 page 203-205), put Chapter 8's cache in front for the hot links, and a CDN (Chapter 36) at the edge for the hottest.
 
 **The rest of the design.** Custom codes (`sho.rt/launch`) need the same uniqueness check. Expiry is a column, or a TTL. Abuse needs checks against lists of malicious sites, and Chapter 27's rate limits per user. Counting clicks belongs off the redirect path, as an event to a separate service (Chapter 26), so a slow analytics database never slows a redirect. Hard problem 1 builds it.
 
@@ -144,11 +149,11 @@ A shortener turns `https://example.com/a/very/long/path?with=parameters` into `h
 
 ## Lab
 
-The lab is a Go module in `labs/ch29-ids/` (module `ids`, with go-redis v9.22, the last release that supports Go 1.25). Its tests need Redis, as Chapter 27's did, on `TEST_REDIS_URL` (default `redis://localhost:6379`), and give each run a key prefix of its own:
+The lab is a Go module in `labs/ch29-ids/` (module `ids`, with go-redis v9.22, the last release that supports Go 1.25). Its tests need Redis, as Chapter 27's did, on `TEST_REDIS_URL` (default `redis://localhost:6379`), and give each run a key prefix of its own. Each command has `-timeout 60s`, so a `Next` that never returns fails within a minute, not Go's default of 10:
 
 ```bash
 cd labs/ch29-ids
-go test ./...
+go test -timeout 60s ./...
 ```
 
 The starter has these files:
@@ -190,7 +195,7 @@ func (g *Generator) Next() (ID, error) {
 ```
 
 ```bash
-go test -race -run 'Layout|Increase|Sequence|Step|Concurrent|Workers|Epoch' ./...
+go test -race -timeout 60s -run 'Layout|Increase|Sequence|Step|Concurrent|Workers|Epoch' ./...
 ```
 
 <details><summary>Hint 1: one loop, three ways round it</summary>
@@ -201,7 +206,7 @@ The loop only goes round again after a sleep: when the clock stepped back a litt
 
 <details><summary>Hint 2: how long to sleep for a full millisecond</summary>
 
-Until the next millisecond starts: `Epoch.Add(time.Duration(g.last+1) * time.Millisecond).Sub(now)`. The test's fake clock is frozen at the start of a millisecond, so it checks that the sleep is exactly 1 ms.
+Until the next millisecond starts: `Epoch.Add(time.Duration(g.last+1) * time.Millisecond).Sub(now)`. The test's fake clock stands 0.3 ms into a millisecond, so it checks that the sleep is 0.7 ms, not a whole one.
 
 </details>
 
@@ -219,7 +224,7 @@ func (id ID) MarshalJSON() ([]byte, error) {
 ```
 
 ```bash
-go test -run JSON ./...
+go test -timeout 60s -run JSON ./...
 ```
 
 The test takes an ID made 30 days after the epoch, with sequence 1, checks that a float64 can't hold it exactly, and that it survives a round trip through JSON.
@@ -277,8 +282,8 @@ func (l *Lease) Renew(ctx context.Context) error {
 ```
 
 ```bash
-go test -race -run 'Acquire|Renew|Release|Lease|KeepAlive|Losing' ./...
-go test -race -count=3 ./...
+go test -race -timeout 60s -run 'Acquire|Renew|Release|Lease|KeepAlive|Losing' ./...
+go test -race -timeout 60s -count=3 ./...
 ```
 
 The lease tests use real time with short TTLs (200 to 400 ms), and the whole suite takes about 3 seconds.
@@ -316,7 +321,7 @@ In the reference's run, the moment it woke it logged `lost worker ID 365: ids: t
 
 ## Break it
 
-1. **Forget the sequence's limit.** In `Next`, never wait for a full sequence: replace `g.seq == MaxSequence` with `false`. Four tests fail, among them `TestFullSequenceWaitsForTheNextMillisecond`, with `the 4,097th ID = {Time:2026-01-01 00:00:05 +0000 UTC Worker:3 Sequence:0}, want the next millisecond with sequence 0`. Sequence 4,096 carried into the worker bits and turned worker 2 into worker 3, and `TestTwoWorkersNeverCollide` shows the result: `workers 1 and 2 both made ID 29360132096`.
+1. **Forget the sequence's limit.** In `Next`, never wait for a full sequence: replace `g.seq == MaxSequence` with `false`. With `go test -timeout 60s ./...`, four tests fail, among them `TestFullSequenceWaitsForTheNextMillisecond`, with `the 4,097th ID = {Time:2026-01-01 00:00:05 +0000 UTC Worker:3 Sequence:0}, want the next millisecond with sequence 0`. Sequence 4,096 carried into the worker bits and turned worker 2 into worker 3, and `TestTwoWorkersNeverCollide` shows the result: `workers 1 and 2 both made ID 29360132096`.
 2. **Ignore the clock stepping back.** Replace `ms < g.last` with `false`. `TestSmallStepBackIsWaitedOut` fails with `after a 5 ms step back, got 37727776768, not above 37748748288`: the generator went back in time with the clock. `TestLargeStepBackIsRefused` fails with `Next after a 1 s step back: err = <nil>, want ErrClockMovedBackwards`.
 3. **Renew without the token.** Make the renew script a plain `PEXPIRE`. `TestRenewKeepsTheLeaseAndExpiryFreesIt` fails with `A renewing after B took the worker ID: err = <nil>, want ErrLeaseLost`: A's renewal extended B's key, and A would go on making IDs with B's worker ID.
 4. **Send numbers to JavaScript.** Make `MarshalJSON` write the digits without quotes. `TestIDsTravelAsJSONStrings` fails with `JSON = {"id":10871635968004097}, want {"id":"10871635968004097"}: as a string, so a browser can't round it`. In Node, `JSON.parse("10871635968004097")` gives 10871635968004096.
@@ -359,7 +364,7 @@ Waiting holds the generator's lock, so every caller waits too. Five milliseconds
 
 <details><summary>Answer</summary>
 
-Random codes, checked by a unique insert, for most shorteners: 7 characters give 3.5 trillion codes, they're unguessable, every user gets their own code for the same URL, and clashes are rare and cheap to retry. A hash makes equal URLs share a code, which breaks per-user statistics and deletion, and still needs a clash check. A plain counter gives the shortest codes but lets anyone enumerate every link, unless you shuffle its bits; that's worth it when codes must be as short as possible.
+Random codes, checked by a unique insert, for most shorteners: 7 characters give 3.5 trillion codes, nobody can count or walk through them, every user gets their own code for the same URL, and clashes are rare and cheap to retry. A hash makes equal URLs share a code, which breaks per-user statistics and deletion, and still needs a clash check. A plain counter gives the shortest codes but lets anyone enumerate every link, unless you shuffle its bits; that's worth it when codes must be as short as possible.
 
 </details>
 
@@ -369,7 +374,7 @@ Random codes, checked by a unique insert, for most shorteners: 7 characters give
 
 **2. Block allocation.** Write a second generator that reserves blocks of 1,000 numbers from Postgres (one `UPDATE ... RETURNING` per block) and hands them out locally. Done when 8 goroutines on 3 generators make 100,000 unique numbers with 100 or so round trips to the database, and your write-up compares its numbers' order and gaps with Snowflake's, after you restart one generator halfway.
 
-**3. UUIDv7 against Snowflake in an index.** Insert 1 million rows keyed by UUIDv4, by UUIDv7 and by Snowflake IDs into three Postgres tables, and compare the time to insert, the size of each primary key index, and how many index pages a range query by time reads. Done when your write-up has the table, and explains what RFC 9562 means by poor index locality using your numbers.
+**3. UUIDv7 against Snowflake in an index.** Insert 1 million rows keyed by UUIDv4, by UUIDv7 and by Snowflake IDs into three Postgres tables, and compare the time to insert, the size of each primary key index, and how many index pages a range query by time reads. Postgres 16 has no function for UUIDv7, so make them in Go, with `github.com/google/uuid`'s `NewV7`. Done when your write-up has the table, and explains what RFC 9562 means by poor index locality using your numbers.
 
 **4. Keep the old time.** Add a third answer to a clock that steps back: keep using the last millisecond, with its sequence, until the clock catches up, and refuse only when that millisecond's 4,096 IDs run out. Done when a test steps the fake clock back 2 seconds and still gets increasing IDs, and your write-up says what the IDs' times claim during those 2 seconds, and who could be misled by it.
 

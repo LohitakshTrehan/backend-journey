@@ -67,8 +67,8 @@ func main() {
 	})
 	mux.HandleFunc("GET /decode/{id}", func(w http.ResponseWriter, r *http.Request) {
 		n, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-		if err != nil {
-			http.Error(w, "an ID is a decimal number", http.StatusBadRequest)
+		if err != nil || n < 0 {
+			http.Error(w, "an ID is a decimal number, 0 or more", http.StatusBadRequest)
 			return
 		}
 		writeJSON(w, ids.ID(n))
