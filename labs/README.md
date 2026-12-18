@@ -18,7 +18,7 @@ Standalone labs, one folder per chapter. Each holds starter files and their test
 | [`ch24-truetime/`](ch24-truetime/) | 24 · Reading the Google papers | Spanner's TrueTime in a simulation: clock intervals, commit wait, and reads as of a timestamp |
 | [`ch25-estimation/`](ch25-estimation/) | 25 · A method for system design | A tested back-of-the-envelope estimator, a checker for estimate documents, and a way to measure what one request costs |
 | [`ch29-ids/`](ch29-ids/) | 29 · IDs and a URL shortener | A Snowflake-style ID generator in Go, with worker IDs leased from Redis and an answer to clocks that step back |
-| [`ch30-feed/`](ch30-feed/) | 30 · News feed and fanout | Fan-out on write and on read behind one interface, on Postgres and Redis, measured on a follower graph with a celebrity of 100,000 followers |
+| [`ch30-feed/`](ch30-feed/) | 30 · News feed and fan-out | Fan-out on write and on read behind one interface, on Postgres and Redis, measured on a follower graph with a celebrity of 100,000 followers |
 | [`ch31-chat/`](ch31-chat/) | 31 · Chat and realtime | A WebSocket chat on two servers joined by Redis pub/sub, with a gapless sequence per conversation in Postgres, presence from heartbeats, and a client that resends and drops repeats |
 | [`ch33-bookings/`](ch33-bookings/) | 33 · Bookings and flash sales | 1,000 buyers race for 100 seats: the oversell, then a row lock, a conditional update and a unique constraint, compared; holds that expire, and a Redis gate for a flash sale |
 | [`ch34-ledger/`](ch34-ledger/) | 34 · Payments and ledgers | A double-entry ledger whose transfers are safe to retry, card top-ups through a fake provider whose webhooks come late, twice and out of order, and reconciliation against its settlement file |

@@ -68,7 +68,7 @@ Chapters 1 to 34 are written: tick a chapter's box when you finish it. Chapters 
 - [ ] 27 · A rate limiter: buckets, windows and where the limit lives
 - [ ] 28 · Traffic spikes and live events: shedding, limits and scaling ahead
 - [ ] 29 · IDs and a URL shortener: Snowflake, UUIDs and short codes
-- [ ] 30 · News feed and fanout: pushing posts, pulling them, and celebrities
+- [ ] 30 · News feed and fan-out: pushing posts, pulling them, and celebrities
 - [ ] 31 · Chat and realtime: WebSockets, ordering and presence
 - [ ] 32 · Notifications: watches, retries and the dead-letter queue
 - [ ] 33 · Bookings and flash sales: no oversell, holds that expire

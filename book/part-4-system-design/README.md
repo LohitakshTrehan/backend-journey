@@ -9,7 +9,7 @@ Part IV is about designing whole systems: estimating the load, drawing service b
 | [27 · Rate limiter](27-rate-limiter.md) | 6–8 | 29 |
 | [28 · Traffic spikes and live events](28-traffic-spikes-and-live-events.md) | 8–10 | 30 |
 | [29 · IDs and a URL shortener](29-ids-and-a-url-shortener.md) | 6–8 | 31 |
-| [30 · News feed and fanout](30-news-feed-and-fanout.md) | 6–8 | 32 |
+| [30 · News feed and fan-out](30-news-feed-and-fan-out.md) | 6–8 | 32 |
 | [31 · Chat and realtime](31-chat-and-realtime.md) | 6–8 | 33 |
 | [32 · Notifications](32-notifications.md) | 6–8 | 34 |
 | [33 · Bookings and flash sales](33-bookings-and-flash-sales.md) | 6–8 | 35 |

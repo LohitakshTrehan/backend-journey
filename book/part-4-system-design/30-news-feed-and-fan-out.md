@@ -1,4 +1,4 @@
-# 30 · News feed and fanout: pushing posts, pulling them, and celebrities
+# 30 · News feed and fan-out: pushing posts, pulling them, and celebrities
 
 A home feed is everyone you follow merged together, newest first, and the design question is when to do the merge: when a post is written, or when a feed is read. You'll build both behind one interface on Postgres and Redis, then measure them on a follower graph with one celebrity of 100,000 followers.
 

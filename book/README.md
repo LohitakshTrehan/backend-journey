@@ -40,7 +40,7 @@ This folder is a Markdown snapshot of the living book at https://claude.ai/artif
   27. [A rate limiter: buckets, windows and where the limit lives](part-4-system-design/27-rate-limiter.md)
   28. [Traffic spikes and live events: shedding, limits and scaling ahead](part-4-system-design/28-traffic-spikes-and-live-events.md)
   29. [IDs and a URL shortener: Snowflake, UUIDs and short codes](part-4-system-design/29-ids-and-a-url-shortener.md)
-  30. [News feed and fanout: pushing posts, pulling them, and celebrities](part-4-system-design/30-news-feed-and-fanout.md)
+  30. [News feed and fan-out: pushing posts, pulling them, and celebrities](part-4-system-design/30-news-feed-and-fan-out.md)
   31. [Chat and realtime: WebSockets, ordering and presence](part-4-system-design/31-chat-and-realtime.md)
   32. [Notifications: watches, retries and the dead-letter queue](part-4-system-design/32-notifications.md)
   33. [Bookings and flash sales: no oversell, holds that expire](part-4-system-design/33-bookings-and-flash-sales.md)

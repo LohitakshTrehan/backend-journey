@@ -141,7 +141,7 @@ LINKS = {
             ('27 \u00b7 Rate limiter', '27-rate-limiter.md'),
             ('28 \u00b7 Traffic spikes and live events', '28-traffic-spikes-and-live-events.md'),
             ('29 \u00b7 IDs and a URL shortener', '29-ids-and-a-url-shortener.md'),
-            ('30 \u00b7 News feed and fanout', '30-news-feed-and-fanout.md'),
+            ('30 \u00b7 News feed and fan-out', '30-news-feed-and-fan-out.md'),
             ('31 \u00b7 Chat and realtime', '31-chat-and-realtime.md'),
             ('32 \u00b7 Notifications', '32-notifications.md'),
             ('33 \u00b7 Bookings and flash sales', '33-bookings-and-flash-sales.md'),
