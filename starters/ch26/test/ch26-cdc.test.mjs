@@ -79,6 +79,7 @@ async function until(check, what, ms = 10_000) {
     await sleep(20);
   }
 }
+const slotActive = async () => (await pool.query('SELECT active FROM pg_replication_slots WHERE slot_name = $1', [slot])).rows[0]?.active;
 const confirmedLsn = async () => (await pool.query('SELECT confirmed_flush_lsn::text AS lsn FROM pg_replication_slots WHERE slot_name = $1', [slot])).rows[0]?.lsn;
 
 test('the CDC relay publishes each committed write, in commit order, without touching the table', { skip, timeout: 30_000 }, async () => {
@@ -140,6 +141,7 @@ test('a transaction is acknowledged only once it is published, so a failure send
   try {
     await store.create({ title: 'Retried', body: '', ownerId: ADA.id });
     await until(() => relay.failure() !== null, 'the relay to stop on the failure');
+    await until(async () => !(await slotActive()), 'the failed relay to stop reading, and let go of the slot', 5_000);
     await store.create({ title: 'After', body: '', ownerId: ADA.id }); // a later commit mustn't be acknowledged past the failed one
     await sleep(300);
   } finally {

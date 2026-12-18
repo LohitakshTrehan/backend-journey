@@ -48,7 +48,7 @@ async function until(check, what, ms = 2_000) {
 }
 
 test('at most `limit` requests run at once; the next waits for a free slot', { timeout: 5_000 }, async () => {
-  const limiter = createConcurrencyLimit({ limit: 2, maxWaitMs: 1_000 });
+  const limiter = createConcurrencyLimit({ limit: 2, maxWaitMs: 300 });
   const a = await limiter.acquire('normal');
   await limiter.acquire('normal');
   let third = false;
@@ -64,6 +64,9 @@ test('at most `limit` requests run at once; the next waits for a free slot', { t
   assert.equal(third, true, 'a released slot goes to the waiter');
   a(); // releasing twice frees one slot, not two
   assert.equal(limiter.stats().inFlight, 1);
+  await sleep(350); // past the third request's maxWaitMs: its wait ended when it got its slot
+  assert.deepEqual(limiter.stats().shed, { critical: 0, normal: 0, low: 0 }, 'a request that got a slot is never counted as shed');
+  assert.deepEqual(limiter.stats().admitted, { critical: 0, normal: 3, low: 0 });
 });
 
 test('a freed slot goes to the highest priority first, and in arrival order within a priority', { timeout: 5_000 }, async () => {
@@ -118,6 +121,10 @@ test('a waiter whose client goes away leaves the queue, and every slot comes bac
   controller.abort();
   await assert.rejects(waiting, { name: 'AbortError' });
   assert.equal(limiter.stats().waiting.normal, 0);
+  assert.deepEqual(limiter.stats().shed, { critical: 0, normal: 0, low: 0 }, 'a request whose client left was not shed');
+  const late = limiter.acquire('normal', { signal: AbortSignal.abort() });
+  assert.equal(limiter.stats().waiting.normal, 0, 'a request whose client has already gone never joins the queue');
+  await assert.rejects(late, { name: 'AbortError' });
   release();
   assert.equal(limiter.stats().inFlight, 0);
 });
@@ -158,7 +165,8 @@ test('the notes app sheds low-priority requests first, and still serves writes a
 test('requests whose clients give up free their slots', { timeout: 5_000 }, async () => {
   const { store, open } = gatedStore();
   const limiter = createConcurrencyLimit({ limit: 1, maxWaitMs: 1_000 });
-  const base = await listen(createApp({ store, auth: fakeAuth(), log: () => {}, concurrency: concurrencyLimit({ limiter }) }));
+  const logs = [];
+  const base = await listen(createApp({ store, auth: fakeAuth(), log: (line) => logs.push(String(line)), concurrency: concurrencyLimit({ limiter }) }));
   const running = new AbortController();
   const queued = new AbortController();
   const a = fetch(`${base}/notes/x`, { signal: running.signal }).catch(() => 'aborted');
@@ -175,6 +183,24 @@ test('requests whose clients give up free their slots', { timeout: 5_000 }, asyn
   await until(() => limiter.stats().inFlight === 0, 'the running one gave its slot back');
   open();
   assert.equal((await fetch(`${base}/notes/z`)).status, 404, 'the next request runs');
+  assert.deepEqual(logs.filter((line) => /AbortError|went away/.test(line)), [], 'a client that left is not an error to log');
+  // A limiter can grant a slot just as its client leaves: the middleware gives it straight back.
+  let grant;
+  let signal;
+  let ran = 0;
+  const released = [];
+  const slow = { acquire: (priority, options) => new Promise((resolve) => ((signal = options.signal), (grant = () => resolve(() => released.push(priority))))) };
+  const store2 = { ...createMemoryStore(), get: async () => (ran++, null) };
+  const late = await listen(createApp({ store: store2, auth: fakeAuth(), log: () => {}, concurrency: concurrencyLimit({ limiter: slow }) }));
+  const leaving = new AbortController();
+  const gone = fetch(`${late}/notes/q`, { signal: leaving.signal }).catch(() => 'aborted');
+  await until(() => signal, 'the request asked for a slot');
+  leaving.abort();
+  assert.equal(await gone, 'aborted');
+  await until(() => signal.aborted, 'the server saw its client go');
+  grant();
+  await until(() => released.length === 1, 'a slot granted after its client left came straight back', 500);
+  assert.equal(ran, 0, 'and the route never ran');
 });
 
 test('without the concurrency option, createApp limits nothing', { timeout: 5_000 }, async () => {
@@ -207,6 +233,7 @@ test('backoffDelay is full jitter: random below an exponential ceiling, capped',
   assert.equal(at(0.5, 0), 50);
   assert.equal(at(0.5, 2), 200);
   assert.equal(at(0.999, 10), 999, 'never above the cap');
+  assert.equal(at(0.9999, 10), 999, 'nor at it: rounded down');
   const spread = new Set(Array.from({ length: 200 }, () => backoffDelay(3, { baseMs: 100, capMs: 10_000 })));
   assert.ok(spread.size > 100, 'two clients rarely wait the same time');
   assert.ok([...spread].every((ms) => ms >= 0 && ms < 800));
@@ -260,6 +287,17 @@ test('fetchWithRetry waits at least Retry-After, plus jitter, and gives up after
   const day = async (url, init) => (answers.length === 1 && !waits.length ? new Response('', { status: 503, headers: { 'retry-after': '86400' } }) : send(url, init));
   await fetchWithRetry('http://x/notes', {}, { ...options, fetch: day });
   assert.deepEqual(waits, [20_050], 'a Retry-After of a day waits no more than capMs, plus jitter');
+  // Against a real server: the 503's body is never read, so it's cancelled, which frees its connection.
+  let first = null;
+  let closed = false;
+  const base = await listen(express().get('/x', (req, res) => {
+    if (first) return res.json({ ok: true });
+    first = res;
+    res.on('close', () => (closed = true));
+    res.status(503).set('retry-after', '0').write('a body that never ends');
+  }));
+  assert.equal((await fetchWithRetry(`${base}/x`, {}, { sleep: async () => {} })).status, 200);
+  await until(() => closed, 'the unread 503 body was cancelled, and its response closed', 1_000);
 });
 
 test('fetchWithRetry retries a POST only when it carries an Idempotency-Key', { timeout: 5_000 }, async () => {
@@ -274,6 +312,14 @@ test('fetchWithRetry retries a POST only when it carries an Idempotency-Key', { 
   calls = 0;
   await fetchWithRetry('http://x/notes', { method: 'POST', headers: { 'Idempotency-Key': 'k1' } }, options);
   assert.equal(calls, 4, 'with a key, the server runs it once however often it arrives');
+  for (const headers of [new Headers({ 'Idempotency-Key': 'k2' }), [['idempotency-key', 'k3']], { 'idempotency-key': 'k4' }]) {
+    calls = 0;
+    await fetchWithRetry('http://x/notes', { method: 'POST', headers }, options);
+    assert.equal(calls, 4, `the key counts however the headers are given: ${JSON.stringify([...new Headers(headers)])}`);
+  }
+  calls = 0;
+  await fetchWithRetry('http://x/notes', { method: 'put' }, options);
+  assert.equal(calls, 4, 'a lowercase put is a PUT, so it is retried');
   calls = 0;
   const failing = async () => {
     calls++;
@@ -325,6 +371,8 @@ test('the scaler scales up before a scheduled match, whatever the load', () => {
   const run = simulate(scaler, { from: at(13, 0), to: at(14, 0), load: () => 50 });
   assert.deepEqual(pick(run.atTime(at(13, 29))), { copies: 3, reason: 'minimum' });
   assert.deepEqual(pick(run.atTime(at(13, 30))), { copies: 12, reason: 'scheduled: final' }, '30 minutes ahead');
+  const small = createScaler({ min: 3, max: 10, perCopy: 100, schedule: [final] });
+  assert.deepEqual(small.decide({ now: at(14, 0), current: 3, rps: 50 }), { copies: 10, reason: 'scheduled: final' }, 'never more than max, even for a match');
 });
 
 test('the scaler follows the load up at once, up to max', () => {
@@ -332,6 +380,8 @@ test('the scaler follows the load up at once, up to max', () => {
   assert.deepEqual(scaler.decide({ now: at(15, 0), current: 3, rps: 1_250 }), { copies: 13, reason: 'load' });
   assert.deepEqual(scaler.decide({ now: at(15, 0) + 15_000, current: 13, rps: 5_000 }), { copies: 20, reason: 'load' });
   assert.equal(scaler.decide({ now: at(15, 0) + 30_000, current: 3, rps: 1_201 }).copies, 13, '1,201 a second needs 13 copies of 100, rounded up');
+  const covered = createScaler({ min: 3, max: 20, perCopy: 100 }).decide({ now: at(15, 0), current: 3, rps: 300 });
+  assert.deepEqual(covered, { copies: 3, reason: 'minimum' }, 'load the minimum already covers is not the reason');
   const quick = createScaler({ min: 3, max: 30, perCopy: 100, cooldownMs: 0, stepDownEveryMs: 0, stepDown: 5 });
   assert.equal(quick.decide({ now: at(16, 0), current: 10, rps: 400 }).copies, 5, 'a step of 5');
   assert.equal(quick.decide({ now: at(16, 1), current: 5, rps: 400 }).copies, 4, 'and never below what the load needs');
@@ -347,6 +397,7 @@ test('after a sudden drop, it holds, then steps down slowly, never below the mat
   const steps = run.log.filter((d) => d.now >= at(17, 0) && d.now < at(17, 45)).map((d) => d.copies);
   assert.deepEqual(steps.filter((c, i) => c !== steps[i - 1]), [20, 19, 18, 17, 16, 15, 14, 13, 12], 'one copy every 2 minutes, down to the floor');
   assert.equal(run.atTime(at(17, 44)).copies, 12, 'the floor holds until the grace period ends at 17:45');
+  assert.equal(run.atTime(at(17, 45)).copies, 11, 'and ends at 17:45 exactly');
   assert.equal(run.atTime(at(17, 46)).copies, 11, 'then the steps go on');
   assert.equal(run.copies, 3, 'by 18:30 it is back to the minimum');
   assert.ok(run.log.every((d, i) => i === 0 || d.copies >= run.log[i - 1].copies - 1), 'never more than one copy at a time');
@@ -358,6 +409,12 @@ test('a surge during the step-down gets every copy back at once', () => {
   const run = simulate(scaler, { from: at(13, 0), to: at(18, 0), load });
   assert.ok(run.atTime(at(17, 39)).copies < 20);
   assert.deepEqual(pick(run.atTime(at(17, 40))), { copies: 25, reason: 'load' });
+  // Load that needs every copy again, right after a step, restarts the cooldown.
+  const quick = createScaler({ min: 3, max: 30, perCopy: 100, cooldownMs: MIN, stepDownEveryMs: 2 * MIN });
+  quick.decide({ now: at(18, 0), current: 10, rps: 1_000 });
+  assert.deepEqual(quick.decide({ now: at(18, 1), current: 10, rps: 300 }), { copies: 9, reason: 'stepping down' });
+  quick.decide({ now: at(18, 1) + 15_000, current: 9, rps: 900 });
+  assert.deepEqual(quick.decide({ now: at(18, 1) + 30_000, current: 9, rps: 300 }), { copies: 9, reason: 'cooldown' }, 'the load needed every copy 15 s ago');
 });
 
 test('a warning with seconds to spare scales up at once, and lasts as long as it said', () => {
@@ -370,6 +427,12 @@ test('a warning with seconds to spare scales up at once, and lasts as long as it
   assert.equal(run.atTime(at(15, 11)).copies, 18, 'held for the warning');
   assert.equal(run.atTime(at(15, 12)).copies, 13, 'then down in steps, after its cooldown');
   assert.equal(run.copies, 3);
+  // A warning shorter than the cooldown: the cooldown counts from the scale-up, so the copies stay a while.
+  const brief = createScaler({ min: 3, max: 30, perCopy: 100, cooldownMs: 5 * MIN, stepDownEveryMs: 15_000 });
+  brief.warn({ now: at(16, 0), copies: 18, forMs: 2 * MIN });
+  assert.deepEqual(brief.decide({ now: at(16, 0), current: 5, rps: 300 }), { copies: 18, reason: 'warning' });
+  assert.deepEqual(brief.decide({ now: at(16, 3), current: 18, rps: 300 }), { copies: 18, reason: 'cooldown' }, 'the warning is over, but the scale-up was 3 minutes ago');
+  assert.deepEqual(brief.decide({ now: at(16, 5), current: 18, rps: 300 }), { copies: 17, reason: 'stepping down' });
 });
 
 test('a brief dip in load does not make the scaler flap', () => {

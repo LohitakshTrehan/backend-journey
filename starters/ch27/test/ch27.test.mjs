@@ -219,6 +219,7 @@ test('when Redis is down, the middleware lets requests through, or refuses them 
   const closed = await fetch(`${base}/closed`);
   assert.equal(closed.status, 503);
   assert.equal(closed.headers.get('retry-after'), '1');
+  assert.deepEqual(await closed.json(), { error: { code: 'unavailable', message: 'Try again in a moment.' } });
   const started = Date.now();
   assert.equal((await fetch(`${base}/silent`, { signal: AbortSignal.timeout(2_000) })).status, 200, 'a silent Redis counts as down');
   assert.ok(Date.now() - started < 1_000, `it waited ${Date.now() - started} ms; timeoutMs is 50`);
