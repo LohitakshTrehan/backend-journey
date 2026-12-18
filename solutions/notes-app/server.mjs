@@ -16,6 +16,8 @@ import { createLimiter, loginKey, rateLimit } from './rate-limit.mjs';
 import { createConcurrencyLimit, concurrencyLimit } from './concurrency-limit.mjs';
 import { createS3 } from './attachments/s3.mjs';
 import { attachmentsRouter } from './attachments/routes.mjs';
+import { guardRedis } from './guard-redis.mjs';
+import { createCircuitBreaker } from './resilience.mjs';
 
 const config = loadConfig(); // crashes now, with a clear message, if the environment is wrong
 const otel = startTelemetry({ serviceName: 'notes-app', otlpEndpoint: config.otlpEndpoint });
@@ -32,7 +34,13 @@ if (config.redisUrl) {
   redis = createClient({ url: config.redisUrl, disableOfflineQueue: true }); // fail fast while disconnected
   redis.on('error', (err) => logger.warn(`redis: ${err.message}`)); // without a listener, one Redis error crashes the process
   redis.connect().catch((err) => logger.warn(`redis: ${err.message}`)); // don't wait: the app runs without its cache until Redis answers
-  cache = createCachedStore(store, { redis, log: (message) => logger.warn(message) });
+  // Chapter 38: with REDIS_GUARD=true, a circuit breaker stops the cache from calling a slow or broken Redis.
+  const breaker = createCircuitBreaker({ minimumCalls: 20, onStateChange: (from, to) => logger.warn(`cache breaker: ${from} -> ${to}`) });
+  const cacheRedis = process.env.REDIS_GUARD === 'true' ? guardRedis(redis, { breaker }) : redis;
+  const log = (message) => {
+    if (!message.endsWith('circuit breaker is open')) logger.warn(message); // log the breaker's changes, not each refusal
+  };
+  cache = createCachedStore(store, { redis: cacheRedis, log });
   store = traceCalls(cache, { tracer: otel.tracer, prefix: 'cache' });
 }
 const queue = redis ? createQueue({ redis, log: (message) => logger.info(message) }) : null; // the web server only adds jobs; worker.mjs runs them

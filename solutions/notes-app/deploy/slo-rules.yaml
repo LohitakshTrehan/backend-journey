@@ -1,0 +1,51 @@
+# Chapter 38: the notes app's availability SLO, 99.9% of requests answered without a 5xx over 30 days,
+# as Prometheus rules. The recording rules compute the error ratio over each window the alerts need;
+# the alerts are the SRE workbook's multiwindow, multi-burn-rate alerts. Test them with:
+#   promtool test rules deploy/slo-rules.test.yaml
+groups:
+  - name: notes-slo-ratios
+    rules:
+      - record: notes:http_errors:ratio_rate5m
+        expr: |
+          sum(rate(http_server_request_duration_seconds_count{http_route!="/health", http_response_status_code=~"5.."}[5m]))
+          /
+          sum(rate(http_server_request_duration_seconds_count{http_route!="/health"}[5m]))
+      - record: notes:http_errors:ratio_rate30m
+        expr: |
+          sum(rate(http_server_request_duration_seconds_count{http_route!="/health", http_response_status_code=~"5.."}[30m]))
+          /
+          sum(rate(http_server_request_duration_seconds_count{http_route!="/health"}[30m]))
+      - record: notes:http_errors:ratio_rate1h
+        expr: |
+          sum(rate(http_server_request_duration_seconds_count{http_route!="/health", http_response_status_code=~"5.."}[1h]))
+          /
+          sum(rate(http_server_request_duration_seconds_count{http_route!="/health"}[1h]))
+      - record: notes:http_errors:ratio_rate6h
+        expr: |
+          sum(rate(http_server_request_duration_seconds_count{http_route!="/health", http_response_status_code=~"5.."}[6h]))
+          /
+          sum(rate(http_server_request_duration_seconds_count{http_route!="/health"}[6h]))
+      - record: notes:http_errors:ratio_rate3d
+        expr: |
+          sum(rate(http_server_request_duration_seconds_count{http_route!="/health", http_response_status_code=~"5.."}[3d]))
+          /
+          sum(rate(http_server_request_duration_seconds_count{http_route!="/health"}[3d]))
+  - name: notes-slo-alerts
+    rules:
+      # Page: 2% of the month's budget gone in an hour, or 5% in six hours, and still burning now.
+      - alert: NotesErrorBudgetBurn
+        expr: |
+          (notes:http_errors:ratio_rate1h > (14.4 * 0.001) and notes:http_errors:ratio_rate5m > (14.4 * 0.001))
+          or
+          (notes:http_errors:ratio_rate6h > (6 * 0.001) and notes:http_errors:ratio_rate30m > (6 * 0.001))
+        labels:
+          severity: page
+        annotations:
+          summary: The notes app is spending its error budget fast
+      # Ticket: 10% of the month's budget gone in three days, and still burning.
+      - alert: NotesErrorBudgetTicket
+        expr: notes:http_errors:ratio_rate3d > 0.001 and notes:http_errors:ratio_rate6h > 0.001
+        labels:
+          severity: ticket
+        annotations:
+          summary: The notes app is spending its error budget faster than it earns it

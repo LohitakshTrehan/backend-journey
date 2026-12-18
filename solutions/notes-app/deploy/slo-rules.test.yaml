@@ -1,0 +1,73 @@
+# Chapter 38: unit tests for deploy/slo-rules.yaml, on made-up counters, one sample a minute.
+#   promtool test rules deploy/slo-rules.test.yaml
+rule_files:
+  - slo-rules.yaml
+evaluation_interval: 1m
+tests:
+  # 600 requests a minute for 8 hours, then a full outage for 30 minutes, then all good again.
+  - interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{http_route="/notes/:id", http_response_status_code="200"}'
+        values: '0+600x480 288000x30 288000+600x120'
+      - series: 'http_server_request_duration_seconds_count{http_route="/notes/:id", http_response_status_code="500"}'
+        values: '0x480 0+600x30 18000x120'
+      - series: 'http_server_request_duration_seconds_count{http_route="/health", http_response_status_code="503"}'
+        values: '0+60x630' # health checks fail all along, but they aren't part of the SLO
+    alert_rule_test:
+      - eval_time: 470m
+        alertname: NotesErrorBudgetBurn
+        exp_alerts: []
+      - eval_time: 470m
+        alertname: NotesErrorBudgetTicket
+        exp_alerts: []
+      # Two minutes into the outage, the page fires.
+      - eval_time: 482m
+        alertname: NotesErrorBudgetBurn
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: The notes app is spending its error budget fast
+      # Ten minutes after the errors stop, the fast window has cleared, but six hours with 5% of
+      # the budget gone, and errors in the last 30 minutes, still page.
+      - eval_time: 520m
+        alertname: NotesErrorBudgetBurn
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: The notes app is spending its error budget fast
+      # 35 minutes after, both short windows are clean: the page stops.
+      - eval_time: 545m
+        alertname: NotesErrorBudgetBurn
+        exp_alerts: []
+      # The ticket stays open while the last six hours hold the outage.
+      - eval_time: 545m
+        alertname: NotesErrorBudgetTicket
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+            exp_annotations:
+              summary: The notes app is spending its error budget faster than it earns it
+
+  # A slow burn: 0.2% of requests fail, all day. It opens a ticket, and never pages.
+  - interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{http_route="/notes", http_response_status_code="200"}'
+        values: '0+998x1440'
+      - series: 'http_server_request_duration_seconds_count{http_route="/notes", http_response_status_code="502"}'
+        values: '0+2x1440'
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: NotesErrorBudgetTicket
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+            exp_annotations:
+              summary: The notes app is spending its error budget faster than it earns it
+      - eval_time: 2h
+        alertname: NotesErrorBudgetBurn
+        exp_alerts: []
+      - eval_time: 20h
+        alertname: NotesErrorBudgetBurn
+        exp_alerts: []
