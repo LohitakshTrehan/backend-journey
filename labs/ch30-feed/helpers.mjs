@@ -58,19 +58,39 @@ export function countingPool(pool) {
 }
 
 // Wraps a node-redis client so each call is counted: `pipelines` counts redis.multi(), `commands`
-// every other command sent on its own.
+// every other command sent on its own. inFlight() says how many pipelines have been sent and not
+// yet answered, and `replies` records the length of every array a command returned.
 export function countingRedis(redis) {
   const counts = { pipelines: 0, commands: 0 };
+  const replies = [];
+  let inFlight = 0;
+  const track = (promise) => {
+    inFlight += 1;
+    promise.then(() => { inFlight -= 1; }, () => { inFlight -= 1; });
+    return promise;
+  };
   const proxy = new Proxy(redis, {
     get(target, prop) {
       const value = Reflect.get(target, prop, target);
       if (typeof value !== 'function') return value;
       return (...args) => {
-        if (prop === 'multi' || prop === 'MULTI') counts.pipelines += 1;
-        else counts.commands += 1;
-        return value.apply(target, args);
+        if (prop === 'multi' || prop === 'MULTI') {
+          counts.pipelines += 1;
+          const multi = value.apply(target, args);
+          for (const send of ['execAsPipeline', 'exec']) {
+            const original = multi[send].bind(multi);
+            multi[send] = (...sendArgs) => track(original(...sendArgs));
+          }
+          return multi;
+        }
+        counts.commands += 1;
+        const result = value.apply(target, args);
+        if (result && typeof result.then === 'function') {
+          result.then((reply) => { if (Array.isArray(reply)) replies.push(reply.length); }, () => {});
+        }
+        return result;
       };
     },
   });
-  return { redis: proxy, counts };
+  return { redis: proxy, counts, replies, inFlight: () => inFlight };
 }

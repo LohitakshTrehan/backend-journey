@@ -57,6 +57,14 @@ async function allPages(feed, userId, limit) {
   assert.fail('the timeline never returned nextCursor: null');
 }
 
+// Moves the posts' id sequence so that the next n posts' ids cross a power of ten (such as 998 to
+// 1,002), where ids compared as strings would sort in the wrong order.
+async function idsAcrossPowerOfTen(n) {
+  const { rows: [{ last }] } = await pool.query('SELECT last_value::text AS last FROM posts_id_seq');
+  const power = 10n ** BigInt(String(BigInt(last) + BigInt(n)).length);
+  await pool.query("SELECT setval('posts_id_seq', $1)", [String(power - BigInt(Math.floor(n / 2)) - 1n)]);
+}
+
 const ids = (posts) => posts.map((post) => post.id);
 const newestFirst = (a, b) => (BigInt(b) > BigInt(a) ? 1 : -1);
 
@@ -82,6 +90,7 @@ test('read: pages follow the cursor with no gaps or repeats, and the last says t
   const feed = createReadFeed({ pool });
   const [me, alice] = await users(2);
   await feed.follow(me, alice);
+  await idsAcrossPowerOfTen(23);
   const posted = [];
   for (let i = 0; i < 23; i += 1) posted.unshift((await feed.post(i % 2 ? me : alice, `p${i}`)).post.id);
   const pages = await allPages(feed, me, 5);
@@ -103,11 +112,11 @@ test('read: follow and unfollow change the very next read', T, async () => {
   const feed = createReadFeed({ pool });
   const [me, alice] = await users(2);
   const { post } = await feed.post(alice, 'hello');
-  assert.deepEqual((await feed.timeline(me)).posts, []);
-  assert.equal(await feed.follow(me, alice), true);
-  assert.deepEqual(ids((await feed.timeline(me)).posts), [post.id]);
-  assert.equal(await feed.unfollow(me, alice), true);
-  assert.deepEqual((await feed.timeline(me)).posts, []);
+  assert.deepEqual((await feed.timeline(me)).posts, [], 'a post by someone you don\'t follow stays out of your timeline');
+  assert.equal(await feed.follow(me, alice), true, 'follow returns true when the follow is new');
+  assert.deepEqual(ids((await feed.timeline(me)).posts), [post.id], 'after following Alice, her post is in the very next read');
+  assert.equal(await feed.unfollow(me, alice), true, 'unfollow returns true when there was a follow');
+  assert.deepEqual((await feed.timeline(me)).posts, [], 'after unfollowing Alice, her post is gone from the very next read');
 });
 
 test('read: a page is one SQL query', T, async () => {
@@ -131,33 +140,46 @@ test('write: a post reaches its author and every follower, one pipeline per page
   const counted = countingPool(pool);
   const countedRedis = countingRedis(redis);
   feedNumber += 1;
-  const feed = createWriteFeed({ pool: counted.pool, redis: countedRedis.redis, prefix: `${prefix}${feedNumber}:`, batchSize: 1000 });
+  const feed = createWriteFeed({ pool: counted.pool, redis: countedRedis.redis, prefix: `${prefix}${feedNumber}:`, batchSize: 700 });
   const [author] = await users(1);
   const followers = await users(2500);
   await pool.query('INSERT INTO follows (follower_id, followee_id) SELECT unnest($1::bigint[]), $2', [followers, author]);
   counted.queries.length = 0;
   const { post, fanout } = await feed.post(author, 'to everyone');
+  assert.equal(countedRedis.inFlight(), 0, 'post returned while a pipeline was still on its way: await execAsPipeline(), and await addToFeeds');
   assert.equal(fanout, 2501, 'fanout counts the feeds written: 2,500 followers and the author');
   const followerPages = counted.queries.filter((q) => /follows/i.test(q.text));
   assert.ok(
-    followerPages.length >= 3 && followerPages.length <= 4 && followerPages.every((q) => q.rows <= 1000),
-    `followers should be read 1,000 at a time (3 or 4 queries), got ${followerPages.map((q) => q.rows).join(', ')} rows`,
+    followerPages.length >= 4 && followerPages.length <= 5 && followerPages.every((q) => q.rows <= 700),
+    `with batchSize 700, followers should be read 700 at a time (4 or 5 queries), got ${followerPages.map((q) => q.rows).join(', ')} rows`,
   );
-  assert.ok(countedRedis.counts.pipelines <= 4, `${countedRedis.counts.pipelines} pipelines for 2,501 feeds, want at most 4: one per page`);
+  const pages = followerPages.filter((q) => q.rows > 0).length;
+  assert.ok(
+    countedRedis.counts.pipelines <= pages,
+    `${countedRedis.counts.pipelines} pipelines for ${pages} pages of followers, want one per page, with the author's own feed in the first`,
+  );
   assert.equal(countedRedis.counts.commands, 0, 'every feed write should go through a pipeline: redis.multi() ... .execAsPipeline()');
   for (const reader of [author, followers[0], followers[999], followers[1000], followers[2499]]) {
     const key = `${prefix}${feedNumber}:feed:${reader}`;
     assert.deepEqual(await redis.zRange(key, 0, -1), [post.id], `${key} should hold the post's id`);
     assert.equal(await redis.zScore(key, post.id), Number(post.id), 'its score is the post id, as a number');
   }
+  // A feed that can't be written (here, a key that holds a string) must make post fail, not
+  // resolve as if every follower had the post.
+  await redis.set(`${prefix}${feedNumber}:feed:${followers[1234]}`, 'not a sorted set');
+  await assert.rejects(feed.post(author, 'again'), 'a failed feed write should make post reject');
 });
 
 test('write: each feed keeps only its newest posts', T, async () => {
   const feed = writeFeed({ keep: 10 });
-  const [me, alice] = await users(2);
+  const [me, alice, stranger] = await users(3);
   await feed.follow(me, alice);
   const posted = [];
-  for (let i = 0; i < 15; i += 1) posted.unshift((await feed.post(alice, `p${i}`)).post.id);
+  for (let i = 0; i < 15; i += 1) {
+    posted.unshift((await feed.post(alice, `p${i}`)).post.id);
+    // Other people's posts take ids in between, so Alice's ids aren't consecutive.
+    for (let j = 0; j < 5; j += 1) await social.insertPost(stranger, `noise ${i}.${j}`);
+  }
   const key = `${prefix}${feedNumber}:feed:${me}`;
   assert.equal(await redis.zCard(key), 10, 'the feed should be trimmed to keep: 10');
   assert.deepEqual(await redis.zRange(key, 0, -1, { REV: true }), posted.slice(0, 10), 'the 10 newest stay');
@@ -174,10 +196,16 @@ test('write: a timeline page is one Redis read and one SQL query', T, async () =
   for (let i = 0; i < 12; i += 1) await plain.post(i % 2 ? me : alice, `p${i}`);
   counted.queries.length = 0;
   const first = await feed.timeline(me, { limit: 5 });
-  await feed.timeline(me, { limit: 5, before: first.nextCursor });
+  const second = await feed.timeline(me, { limit: 5, before: first.nextCursor });
   assert.equal(counted.queries.length, 2, `two pages made ${counted.queries.length} SQL queries, want 2`);
   assert.equal(countedRedis.counts.commands + countedRedis.counts.pipelines, 2, 'two pages should be two Redis reads');
   assert.ok(!counted.queries.some((q) => /follows/i.test(q.text)), 'reading a feed should never touch the follows table');
+  // The last page holds the 2 posts left: the feed ran out, so one read is enough.
+  const last = await feed.timeline(me, { limit: 5, before: second.nextCursor });
+  assert.equal(last.posts.length, 2, 'the last page holds the 2 posts left');
+  assert.equal(last.nextCursor, null);
+  assert.equal(countedRedis.counts.commands + countedRedis.counts.pipelines, 3, 'a short last page should be one Redis read: the feed returned fewer ids than asked, so it ran out');
+  assert.ok(countedRedis.replies.every((n) => n <= 6), `Redis returned ${countedRedis.replies.join(', ')} ids for pages of 5: ask for at most limit + 1 (LIMIT)`);
 });
 
 test('write: pages follow the cursor, newest first, with no gaps or repeats', T, async () => {
@@ -185,6 +213,7 @@ test('write: pages follow the cursor, newest first, with no gaps or repeats', T,
   const [me, alice, bob] = await users(3);
   await feed.follow(me, alice);
   await feed.follow(me, bob);
+  await idsAcrossPowerOfTen(23);
   const posted = [];
   for (let i = 0; i < 23; i += 1) posted.unshift((await feed.post([me, alice, bob][i % 3], `p${i}`)).post.id);
   const pages = await allPages(feed, me, 5);
@@ -218,6 +247,28 @@ test('write: follow brings in the followee\'s recent posts; unfollow takes them 
   assert.equal(await feed.unfollow(me, alice), false, 'unfollowing again changes nothing');
   const { post } = await feed.post(alice, 'after');
   assert.ok(!ids((await feed.timeline(me)).posts).includes(post.id), 'Alice\'s new posts no longer reach me');
+
+  // A followee with more posts than keep: follow brings in exactly the newest keep, in one
+  // pipeline, and unfollow takes them all out in one call.
+  const countedRedis = countingRedis(redis);
+  feedNumber += 1;
+  const big = createWriteFeed({ pool, redis: countedRedis.redis, prefix: `${prefix}${feedNumber}:`, keep: 25 });
+  const [dana, carol] = await users(2);
+  const carolPosts = [];
+  for (let i = 0; i < 30; i += 1) carolPosts.unshift((await social.insertPost(carol, `c${i}`)).id);
+  countedRedis.counts.pipelines = 0;
+  countedRedis.counts.commands = 0;
+  await big.follow(dana, carol);
+  assert.deepEqual(countedRedis.counts, { pipelines: 1, commands: 0 }, 'follow should write the follower\'s feed in one pipeline');
+  assert.deepEqual(ids((await big.timeline(dana, { limit: 30 })).posts), carolPosts.slice(0, 25), 'following Carol brings in her keep (25) newest posts');
+  countedRedis.counts.pipelines = 0;
+  countedRedis.counts.commands = 0;
+  await big.unfollow(dana, carol);
+  assert.ok(countedRedis.counts.pipelines + countedRedis.counts.commands <= 1, `unfollow made ${countedRedis.counts.commands} Redis calls and ${countedRedis.counts.pipelines} pipelines, want one`);
+  assert.deepEqual((await big.timeline(dana, { limit: 30 })).posts, [], 'unfollowing Carol takes out all of her posts');
+  const [eve] = await users(1);
+  assert.equal(await big.follow(dana, eve), true, 'following someone who has never posted works');
+  assert.equal(await big.unfollow(dana, eve), true, 'unfollowing someone who has never posted works too');
 });
 
 test('write: posts made at the same moment still read newest first', T, async () => {

@@ -12,7 +12,8 @@ export function createWriteFeed({ pool, redis, prefix = '', keep = 800, batchSiz
     // TODO (Chapter 30): start a pipeline with redis.multi(). For each user, queue a zAdd to their
     // feed with { score: Number(postId), value: postId }, and a zRemRangeByRank that removes all but
     // the newest `keep` (ranks count from the lowest score: 0 to -(keep + 1)). Then send them all
-    // at once with .execAsPipeline().
+    // at once with .execAsPipeline(), and await it: post must not return before the feeds have the
+    // post, and a write that fails must make it fail.
   }
 
   return {
@@ -24,7 +25,7 @@ export function createWriteFeed({ pool, redis, prefix = '', keep = 800, batchSiz
       const post = await social.insertPost(authorId, body);
       // TODO (Chapter 30): page through the followers with social.followerPage(authorId, { after,
       // limit: batchSize }), starting from after = '0' and moving `after` to each page's last id.
-      // Call addToFeeds once per page, with the author's own feed added to the first. Stop after a
+      // Await addToFeeds once per page, with the author's own feed added to the first. Stop after a
       // page shorter than batchSize, and count every feed written.
       return { post, fanout: 0 };
     },
@@ -37,7 +38,8 @@ export function createWriteFeed({ pool, redis, prefix = '', keep = 800, batchSiz
       const added = await social.follow(followerId, followeeId);
       // TODO (Chapter 30): if the follow is new, take the followee's `keep` newest post ids
       // (social.recentPostIds), and in one pipeline zAdd them all to the follower's feed and trim it
-      // to `keep`, as addToFeeds does.
+      // to `keep`, as addToFeeds does. Skip it if there are none: a ZADD with no members is an
+      // error.
       return added;
     },
 
@@ -46,7 +48,8 @@ export function createWriteFeed({ pool, redis, prefix = '', keep = 800, batchSiz
     async unfollow(followerId, followeeId) {
       const removed = await social.unfollow(followerId, followeeId);
       // TODO (Chapter 30): if there was a follow, zRem the followee's `keep` newest post ids from
-      // the follower's feed.
+      // the follower's feed, in one call. Skip it if there are none: a ZREM with no members is an
+      // error too.
       return removed;
     },
 
