@@ -27,6 +27,7 @@ for m in re.finditer('[\u2018\u2019\u201c\u201d]', t):
             break
     if N.count(norm(ctx).lower()) != 1:
         print('NOT UNIQUE:', repr(ctx), file=sys.stderr); continue
+    ctx = re.sub(r'^\s*(\d+\.|[-*])\s+', '', ctx)  # a list item's number or dash isn't text in the doc
     ops.append({'op': 'replace', 'target': {'kind': 'find', 'text': ctx.strip()}, 'with': {'as': 'text', 'from': {'kind': 'inline', 'content': norm(ctx.strip())}}})
 # Dedupe identical finds, then replay the ops in order on the tab's plain text (markup removed), as
 # the connector applies them: a find that matches more than once gets the "nth" of the match that

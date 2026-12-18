@@ -21,6 +21,24 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from draft_sections import pick  # noqa: E402
 
 
+def straight_quotes(md):
+    """Escapes ' and " in prose as \\' and \\", so the connector keeps them straight instead of
+    curling them. Code blocks, inline code, HTML tags and link targets are left alone."""
+    out, fenced = [], False
+    for line in md.split('\n'):
+        if line.lstrip().startswith('```'):
+            fenced = not fenced
+            out.append(line)
+            continue
+        if fenced:
+            out.append(line)
+            continue
+        parts = re.split(r'(`+[^`]*`+|<[^>\n]+>|\]\([^)\s]*\))', line)
+        out.append(''.join(part if i % 2 else part.replace("'", "\\'").replace('"', '\\"')
+                           for i, part in enumerate(parts)))
+    return '\n'.join(out)
+
+
 def payload(rendered, group, pending, diagram=None):
     md = pick(pathlib.Path(rendered).read_text(), [group])
     blocks = {}
@@ -39,6 +57,7 @@ def payload(rendered, group, pending, diagram=None):
     md = re.sub(r'\\([ux])(?=[0-9a-fA-F])', protect, md)
     if re.search(r'[a-z]Q', md.replace('\\uQ', '').replace('\\xQ', '')) and cleanup:
         print('warning: the text already holds a letter followed by Q; check the cleanup ops', file=sys.stderr)
+    md = straight_quotes(md)
     w = {'as': 'markdown', 'from': {'kind': 'inline', 'content': md}}
     if blocks:
         w['blocks'] = blocks
