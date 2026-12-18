@@ -190,7 +190,8 @@ func (p *Provider) Settle(batch string, w io.Writer) error {
 }
 
 // ParseSettlement reads a settlement file. Every line must name the same batch, and every
-// amount must be a whole number of cents.
+// amount must be a whole number of cents. A file with no lines names no batch: set Batch yourself
+// before reconciling it, so that day's report still lists what's unsettled.
 func ParseSettlement(r io.Reader) (Settlement, error) {
 	records, err := csv.NewReader(r).ReadAll()
 	if err != nil {
