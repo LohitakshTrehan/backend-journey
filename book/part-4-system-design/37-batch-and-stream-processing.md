@@ -95,7 +95,7 @@ Counting by processing time is easy and wrong. If a consumer falls behind for a 
 A window can be cut four ways (Ref: DDIA: chapter 11 page 472):
 
 - **Tumbling:** fixed length, no overlap. Example: 9:00 to 9:01, 9:01 to 9:02. The lab's.
-- **Hopping:** fixed length, overlapping. Example: 5-minute windows that start every minute, for a smoothed rate.
+- **Hopping:** fixed length, overlapping. Example: 5-minute windows that start every minute, for a smoothed rate. Flink calls these sliding windows (`HOP` in its SQL).
 - **Sliding:** every event within some interval of each other. Example: "two payments from one card within 10 seconds".
 - **Session:** a key's events until a gap of inactivity. Example: a user's visit ends after 30 minutes without a click.
 
