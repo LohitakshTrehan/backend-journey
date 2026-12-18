@@ -2,11 +2,16 @@
 
 Usage:
     python3 tools/check_quotes.py CHAPTER.md=FILE [CHAPTER.md=FILE ...]
+    python3 tools/check_quotes.py --partial CHAPTER.md PATH [PATH ...]
 
 For each pair, finds the fenced code block in CHAPTER.md that starts with the
 file's first line and prints OK when it equals the file, or DIFF and a diff.
 A file that the chapter never quotes prints DIFF with 0 candidate blocks.
-Exits 1 if anything differs.
+
+With --partial, checks quotes of part of a file too: every code block whose first
+line (12 characters or more, indentation included) is a whole line of a source
+file under the PATHs must appear in that file verbatim. Blocks quoting nothing
+(commands, output) are skipped. Exits 1 if anything differs.
 """
 import difflib
 import pathlib
@@ -29,6 +34,43 @@ def check(chapter, path):
     return ok
 
 
+SOURCE = {'.mjs', '.js', '.go', '.sql', '.proto', '.sh', '.yaml', '.yml', '.conf', '.json', '.md', ''}
+
+
+def partial(chapter, paths):
+    text = pathlib.Path(chapter).read_text()
+    blocks = re.findall(r'```[a-z]*\n(.*?)\n```', text, flags=re.S)
+    files = {}
+    for path in map(pathlib.Path, paths):
+        found = [path] if path.is_file() else sorted(
+            f for f in path.rglob('*')
+            if f.is_file() and f.suffix in SOURCE and 'node_modules' not in f.parts)
+        for f in found:
+            files[str(f)] = f.read_text(errors='replace')
+    ok, checked = True, 0
+    for block in blocks:
+        first = block.split('\n', 1)[0]
+        if len(first.strip()) < 12:
+            continue
+        homes = [f for f, src in files.items() if first in src.split('\n')]
+        if not homes:
+            continue
+        checked += 1
+        if any(block in files[f] for f in homes):
+            continue
+        ok = False
+        src = files[homes[0]].split('\n')
+        start = src.index(first)
+        region = src[start:start + block.count('\n') + 1]
+        print('DIFF', homes[0], '|', first.strip()[:70])
+        diff = difflib.unified_diff([l + '\n' for l in region], [l + '\n' for l in block.split('\n')], 'file', 'chapter')
+        print(''.join(list(diff)[:40]))
+    print(('OK  ' if ok else 'DIFF'), chapter, f'({checked} quoted blocks checked)')
+    return ok
+
+
 if __name__ == '__main__':
+    if sys.argv[1:2] == ['--partial']:
+        sys.exit(0 if partial(sys.argv[2], sys.argv[3:]) else 1)
     results = [check(*arg.split('=', 1)) for arg in sys.argv[1:]]
     sys.exit(0 if all(results) else 1)
