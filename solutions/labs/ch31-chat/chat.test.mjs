@@ -1,6 +1,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { freshDatabase, testRedis, rawSocket, fakeServer, waitFor, sleep, TEST_REDIS_URL } from './helpers.mjs';
 import { createStore, migrate } from './store.mjs';
@@ -14,6 +15,7 @@ const TTL = 400; // presence lasts 400 ms after the last heartbeat in these test
 let databaseUrl;
 let pool;
 let store;
+let redis;
 let prefix;
 let cleanup;
 let A;
@@ -29,7 +31,7 @@ before(async () => {
   pool = new pg.Pool({ connectionString: databaseUrl, max: 10, connectionTimeoutMillis: 5000 });
   await migrate(pool);
   store = createStore(pool);
-  ({ prefix, cleanup } = await testRedis());
+  ({ redis, prefix, cleanup } = await testRedis());
   A = await startServer({ pool, redisUrl: TEST_REDIS_URL, prefix, serverId: 'A', presenceTtlMs: TTL });
   B = await startServer({ pool, redisUrl: TEST_REDIS_URL, prefix, serverId: 'B', presenceTtlMs: TTL });
 });
@@ -240,6 +242,28 @@ test('servers: the ack goes out only after the message is published', T, async (
   annA.send({ type: 'send', conversationId: id, clientMsgId: 'lost', body: 'did it arrive?' });
   assert.equal((await annA.next('ack')).seq, 1, 'sent again, it gets its first seq');
   assert.equal((await store.since(id, 0)).length, 1, 'and is stored once');
+
+  // A server whose Redis user may not PUBLISH: the message is stored, then its publish fails. Ann
+  // must get an error, not an ack, so her client sends it again: an ack sent before the publish
+  // has answered would promise a message nobody else may ever see.
+  const name = `chat-test-${randomUUID().slice(0, 8)}`;
+  const password = randomUUID();
+  await redis.sendCommand(['ACL', 'SETUSER', name, 'on', `>${password}`, '~*', '&*', '+@all', '-publish']);
+  later(() => redis.sendCommand(['ACL', 'DELUSER', name]));
+  const url = new URL(TEST_REDIS_URL);
+  url.username = name;
+  url.password = password;
+  const N = await startServer({ pool, redisUrl: url.href, prefix, serverId: 'N', presenceTtlMs: TTL });
+  later(() => N.close());
+  const annN = await socket(N, ann);
+  annN.send({ type: 'send', conversationId: id, clientMsgId: 'unpublished', body: 'stored, not published' });
+  const answer = await waitFor(() => annN.of('ack')[0] ?? annN.of('error')[0], 'an ack or an error for the send');
+  assert.deepEqual(answer, { type: 'error', code: 'internal', clientMsgId: 'unpublished' },
+    'when the publish fails, the sender gets an error, not an ack: wait for pub.publish before acking');
+  assert.equal((await store.since(id, 1)).length, 1, 'the message was stored before its publish failed');
+  annA.send({ type: 'send', conversationId: id, clientMsgId: 'unpublished', body: 'stored, not published' });
+  assert.equal((await annA.next('ack')).seq, 2, 'sent again through a working server, it keeps its seq');
+  await waitFor(() => boB.of('message').some((m) => m.seq === 2), 'the resend to publish it to bo');
 });
 
 test('servers: an error names the request it answers, and a retry then succeeds', T, async () => {
