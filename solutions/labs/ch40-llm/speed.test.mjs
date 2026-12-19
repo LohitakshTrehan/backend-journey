@@ -20,4 +20,5 @@ test('a speed with no time measured is null, and missing counts are 0', () => {
   assert.equal(cachedPrompt.loadSeconds, 0, 'no load_duration means no load');
   const empty = speedOf({});
   assert.deepEqual(empty, { promptTokens: 0, promptPerSecond: null, outputTokens: 0, outputPerSecond: null, loadSeconds: 0, totalSeconds: 0 });
+  assert.equal(speedOf({ prompt_eval_count: 10, prompt_eval_duration: 1e9, eval_count: 0, eval_duration: 1e9 }).outputPerSecond, 0, 'no tokens in a measured second is 0 a second, not unknown');
 });

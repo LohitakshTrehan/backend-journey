@@ -1,16 +1,17 @@
 // Chapter 40's experiments on real models, through Ollama. Run one model at a time, plugged in, with
 // other apps closed:
-//   node experiments.mjs                      every experiment, on gemma4:e2b
-//   MODELS=gemma4:e2b,qwen3:4b,gemma4:e4b node experiments.mjs tokens speed
+//   node experiments.mjs                      every experiment, on gemma4:e2b-it-q4_K_M
+//   MODELS=gemma4:e2b-it-q4_K_M,qwen3:4b,gemma4:e4b-it-q4_K_M node experiments.mjs tokens speed
 // Experiments: tokens, speed, thinking, sampling, image, context. It prints Markdown tables: copy them
 // into notes/ch40.md. Each model is unloaded when its experiments are done, so only one is in memory.
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { train, encode, splitWords } from './bpe.mjs';
 import { speedOf } from './speed.mjs';
 import { generate, loaded, unload, installed } from './ollama.mjs';
 
-const MODELS = (process.env.MODELS ?? 'gemma4:e2b').split(',').map((m) => m.trim()).filter(Boolean);
+const MODELS = (process.env.MODELS ?? 'gemma4:e2b-it-q4_K_M').split(',').map((m) => m.trim()).filter(Boolean);
 const ALL = ['tokens', 'speed', 'thinking', 'sampling', 'image', 'context'];
 const chosen = process.argv.slice(2).length ? process.argv.slice(2) : ALL;
 for (const name of chosen) if (!ALL.includes(name)) throw new Error(`no experiment ${name}: choose from ${ALL.join(', ')}`);
@@ -40,7 +41,7 @@ async function bookText() {
       else if (entry.name.endsWith('.md')) files.push(path);
     }
   }
-  await walk(dir.pathname);
+  await walk(fileURLToPath(dir));
   return (await Promise.all(files.sort().map((f) => readFile(f, 'utf8')))).join('\n');
 }
 
@@ -130,7 +131,7 @@ const experiments = {
         const r = await generate({ model, prompt, think: false, options });
         results.context.push({ model, numCtx: numCtx ?? 'default', promptTokens: r.prompt_eval_count, answer: oneLine(r.response, 30) });
       } catch (err) {
-        results.context.push({ model, numCtx: numCtx ?? 'default', promptTokens: null, answer: `error ${err.status}: ${oneLine(err.ollamaError ?? err.message, 120)}` });
+        results.context.push({ model, numCtx: numCtx ?? 'default', promptTokens: null, answer: `error ${err.status}: ${oneLine(err.ollamaError ?? err.message, 200)}` });
       }
     }
   },

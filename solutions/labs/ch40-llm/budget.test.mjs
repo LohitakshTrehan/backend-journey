@@ -19,6 +19,7 @@ test('a conversation that fits is kept whole', () => {
   assert.deepEqual(messages, conversation);
   assert.equal(dropped, 0);
   assert.equal(tokens, 10 + 24 + 34 + 14 + 20 + 10);
+  assert.equal(fitToBudget(conversation, { contextTokens: 112, count }).dropped, 0, 'a conversation that exactly fills the window fits');
 });
 
 test('the oldest messages go first, whole, and the system message and the question always stay', () => {
@@ -40,6 +41,8 @@ test('the kept history starts with a user message, and nothing older than a mess
   const tiny = [conversation[0], { role: 'user', content: 'x' }, { role: 'assistant', content: words(40) }, { role: 'user', content: 'y' }];
   const kept = fitToBudget(tiny, { contextTokens: 30, count }).messages.map((m) => m.content.split(' ')[0]);
   assert.deepEqual(kept, ['rule', 'y'], 'x would fit, but the answer after it is gone, so x must go too');
+  const twoAnswers = [conversation[0], conversation[1], conversation[2], { role: 'assistant', content: words(16, 'a2') }, { role: 'user', content: words(6, 'q') }];
+  assert.deepEqual(fitToBudget(twoAnswers, { contextTokens: 80, count }).messages.map((m) => m.content.split(' ')[0]), ['rule', 'q'], 'every leading assistant message goes, not just the first');
 });
 
 test('system messages are kept wherever they are, and perMessage counts the template', () => {
@@ -47,6 +50,8 @@ test('system messages are kept wherever they are, and perMessage counts the temp
   const { messages, tokens } = fitToBudget(mixed, { contextTokens: 9, count, perMessage: 2 });
   assert.deepEqual(messages.map((m) => m.content), ['be brief', 'now'], 'system 4 + question 3 = 7; old (3) would make 10');
   assert.equal(tokens, 7);
+  const late = [{ role: 'user', content: words(5, 'old') }, { role: 'system', content: words(6, 'rule') }, { role: 'user', content: words(6, 'now') }];
+  assert.equal(fitToBudget(late, { contextTokens: 1000, count }).dropped, 0, 'a system message in the middle does not stop the search');
 });
 
 test('a system message and question that cannot fit is an error', () => {

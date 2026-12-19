@@ -12,6 +12,7 @@ test('a call costs its input and output tokens at their prices, in whole micro-d
   assert.equal(costMicros({ inputTokens: 1234, outputTokens: 567 }, lite), 351, '123.4 + 226.8 = 350.2 micro-dollars, rounded up');
   assert.equal(costMicros({ inputTokens: 0, outputTokens: 0 }, lite), 0);
   assert.ok(Number.isInteger(costMicros({ inputTokens: 7, outputTokens: 3 }, lite)), 'money stays in whole units');
+  assert.equal(costMicros({ inputTokens: 510, outputTokens: 0 }, lite), 51, '510 tokens at 0.1 micro-dollars each are exactly 51: round once, at the end');
 });
 
 test('thinking tokens are billed as output', () => {
@@ -30,4 +31,6 @@ test('a count that is negative, fractional or impossible is an error', () => {
   assert.throws(() => costMicros({ inputTokens: 1.5, outputTokens: 0 }, lite), RangeError);
   assert.throws(() => costMicros({ inputTokens: 10, outputTokens: 0, thinkingTokens: -2 }, lite), RangeError);
   assert.throws(() => costMicros({ inputTokens: 10, cachedInputTokens: 11 }, lite), RangeError, 'cached input is part of the input');
+  assert.throws(() => costMicros({ inputTokens: 0, outputTokens: -5000 }, lite), RangeError, 'output too');
+  assert.throws(() => costMicros({ inputTokens: 2000, cachedInputTokens: -1000, outputTokens: 0 }, cached), RangeError, 'cached input too');
 });
