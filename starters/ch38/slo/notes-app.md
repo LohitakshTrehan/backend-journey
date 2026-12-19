@@ -8,7 +8,7 @@ People open a note or a list of notes, and save changes. A failed read for a min
 
 ## Service level indicators
 
-1. **Availability:** the proportion of API requests (every route but `/health`) answered without a 5xx. Measured at the app, from the count of Chapter 11's `http.server.request.duration` histogram by `http.response.status_code`. A 503 from Chapter 28's load shedder counts as bad: the user didn't get an answer. A 429 from Chapter 27's rate limiter counts as good: the client went over its own limit. A request the client abandoned has no status, and counts as good.
+1. **Availability:** the proportion of API requests (every route but `/health`) answered without a 5xx. Measured at the app, from the count of Chapter 11's `http.server.request.duration` histogram by `http.response.status_code`. A 503 from Chapter 28's load shedder counts as bad: the user didn't get an answer. A 429 from Chapter 27's rate limiter counts as good: the client went over its own limit. A request the client abandoned has no status, and counts as good: most are people who navigated away, which is no failure of the app.
 2. **Latency:** the proportion of `GET /notes/:id` requests answered in 250 ms or less, from the same histogram's 0.25-second bucket.
 
 ## Objectives
@@ -38,4 +38,6 @@ From the SRE workbook's multiwindow, multi-burn-rate alerts, for the availabilit
 
 ## What it misses
 
-Measured at the app, it can't see requests that never reached the app: nginx down, DNS, or the network. A prober that calls the app from outside every minute would catch those. Nor does it see a hang: a request the client gave up on has no status and counts as good, so a Postgres that never answers makes no 5xx. Only the latency SLI, or the same prober, sees it.
+Measured at the app, it can't see requests that never reached the app: nginx down, DNS, or the network. A prober that calls the app from outside every minute would catch those.
+
+Nor can it see a request that never ends. One the client gave up on counts as good, so a dependency that hangs makes no 5xx, and the page never fires: in the game day's `postgres-hang`, every read failed for two minutes and nothing paged. So the app gives Postgres a deadline (`DB_TIMEOUT_MS`, 1 second in the game day's stack): a connection or a query with no answer in time fails, the request gets a 500, and the SLI counts it. A dependency the app has no deadline for can still hang unseen. Nor would the latency SLI catch a hang in sign-in: those requests never reached their route, so they carry no `http.route`, and the latency SLI counts only `GET /notes/:id`. A prober from outside sees every such hang.

@@ -54,6 +54,25 @@ A good start is the dependency's own latency, measured over a long period: pick 
 
 A timeout frees the caller, not the work. When `withTimeout` gives up, the query or HTTP request it started may still be running, and holding a connection. Pass the timeout's `AbortSignal` on to anything that accepts one, such as `fetch`, so the work stops too.
 
+A database driver has timeouts of its own, and each covers a different wait. node-postgres has three:
+
+**A connection timeout** (`connectionTimeoutMillis`). Example: give up when a new connection hasn't finished signing in within a second, or no pooled connection comes free within a second.
+
+- Pros: catches a database that accepts connections and never answers, and a pool whose connections are all stuck.
+- Cons: does nothing for a query on a connection that's already open.
+
+**A query timeout on the client** (`query_timeout`). Example: give up on any query with no answer after a second.
+
+- Pros: works whatever the other side does, even when not one byte comes back.
+- Cons: Postgres doesn't know. The query may still run, or run once the hang ends, so the connection's state is unknown afterward: close it, never lend it out again.
+
+**A statement timeout on the server** (`statement_timeout`). Example: Postgres cancels any statement that runs longer than a second, with error 57014.
+
+- Pros: Postgres stops the work and lets go of its locks.
+- Cons: it needs Postgres to answer. A database that hangs, or a network that drops its replies, never delivers the cancellation.
+
+For a hang, the first two are the ones that work, and Step 10 uses both. Hard problem 3 adds the third, for a query that's slow rather than unanswered.
+
 ## Retries, and a budget for them
 
 Retry only what can succeed the second time and is safe to repeat: a timeout or a 503, not a 400; a `GET`, or a `POST` with Chapter 10's idempotency key. Spread retries with Chapter 28's jittered backoff, so clients don't all return at once. Then cap them, three ways:
@@ -142,7 +161,19 @@ The notes app's SLO lives in `slo/notes-app.md`: availability at 99.9%, and 99% 
 - Pros: easy to explain as time, and every window counts the same.
 - Cons: a window just over the threshold counts as fully bad, and the result depends on the window's length.
 
-Where you measure matters too. The app's own metrics, the lab's choice, miss requests that never reached the app, such as nginx being down. A load balancer's logs catch those, and a prober that calls the app from outside catches DNS and network failures as well (Hard problem 4). The app's metrics also count a request the client gave up on as good, since it got no status. So a Postgres that hangs, the slow dependency this chapter began with, makes no 5xx at all: only the latency SLI (Hard problem 2) or a prober sees it.
+Where you measure matters too. The app's own metrics, the lab's choice, miss requests that never reached the app, such as nginx being down. A load balancer's logs catch those, and a prober that calls the app from outside catches DNS and network failures as well (Hard problem 4). The app's metrics also count a request the client gave up on as good: it got no status, and most such requests come from people who navigated away, which is no failure of the app. So a Postgres that hangs, the slow dependency this chapter began with, makes no 5xx at all, and the page never fires (Step 10 measures it). The latency SLI (Hard problem 2) misses that hang too: the requests are stuck in sign-in, before Express picks their route, so they carry no `http.route` label. What turns a hang into errors the SLO counts is the app's own deadline on Postgres, this chapter's first pattern; a prober from outside sees it too.
+
+A health check is the app measuring itself, and it has a choice of its own. **A shallow check,** the notes app's: `/health` answers as long as the process serves HTTP, and asks no dependency. Example: Chapter 13's Compose health check, which marks a copy unhealthy when it stops answering.
+
+- Pros: a copy fails it only for trouble of its own, which a restart can fix.
+- Cons: it says nothing about whether requests succeed.
+
+**A deep check** also asks the dependencies. Example: a `/health` that runs `SELECT 1`, and answers 503 while Postgres doesn't.
+
+- Pros: a copy that lost its own connections leaves the load balancer's rotation.
+- Cons: when the database every copy shares hangs, every copy fails its check at once. A load balancer that drops them all answers every request with its own error, even ones a cache could serve. An orchestrator that restarts them all fixes nothing in Postgres, and sends it a burst of new connections when it returns.
+
+So `/health` stays shallow, and the SLO, which leaves `/health` out, and a prober watch the database instead.
 
 ## Alerting on the SLO
 
@@ -210,7 +241,7 @@ A postmortem has a summary, the impact in numbers, a timeline, root causes, the 
 The lab adds to the notes app, from the end of Chapter 36, without changing any earlier file but the lines you add to `server.mjs`:
 
 - `resilience.mjs`: `withTimeout`, `createRetryBudget`, `createCircuitBreaker` and `createBulkhead`, which you write, and `resilient`, which puts them together, complete.
-- `guard-redis.mjs`: the cache's Redis calls behind a breaker, complete; you wire it in.
+- `guard-redis.mjs`: the cache's Redis calls behind a breaker, complete; you wire it in. Beside it, `guard-postgres.mjs`: the app's deadline on Postgres, `postgresTimeouts`, which you write and wire in behind `DB_TIMEOUT_MS`, and `ClosingClient`, complete.
 - `slo.mjs`: `errorBudget`, `burnRate` and `createSloMonitor`, which you write; the alert table, complete.
 - `deploy/slo-rules.yaml`: the SLI ratios, complete, and the two alerts, which you write; `deploy/slo-rules.test.yaml`, complete.
 - `compose.gameday.yaml`, `deploy/toxiproxy.json`, `deploy/prometheus-gameday.yaml` and `gameday.mjs`: the game day, complete.
@@ -244,14 +275,14 @@ node --test test/ch38.test.mjs
 
 The starter has these files:
 
-- `resilience.mjs`: `withTimeout`, `createRetryBudget`, `createCircuitBreaker` and `createBulkhead`, which you write; `ResilienceError`, `isRetryable` and `resilient`, complete
+- `resilience.mjs`: `withTimeout`, `createRetryBudget`, `createCircuitBreaker` and `createBulkhead`, which you write; `ResilienceError`, `isRetryable` and `resilient`, complete; and `guard-postgres.mjs`: `postgresTimeouts`, which you write, and `ClosingClient`, complete
 - `slo.mjs`: `errorBudget`, `burnRate` and `createSloMonitor`, which you write; `BURN_RATE_ALERTS`, complete
 - `deploy/slo-rules.yaml`: the error ratios, complete, and the alerts, which you write
 - `guard-redis.mjs`, `gameday.mjs`, `compose.gameday.yaml`, `deploy/slo-rules.test.yaml`, `deploy/toxiproxy.json`, `deploy/prometheus-gameday.yaml`, `slo/notes-app.md`, `postmortems/TEMPLATE.md` and `postmortems/check.mjs`: complete
-- `test/ch38.test.mjs`: 19 tests, on fake clocks and fakes, with no Postgres or Redis
+- `test/ch38.test.mjs`: 20 tests, on fake clocks and fakes, with no Postgres or Redis; the last one runs fake Postgres servers that never answer
 - `test/ch38-promtool.test.mjs`: 1 test, which runs only when `PROMTOOL` names a promtool command, and `test/ch38-postmortem.test.mjs`: 1 test of the complete `postmortems/check.mjs`, which passes from the start
 
-All 19 tests fail at the start. Week 1 is Steps 1 to 5; week 2 is Steps 6 to 9.
+All 20 tests fail at the start. Week 1 is Steps 1 to 5; week 2 is Steps 6 to 10.
 
 ### Step 1: timeouts
 
@@ -452,7 +483,7 @@ Keep a `Map` from each bucket's start to its counts. A `Map` remembers insertion
 
 </details>
 
-After this step, all 19 tests pass. The outage test feeds three days of good traffic and ten minutes of total failure, minute by minute: the fast-burn page fires within 2 minutes and stops within 6 of recovery, while the hourly rate is still high. The slow-burn page stays on until the outage leaves its 30-minute window, about 30 minutes after recovery. The slow-burn test fails 0.2% of requests for 48 hours: no page, and a ticket at 36 hours. Then the errors stop, and the ticket stops about 3 hours later, when the last 6 hours burn below 1, although the last 3 days still burn above it.
+After this step, 19 of the 20 tests pass: the last is Step 10's. The outage test feeds three days of good traffic and ten minutes of total failure, minute by minute: the fast-burn page fires within 2 minutes and stops within 6 of recovery, while the hourly rate is still high. The slow-burn page stays on until the outage leaves its 30-minute window, about 30 minutes after recovery. The slow-burn test fails 0.2% of requests for 48 hours: no page, and a ticket at 36 hours. Then the errors stop, and the ticket stops about 3 hours later, when the last 6 hours burn below 1, although the last 3 days still burn above it.
 
 ### Step 8: the same alerts for Prometheus
 
@@ -498,7 +529,68 @@ Copy `postmortems/TEMPLATE.md` to `postmortems/<date>-postgres-down.md`, fill it
 node postmortems/check.mjs postmortems/<date>-postgres-down.md
 ```
 
-It passes when every section is there, the timeline's times are in order and agree with your time to detect and to mitigate, the impact has numbers, there are at least three typed and owned action items, and none of the phrases it knows as blame appear. No placeholder from the template may be left either. A list of words can't judge every sentence, so the review does the rest; and it flags "should have" even about a system: say what the system did, and what it will do. Stop the stack with `docker compose -f compose.yaml -f compose.gameday.yaml down` when you're done.
+It passes when every section is there, the timeline's times are in order and agree with your time to detect and to mitigate, the impact has numbers, there are at least three typed and owned action items, and none of the phrases it knows as blame appear. No placeholder from the template may be left either. A list of words can't judge every sentence, so the review does the rest; and it flags "should have" even about a system: say what the system did, and what it will do. Keep the stack running for Step 10.
+
+### Step 10: a database that hangs
+
+Postgres can also fail without refusing anything: a stuck disk, or a network that drops its replies, leaves every connection open and silent. The game day's third scenario does that for two minutes. It adds toxiproxy's `timeout` toxic with a timeout of 0, which holds everything Postgres sends back until the toxic is removed: new connections never finish signing in, and queries get no answer. Wait until the page from Step 9 has stopped, about 30 minutes after its recovery, then run it on the app as it is:
+
+```bash
+node gameday.mjs postgres-hang
+curl -s localhost:9090/api/v1/alerts
+```
+
+Here, every read failed for the two minutes, each when the script gave up after 5 seconds, and the page never fired. Prometheus counted about 4,700 requests from those minutes with `error_type="aborted"`, no status and no route: they never got past sign-in, which reads the session from Postgres. The SLO counts each one as good.
+
+The fix is this chapter's first pattern, applied to Postgres: give the app's pool a deadline. Write `postgresTimeouts` in `guard-postgres.mjs`:
+
+```js
+// The options for new pg.Pool({ ... }) that give up on a Postgres that doesn't answer within ms: no wait
+// for a connection to open, for a free one in the pool, or for a query's answer may last longer. A hang
+// then becomes errors, which the app answers with 500s the SLO counts. Use ClosingClient as the pool's
+// Client too, so a connection a timeout left in an unknown state is never lent out again. With ms of 0
+// or less, or none, it returns {}, so the pool is exactly as before.
+export function postgresTimeouts(ms) {
+  throw new Error('postgresTimeouts is not written yet (Step 10)');
+}
+```
+
+Which of node-postgres's options does each wait need? The lesson's three kinds of database timeout say. `ClosingClient`, complete in the same file, handles what a client-side timeout leaves behind. Postgres may still run a query the app gave up on, or run it once the hang ends, so a `BEGIN` may be left open on that connection. The store's `inTransaction`, from Chapter 4, releases its client without the error, so the pool would lend that connection to the next request. Its writes would then run inside the stale transaction, and be rolled back when the connection closes. In a run on a real Postgres behind a proxy that held its answers, an `INSERT` after the hang reported one row and left none. `ClosingClient` closes a connection whose query timed out, so Postgres rolls back what it held, and the pool opens a new one.
+
+<details><summary>Hint 1: the options</summary>
+
+`connectionTimeoutMillis` limits opening a connection and waiting for a free one in the pool; `query_timeout` limits the wait for a query's answer, on the app's side. Return both, set to `ms`, with `Client: ClosingClient`. `statement_timeout` is sent to Postgres, so it can't help when Postgres doesn't answer.
+
+</details>
+
+<details><summary>Hint 2: the unset cases</summary>
+
+`server.mjs` passes `Number(process.env.DB_TIMEOUT_MS ?? 0)`, which is 0 when the variable is unset, and `NaN` for a value that isn't a number. `ms > 0` is false for 0, for a negative number and for `NaN`.
+
+</details>
+
+Then add the deadline to `server.mjs`. Import it, and replace the line that creates the pool with these:
+
+```js
+import { postgresTimeouts } from './guard-postgres.mjs';
+```
+
+```js
+// Chapter 38: with DB_TIMEOUT_MS, a connection or a query that Postgres doesn't answer in time fails.
+const pool = new pg.Pool({ connectionString: config.databaseUrl, ...postgresTimeouts(Number(process.env.DB_TIMEOUT_MS ?? 0)) });
+```
+
+After this step, all 20 tests pass. The last one runs two fake Postgres servers, one that never answers and one that answers the sign-in and then nothing. It checks that a connection whose query timed out is closed, and starts `server.mjs` itself, with and without `DB_TIMEOUT_MS`.
+
+`compose.gameday.yaml` sets `DB_TIMEOUT_MS` to 1000, a second. A query here takes a millisecond or two, so a second is far above the 99.9th percentile the lesson suggests starting from, and it still ends a request in about a second instead of whenever the client gives up. `/health` still asks nothing of Postgres, for the reasons the lesson gives. Rebuild the app, and run the hang again:
+
+```bash
+docker compose -f compose.yaml -f compose.gameday.yaml up --build -d --wait app
+node gameday.mjs postgres-hang
+curl -s localhost:9090/api/v1/alerts
+```
+
+Here, every read during the hang failed in about a second (p50 1,002 ms, p99 1,004 to 1,005 ms), each with a 500 the SLO counts. The script's report showed the page firing 30 seconds after the cut, and Prometheus gave its `activeAt` as 26 seconds after it. Once the toxic was removed, reads succeeded again within a second, with no restart. Stop the stack with `docker compose -f compose.yaml -f compose.gameday.yaml down` when you're done.
 
 ## Break it
 
@@ -563,11 +655,17 @@ Two parts. Sessions: write each session to Redis as well as Postgres, with the s
 
 <details><summary>Answer</summary>
 
-The bad events are the requests slower than 250 ms: the count minus the 0.25 bucket. So the ratio is `1 - sum(rate(..._bucket{le="0.25", http_route="/notes/:id", http_request_method="GET"}[1h])) / sum(rate(..._count{http_route="/notes/:id", http_request_method="GET"}[1h]))`, with an allowance of 1% instead of 0.1%. The burn rates and windows are the same. A threshold that isn't a bucket boundary can't be measured exactly: that's why the SLO says 250 ms.
+The bad events are the requests slower than 250 ms: the count minus the 0.25 bucket. So the ratio is `1 - sum(rate(..._bucket{le="0.25", http_route="/notes/:id", http_request_method="GET"}[1h])) / sum(rate(..._count{http_route="/notes/:id", http_request_method="GET"}[1h]))`, with an allowance of 1% instead of 0.1%. The burn rates and windows are the same. A threshold that isn't a bucket boundary can't be measured exactly: that's why the SLO says 250 ms. It counts only requests that reached the `/notes/:id` route: one stuck in sign-in, as in Step 10's hang, has no `http.route` label and stays out of it.
 
 </details>
 
-**3. A database that never answers.** toxiproxy's `timeout` toxic, with a timeout of 0, holds every packet and never answers. Add one to the `postgres` proxy for two minutes in a new scenario, and watch requests pile up. Then add timeouts at every layer: the pool's `connectionTimeoutMillis`, a `statement_timeout` for Postgres, and a client-side `query_timeout`, plus a bulkhead around the store. Done when, during the hang, every request fails within a second, p99 stays under a second, the page fires, and the app recovers by itself when the toxic is removed. Before you add the timeouts, check whether the page fires during the hang, and say why in your write-up.
+**3. A query that's slow, not unanswered.** `DB_TIMEOUT_MS` gives up on the app's side only. A query that waits on a lock goes on waiting in Postgres after the app closed its connection, and keeps its server process. During `redis-slow`'s steady traffic, hold a lock from `psql` for two minutes (`BEGIN; LOCK TABLE sessions;`, then `ROLLBACK`), and count the server processes waiting, with `wait_event_type = 'Lock'` in `pg_stat_activity`. Then add a `statement_timeout` a little below the app's deadline, so Postgres ends the wait itself. Done when, during the lock, the waiting processes stay at or below the pools' total size, every request fails within a second, and the app recovers by itself when the lock is released.
+
+<details><summary>Answer</summary>
+
+With the app's deadline alone, each request's query times out in the app, which closes the connection, while its server process goes on waiting for the lock: Postgres notices a closed connection only when it next reads from it or writes to it. In a run with a pool of 3 and a 300 ms deadline, 36 queries left 36 processes waiting. At 40 requests a second they would reach `max_connections` (100 by default) within seconds, and Postgres would then refuse new connections, whoever opened them. With `statement_timeout` at 250 ms, the same 36 queries failed with `canceling statement due to statement timeout`, and no process was left waiting.
+
+</details>
 
 **4. A prober from outside.** The SLO is measured at the app, so it can't see nginx down. Write a prober that calls `GET /health` and a real read through nginx every 10 seconds, from its own container, and exports success as a metric with Chapter 11's tools; add a rule that pages when it fails for 2 minutes. Done when stopping nginx pages through the prober while the app's own SLO alert stays silent.
 
@@ -581,7 +679,7 @@ With asynchronous replication to the second region, the recovery point is the re
 
 ## Write-up
 
-In `notes/ch38.md`, write three things. First, the four patterns in your own words, each with the failure it contains and the order `resilient` uses them in. Second, a table of your two `redis-slow` runs and your `postgres-down` run: p50, p99, failures, and when the page fired. Third, link your postmortem, and say what you'd change in the notes app's SLO after seeing the game days.
+In `notes/ch38.md`, write three things. First, the four patterns in your own words, each with the failure it contains and the order `resilient` uses them in. Second, a table of your two `redis-slow` runs, your `postgres-down` run and your two `postgres-hang` runs: p50, p99, failures, and when the page fired. Third, link your postmortem, and say what you'd change in the notes app's SLO after seeing the game days.
 
 ## At work
 

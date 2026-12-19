@@ -648,10 +648,16 @@ test('a deadline on Postgres turns a hang into a fast 500, and throws away a con
   }
 
   // server.mjs: DB_TIMEOUT_MS reaches the pool, and without it nothing changes.
-  const [timed, untimed] = await Promise.all([
+  const started = await Promise.allSettled([
     fakePostgres('silent').then((f) => serverOn(f, { DB_TIMEOUT_MS: '200' })),
     fakePostgres('silent').then((f) => serverOn(f, {})),
   ]);
+  const failed = started.find((s) => s.status === 'rejected');
+  if (failed) {
+    await Promise.all(started.map((s) => s.value?.stop()));
+    throw failed.reason;
+  }
+  const [timed, untimed] = started.map((s) => s.value);
   try {
     const [withDeadline, without] = await Promise.all([request(timed.url, 3_000), request(untimed.url, 1_500)]);
     assert.equal(withDeadline.status, 500, `server.mjs with DB_TIMEOUT_MS=200 ${withDeadline.status === 'waiting' ? 'was still waiting after 3 s' : `answered ${withDeadline.status}`} on a Postgres that never answers, not a 500 after about 200 ms: build its pool with ...postgresTimeouts(Number(process.env.DB_TIMEOUT_MS ?? 0))`);
