@@ -58,7 +58,8 @@ export async function openStream({ model, prompt, maxTokens, signal, breaker = n
 //   { status: 'cancelled', text } when signal (the browser leaving) aborts
 //   { status: 'failed', error, text } when the model errs, or stalls: a ModelError 'stalled'
 // When it gives up on a next(), it calls opened.abort(the error) to close the upstream connection, and
-// catches the abandoned next()'s rejection, so it isn't unhandled.
+// handles the abandoned next()'s rejection too: withTimeout's race already does, but saying so here
+// keeps it handled if that ever changes.
 //
 // TODO (Step 5).
 export async function pipeEvents({ res, opened, idleMs = 15_000, signal }) {
@@ -91,6 +92,12 @@ export function askRouter({
   });
 
   router.post('/notes/:id/ask', async (req, res) => {
+    // The browser leaving closes the response before it's finished: that aborts the model's stream too.
+    // Listen from the start, so a browser that leaves while the budget waits for its lock is noticed.
+    const browser = new AbortController();
+    res.on('close', () => {
+      if (!res.writableFinished) browser.abort(new Error('the browser went away'));
+    });
     const question = typeof req.body?.question === 'string' ? req.body.question.trim() : '';
     if (question.length < 1 || question.length > 500) return res.status(400).json({ error: { code: 'invalid_request', message: 'question must be 1 to 500 characters' } });
     const note = await store.get(req.params.id, { ownerId: req.user.id });
@@ -104,11 +111,6 @@ export function askRouter({
       return res.status(429).set('Retry-After', String(err.retryAfterSeconds)).json({ error: { code: 'budget_exceeded', message: err.message } });
     }
 
-    // The browser leaving closes the response before it's finished: that aborts the model's stream too.
-    const browser = new AbortController();
-    res.on('close', () => {
-      if (!res.writableFinished) browser.abort(new Error('the browser went away'));
-    });
     let outcome = { status: 'failed', text: '', error: new Error('no outcome') };
     try {
       let opened;

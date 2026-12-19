@@ -25,7 +25,17 @@ export function promptTokens({ system = '', messages }) {
   return estimateTokens(system) + messages.reduce((n, m) => n + estimateTokens(m.content), 0);
 }
 
-// The most a call can cost: the prompt's guessed tokens, and the whole answer at maxTokens.
+// The most a prompt can be, in tokens: no tokenizer makes more tokens of text than the text has bytes,
+// since each token stands for at least one byte, so its bytes bound it, plus 8 tokens a message for the
+// chat template's markers. A guess (estimateTokens) can be low, as digits are a token each: a reservation
+// needs a bound.
+export function maxPromptTokens({ system = '', messages }) {
+  const bytes = (text) => Buffer.byteLength(text, 'utf8');
+  return bytes(system) + messages.reduce((n, m) => n + bytes(m.content), 0) + 8 * (messages.length + (system ? 1 : 0));
+}
+
+// The most a call can cost, for its reservation: the prompt at maxPromptTokens, and the whole answer at
+// maxTokens.
 export function worstCaseMicros(prompt, maxTokens, price) {
-  return costMicros({ inputTokens: promptTokens(prompt), outputTokens: maxTokens }, price);
+  return costMicros({ inputTokens: maxPromptTokens(prompt), outputTokens: maxTokens }, price);
 }

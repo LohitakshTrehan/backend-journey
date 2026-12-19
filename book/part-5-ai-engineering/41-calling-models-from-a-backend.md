@@ -97,7 +97,7 @@ A call to a model is a remote call, so it can fail in ways a function call can't
 
 The first deadline must allow for a cold start. On this book's cloud machine, the route's first answer from Gemma 4 E2B took 8.0 seconds to its first token, because Ollama had to load the model; the next took 0.4 seconds.
 
-Retries follow Chapter 28's rules, with one more. A 429, a 5xx, a timeout or a stream that broke is retried; a 400 isn't, since the same request would fail the same way. The wait is the provider's `Retry-After`, plus jitter spread over at least as long again, as `fetchWithRetry` waits, so a crowd turned away together comes back spread out. A `Retry-After` longer than 5 seconds isn't waited for at all: the browser gets a 503 at once and decides itself. And the new rule: once any of the answer has reached the browser, nothing is retried, because a second try would start the answer again, and charge for it again.
+Retries follow Chapter 28's rules, with one more. A 429, a 500, 502, 503 or 504, a timeout or a stream that broke is retried; a 400 isn't, since the same request would fail the same way. The wait is the provider's `Retry-After`, plus jitter spread over at least as long again, as `fetchWithRetry` waits, so a crowd turned away together comes back spread out. A `Retry-After` longer than 5 seconds isn't waited for at all: the browser gets a 503 at once and decides itself. And the new rule: once any of the answer has reached the browser, nothing is retried, because a second try would start the answer again, and charge for it again.
 
 Around every try sits Chapter 38's circuit breaker, with its defaults. When at least half of the last 10 seconds' calls failed, and there were at least 10, it opens, and the route answers 503 at once for the next 5 seconds instead of making users wait for a model that's down. What counts as a failure matters: a 400 is the app's own bug, not the model's, so it doesn't open the breaker.
 
@@ -131,7 +131,7 @@ A budget needs a limit, and a place to enforce it. Four options:
 | Per organization per month | A team's monthly allowance | Matches how companies pay | One heavy user can spend everyone's month |
 | At the provider | A spending cap on the billing account | The last line of defense | Stops every user at once, and only after the money is spent |
 
-The lab's budget works like a card payment's hold in Chapter 34. Before a call starts, `reserve` checks that what the user spent today, plus the most this call can cost, fits under their budget, and records a reservation for that much. The most it can cost is the prompt, estimated at one token per 3 bytes, plus the whole `maxTokens` answer. When the call ends, `settle` replaces the reservation with the real cost.
+The lab's budget works like a card payment's hold in Chapter 34. Before a call starts, `reserve` checks that what the user spent today, plus the most this call can cost, fits under their budget, and records a reservation for that much. The most it can cost is the prompt at one token per byte, since no token stands for less than a byte, plus 8 tokens a message for the chat template, and the whole `maxTokens` answer. When the call ends, `settle` replaces the reservation with the real cost. Each user's budget is a row in `ai_budgets`, made at their first call from `AI_DAILY_BUDGET_MICROS`: changing the variable later changes nothing for a user who has a row, so update the row to try a smaller budget.
 
 Two requests from one user at once are Chapter 33's oversell again: both read "spent 0" and both reserve. So `reserve` locks the user's row in `ai_budgets` with `FOR UPDATE` before it reads, and the second request waits until the first has reserved. Budgets reset at midnight UTC, and a refusal is a 429 whose `Retry-After` counts the seconds until then.
 
@@ -174,9 +174,9 @@ The starter has these files:
 - `ai/ask.mjs`: `openStream` and `pipeEvents`, which you write; the prompt, `failureResponse` and the router, complete
 - `ai/cost.mjs`: complete, with Chapter 40's `costMicros`
 - `migrations/007_ai_usage.sql`, `public/ask.html` and `public/ask.js`: complete
-- `test/ch41.test.mjs`: 18 tests, with Postgres; `test/fake-model-server.mjs`, the fake model server, complete
+- `test/ch41.test.mjs`: 23 tests, with Postgres; `test/fake-model-server.mjs`, the fake model server, complete
 
-17 of the 18 tests fail at the start. The one that passes checks that an app without the new option has no ask route.
+22 of the 23 tests fail at the start. The one that passes checks that an app without the new option has no ask route.
 
 ### Step 1: read a stream
 
@@ -368,7 +368,8 @@ Write `pipeEvents` in `ai/ask.mjs`:
 //   { status: 'cancelled', text } when signal (the browser leaving) aborts
 //   { status: 'failed', error, text } when the model errs, or stalls: a ModelError 'stalled'
 // When it gives up on a next(), it calls opened.abort(the error) to close the upstream connection, and
-// catches the abandoned next()'s rejection, so it isn't unhandled.
+// handles the abandoned next()'s rejection too: withTimeout's race already does, but saying so here
+// keeps it handled if that ever changes.
 //
 // TODO (Step 5).
 export async function pipeEvents({ res, opened, idleMs = 15_000, signal }) {
@@ -412,11 +413,11 @@ const ai = process.env.AI === 'true'
 node --test test/ch41.test.mjs
 ```
 
-All 18 pass. The route tests stream an answer through the real route, leave partway and check that the model's connection closed, make the model fail before its first token and after it, let it stall, and spend a budget to its end.
+All 23 pass. The route tests stream an answer through the real route, leave partway and check that the model's connection closed, make the model fail before its first token and after it, let it stall, and spend a budget to its end.
 
 <details><summary>Hint 1: a next() that never comes</summary>
 
-Start `const next = opened.iterator.next()` before you wait for it, then `await withTimeout(() => next, idleMs, { signal })`. If that throws, the `next` promise is still pending: call `opened.abort(error)` to close the connection, and `next.catch(() => {})` so its rejection, when the abort reaches it, isn't unhandled.
+Start `const next = opened.iterator.next()` before you wait for it, then `await withTimeout(() => next, idleMs, { signal })`. If that throws, the `next` promise is still pending: call `opened.abort(error)` to close the connection, and `next.catch(() => {})` so its rejection, when the abort reaches it, is handled: `withTimeout`'s race already handles it, and the line says so where it matters.
 
 </details>
 
@@ -453,7 +454,7 @@ To try Gemini instead, make a key in AI Studio, keep it out of your shell histor
 1. **Decode each chunk alone.** In `readLines`, call `decoder.decode(chunk)` without `{ stream: true }`. The first test fails: `'h��llo w��rld ����'` instead of `'héllo wörld 🚀'`. Each character split across chunks became two or four replacement characters.
 2. **Read the budget without the lock.** In `reserve`, drop `FOR UPDATE`. The concurrency test fails with `three reservations of 300 fit in 1000, but 8 were made: lock the budget row while you read and decide`.
 3. **Retry without waiting.** In `openStream`, wait only `backoffDelay(attempt, { baseMs, capMs, random })`, without the provider's `Retry-After`. The retry test fails with `1,000 ms asked for, plus jitter spread over at least as long: 0.5 × 1,000`: it waited `[50]`, not `[1500]`.
-4. **Give a cold model too little time.** In `server.mjs`, pass `firstTokenMs: 500` to `askRouter`, run `ollama stop gemma4:e2b` to unload the model, restart the app and ask again. After three tries of half a second each, curl shows `HTTP/1.1 504 Gateway Timeout` and `{"error":{"code":"model_timeout","message":"timed out after 500 ms"}}`, and the call is settled `failed`, at no cost. Put the line back.
+4. **Give a cold model too little time.** In `server.mjs`, pass `firstTokenMs: 500` to `askRouter`, run `ollama stop gemma4:e2b-it-q4_K_M` to unload the model, restart the app and ask again with `curl -i -N`. After three tries of half a second each, curl shows `HTTP/1.1 504 Gateway Timeout` and `{"error":{"code":"model_timeout","message":"timed out after 500 ms"}}`, and the call is settled `failed`, at no cost. Put the line back.
 
 ## Check
 
@@ -461,7 +462,7 @@ To try Gemini instead, make a key in AI Studio, keep it out of your shell histor
 
 <details><summary>Answer</summary>
 
-The status line goes out with the first byte, and can't change afterward. Until the first token arrives, the call can still fail in ways the browser should hear as an HTTP status: a 503 with `Retry-After` when the model is busy or the breaker is open, a 504 when it was too slow. Once a token has been sent, the status was 200, so any later failure has to be an `error` event inside the stream.
+The status line goes out with the first byte, and can't change afterward. Until the first token arrives, the call can still fail in ways the browser should hear as an HTTP status: a 503 with `Retry-After` when the model is busy or the breaker is open, a 504 when it was too slow. A 502 means it answered with an error, such as a model that isn't pulled. Once a token has been sent, the status was 200, so any later failure has to be an `error` event inside the stream.
 
 </details>
 
