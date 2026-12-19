@@ -7,6 +7,7 @@ import net from 'node:net';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { getEventListeners, once } from 'node:events';
+import { inspect } from 'node:util';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
@@ -15,7 +16,7 @@ import { guardRedis } from '../guard-redis.mjs';
 import { createCachedStore } from '../cache.mjs';
 import { createMemoryStore } from '../store-memory.mjs';
 import { errorBudget, burnRate, createSloMonitor, MINUTE, HOUR, DAY } from '../slo.mjs';
-import { postgresTimeouts } from '../guard-postgres.mjs';
+import { postgresTimeouts, ClosingClient } from '../guard-postgres.mjs';
 import { createApp } from '../app.mjs';
 import { createPgStore } from '../store-pg.mjs';
 import { fakeAuth } from './helpers.mjs';
@@ -541,8 +542,9 @@ async function fakePostgres(kind) {
   return fake;
 }
 
-// One request, with a cookie so sign-in reads Postgres: its status and how long it took, or 'waiting'
-// if no answer came within waitMs (the request is then aborted).
+// One request, with a session cookie, so server.mjs's sign-in reads Postgres (appOn's fakeAuth ignores
+// it): its status and how long it took, or 'waiting' if no answer came within waitMs (the request is
+// then aborted).
 async function request(url, waitMs) {
   const controller = new AbortController();
   const start = Date.now();
@@ -614,11 +616,13 @@ test('a deadline on Postgres turns a hang into a fast 500, and throws away a con
       const { status, ms } = await request(app.url, 3_000);
       assert.notEqual(status, 'waiting', `with postgresTimeouts(200), GET /notes/:id was still waiting after 3 s on ${why}`);
       assert.equal(status, 500, `a request Postgres can't answer fails with a 500, which the SLO counts, not ${status}`);
-      assert.ok(ms >= 150 && ms < 1_500, `it failed after ${ms} ms, not about the 200 ms deadline`);
+      assert.ok(ms >= 150 && ms < 1_000, `it failed after ${ms} ms, not about the 200 ms deadline`);
     } finally {
       await app.close();
     }
   }
+  const deadline = postgresTimeouts(200);
+  assert.deepEqual(deadline, { connectionTimeoutMillis: 200, query_timeout: 200, Client: ClosingClient }, `postgresTimeouts(200) returned ${inspect(deadline)}, not { connectionTimeoutMillis: 200, query_timeout: 200, Client: ClosingClient }: both deadlines are ms, and nothing else in the pool changes`);
   for (const unset of [0, undefined, -1]) {
     assert.deepEqual(postgresTimeouts(unset), {}, `postgresTimeouts(${unset}) changed the pool: without DB_TIMEOUT_MS, or with 0 or less, it returns {}, so the app waits exactly as before`);
   }
@@ -653,7 +657,7 @@ test('a deadline on Postgres turns a hang into a fast 500, and throws away a con
 
   // server.mjs: DB_TIMEOUT_MS reaches the pool, and without it nothing changes.
   const started = await Promise.allSettled([
-    fakePostgres('silent').then((f) => serverOn(f, { DB_TIMEOUT_MS: '200' })),
+    fakePostgres('silent').then((f) => serverOn(f, { DB_TIMEOUT_MS: '400' })),
     fakePostgres('silent').then((f) => serverOn(f, {})),
   ]);
   const failed = started.find((s) => s.status === 'rejected');
@@ -663,10 +667,10 @@ test('a deadline on Postgres turns a hang into a fast 500, and throws away a con
   }
   const [timed, untimed] = started.map((s) => s.value);
   try {
-    const [withDeadline, without] = await Promise.all([request(timed.url, 3_000), request(untimed.url, 1_500)]);
-    assert.equal(withDeadline.status, 500, `server.mjs with DB_TIMEOUT_MS=200 ${withDeadline.status === 'waiting' ? 'was still waiting after 3 s' : `answered ${withDeadline.status}`} on a Postgres that never answers, not a 500 after about 200 ms: build its pool with ...postgresTimeouts(Number(process.env.DB_TIMEOUT_MS ?? 0))`);
-    assert.ok(withDeadline.ms < 1_500, `server.mjs with DB_TIMEOUT_MS=200 took ${withDeadline.ms} ms to fail`);
-    assert.equal(without.status, 'waiting', `server.mjs without DB_TIMEOUT_MS answered ${without.status}: unset, the pool waits exactly as before`);
+    const [withDeadline, without] = await Promise.all([request(timed.url, 3_000), request(untimed.url, 3_000)]);
+    assert.equal(withDeadline.status, 500, `server.mjs with DB_TIMEOUT_MS=400 ${withDeadline.status === 'waiting' ? 'was still waiting after 3 s' : `answered ${withDeadline.status}`} on a Postgres that never answers, not a 500 after about 400 ms: build its pool with ...postgresTimeouts(Number(process.env.DB_TIMEOUT_MS ?? 0))`);
+    assert.ok(withDeadline.ms >= 350 && withDeadline.ms < 1_000, `server.mjs with DB_TIMEOUT_MS=400 took ${withDeadline.ms} ms to fail, not about 400 ms: pass the variable's value to postgresTimeouts as it is`);
+    assert.equal(without.status, 'waiting', `server.mjs without DB_TIMEOUT_MS answered ${without.status} after ${without.ms} ms, within 3 s: unset, the pool waits exactly as before, with no deadline at all`);
   } finally {
     await Promise.all([timed.stop(), untimed.stop()]);
   }

@@ -16,14 +16,34 @@ const BLAME = [
   /\b(his|her|their|my|your|\w+['’]s) (fault|mistake)\b/i, /\b(at )?fault of\b/i, /\bat fault\b/i,
 ];
 const EMAIL = /[\w.+-]+@[\w-]+\.[\w.-]+/;
+// HTML a postmortem may hold: one of these tags, alone or with attributes written name="value" (and
+// details' open), then > or />. So <details>, <br/> and <img src="burn.png"> are tags, while
+// <bring the logs> and <summary of the impact> are placeholders.
+const TAG = String.raw`(details|summary|br|kbd|sub|sup|img)(\s+(open|[\w-]+=("[^"]*"|'[^']*')))*\s*\/?>`;
+const PLACEHOLDER = new RegExp(String.raw`<(?!https?:\/\/)(?!${TAG})(\.\.\.|[A-Za-z][^<>]*)>`, 'i');
+
+// The lines outside fenced code blocks. A fence is a line that starts, after any indentation, with
+// three or more ` or ~; its block ends at the next line that starts with at least as many of the same.
+function outsideCode(lines) {
+  const kept = [];
+  let fence = null;
+  for (const line of lines) {
+    const f = /^\s*(`{3,}|~{3,})/.exec(line);
+    if (f && !fence) fence = f[1];
+    else if (f && f[1][0] === fence[0] && f[1].length >= fence.length) fence = null;
+    else if (!fence) kept.push(line);
+  }
+  return kept;
+}
 
 export function checkPostmortem(text) {
   const problems = [];
   const lines = text.replace(/\r\n/g, '\n').split('\n').map((l) => l.trimEnd());
   // A placeholder is <...>, or starts with a letter, so "p50 < 10 ms and p99 > 10 ms" isn't one. It
-  // may span lines. Inline code, <!-- comments -->, <https://...> links and <br> aren't placeholders.
-  const prose = lines.join('\n').replace(/`[^`\n]*`/g, '').replace(/<!--[\s\S]*?-->/g, '');
-  if (/<(?!https?:\/\/)(?!br\s*\/?>)(\.\.\.|[A-Za-z][^<>]*)>/i.test(prose)) problems.push('a <placeholder> from the template is still there');
+  // may span lines. Code (fenced blocks and inline code), <!-- comments -->, <https://...> links and
+  // the tags in TAG aren't placeholders.
+  const prose = outsideCode(lines).join('\n').replace(/`[^`\n]*`/g, '').replace(/<!--[\s\S]*?-->/g, '');
+  if (PLACEHOLDER.test(prose)) problems.push('a <placeholder> from the template is still there');
 
   // Sections: the ## headings, in order.
   const headings = lines.filter((l) => /^## /.test(l)).map((l) => l.slice(3).trim());

@@ -8,9 +8,10 @@ import pg from 'pg';
 // later query on it, such as the ROLLBACK after a BEGIN that timed out, would wait out a deadline of its
 // own, and a late BEGIN could leave a transaction open. Code that gives the client back with the error,
 // client.release(err), has the pool close it in the end; code that releases it without the error would
-// lend it to the next caller, whose writes would run inside that transaction and be lost. Closed at once,
-// the connection fails what's queued on it at once, Postgres rolls back what it held, and the pool opens
-// a new one, however the client is given back.
+// lend it to the next caller, whose statements would run inside that transaction: a single INSERT would
+// be rolled back when the connection closed, and a later COMMIT would save the stale writes with its own.
+// Closed at once, the connection fails what's queued on it at once, Postgres rolls back what it held,
+// and the pool opens a new one, however the client is given back.
 export class ClosingClient extends pg.Client {
   query(...args) {
     const closeIfTimedOut = (err) => {

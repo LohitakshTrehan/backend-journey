@@ -105,6 +105,26 @@ test('the postmortem checker finds placeholders and blame, and passes a good pos
     .replace('The page fired in 32 seconds.', 'The page fired in 32 seconds, while p50 < 10 ms and p99 > 10 ms.');
   assert.deepEqual(checkPostmortem(fine), [], 'inline code, a <https://...> link, a comment, <br> in a table and "p50 < 10 ms" are not placeholders');
 
+  // Nor are fenced code blocks, which end only at a fence of the same character and at least the same
+  // length, or the HTML tags details, summary, br, kbd, sub, sup and img.
+  const html = good
+    .replace('The burn-rate page.', 'The burn-rate page. The app logged:\n\n```\nGET /notes/<id> 500 2.9ms\n```\n\n````md\n```\n<id>\n~~~\n<id>\n```\n````')
+    .replace('The proxy was enabled again.', '<details open><summary>The <kbd>curl</kbd> that enabled it</summary>\n\n1. Enable the proxy:\n\n   ~~~bash\n   curl -X POST localhost:8474/proxies/<name>\n   ~~~\n\n</details>')
+    .replace('Nothing worked without Postgres.', 'Nothing worked without Postgres:<BR/> <img src="burn.png" alt="the burn rate">, x<sub>2</sub>, 10<sup>3</sup>.');
+  assert.deepEqual(checkPostmortem(html), [], 'fenced code blocks (``` or ~~~, indented or not, closed by the same fence or a longer one) and the tags details, summary, kbd, br (or BR), img, sub and sup are not placeholders');
+  const stillPlaceholders = {
+    'a placeholder between two comments': '<!-- from the template -->\n<What helped>\n<!-- end -->',
+    'a placeholder after a fenced block': '```\nGET /notes/1 500\n```\n\n<What helped>',
+    'a placeholder after a ~~~ block that held ```': '~~~\n```\n~~~\n\n<What helped>',
+    'a placeholder after a ``` block closed by ````': '```\nGET /notes/1 500\n````\n\n<What helped>',
+    'a placeholder that starts with a tag\'s name': '<bring the logs>',
+    'a placeholder that starts with a tag and a space': '<summary of what helped>',
+    'a placeholder that starts with a tag and a dash': '<sub-cause>',
+  };
+  for (const [what, text] of Object.entries(stillPlaceholders)) {
+    assert.ok(checkPostmortem(good.replace('The page fired in 32 seconds.', text)).includes(placeholder), `${what} is still a placeholder: ${JSON.stringify(text)}`);
+  }
+
   // Blame, with straight or curly apostrophes.
   for (const quote of ["'", '’']) {
     const sentence = `It was Alex${quote}s fault: the on-call engineer didn${quote}t notice the page, and should${quote}ve acted sooner.`;

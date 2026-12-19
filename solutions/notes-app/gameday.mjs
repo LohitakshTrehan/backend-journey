@@ -29,8 +29,9 @@ const SCENARIOS = {
     { name: 'postgres down', seconds: 90, start: () => toxiproxy('POST', '/proxies/postgres', { enabled: false }) },
     { name: 'recovered', seconds: 180, start: () => toxiproxy('POST', '/proxies/postgres', { enabled: true }) },
   ],
-  // The timeout toxic, with a timeout of 0, holds everything Postgres sends back until it's removed: new
-  // connections open and never finish signing in, and queries arrive but get no answer.
+  // The timeout toxic, with a timeout of 0, drops everything Postgres sends back while it's in place: new
+  // connections open and never finish signing in, and queries arrive but get no answer. Removing it
+  // closes every connection that was open through it, so no late answer ever arrives.
   'postgres-hang': [
     { name: 'steady', seconds: 60 },
     { name: 'postgres hangs', seconds: 120, start: () => toxiproxy('POST', '/proxies/postgres/toxics', { name: 'hang', type: 'timeout', stream: 'downstream', attributes: { timeout: 0 } }) },
