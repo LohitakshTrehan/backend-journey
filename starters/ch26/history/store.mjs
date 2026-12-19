@@ -29,7 +29,9 @@ export async function applyEvent(pool, event, { hook = async () => {} } = {}) {
   //    'applied'. Change the tag counts in one sorted order of tag, additions and removals together,
   //    so two events for different notes of one owner can't deadlock. Compare ids as BigInt:
   //    event.id is a string, and last_event_id a bigint.
-  // On any error, ROLLBACK and throw it. Always release the client.
+  // On any error, ROLLBACK, ignoring an error from the ROLLBACK itself, and throw the first error.
+  // Always release the client: with the error, client.release(err), when anything failed, so the
+  // pool closes that connection instead of lending it out again.
   throw new Error('TODO: applyEvent');
 }
 

@@ -456,7 +456,7 @@ cp -R starters/ch35/. notes-app/
 cd notes-app
 ```
 
-It needs no new packages. Its database needs the `btree_gin` extension, which ships with Postgres. Its tests, in `test/ch35.test.mjs`, make two databases from `TEST_DATABASE_URL`, one for the notes app and one for the search service, and drive the app's store, the polling relay and the in-memory bus from Chapter 32. At the start, all 13 fail. Each test also checks that your code released every client it took from the search pool: one that wasn't is closed, so the run still ends, and the test fails.
+It needs no new packages. Its database needs the `btree_gin` extension, which ships with Postgres. Its tests, in `test/ch35.test.mjs`, make two databases from `TEST_DATABASE_URL`, one for the notes app and one for the search service, and drive the app's store, the polling relay and the in-memory bus from Chapter 32. At the start, all 13 fail. Each test also checks that your code released every client it took from the search pool: one that wasn't is closed, so the run still ends, and the test fails. A client whose work failed goes back with the error, `client.release(err)`, so the pool closes it, as Chapter 4's `inTransaction` does; the tests check that too.
 
 Write `upsertNote`, `tombstone` and `applyEvent` in `search/store.mjs`:
 
@@ -467,7 +467,8 @@ Write `upsertNote`, `tombstone` and `applyEvent` in `search/store.mjs`:
 // It also records the event in search_progress, if it's the newest so far.
 //
 // TODO (Step 7): in one transaction, read the generations whose status is building or live, write
-// the event to each with upsertNote or tombstone, and move search_progress forward.
+// the event to each with upsertNote or tombstone, and move search_progress forward. If anything
+// fails, roll back and give the client back with the error, client.release(err).
 export async function applyEvent(pool, event, { now = () => new Date() } = {}) {
   throw new Error('applyEvent: not written yet (Step 7)');
 }
@@ -598,7 +599,7 @@ node --test --test-name-pattern='reindex|backfill|keep answering' test/ch35.test
 
 <details><summary>Hint 1: the order</summary>
 
-Take `pg_try_advisory_lock` on a connection of its own, and hold it until the end; without it, refuse with an error whose `code` is `reindex_running`. Drop the retired generations, and any building one a crash left. Create the next generation's table, insert its row as `building`, and only then call `hook('building')` and read the snapshot, writing each note with `upsertNote` and its version, and each deleted note with `tombstone` and its version. Run `VACUUM (ANALYZE)` on the new table, then swap in one transaction. Unlock in a `finally`, on the lock's own connection, so a reindex that fails releases it too.
+Take `pg_try_advisory_lock` on a connection of its own, and hold it until the end; without it, refuse with an error whose `code` is `reindex_running`. Drop the retired generations, and any building one a crash left. Create the next generation's table, insert its row as `building`, and only then call `hook('building')` and read the snapshot, writing each note with `upsertNote` and its version, and each deleted note with `tombstone` and its version. Run `VACUUM (ANALYZE)` on the new table, then swap in one transaction. Unlock in a `finally`, on the lock's own connection, so a reindex that fails releases it too. If anything failed, the unlock included, give that connection back with the error, `lock.release(err)`: the pool then closes it, and a lock its session still holds goes with it. The swap's client goes back the same way.
 
 </details>
 

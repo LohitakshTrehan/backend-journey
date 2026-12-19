@@ -23,16 +23,18 @@ const COLUMNS = 'conversation_id, seq, sender_id, client_msg_id, body, sent_at';
 // Runs fn(client) inside BEGIN and COMMIT on one connection, and rolls back if it throws.
 async function inTransaction(pool, fn) {
   const client = await pool.connect();
+  let failed;
   try {
     await client.query('BEGIN');
     const result = await fn(client);
     await client.query('COMMIT');
     return result;
   } catch (err) {
-    await client.query('ROLLBACK').catch(() => {});
+    failed = err;
+    await client.query('ROLLBACK').catch(() => {}); // a failed ROLLBACK mustn't hide err
     throw err;
   } finally {
-    client.release();
+    client.release(failed); // with the error, the pool closes the connection instead of lending it out again
   }
 }
 

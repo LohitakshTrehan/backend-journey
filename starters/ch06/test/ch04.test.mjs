@@ -94,18 +94,42 @@ test('invalid tags are rejected with 400, on POST and on PATCH', async () => {
   }
 });
 
+// A pool like the one given, except that its clients' ROLLBACK fails without reaching Postgres, as when
+// the connection drops.
+const rollbackFails = (pool) => ({
+  query: (...args) => pool.query(...args),
+  async connect() {
+    const client = await pool.connect();
+    const query = client.query.bind(client);
+    const isRollback = (sql) => String(sql?.text ?? sql).trim().toUpperCase().startsWith('ROLLBACK');
+    client.query = (sql, ...rest) => (isRollback(sql) ? Promise.reject(new Error('connection lost')) : query(sql, ...rest));
+    return client;
+  },
+});
+
 test('creating a note with tags is all-or-nothing', async () => {
   // Make every tag link fail, so the failure comes after the note row, whatever order create() uses.
   await pool.query(`CREATE FUNCTION fail_links() RETURNS trigger LANGUAGE plpgsql
     AS $$ BEGIN RAISE EXCEPTION 'no tag links today'; END $$`);
   await pool.query('CREATE TRIGGER fail_links BEFORE INSERT ON note_tags FOR EACH ROW EXECUTE FUNCTION fail_links()');
+  const one = new pg.Pool({ connectionString: DATABASE_URL, max: 1, connectionTimeoutMillis: 5_000 }); // one connection, to see what becomes of it
+  const opened = [];
+  one.on('connect', (client) => opened.push(client));
   try {
-    await assert.rejects(createPgStore(pool).create({ title: 'half', body: '', tags: ['ok'], ownerId: TEST_USER.id }), /no tag links today/);
+    await assert.rejects(createPgStore(one).create({ title: 'half', body: '', tags: ['ok'], ownerId: TEST_USER.id }), /no tag links today/);
+    const { rows } = await pool.query('SELECT count(*)::int AS n FROM notes');
+    assert.equal(rows[0].n, 0, 'the failed tag link must roll back the note too');
+    assert.equal(one.totalCount, 0, 'after a failed transaction, give the client back with the error, client.release(err), so the pool closes that connection instead of lending it out again');
+    await createPgStore(one).create({ title: 'fine', body: '', ownerId: TEST_USER.id }); // no tags, so no link to fail
+    assert.equal(one.idleCount, 1, 'after a transaction that worked, give the client back with no error, client.release(), so the pool can lend it out again');
+    await assert.rejects(createPgStore(rollbackFails(one)).create({ title: 'half', body: '', tags: ['ok'], ownerId: TEST_USER.id }), /no tag links today/,
+      "when ROLLBACK fails too, throw the error that made you roll back, not ROLLBACK's");
+    assert.equal(one.totalCount, 0, 'when ROLLBACK fails too, still give the client back with the error');
   } finally {
+    one.end().catch(() => {});
+    for (const client of opened) client.end().catch(() => {}); // even one a bug never gave back
     await pool.query('DROP FUNCTION fail_links() CASCADE'); // drops the trigger too
   }
-  const { rows } = await pool.query('SELECT count(*)::int AS n FROM notes');
-  assert.equal(rows[0].n, 0, 'the failed tag link must roll back the note too');
 });
 
 test('the database enforces its own rules, whatever the app checks', async () => {

@@ -193,7 +193,7 @@ The copy adds these files and replaces none:
 - `bus-redis.mjs`, complete, and `bus-kafka.mjs`, whose publishing and consuming you write in week 2; `buses.mjs` picks one from the environment
 - `history/`: the history service, with its own `schema.sql`, `store.mjs` (whose `applyEvent` you write), `app.mjs` (its routes) and `server.mjs`
 - `compare.mjs`, which measures both relays, and `compose.kafka.yaml`, one Kafka broker, both complete
-- `test/ch26.test.mjs`, 12 tests for week 1; `test/ch26-kafka.test.mjs` and `test/ch26-cdc.test.mjs`, 3 and 4 tests for week 2, which run only when you ask for them
+- `test/ch26.test.mjs`, 12 tests for week 1; `test/ch26-kafka.test.mjs` and `test/ch26-cdc.test.mjs`, 3 and 5 tests for week 2, which run only when you ask for them
 
 All 108 earlier tests still pass, and the 12 new ones fail. The week 2 tests are skipped until Step 5 and Step 6.
 
@@ -245,7 +245,9 @@ Write `runOnce` in `relay.mjs`, and check it with `node --test --test-name-patte
     // 2. Read up to batchSize rows WHERE published_at IS NULL, ORDER BY id.
     // 3. Publish them with bus.publish(rows.map(toEvent)), then set published_at = now() on them
     //    (WHERE id = ANY($1) takes an array), and COMMIT. Return how many you published.
-    // On any error, ROLLBACK and throw it. Always release the client.
+    // On any error, ROLLBACK, ignoring an error from the ROLLBACK itself, and throw the first error.
+    // Always release the client: with the error, client.release(err), when anything failed, so the
+    // pool closes that connection instead of lending it out again.
     throw new Error('TODO: runOnce');
   }
 ```
@@ -279,7 +281,9 @@ export async function applyEvent(pool, event, { hook = async () => {} } = {}) {
   //    'applied'. Change the tag counts in one sorted order of tag, additions and removals together,
   //    so two events for different notes of one owner can't deadlock. Compare ids as BigInt:
   //    event.id is a string, and last_event_id a bigint.
-  // On any error, ROLLBACK and throw it. Always release the client.
+  // On any error, ROLLBACK, ignoring an error from the ROLLBACK itself, and throw the first error.
+  // Always release the client: with the error, client.release(err), when anything failed, so the
+  // pool closes that connection instead of lending it out again.
   throw new Error('TODO: applyEvent');
 }
 ```
@@ -360,7 +364,7 @@ brew services restart postgresql@16
 psql -d notes_dev -c "SHOW wal_level"
 ```
 
-Write the message handler in `relay-cdc.mjs`. Everything around it, creating the publication and the slot, starting and stopping, and the heartbeat, is complete. So is the `acknowledge` helper the handler calls, which remembers the last position it acknowledged. The library has a timer that acknowledges every position that has arrived, even before the bus has its events, so the relay turns it off. It answers Postgres's keepalives itself, with the last position it acknowledged:
+Write the message handler in `relay-cdc.mjs`. Everything around it, creating the publication and the slot, starting and stopping, and the heartbeat, is complete. So is the `acknowledge` helper the handler calls, which remembers the last position it acknowledged. The library has a timer that acknowledges every position that has arrived, even before the bus has its events, so the relay turns it off. It answers Postgres's keepalives itself, with the last position it acknowledged. Postgres asks a reader for an answer once it hasn't heard from it for half of `wal_sender_timeout` (60 seconds by default), and drops a reader that stays silent for all of it. The last CDC test lowers it to 2 seconds. It checks that an idle relay stays connected, and that no answer confirms a write still waiting to be published. The handler you write:
 
 ```js
     service.on('data', async (lsn, message) => {

@@ -60,6 +60,20 @@ async function socket(server, name) {
   return s;
 }
 
+// Runs fn, and returns, for each client given back to the test's pool meanwhile, whether it came back
+// with an error: true for client.release(err), which makes the pool close that connection.
+async function releasedWithError(fn) {
+  const released = [];
+  const record = (err) => released.push(Boolean(err));
+  pool.on('release', record);
+  try {
+    await fn();
+  } finally {
+    pool.off('release', record);
+  }
+  return released;
+}
+
 // A pool that fails the next query whose SQL includes `match`, once: a database error on cue.
 function flakyPool() {
   const failNext = [];
@@ -101,7 +115,13 @@ test('store: each conversation numbers its own messages 1, 2, 3', T, async () =>
   const [ann, bo] = [user('ann'), user('bo')];
   const one = await store.createConversation('one', [ann, bo]);
   const two = await store.createConversation('two', [ann]);
-  const first = await store.append({ conversationId: one, senderId: ann, clientMsgId: 'c1', body: 'hello' });
+  let first;
+  const worked = await releasedWithError(async () => {
+    first = await store.append({ conversationId: one, senderId: ann, clientMsgId: 'c1', body: 'hello' });
+  });
+  assert.deepEqual(worked, [false], 'an append gives its client back with no error, so the pool can lend it out again');
+  const failed = await releasedWithError(() => assert.rejects(store.append({ conversationId: 2147483647, senderId: ann, clientMsgId: 'c0', body: 'nowhere' })));
+  assert.deepEqual(failed, [true], 'an append that fails, here to a conversation that doesn\'t exist, gives its client back with the error, client.release(err), so the pool closes that connection instead of lending it out again');
   assert.equal(first.duplicate, false);
   assert.deepEqual(
     { ...first.message, sentAt: typeof first.message.sentAt },

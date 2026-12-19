@@ -19,7 +19,9 @@ export function createPollingRelay({ pool, bus, batchSize = 100, intervalMs = 10
     // 2. Read up to batchSize rows WHERE published_at IS NULL, ORDER BY id.
     // 3. Publish them with bus.publish(rows.map(toEvent)), then set published_at = now() on them
     //    (WHERE id = ANY($1) takes an array), and COMMIT. Return how many you published.
-    // On any error, ROLLBACK and throw it. Always release the client.
+    // On any error, ROLLBACK, ignoring an error from the ROLLBACK itself, and throw the first error.
+    // Always release the client: with the error, client.release(err), when anything failed, so the
+    // pool closes that connection instead of lending it out again.
     throw new Error('TODO: runOnce');
   }
 

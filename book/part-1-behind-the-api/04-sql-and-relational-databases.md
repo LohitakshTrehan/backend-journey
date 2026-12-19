@@ -46,7 +46,7 @@ A transaction groups statements so that all of them happen or none do. Creating 
 
 Databases sum up a transaction's promises as ACID (Ref: DDIA: chapter 7 page 223-228). Atomicity is the all-or-nothing above. Consistency means your rules about the data hold, mostly through the constraints you declare. Isolation means transactions running at the same time don't see each other's half-done work. Postgres's default level, Read Committed, lets each statement see only data committed before it began, and makes a write to a row that another open transaction changed wait until that transaction ends (Ref: DDIA: chapter 7 page 234-237). Chapter 21 covers what else can happen when two transactions touch the same rows at once. Durability means that once `COMMIT` returns, the data survives a crash, because Postgres has written it to its log on disk.
 
-Opening a Postgres connection costs a TCP handshake, a sign-in and a new server process, because Postgres runs one process per connection. So apps keep a pool of open connections and lend one out per query: `pool.query` borrows a free connection and returns it when the query ends. A transaction's statements must all run on one connection, so a transaction takes one with `pool.connect()`, runs everything from `BEGIN` to `COMMIT` on it, and gives it back with `client.release()`.
+Opening a Postgres connection costs a TCP handshake, a sign-in and a new server process, because Postgres runs one process per connection. So apps keep a pool of open connections and lend one out per query: `pool.query` borrows a free connection and returns it when the query ends. A transaction's statements must all run on one connection, so a transaction takes one with `pool.connect()`, runs everything from `BEGIN` to `COMMIT` on it, and gives it back with `client.release()`. If anything fails, it rolls back and gives the connection back with the error, `client.release(err)`, which tells the pool to close it instead of lending it out again. After a failure, the app can't be sure what state the connection is in. The `ROLLBACK` may have failed too, and Chapter 38 meets a statement Postgres ran after the app gave up on it. node-postgres's own `pool.query` does the same after any error. Closing costs a new connection, but only after a failure.
 
 ## Indexes
 
@@ -306,18 +306,42 @@ test('invalid tags are rejected with 400, on POST and on PATCH', async () => {
   }
 });
 
+// A pool like the one given, except that its clients' ROLLBACK fails without reaching Postgres, as when
+// the connection drops.
+const rollbackFails = (pool) => ({
+  query: (...args) => pool.query(...args),
+  async connect() {
+    const client = await pool.connect();
+    const query = client.query.bind(client);
+    const isRollback = (sql) => String(sql?.text ?? sql).trim().toUpperCase().startsWith('ROLLBACK');
+    client.query = (sql, ...rest) => (isRollback(sql) ? Promise.reject(new Error('connection lost')) : query(sql, ...rest));
+    return client;
+  },
+});
+
 test('creating a note with tags is all-or-nothing', async () => {
   // Make every tag link fail, so the failure comes after the note row, whatever order create() uses.
   await pool.query(`CREATE FUNCTION fail_links() RETURNS trigger LANGUAGE plpgsql
     AS $$ BEGIN RAISE EXCEPTION 'no tag links today'; END $$`);
   await pool.query('CREATE TRIGGER fail_links BEFORE INSERT ON note_tags FOR EACH ROW EXECUTE FUNCTION fail_links()');
+  const one = new pg.Pool({ connectionString: DATABASE_URL, max: 1, connectionTimeoutMillis: 5_000 }); // one connection, to see what becomes of it
+  const opened = [];
+  one.on('connect', (client) => opened.push(client));
   try {
-    await assert.rejects(createPgStore(pool).create({ title: 'half', body: '', tags: ['ok'] }), /no tag links today/);
+    await assert.rejects(createPgStore(one).create({ title: 'half', body: '', tags: ['ok'] }), /no tag links today/);
+    const { rows } = await pool.query('SELECT count(*)::int AS n FROM notes');
+    assert.equal(rows[0].n, 0, 'the failed tag link must roll back the note too');
+    assert.equal(one.totalCount, 0, 'after a failed transaction, give the client back with the error, client.release(err), so the pool closes that connection instead of lending it out again');
+    await createPgStore(one).create({ title: 'fine', body: '' }); // no tags, so no link to fail
+    assert.equal(one.idleCount, 1, 'after a transaction that worked, give the client back with no error, client.release(), so the pool can lend it out again');
+    await assert.rejects(createPgStore(rollbackFails(one)).create({ title: 'half', body: '', tags: ['ok'] }), /no tag links today/,
+      "when ROLLBACK fails too, throw the error that made you roll back, not ROLLBACK's");
+    assert.equal(one.totalCount, 0, 'when ROLLBACK fails too, still give the client back with the error');
   } finally {
+    one.end().catch(() => {});
+    for (const client of opened) client.end().catch(() => {}); // even one a bug never gave back
     await pool.query('DROP FUNCTION fail_links() CASCADE'); // drops the trigger too
   }
-  const { rows } = await pool.query('SELECT count(*)::int AS n FROM notes');
-  assert.equal(rows[0].n, 0, 'the failed tag link must roll back the note too');
 });
 
 test('the database enforces its own rules, whatever the app checks', async () => {
@@ -372,7 +396,7 @@ Start from the `LEFT JOIN` query in the lesson, then add `GROUP BY n.id`. `array
 
 <details><summary>Hint 2: transactions need one connection</summary>
 
-`pool.query` may run each statement on a different connection, and a transaction lives on one connection. Take a client with `const client = await pool.connect()`, run `BEGIN`, your statements and `COMMIT` on it, call `ROLLBACK` in `catch`, and `client.release()` in `finally`.
+`pool.query` may run each statement on a different connection, and a transaction lives on one connection. Take a client with `const client = await pool.connect()`, run `BEGIN`, your statements and `COMMIT` on it, and call `ROLLBACK` in `catch`. Give the client back in `finally`: with the error, `client.release(err)`, when anything failed, so the pool closes that connection, and with `client.release()` when it all worked. Catch an error from the `ROLLBACK` itself, so the error you throw is the one that made you roll back.
 
 </details>
 

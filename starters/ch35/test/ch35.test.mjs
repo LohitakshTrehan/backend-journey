@@ -81,6 +81,20 @@ async function pipeline({ consume = true } = {}) {
   };
 }
 
+// Runs fn, and returns, for each client given back to aPool meanwhile, whether it came back with an
+// error: true for client.release(err), which makes the pool close that connection, false for release().
+async function releasedWithError(aPool, fn) {
+  const released = [];
+  const record = (err) => released.push(Boolean(err));
+  aPool.on('release', record);
+  try {
+    await fn();
+  } finally {
+    aPool.off('release', record);
+  }
+  return released;
+}
+
 const rowOf = async (generation, noteId) => (await pool.query(`SELECT * FROM ${docsTable(generation)} WHERE note_id = $1`, [noteId])).rows[0];
 const owned = (user) => ({ ownerId: user.id });
 
@@ -191,7 +205,8 @@ test('every event goes to the live generation and to the one being built', T, as
   await createGenerationTable(pool, 2);
   await pool.query("INSERT INTO search_generations (generation, status) VALUES (2, 'building'), (3, 'retired')");
   await createGenerationTable(pool, 3);
-  await applyEvent(pool, event({ id: 200, title: 'Both', body: 'generations' }));
+  const worked = await releasedWithError(pool, () => applyEvent(pool, event({ id: 200, title: 'Both', body: 'generations' })));
+  assert.deepEqual(worked, [false], 'an event applied gives its client back with no error, client.release(), so the pool can lend it out again');
   assert.equal((await rowOf(1, NOTE))?.title, 'Both', 'the live generation has it');
   assert.equal((await rowOf(2, NOTE))?.title, 'Both', 'the building generation has it');
   assert.equal(await rowOf(3, NOTE), undefined, 'a retired generation takes no writes');
@@ -208,7 +223,8 @@ test('every event goes to the live generation and to the one being built', T, as
   for (const [refuses, keeps] of [[2, 1], [1, 2]]) {
     const noteId = `4444444${refuses}-4444-4444-8444-444444444444`;
     await pool.query(`ALTER TABLE ${docsTable(refuses)} ADD CONSTRAINT refuse_poison CHECK (title <> 'Poison')`);
-    await assert.rejects(applyEvent(pool, event({ id: 700 + refuses, noteId, title: 'Poison' })), /refuse_poison/, `generation ${refuses} refuses the write`);
+    const failed = await releasedWithError(pool, () => assert.rejects(applyEvent(pool, event({ id: 700 + refuses, noteId, title: 'Poison' })), /refuse_poison/, `generation ${refuses} refuses the write`));
+    assert.deepEqual(failed, [true], 'an event that fails gives its client back with the error, client.release(err), so the pool closes that connection instead of lending it out again');
     await pool.query(`ALTER TABLE ${docsTable(refuses)} DROP CONSTRAINT refuse_poison`);
     assert.equal(await rowOf(keeps, noteId), undefined, `generation ${keeps} doesn't keep an event generation ${refuses} refused: write every generation in one transaction`);
   }
@@ -600,19 +616,41 @@ test('one reindex at a time, and one that crashed is cleaned up by the next', T,
     }
     await first;
     assert.equal(await advisoryLocks(), 0, 'the reindex released its lock');
-    await assert.rejects(reindex({ pool, notesPool, batchSize: 10, hook: async (stage) => { if (stage === 'batch') throw new Error('crashed'); } }), /crashed/);
+    let fromNotes;
+    const fromSearch = await releasedWithError(pool, async () => {
+      fromNotes = await releasedWithError(notesPool, () => assert.rejects(reindex({ pool, notesPool, batchSize: 10, hook: async (stage) => { if (stage === 'batch') throw new Error('crashed'); } }), /crashed/));
+    });
     assert.equal(await advisoryLocks(), 0, 'a reindex that fails still releases its lock: unlock in a finally');
+    assert.equal(fromSearch.at(-1), true, 'a reindex that fails gives its lock\'s connection back last, with the error, lock.release(err), so the pool closes it: one whose unlock failed would still hold the lock');
+    assert.deepEqual(fromNotes, [true], 'readNotesSnapshot gives its client back with the error when a batch fails');
     assert.equal((await searchStatus(pool)).building, 3, 'the reindex that crashed left its half-built generation behind');
     // While this reindex runs, the test borrows the connection the pool hands out next: a lock taken
     // through the pool, not on a connection of its own, would be left behind on it.
     let borrowed;
-    const result = await reindex({ pool, notesPool, batchSize: 50, hook: async (stage) => { if (stage === 'building') borrowed ??= await pool.connect(); } });
+    let result;
+    const worked = await releasedWithError(pool, async () => {
+      result = await reindex({ pool, notesPool, batchSize: 50, hook: async (stage) => { if (stage === 'building') borrowed ??= await pool.connect(); } });
+    });
     borrowed?.release();
+    assert.equal(worked.at(-1), false, 'a reindex that works gives its lock\'s connection back last, with no error, so the pool can lend it out again');
     assert.equal(await advisoryLocks(), 0, 'no connection still holds the lock: take it, and release it, on one connection of its own');
     assert.equal(result.generation, 3, 'the leftover is dropped, and the next number after the highest remaining one is used');
     const { rows } = await pool.query('SELECT generation, status FROM search_generations ORDER BY generation');
     assert.deepEqual(rows.map((g) => [g.generation, g.status]), [[2, 'retired'], [3, 'live']]);
     assert.equal((await searchNotes(pool, { ownerId: ADA.id, q: 'reindex', limit: 1, offset: 0 })).total, 30);
+    // A swap that fails gives its client back with the error too, as the lock's connection is.
+    const swapFails = {
+      query: (...args) => pool.query(...args),
+      connect: async () => {
+        const client = await pool.connect();
+        return {
+          query: (...args) => (/^\s*UPDATE\s+search_generations/i.test(args[0]?.text ?? args[0]) ? Promise.reject(new Error('swap refused')) : client.query(...args)),
+          release: (...args) => client.release(...args),
+        };
+      },
+    };
+    const swapped = await releasedWithError(pool, () => assert.rejects(reindex({ pool: swapFails, notesPool, batchSize: 50 }), /swap refused/));
+    assert.equal(swapped.filter(Boolean).length, 2, 'a swap that fails gives its client back with the error, and so does the lock\'s connection');
   } finally {
     await p.stop();
   }

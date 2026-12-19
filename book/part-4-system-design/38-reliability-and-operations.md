@@ -555,7 +555,7 @@ export function postgresTimeouts(ms) {
 }
 ```
 
-Which of node-postgres's options does each wait need? The lesson's three kinds of database timeout say. `ClosingClient`, complete in the same file, handles what a client-side timeout leaves behind. Postgres may still run a query the app gave up on, or run it once the hang ends, so a `BEGIN` may be left open on that connection. The store's `inTransaction`, from Chapter 4, releases its client without the error, so the pool would lend that connection to the next request. Its writes would then run inside the stale transaction, and be rolled back when the connection closes. In a run on a real Postgres behind a proxy that held its answers, an `INSERT` after the hang reported one row and left none. `ClosingClient` closes a connection whose query timed out, so Postgres rolls back what it held, and the pool opens a new one.
+Which of node-postgres's options does each wait need? The lesson's three kinds of database timeout say. `ClosingClient`, complete in the same file, handles what a client-side timeout leaves behind. node-postgres gives up on the caller's side only. The query was sent, so Postgres may still run it, or run it once the hang ends, and the connection waits for its answer before it sends anything else. So every later query on that connection waits out a deadline of its own, such as the store's `ROLLBACK` after a `BEGIN` that timed out. On a fake Postgres that never answered, the store's transaction failed after 400 ms, with a deadline of 200 ms. And a late `BEGIN` can leave a transaction open. Code that gives the client back with the error, as Chapter 4's `inTransaction` does, has the pool close it. A client released without the error goes back to the pool, and the next request's writes run inside the stale transaction, to be rolled back when the connection closes. In a run on a real Postgres behind a proxy that held its answers, with an `inTransaction` that released without the error, an `INSERT` after the hang reported one row and left none. `ClosingClient` closes a connection the moment one of its queries times out, however it's given back: what was queued on it fails at once, Postgres rolls back what it held, and the pool opens a new one.
 
 <details><summary>Hint 1: the options</summary>
 
@@ -580,7 +580,7 @@ import { postgresTimeouts } from './guard-postgres.mjs';
 const pool = new pg.Pool({ connectionString: config.databaseUrl, ...postgresTimeouts(Number(process.env.DB_TIMEOUT_MS ?? 0)) });
 ```
 
-After this step, all 20 tests pass. The last one runs two fake Postgres servers, one that never answers and one that answers the sign-in and then nothing. It checks that a connection whose query timed out is closed, and starts `server.mjs` itself, with and without `DB_TIMEOUT_MS`.
+After this step, all 20 tests pass. The last one runs two fake Postgres servers, one that never answers and one that answers the sign-in and then nothing. It checks that a connection whose query timed out is closed at once, so a `ROLLBACK` after it fails without waiting out a second deadline, and starts `server.mjs` itself, with and without `DB_TIMEOUT_MS`.
 
 `compose.gameday.yaml` sets `DB_TIMEOUT_MS` to 1000, a second. A query here takes a millisecond or two, so a second is far above the 99.9th percentile the lesson suggests starting from, and it still ends a request in about a second instead of whenever the client gives up. `/health` still asks nothing of Postgres, for the reasons the lesson gives. Rebuild the app, and run the hang again:
 

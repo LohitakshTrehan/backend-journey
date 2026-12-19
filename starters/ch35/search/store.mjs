@@ -82,7 +82,8 @@ export async function tombstone(db, generation, noteId, ownerId, version) {
 // It also records the event in search_progress, if it's the newest so far.
 //
 // TODO (Step 7): in one transaction, read the generations whose status is building or live, write
-// the event to each with upsertNote or tombstone, and move search_progress forward.
+// the event to each with upsertNote or tombstone, and move search_progress forward. If anything
+// fails, roll back and give the client back with the error, client.release(err).
 export async function applyEvent(pool, event, { now = () => new Date() } = {}) {
   throw new Error('applyEvent: not written yet (Step 7)');
 }
@@ -147,6 +148,7 @@ export async function searchStatus(pool) {
 // them, delivered again later, would bring it back.
 export async function readNotesSnapshot(notesPool, { batchSize = 500, onBatch, onDeleted = async () => {} }) {
   const client = await notesPool.connect();
+  let failed;
   try {
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     await client.query(`DECLARE backfill NO SCROLL CURSOR FOR
@@ -177,10 +179,11 @@ export async function readNotesSnapshot(notesPool, { batchSize = 500, onBatch, o
     }
     await client.query('COMMIT');
   } catch (err) {
-    await client.query('ROLLBACK').catch(() => {});
+    failed = err;
+    await client.query('ROLLBACK').catch(() => {}); // a failed ROLLBACK mustn't hide err
     throw err;
   } finally {
-    client.release();
+    client.release(failed); // with the error, the pool closes the connection instead of lending it out again
   }
 }
 

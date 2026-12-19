@@ -81,11 +81,13 @@ export async function startUpload({ pool, s3, ownerId, noteId, filename, content
 // uploaded: [{ partNumber, size }], missing: [{ partNumber, url }] }. A part of the wrong size counts
 // as missing, and its new upload replaces it. An upload that's finished has nothing missing, and
 // neither has one the store joined when the app's commit then failed: the store has no such upload,
-// but the object is there at its size, so the client goes on to complete it.
+// but the object is there at its size, so the client goes on to complete it. One the store dropped,
+// with no object at its size, fails with upload_gone.
 //
 // TODO (Step 3): list the parts the store has, keep those of the right size, and presign the rest
 // (the row's size is a bigint, which pg returns as a string: Number(a.size)). If the list fails with
-// NoSuchUpload, ask for the object with HEAD: at its size, nothing is missing; otherwise throw.
+// NoSuchUpload, ask for the object with HEAD: at its size, nothing is missing; if HEAD answers
+// NotFound, or the size is wrong, throw upload_gone. Throw any other error as it is.
 export async function uploadStatus({ pool, s3, ownerId, attachmentId, expiresIn = URL_TTL }) {
   throw new Error('uploadStatus: not written yet (Step 3)');
 }
@@ -93,11 +95,14 @@ export async function uploadStatus({ pool, s3, ownerId, attachmentId, expiresIn 
 // Finishes an upload once the store has every part, each of the right size: completes the multipart
 // upload with the parts the store lists, then marks the attachment uploaded and adds an
 // attachment.uploaded event to the outbox, in one transaction. Safe to call again: a finished upload
-// returns as it is. Errors: not_found, or incomplete (with missing: [part numbers]).
+// returns as it is. Errors: not_found, incomplete (with missing: [part numbers]), or upload_gone (the
+// store dropped the upload, and there's no object at its size).
 //
 // TODO (Step 3): in one transaction, lock the row; return it as it is if it isn't uploading; list
 // the parts, refuse with missing ones, complete the upload with the listed ETags, check the object's
-// size, then mark the row uploaded and insert the attachment.uploaded event into the outbox.
+// size, then mark the row uploaded and insert the attachment.uploaded event into the outbox. If the
+// list fails with NoSuchUpload, skip to the size check, and throw upload_gone if there's no object
+// at its size. On any error, roll back and give the client back with it: client.release(err).
 export async function completeUpload({ pool, s3, ownerId, attachmentId }) {
   throw new Error('completeUpload: not written yet (Step 3)');
 }
