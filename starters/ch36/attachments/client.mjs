@@ -39,9 +39,10 @@ export async function uploadFile({ api, headers = {}, noteId, data, filename, co
   return call(api, headers, 'POST', `/attachments/${plan.attachmentId}/complete`);
 }
 
-// Asks which parts the store has, sends the rest, and finishes the upload. If the store dropped the
-// upload, it throws with status 410 and code upload_gone: start again with uploadFile, which needs the
-// note, the file's name and its type, which the caller has and this function doesn't.
+// Asks which parts the store has, sends the rest, and finishes the upload. If the upload is gone (the
+// store dropped it, or the hourly sweep expired it after a day), it throws with status 410 and code
+// upload_gone: start again with uploadFile, which needs the note, the file's name and its type, which
+// the caller has and this function doesn't.
 export async function resumeUpload({ api, headers = {}, attachmentId, data, concurrency }) {
   const status = await call(api, headers, 'GET', `/attachments/${attachmentId}/upload`);
   await putParts({ data, partSize: status.partSize, parts: status.missing, concurrency });

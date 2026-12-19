@@ -72,9 +72,9 @@ A trap waits in the SDK. Since version 3.729, released in January 2025, AWS's Ja
 
 The store remembers every part it has received, until the upload is completed or aborted. So resuming is a question to the store, not to the client's memory: `uploadStatus` lists the parts, a page of 1,000 at a time, keeps those of the right size, and signs fresh URLs for the rest. `completeUpload` lists them again, refuses with the missing part numbers if any are still missing or the wrong size, and completes with the ETags the store listed. The browser never reads a response header, which matters: a page can read a cross-origin response's `ETag` only if the bucket's CORS rules expose it.
 
-Completing must be safe to repeat, since the client can't tell a lost answer from a failure. The lab locks the attachment's row while it completes, returns a finished upload as it is, and treats "no such upload" as done if the object is already there with the right size: an earlier completion whose database transaction never committed. `uploadStatus` does the same, so a client that resumes such an upload is told nothing is missing, and goes on to complete it. If the store has no such upload and no object at its size, the upload is gone: a lifecycle rule aborted it, say. Then both fail with `upload_gone`, which the routes answer with 410 Gone. A 500 would tell the client to try again later, which can never work; 410 says the upload is gone for good, so the client starts a new one.
+Completing must be safe to repeat, since the client can't tell a lost answer from a failure. The lab locks the attachment's row while it completes, returns a finished upload as it is, and treats "no such upload" as done if the object is already there with the right size: an earlier completion whose database transaction never committed. `uploadStatus` does the same, so a client that resumes such an upload is told nothing is missing, and goes on to complete it. If the store has no such upload and no object at its size, the upload is gone: a lifecycle rule aborted it, say. So is one the hourly sweep below gave up on. Then both fail with `upload_gone`, which the routes answer with 410 Gone. A 500 would tell the client to try again later, which can never work; 410 says the upload is gone for good, so the client starts a new one.
 
-Uploads that are started and never finished leave parts behind, and parts cost storage. Two cleanups, from both ends. `abortStaleUploads` aborts uploads the table says are over a day old, and completes one the store already finished; the thumbnail worker runs it every hour. A bucket lifecycle rule, `AbortIncompleteMultipartUpload`, makes S3 drop any upload older than a set number of days, including ones the table never heard of.
+Uploads that are started and never finished leave parts behind, and parts cost storage. Two cleanups, from both ends. `abortStaleUploads` aborts uploads the table says are over a day old, and completes one the store already finished; the thumbnail worker runs it every hour. It keeps an aborted upload's row, marked `expired`, rather than deleting it: a client that comes back to it days later is told it's gone (410), not that it never existed (404). The store answers "no such upload" both for one it finished and for one it dropped, so the sweep asks for the object with a HEAD. Only a HEAD that answers `NotFound` means the upload is gone; a store that fails to answer leaves the row for the next sweep. A bucket lifecycle rule, `AbortIncompleteMultipartUpload`, makes S3 drop any upload older than a set number of days, including ones the table never heard of.
 
 ## After the upload: checking and thumbnails
 
@@ -191,7 +191,7 @@ docker compose -f compose.media.yaml up -d --wait
 
 The starter has these files:
 
-- `attachments/uploads.mjs`: `planParts`, `startUpload`, `uploadStatus` and `completeUpload`, which you write; the limits, `expectedSize`, `partCountOf`, `presignParts`, `listParts`, `attachmentOf` and `abortStaleUploads`, complete
+- `attachments/uploads.mjs`: `planParts`, `startUpload`, `uploadStatus` and `completeUpload`, which you write; the limits, `storedSize`, `expectedSize`, `partCountOf`, `presignParts`, `listParts`, `attachmentOf` and `abortStaleUploads`, complete
 - `attachments/thumbnails.mjs`: `makeThumbnails`, which you write; `consume`, complete
 - `attachments/signing.mjs`: `signMediaUrl`, which you write
 - `attachments/s3.mjs`, `routes.mjs`, `client.mjs` and `worker.mjs`, complete
@@ -297,13 +297,14 @@ Write `uploadStatus` and `completeUpload`:
 // upload with the parts the store lists, then marks the attachment uploaded and adds an
 // attachment.uploaded event to the outbox, in one transaction. Safe to call again: a finished upload
 // returns as it is. Errors: not_found, incomplete (with missing: [part numbers]), or upload_gone (the
-// store dropped the upload, and there's no object at its size).
+// sweep expired the upload, or the store dropped it and there's no object at its size).
 //
-// TODO (Step 3): in one transaction, lock the row; return it as it is if it isn't uploading; list
-// the parts, refuse with missing ones, complete the upload with the listed ETags, check the object's
-// size, then mark the row uploaded and insert the attachment.uploaded event into the outbox. If the
-// list fails with NoSuchUpload, skip to the size check, and throw upload_gone if there's no object
-// at its size. On any error, roll back and give the client back with it: client.release(err).
+// TODO (Step 3): in one transaction, lock the row; throw upload_gone if the sweep expired it, and
+// return it as it is if it's uploaded or later; list the parts, refuse with missing ones, complete
+// the upload with the listed ETags, check the object's size with storedSize, then mark the row
+// uploaded and insert the attachment.uploaded event into the outbox. If the list fails with
+// NoSuchUpload, skip to the size check, and throw upload_gone if there's no object at its size. On
+// any error, roll back and give the client back with it: client.release(err).
 export async function completeUpload({ pool, s3, ownerId, attachmentId }) {
   throw new Error('completeUpload: not written yet (Step 3)');
 }
@@ -313,11 +314,11 @@ export async function completeUpload({ pool, s3, ownerId, attachmentId }) {
 MEDIA_TESTS=1 node --test --test-name-pattern='go straight|resumes|wrong size|stops working|one transaction' test/ch36.test.mjs
 ```
 
-The resume test stops the client after one part, as a closed laptop would. Another puts a part that's too short, then one too long, straight into the store, and checks that each counts as missing; a presigned URL refuses either. The last checks that completing is one transaction, with its event inside it, and that the sweep finishes an upload the store completed. It also checks that a client resuming such an upload is told nothing is missing. Then it aborts an upload in the store, and checks that its status and its completion both answer 410 with the code `upload_gone`, while a HEAD that merely fails stays an error. A 500 would tell the client to retry an upload that can never finish; 410 tells it to start a new one, and `resumeUpload` throws with that code so its caller can. It also checks that a completion that fails gives its client back with the error, as Chapter 4's `inTransaction` does.
+The resume test stops the client after one part, as a closed laptop would. Another puts a part that's too short, then one too long, straight into the store, and checks that each counts as missing; a presigned URL refuses either. The last checks that completing is one transaction, with its event inside it, and that the sweep finishes an upload the store completed. It also checks that a client resuming such an upload is told nothing is missing. Then it aborts an upload in the store, and checks that its status and its completion both answer 410 with the code `upload_gone`, while a HEAD that merely fails stays an error. A 500 would tell the client to retry an upload that can never finish; 410 tells it to start a new one, and `resumeUpload` throws with that code so its caller can. It also checks that a completion that fails gives its client back with the error, as Chapter 4's `inTransaction` does. Then it runs the sweep twice: first with a HEAD that fails, which must leave the rows alone, then for real. After that, every upload the sweep aborted is marked `expired`, answers 410 the same way, and is left out of the note's list.
 
 <details><summary>Hint 1: one transaction around the store's calls</summary>
 
-`BEGIN`, then `attachmentOf(client, ownerId, attachmentId, { lock: true })`. If its status isn't `uploading`, commit and return it. Otherwise `listParts`, and collect every part number from 1 to `partCountOf(a)` whose listed size isn't `expectedSize(a, n)`: if there are any, throw `incomplete` with them as `missing`. Complete with the listed ETags, in part order, then check `HeadObjectCommand`'s `ContentLength`, update the row and insert the outbox row, and commit. The row lock makes a second completion wait for the first, then find it finished. If `listParts` fails with `NoSuchUpload`, skip to the size check: a HEAD that fails with `NotFound`, or a size that's wrong, means the store dropped the upload, so throw `upload_gone`. Throw any other error as it is. In `catch`, roll back, and in `finally` give the client back with the error if there was one, `client.release(err)`.
+`BEGIN`, then `attachmentOf(client, ownerId, attachmentId, { lock: true })`. If its status is `expired`, throw `upload_gone`: the sweep aborted it. If it's `uploaded` or later, commit and return it. Otherwise `listParts`, and collect every part number from 1 to `partCountOf(a)` whose listed size isn't `expectedSize(a, n)`: if there are any, throw `incomplete` with them as `missing`. Complete with the listed ETags, in part order, then check the object's size with `storedSize`, update the row and insert the outbox row, and commit. The row lock makes a second completion wait for the first, then find it finished. If `listParts` fails with `NoSuchUpload`, skip to the size check: no object (`storedSize` returns null for a HEAD that answers `NotFound`), or a size that's wrong, means the store dropped the upload, so throw `upload_gone`. Throw any other error as it is, `storedSize`'s too. `uploadStatus` starts the same way: an `expired` row is `upload_gone`. In `catch`, roll back, and in `finally` give the client back with the error if there was one, `client.release(err)`.
 
 </details>
 

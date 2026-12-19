@@ -11,8 +11,10 @@ CREATE TABLE attachments (
   part_size    int         NOT NULL,
   object_key   text        NOT NULL UNIQUE,   -- originals/<id>: never reused, so its bytes never change
   upload_id    text,                          -- the store's multipart upload, while uploading
-  status       text        NOT NULL DEFAULT 'uploading' CHECK (status IN ('uploading', 'uploaded', 'ready', 'rejected')),
-  reason       text,                          -- why the worker rejected it
+  -- expired: never finished, so the hourly sweep aborted it. The row stays, so a client that comes
+  -- back to it is told it's gone (410), not that it never existed (404).
+  status       text        NOT NULL DEFAULT 'uploading' CHECK (status IN ('uploading', 'uploaded', 'ready', 'rejected', 'expired')),
+  reason       text,                          -- why the worker rejected it, or the sweep expired it
   created_at   timestamptz NOT NULL DEFAULT now(),
   uploaded_at  timestamptz
 );

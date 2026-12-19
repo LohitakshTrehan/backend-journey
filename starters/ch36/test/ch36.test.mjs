@@ -329,14 +329,31 @@ test('completing is one transaction: a failure leaves nothing, a dropped upload 
     await other.end();
   }
 
-  // The sweep: an upload the store finished is completed, not deleted; an unfinished one is aborted.
+  // The sweep: an upload the store finished is completed; an unfinished one is aborted, and its row
+  // kept as expired, so a client that comes back to it is told it's gone, not that it never existed.
   const finished = await ready();
   await assert.rejects(completeUpload({ pool: faultyPool((sql) => sql === 'COMMIT'), s3, ownerId: ADA.id, attachmentId: finished }));
+  // The store has no upload for finished or dropped, so the sweep asks for each one's object. A HEAD
+  // that fails says nothing about whether the object is there.
+  await assert.rejects(abortStaleUploads({ pool, s3: s3Where(HeadObjectCommand), olderThanMs: 0 }), /store down/,
+    'a sweep whose HEAD fails stops with the error: only a store that says there\'s no object means the upload is gone');
+  for (const id of [finished, dropped]) assert.equal((await row(id))?.status, 'uploading', 'a HEAD that failed leaves the row as it was, for the next sweep');
   const swept = await abortStaleUploads({ pool, s3, olderThanMs: 0 });
   assert.ok(swept.completed >= 1 && swept.aborted >= 1, `swept ${JSON.stringify(swept)}`);
   assert.equal((await row(finished)).status, 'uploaded', 'a finished upload is completed by the sweep');
   assert.equal((await events(finished)).length, 1);
-  assert.equal(await row(plan.attachmentId), undefined, 'an unfinished one is aborted, and its row deleted');
+  for (const id of [plan.attachmentId, dropped]) {
+    const a = await row(id);
+    assert.equal(a?.status, 'expired', 'an unfinished upload is aborted, and its row kept, marked expired');
+    const { Uploads: left = [] } = await s3.client.send(new ListMultipartUploadsCommand({ Bucket: s3.bucket, Prefix: a.object_key }));
+    assert.deepEqual(left, [], 'the sweep aborted the store\'s upload, so the store drops its parts');
+    for (const [what, res] of [['GET /attachments/:id/upload', await get(`/attachments/${id}/upload`)], ['POST /attachments/:id/complete', await post(`/attachments/${id}/complete`, {})]]) {
+      assert.equal(res.status, 410, `${what} answers 410 for an upload the sweep expired, not 404 or 200: the client must start a new one`);
+      assert.equal((await res.json()).error?.code, 'upload_gone', `${what} says why: { error: { code: 'upload_gone' } }`);
+    }
+  }
+  const { attachments: listed } = await (await get(`/notes/${noteA.id}/attachments`)).json();
+  assert.deepEqual(listed.filter((x) => x.id === plan.attachmentId || x.id === dropped), [], 'the note\'s list leaves out expired uploads');
 });
 
 test('the worker checks each image and stores thumbnails named by their own bytes', M, async () => {

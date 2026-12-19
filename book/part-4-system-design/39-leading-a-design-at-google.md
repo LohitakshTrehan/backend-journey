@@ -184,7 +184,9 @@ export function sections(markdown) {
 // isn't empty), and no <placeholder>, even one that spans lines, or TODO left from the template. A
 // placeholder has a letter or a dot right after its <, so a comparison such as "p99 < 60 s", an
 // arrow such as <-> and a <!-- comment --> aren't one; neither are code (fenced blocks and inline
-// code), <https://...> links, or the HTML tags details, summary, br, kbd, sub, sup and img.
+// code), <https://...> links, or the HTML tags details, summary, br, kbd, sub, sup and img written
+// as tags: the name, any attributes (open, or name="value"), then > or />. So <summary> and
+// <img src="chart.png"> are tags, while <summary of the impact> and <sub-cause> are placeholders.
 export function checkStructure(markdown) {
   throw new Error('checkStructure is not written yet (Step 1)');
 }
@@ -200,10 +202,10 @@ Walk the lines, remembering the fence that opened the code block you're in, if a
 
 <details><summary>Hint 2: placeholders but not code</summary>
 
-The `prose` helper drops fenced blocks and inline code, so `Map<string, number>` in backticks isn't a placeholder. A placeholder can span lines: look for a `<` followed by a letter or a dot, then anything but `<` or `>`, then a `>`. That leaves out `p99 < 60 s`, the arrow `<->` and `<!--` comments. Skip links such as `<https://example.com>` with a lookahead, and the HTML tags the comment names with another.
+The `prose` helper drops fenced blocks and inline code, so `Map<string, number>` in backticks isn't a placeholder. A placeholder can span lines: look for a `<` followed by a letter or a dot, then anything but `<` or `>`, then a `>`. That leaves out `p99 < 60 s` and `p99 <250 ms`, the arrow `<->` and `<!--` comments. Skip links such as `<https://example.com>` with a lookahead, and the HTML tags the comment names with another. That one must match the whole tag, up to its `>`: a lookahead that stops after the name would also skip `<summary of the impact>` and `<sub-cause>`.
 
 ```js
-const placeholder = /<(?!https?:\/\/)(?!\/?(?:details|summary|br|kbd|sub|sup|img)\b)[A-Za-z.][^<>]*>/.exec(prose(markdown));
+const placeholder = /<(?!https?:\/\/)(?!(?:details|summary|br|kbd|sub|sup|img)(?:\s+(?:open|[\w-]+=(?:"[^"]*"|'[^']*')))*\s*\/?>)[A-Za-z.][^<>]*>/.exec(prose(markdown));
 ```
 
 </details>

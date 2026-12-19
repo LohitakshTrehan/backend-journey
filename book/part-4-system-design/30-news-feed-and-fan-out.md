@@ -217,7 +217,7 @@ Write `addToFeeds`, then `post`, in `fanout-write.mjs`:
 node --test --test-name-pattern 'reaches|keeps only'
 ```
 
-The first test gives an author 2,500 followers, with a `batchSize` of 700, and counts what `post` sends. It wants the followers read 700 at a time, in 4 queries, and one pipeline per page, sent with `execAsPipeline` and answered before the next page is read; no command may go on its own. (`exec()` would send each page as one MULTI/EXEC transaction, which the fan-out doesn't need, and which Redis Cluster refuses when the feeds are in different slots.) It also checks that `post` doesn't return before its pipelines are answered. When a feed can't be written, `post` must fail, and the author's own feed, written with the first page, must still have the post.
+The first test gives an author 2,500 followers, with a `batchSize` of 700, and counts what `post` sends. It wants the followers read 700 at a time, in 4 queries, and one pipeline per page, sent with `execAsPipeline` and answered before the next page is read; no command may go on its own. (`exec()` would send each page as one MULTI/EXEC transaction, which the fan-out doesn't need. On Redis Cluster, a page's feeds sit in many slots, on several nodes. The node-redis client sends a whole pipeline to the node of its first key, so the writes must be split by node either way. `exec()` would fail outright.) It also checks that `post` doesn't return before its pipelines are answered. When a feed can't be written, `post` must fail, and the author's own feed, written with the first page, must still have the post.
 
 <details><summary>Hint 1: ranks count from the bottom</summary>
 

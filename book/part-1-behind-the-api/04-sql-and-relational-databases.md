@@ -159,7 +159,7 @@ export async function migrate(databaseUrl, { log = console.log } = {}) {
         await client.query('COMMIT');
         log(`applied ${file}`);
       } catch (err) {
-        await client.query('ROLLBACK');
+        await client.query('ROLLBACK').catch(() => {}); // a failed ROLLBACK mustn't hide err
         throw err;
       }
     }
@@ -327,14 +327,22 @@ test('creating a note with tags is all-or-nothing', async () => {
   const one = new pg.Pool({ connectionString: DATABASE_URL, max: 1, connectionTimeoutMillis: 5_000 }); // one connection, to see what becomes of it
   const opened = [];
   one.on('connect', (client) => opened.push(client));
+  // What a failed tag link must throw. A query on the pool waits while the transaction holds its one
+  // connection, and fails after connectionTimeoutMillis: name that mistake, not the pool's error.
+  const linkFailed = (err) => {
+    if (/timeout exceeded when trying to connect/.test(err.message)) {
+      assert.fail('create borrowed a second connection while its transaction held the first: inside a transaction, query with its client only');
+    }
+    return /no tag links today/.test(err.message);
+  };
   try {
-    await assert.rejects(createPgStore(one).create({ title: 'half', body: '', tags: ['ok'] }), /no tag links today/);
+    await assert.rejects(createPgStore(one).create({ title: 'half', body: '', tags: ['ok'] }), linkFailed);
     const { rows } = await pool.query('SELECT count(*)::int AS n FROM notes');
     assert.equal(rows[0].n, 0, 'the failed tag link must roll back the note too');
     assert.equal(one.totalCount, 0, 'after a failed transaction, give the client back with the error, client.release(err), so the pool closes that connection instead of lending it out again');
     await createPgStore(one).create({ title: 'fine', body: '' }); // no tags, so no link to fail
     assert.equal(one.idleCount, 1, 'after a transaction that worked, give the client back with no error, client.release(), so the pool can lend it out again');
-    await assert.rejects(createPgStore(rollbackFails(one)).create({ title: 'half', body: '', tags: ['ok'] }), /no tag links today/,
+    await assert.rejects(createPgStore(rollbackFails(one)).create({ title: 'half', body: '', tags: ['ok'] }), linkFailed,
       "when ROLLBACK fails too, throw the error that made you roll back, not ROLLBACK's");
     assert.equal(one.totalCount, 0, 'when ROLLBACK fails too, still give the client back with the error');
   } finally {
@@ -396,7 +404,7 @@ Start from the `LEFT JOIN` query in the lesson, then add `GROUP BY n.id`. `array
 
 <details><summary>Hint 2: transactions need one connection</summary>
 
-`pool.query` may run each statement on a different connection, and a transaction lives on one connection. Take a client with `const client = await pool.connect()`, run `BEGIN`, your statements and `COMMIT` on it, and call `ROLLBACK` in `catch`. Give the client back in `finally`: with the error, `client.release(err)`, when anything failed, so the pool closes that connection, and with `client.release()` when it all worked. Catch an error from the `ROLLBACK` itself, so the error you throw is the one that made you roll back.
+`pool.query` may run each statement on a different connection, and a transaction lives on one connection. Take a client with `const client = await pool.connect()`, run `BEGIN`, your statements and `COMMIT` on it, and call `ROLLBACK` in `catch`. Give the client back in `finally`: with the error, `client.release(err)`, when anything failed, so the pool closes that connection, and with `client.release()` when it all worked. Catch an error from the `ROLLBACK` itself, so the error you throw is the one that made you roll back. Inside the transaction, query with the client only. The test's pool has one connection, so a `pool.query` there waits for the connection the transaction holds, and the test says so after 5 seconds.
 
 </details>
 

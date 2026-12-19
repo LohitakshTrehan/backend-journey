@@ -18,6 +18,17 @@ export const URL_TTL = 3600; // presigned part URLs work for an hour
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const fail = (code, message, extra = {}) => Object.assign(new Error(message), { code, ...extra });
 
+// The object's size in the store, or null if there's no such object. Any other error is thrown: a
+// store that's down says nothing about whether the upload is gone.
+async function storedSize(s3, key) {
+  try {
+    return (await s3.client.send(new HeadObjectCommand({ Bucket: s3.bucket, Key: key }))).ContentLength;
+  } catch (err) {
+    if (err.name === 'NotFound' || err.$metadata?.httpStatusCode === 404) return null;
+    throw err;
+  }
+}
+
 // The part size and count for an upload of size bytes: the smallest whole number of MiB, and at least
 // minPart, that fits the upload into maxParts parts. The last part holds the rest.
 //
@@ -82,12 +93,13 @@ export async function startUpload({ pool, s3, ownerId, noteId, filename, content
 // as missing, and its new upload replaces it. An upload that's finished has nothing missing, and
 // neither has one the store joined when the app's commit then failed: the store has no such upload,
 // but the object is there at its size, so the client goes on to complete it. One the store dropped,
-// with no object at its size, fails with upload_gone.
+// with no object at its size, fails with upload_gone, and so does one the sweep expired.
 //
-// TODO (Step 3): list the parts the store has, keep those of the right size, and presign the rest
-// (the row's size is a bigint, which pg returns as a string: Number(a.size)). If the list fails with
-// NoSuchUpload, ask for the object with HEAD: at its size, nothing is missing; if HEAD answers
-// NotFound, or the size is wrong, throw upload_gone. Throw any other error as it is.
+// TODO (Step 3): throw upload_gone for a row the sweep expired. Otherwise list the parts the store
+// has, keep those of the right size, and presign the rest (the row's size is a bigint, which pg
+// returns as a string: Number(a.size)). If the list fails with NoSuchUpload, ask storedSize for the
+// object's size: at the row's size, nothing is missing; null (no object) or another size, throw
+// upload_gone. Throw any other error as it is, storedSize's too.
 export async function uploadStatus({ pool, s3, ownerId, attachmentId, expiresIn = URL_TTL }) {
   throw new Error('uploadStatus: not written yet (Step 3)');
 }
@@ -96,25 +108,28 @@ export async function uploadStatus({ pool, s3, ownerId, attachmentId, expiresIn 
 // upload with the parts the store lists, then marks the attachment uploaded and adds an
 // attachment.uploaded event to the outbox, in one transaction. Safe to call again: a finished upload
 // returns as it is. Errors: not_found, incomplete (with missing: [part numbers]), or upload_gone (the
-// store dropped the upload, and there's no object at its size).
+// sweep expired the upload, or the store dropped it and there's no object at its size).
 //
-// TODO (Step 3): in one transaction, lock the row; return it as it is if it isn't uploading; list
-// the parts, refuse with missing ones, complete the upload with the listed ETags, check the object's
-// size, then mark the row uploaded and insert the attachment.uploaded event into the outbox. If the
-// list fails with NoSuchUpload, skip to the size check, and throw upload_gone if there's no object
-// at its size. On any error, roll back and give the client back with it: client.release(err).
+// TODO (Step 3): in one transaction, lock the row; throw upload_gone if the sweep expired it, and
+// return it as it is if it's uploaded or later; list the parts, refuse with missing ones, complete
+// the upload with the listed ETags, check the object's size with storedSize, then mark the row
+// uploaded and insert the attachment.uploaded event into the outbox. If the list fails with
+// NoSuchUpload, skip to the size check, and throw upload_gone if there's no object at its size. On
+// any error, roll back and give the client back with it: client.release(err).
 export async function completeUpload({ pool, s3, ownerId, attachmentId }) {
   throw new Error('completeUpload: not written yet (Step 3)');
 }
 
-// Aborts uploads started more than olderThanMs ago and never finished, and deletes their rows, so the
-// store drops their parts. An upload the store already finished, because the app stopped between
-// completing it and committing, is completed instead, as a retried completeUpload would. Returns
-// { aborted, completed }. The thumbnail worker runs it every hour. A store's lifecycle rule
-// (AbortIncompleteMultipartUpload) does the same for uploads this table never heard of.
+// Aborts uploads started more than olderThanMs ago and never finished, so the store drops their
+// parts, and marks their rows expired. It keeps the rows, so a client that comes back to one is told
+// it's gone (410), not that it never existed (404). An upload the store already finished, because
+// the app stopped between completing it and committing, is completed instead, as a retried
+// completeUpload would. A store that fails to answer stops the sweep, and leaves the row for the
+// next one. Returns { aborted, completed }. The thumbnail worker runs it every hour. A store's
+// lifecycle rule (AbortIncompleteMultipartUpload) does the same for uploads this table never heard of.
 export async function abortStaleUploads({ pool, s3, olderThanMs = 24 * 3600 * 1000 }) {
   const { rows } = await pool.query(
-    "SELECT id, owner_id, object_key, upload_id FROM attachments WHERE status = 'uploading' AND created_at < now() - make_interval(secs => $1)",
+    "SELECT id, owner_id, object_key, upload_id, size FROM attachments WHERE status = 'uploading' AND created_at < now() - make_interval(secs => $1)",
     [olderThanMs / 1000]);
   let aborted = 0;
   let completed = 0;
@@ -123,15 +138,17 @@ export async function abortStaleUploads({ pool, s3, olderThanMs = 24 * 3600 * 10
       await s3.client.send(new AbortMultipartUploadCommand({ Bucket: s3.bucket, Key: a.object_key, UploadId: a.upload_id }));
     } catch (err) {
       if (err.name !== 'NoSuchUpload') throw err;
-      const head = await s3.client.send(new HeadObjectCommand({ Bucket: s3.bucket, Key: a.object_key })).catch(() => null);
-      if (head) {
+      // No such upload: the store finished it, or dropped it. Only an object at its size means finished.
+      if (await storedSize(s3, a.object_key) === Number(a.size)) {
         await completeUpload({ pool, s3, ownerId: a.owner_id, attachmentId: a.id });
         completed++;
         continue;
       }
     }
-    await pool.query("DELETE FROM attachments WHERE id = $1 AND status = 'uploading'", [a.id]);
-    aborted++;
+    const { rowCount } = await pool.query(
+      "UPDATE attachments SET status = 'expired', upload_id = NULL, reason = 'never finished: the sweep aborted it' WHERE id = $1 AND status = 'uploading'",
+      [a.id]);
+    aborted += rowCount;
   }
   return { aborted, completed };
 }

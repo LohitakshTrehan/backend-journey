@@ -70,7 +70,9 @@ function prose(markdown) {
 // isn't empty), and no <placeholder>, even one that spans lines, or TODO left from the template. A
 // placeholder has a letter or a dot right after its <, so a comparison such as "p99 < 60 s", an
 // arrow such as <-> and a <!-- comment --> aren't one; neither are code (fenced blocks and inline
-// code), <https://...> links, or the HTML tags details, summary, br, kbd, sub, sup and img.
+// code), <https://...> links, or the HTML tags details, summary, br, kbd, sub, sup and img written
+// as tags: the name, any attributes (open, or name="value"), then > or />. So <summary> and
+// <img src="chart.png"> are tags, while <summary of the impact> and <sub-cause> are placeholders.
 export function checkStructure(markdown) {
   throw new Error('checkStructure is not written yet (Step 1)');
 }
