@@ -5,11 +5,12 @@
 // Each note is written with its outbox row, as the store writes it, so the relay publishes one
 // note.created event per note. Owners are seed-owner-1@example.com and so on.
 import { readFile, readdir } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 
 const NOTES = Number(process.env.NOTES ?? 20_000);
 const OWNERS = Number(process.env.OWNERS ?? 4);
-const CORPUS = process.env.CORPUS ?? new URL('../../labs/ch35-search/corpus/', import.meta.url).pathname;
+const CORPUS = process.env.CORPUS ?? fileURLToPath(new URL('../../labs/ch35-search/corpus/', import.meta.url));
 
 const paragraphs = [];
 const books = (await readdir(CORPUS).catch(() => [])).filter((f) => /^pg\d+\.txt$/.test(f)).sort();

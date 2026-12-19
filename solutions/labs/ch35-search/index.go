@@ -1,7 +1,9 @@
 package search
 
 // Add indexes a document. A document with the same ID is replaced: the old one is deleted first.
-// Once the buffer holds flushEvery documents, Add seals it with Flush.
+// Once the buffer holds flushEvery documents, Add seals it, as Flush does. Add already holds ix.mu,
+// so it can't call Flush, which takes the lock again and would wait for itself forever: put the
+// sealing in an unexported method that both call.
 func (ix *Index) Add(doc Doc) {
 	ix.mu.Lock()
 	defer ix.mu.Unlock()

@@ -78,7 +78,8 @@ export async function upsertNote(db, generation, note, version) {
 }
 
 // Marks a note deleted in one generation, as of the event with id version, unless that generation
-// already has a newer version. The row stays, as a tombstone, until the next reindex.
+// already has a newer version. The row stays, as a tombstone, and a reindex writes it again from the
+// delete's event, so an older event for the note can never bring it back.
 export async function tombstone(db, generation, noteId, ownerId, version) {
   const t = docsTable(generation);
   const { rowCount } = await db.query(`
@@ -179,9 +180,16 @@ export async function searchNotes(pool, { ownerId, q, limit = 10, offset = 0 }) 
   };
 }
 
-// How many of an owner's notes match, for a page past the last one.
+// How many of an owner's notes match, for a page past the last one: the notes searchNotes would rank,
+// those that match the query and hold at least one of its scored terms. A query made only of excluded
+// words, such as "-white", has no scored terms, so it ranks nothing, on any page.
 async function countMatches(pool, t, ownerId, q) {
-  const { rows } = await pool.query(`SELECT count(*) FROM ${t} WHERE owner_id = $1 AND NOT deleted AND tsv @@ websearch_to_tsquery('english', $2)`, [ownerId, q]);
+  const { rows } = await pool.query(`
+    WITH query AS (SELECT websearch_to_tsquery('english', $2) AS q),
+    terms AS (SELECT DISTINCT m[1] AS lexeme FROM query, regexp_matches(querytree(query.q), '''([^'']+)''', 'g') m)
+    SELECT count(*) FROM ${t} d, query
+    WHERE d.owner_id = $1 AND NOT d.deleted AND d.tsv @@ query.q
+      AND EXISTS (SELECT 1 FROM unnest(d.tsv) u JOIN terms ON terms.lexeme = u.lexeme)`, [ownerId, q]);
   return Number(rows[0].count);
 }
 
@@ -199,10 +207,12 @@ export async function searchStatus(pool) {
   };
 }
 
-// Every note in the notes app's database that has an owner, as of one snapshot, with its version: the id of its newest
-// outbox event (0 for a note written before the outbox was on). The note and its outbox rows are
-// written in one transaction, so in any snapshot a note's state is exactly what its newest visible
-// event says. Calls onBatch(notes) for each batch of up to batchSize notes, in note id order. Then, in
+// Every note in the notes app's database that has an owner, as of one snapshot, with its version:
+// the id of its newest note event in the outbox (0 for a note written before the outbox was on). The
+// note and its event are written in one transaction, holding the note's row lock, so in any snapshot a
+// note's state is exactly what its newest visible note event says. Only note.* events count: another
+// type that names the note, such as Chapter 36's attachment.uploaded, is written without that lock, so
+// it can take a newer id while an update to the note is still open. Calls onBatch(notes) for each batch of up to batchSize notes, in note id order. Then, in
 // the same snapshot, calls onDeleted(deleted) with [{ id, ownerId, version }] for each batch of notes
 // whose newest event is a delete: the index needs their tombstones too, or an old event for one of
 // them, delivered again later, would bring it back.
@@ -216,7 +226,7 @@ export async function readNotesSnapshot(notesPool, { batchSize = 500, onBatch, o
       FROM notes n
       LEFT JOIN LATERAL (
         SELECT array_agg(tg.name ORDER BY tg.name) AS tags FROM note_tags nt JOIN tags tg ON tg.id = nt.tag_id WHERE nt.note_id = n.id) t ON true
-      LEFT JOIN (SELECT note_id, max(id) AS version FROM outbox GROUP BY note_id) v ON v.note_id = n.id
+      LEFT JOIN (SELECT note_id, max(id) AS version FROM outbox WHERE type LIKE 'note.%' GROUP BY note_id) v ON v.note_id = n.id
       WHERE n.owner_id IS NOT NULL
       ORDER BY n.id`);
     for (;;) {
