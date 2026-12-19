@@ -123,7 +123,7 @@ Interviewers at senior levels look for the same things as reviewers: clear scope
 
 ## Part IV's milestone
 
-Part IV ends when you have written ten designs, each reviewed against a reference, and are leading a cross-stack design at work. `drills.md` lists 22 drills from Chapters 27 to 37, each with an AlgoMaster lesson and a Jordan has no life video to compare against. For each design you do on the clock, add a row to `milestone.md`, and `node checkdoc.mjs --milestone milestone.md` counts them. The design at work stays at work: the repo holds only a line in your work log saying you led one.
+Part IV ends when you have written ten designs, each reviewed against a reference, and are leading a cross-stack design at work. `drills.md` lists 23 drills from Chapters 27 to 37, each with an AlgoMaster lesson and a Jordan has no life video to compare against. For each design you do on the clock, add a row to `milestone.md`, and `node checkdoc.mjs --milestone milestone.md` counts them. The design at work stays at work: the repo holds only a line in your work log saying you led one.
 
 ## What the lab builds
 
