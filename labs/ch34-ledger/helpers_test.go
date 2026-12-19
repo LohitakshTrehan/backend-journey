@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -159,6 +160,104 @@ func count(t *testing.T, ctx context.Context, query string, args ...any) int {
 		t.Fatal(err)
 	}
 	return n
+}
+
+// waitForLocks waits until the sessions in the test database that wait for a lock, plus the
+// operations that have finished, number at least n. It fails the test after 10 seconds.
+func waitForLocks(t *testing.T, ctx context.Context, n int, finished *atomic.Int32) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		waiting := count(t, ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`)
+		if waiting+int(finished.Load()) >= n {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("waited 10 seconds for %d operations to wait for a lock or finish", n)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// whileHeld runs query, which locks rows, in a transaction of its own. Then it starts each op in
+// turn, once the ones before it wait for a lock or have finished, lets go of the rows, and
+// returns the ops' errors.
+func whileHeld(t *testing.T, ctx context.Context, query string, ops ...func() error) []error {
+	t.Helper()
+	hold, err := db.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hold.Rollback(ctx)
+	if _, err := hold.Exec(ctx, query); err != nil {
+		t.Fatal(err)
+	}
+	var finished atomic.Int32
+	errs := make([]error, len(ops))
+	done := make(chan struct{}, len(ops))
+	for i, op := range ops {
+		go func() {
+			errs[i] = op()
+			finished.Add(1)
+			done <- struct{}{}
+		}()
+		waitForLocks(t, ctx, i+1, &finished)
+	}
+	if err := hold.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for range ops {
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Fatal("an operation was still running 10 seconds after the test let go of its rows")
+		}
+	}
+	return errs
+}
+
+// whilePaused runs op until its first testHook("updated"), and holds it there with the rows it
+// has locked. Then it starts then, lets op go on once then waits for a lock or has finished, and
+// returns both errors.
+func whilePaused(t *testing.T, ctx context.Context, op, then func() error) (opErr, thenErr error) {
+	t.Helper()
+	var updates, finished atomic.Int32
+	paused, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	letGo := func() { once.Do(func() { close(release) }) }
+	defer letGo()
+	testHook = func(e string) {
+		if e == "updated" && updates.Add(1) == 1 {
+			close(paused)
+			<-release
+		}
+	}
+	opDone, thenDone := make(chan error, 1), make(chan error, 1)
+	go func() { opDone <- op() }()
+	select {
+	case <-paused:
+	case err := <-opDone:
+		t.Fatalf(`the operation to pause returned %v before it called testHook("updated")`, err)
+	}
+	go func() {
+		err := then()
+		finished.Add(1)
+		thenDone <- err
+	}()
+	waitForLocks(t, ctx, 1, &finished)
+	letGo()
+	for _, ch := range []chan error{opDone, thenDone} {
+		select {
+		case err := <-ch:
+			if ch == opDone {
+				opErr = err
+			} else {
+				thenErr = err
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("an operation was still running 10 seconds after the paused one went on")
+		}
+	}
+	return opErr, thenErr
 }
 
 // status reads a payment's status by key.

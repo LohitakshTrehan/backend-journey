@@ -15,7 +15,7 @@ This doc covers sharing a note with named users, editing it from several people 
 
 ### Goals
 
-- Share a note with up to 50 named users, each an editor or a viewer, and take the share back.
+- Share a note with up to 49 other named users, each an editor or a viewer, and take the share back.
 - Merge concurrent edits from several people and devices without losing anyone's text.
 - Show each edit on the other open editors' screens within two seconds.
 - Merge edits made offline when the device reconnects, however long it was away.
@@ -82,7 +82,8 @@ The numbers change the design in two places:
 
 - **Writes outnumber reads ten to one,** the reverse of the notes app so far. Each edit batch is small, 200 bytes, but there are about 10,400 a second at the peak. Writing each one to Postgres as its own transaction is the cost to watch.
 - **Storing every edit forever** would take 329 TB over five years with three copies. The design keeps each note's text as a snapshot, and keeps the edits behind it for only 30 days: about 5.4 TB of edits with three copies, plus the snapshots.
-- `perServerPerSecond` is a guess of 2,000 edit batches a second for one collaboration server. Measure it with a load test before trusting the 10 servers.
+
+One input is a guess: `perServerPerSecond`, 2,000 edit batches a second for one collaboration server. Measure it with a load test before trusting the 10 servers.
 
 ## Design
 

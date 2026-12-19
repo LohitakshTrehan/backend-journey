@@ -6,7 +6,7 @@
 // The second run prints the CPU seconds each one used in between. A command name adds up every process
 // with that name, such as all of Postgres's backends.
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { basename } from 'node:path';
 
 // ps prints CPU time as [[DD-]HH:]MM:SS[.ss]: Linux as 00:01:23, macOS as 1:23.45.
@@ -59,7 +59,8 @@ export function used(before, now) {
   }));
 }
 
-if (import.meta.filename === process.argv[1]) { // run as a command, not imported
+// Run as a command, not imported. realpathSync: through a symbolic link, argv[1] keeps the link's path.
+if (process.argv[1] && import.meta.filename === realpathSync(process.argv[1])) {
   const args = process.argv.slice(2);
   const sinceAt = args.indexOf('--since');
   const before = sinceAt === -1 ? null : JSON.parse(readFileSync(args.splice(sinceAt, 2)[1], 'utf8'));

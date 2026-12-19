@@ -217,7 +217,7 @@ Write `addToFeeds`, then `post`, in `fanout-write.mjs`:
 node --test --test-name-pattern 'reaches|keeps only'
 ```
 
-The first test gives an author 2,500 followers, with a `batchSize` of 700, and counts what `post` sends: followers read 700 at a time, one pipeline per page, and no command sent on its own. It also checks that `post` doesn't return before its pipelines are answered, and that it fails when a feed can't be written.
+The first test gives an author 2,500 followers, with a `batchSize` of 700, and counts what `post` sends. It wants the followers read 700 at a time, in 4 queries, and one pipeline per page, sent with `execAsPipeline` and answered before the next page is read; no command may go on its own. (`exec()` would send each page as one MULTI/EXEC transaction, which the fan-out doesn't need, and which Redis Cluster refuses when the feeds are in different slots.) It also checks that `post` doesn't return before its pipelines are answered. When a feed can't be written, `post` must fail, and the author's own feed, written with the first page, must still have the post.
 
 <details><summary>Hint 1: ranks count from the bottom</summary>
 
@@ -305,7 +305,7 @@ The last test builds a random graph of 25 users with 600 steps of posts, follows
 DATABASE_URL=postgres://localhost/feed_bench node bench.mjs
 ```
 
-It creates the database if it's missing. It posts as three authors, five times each, with both feeds. Then it builds the stored feeds of 1,300 readers, 1,000 typical and 300 heavy, picked at random, from Postgres and reads each reader's first page with both feeds, one read at a time, then 16 at a time for three seconds. Four runs of the reference on the 4-core sandbox gave these ranges:
+It creates the database if it's missing and keeps it for the next run, but deletes its feeds from Redis, under `bench:`, when it's done. It posts as three authors, five times each, with both feeds. Then it builds the stored feeds of 1,300 readers, 1,000 typical and 300 heavy, picked at random, from Postgres and reads each reader's first page with both feeds, one read at a time, then 16 at a time for three seconds. Four runs of the reference on the 4-core sandbox gave these ranges:
 
 | Author | Followers | A post, fan-out on read | A post, fan-out on write |
 | --- | --- | --- | --- |
@@ -328,12 +328,12 @@ psql feed_bench -c "EXPLAIN (ANALYZE, BUFFERS) SELECT id, author_id, body, creat
   ORDER BY id DESC LIMIT 21"
 ```
 
-In the reference's run, it read every post of all 22 authors, 1,969 rows, through `posts_by_author`, then kept the top 21 with a top-N heapsort. The celebrity's 1,620 posts were most of them. That's this query's plan, not a law of fan-out on read: asking each followee for at most 21 posts, with a `LATERAL` join, read 256 rows for the same reader. But it still looks up each followee in the index, 522 times for a heavy reader, and that per-followee cost never goes away. The bench also prints the memory one 800-entry feed takes in Redis: 75 to 83 KB in the reference's runs, so 10 million active users would need roughly 800 GB of RAM for their feeds, before replicas.
+In the reference's run, it read every post of all 22 authors, 1,969 rows, through `posts_by_author`, then kept the top 21 with a top-N heapsort. The celebrity's 1,620 posts were most of them. That's this query's plan, not a law of fan-out on read. A `LATERAL` join, a subquery that runs once for each row before it, can ask each followee for at most 21 posts. If Postgres walks `posts_by_author` newest first and stops at 21, it reads 130 to 260 rows for such a reader, in under a millisecond. But Postgres estimates about 8 posts per author, so on this graph it picks a bitmap scan for the subquery instead. A bitmap scan collects every matching row's place from the index, then reads them all, so the join reads every post again and is no faster. `SET enable_bitmapscan = off` shows the plan that stops at 21. Either way, the join still looks up each followee in the index, 522 times for a heavy reader, and that per-followee cost never goes away. The bench also prints the memory one 800-entry feed takes in Redis: 75 to 83 KB in the reference's runs, so 10 million active users would need roughly 800 GB of RAM for their feeds, before replicas.
 
 ## Break it
 
 1. **Never trim.** In `addToFeeds`, delete the `zRemRangeByRank` line. `write: each feed keeps only its newest posts` fails with `the feed should be trimmed to keep: 10` and `15 !== 10`. Nothing else notices, and that's the danger: each feed grows by one entry per post forever, about 100 bytes each.
-2. **Await each feed.** Replace the pipeline in `addToFeeds` with a loop that awaits `redis.zAdd` and `redis.zRemRangeByRank` for one user at a time. `write: a post reaches its author and every follower` fails with `every feed write should go through a pipeline: redis.multi() ... .execAsPipeline()` and `5002 !== 0`: two commands for each of 2,501 feeds. Then run `bench.mjs`: in four runs, the celebrity's post took 3.8 to 8.6 seconds this way, against 0.45 to 1.0 s with the pipeline, and the popular author's 0.44 to 0.93 s, against 0.04 to 0.23 s. Each command waited a round trip.
+2. **Await each feed.** Replace the pipeline in `addToFeeds` with a loop that awaits `redis.zAdd` and `redis.zRemRangeByRank` for one user at a time. `write: a post reaches its author and every follower` fails with `every feed write should go through a pipeline: redis.multi() ... .execAsPipeline()` and `5002 !== 0`: two commands for each of 2,501 feeds. Then run `bench.mjs`: in four runs, the celebrity's post took 3.8 to 8.6 seconds this way, and the popular author's 0.44 to 0.93 s, where the table above shows 448 to 553 ms and 37 to 39 ms with the pipeline. Each command waited a round trip.
 3. **Don't refill after a deletion.** Make `timeline` read Redis only once: after keeping the posts it found, stop, instead of reading again for the ones still missing. `write: deleted posts drop out, and pages stay full` fails with `four deleted posts in a row are skipped, and the page is still full`: the page holds one post, not two. The random-graph test fails too, with `the two feeds' timelines should match`.
 4. **Include the cursor.** In `timeline`, drop the parenthesis that makes the range exclusive:
 
@@ -391,7 +391,7 @@ Two posts fanned out at the same time can reach a follower's list in either orde
 
 <details><summary>Answer</summary>
 
-A page needs the newest `limit + 1` posts from two sorted sources: the stored feed below the cursor, and the celebrities' posts below the cursor (one query: `author_id = ANY(celebrities) AND id < before ORDER BY id DESC LIMIT limit + 1`). Merge them, drop any id that comes from both, take the top `limit + 1`, and the cursor still works, because both sources are sorted by the same id. Find the reader's celebrities at read time: keep one set of every celebrity, and intersect it with the reader's follows, so an author crossing the threshold changes one set, not every follower's. When an author crosses it, their old posts are still in stored feeds and now also come back from the celebrity query, which is why the merge drops repeats. When they fall below it, backfill their recent posts into their followers' feeds, or the merge loses them.
+A page needs the newest `limit + 1` posts from two sorted sources: the stored feed below the cursor, and the celebrities' posts below the cursor (one query: `author_id = ANY(celebrities) AND id < before ORDER BY id DESC LIMIT limit + 1`). Merge them, drop any id that comes from both, take the top `limit + 1`, and the cursor still works, because both sources are sorted by the same id. Find the reader's celebrities at read time: keep one set of every celebrity, and intersect it with the reader's follows, so an author crossing the threshold changes one set, not every follower's. When an author crosses it, their old posts are still in stored feeds and now also come back from the celebrity query, which is why the merge drops repeats. When they fall below it, backfill their recent posts into their followers' feeds, or the merge loses them. And a reader who is a celebrity doesn't follow themselves, so their own posts come from neither source: still write each of their posts into their own feed, one write, or add them to their own celebrity query.
 
 </details>
 

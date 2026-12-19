@@ -51,7 +51,7 @@ The obvious way to publish an event is to write to the database, then publish to
 2. **Publish, then write.** The publish succeeds and the write fails or rolls back: everyone hears about a change that never happened.
 3. **Two writers race.** Two updates to one note commit in one order and reach the broker in the other, and the copies disagree forever, with no error anywhere (Ref: DDIA: chapter 11 page 452-453).
 
-Making both writes succeed or fail together is the atomic commit problem, and solving it across two different systems needs two-phase commit across them, which Chapter 23 explained (Ref: DDIA: chapter 11 page 453). Few brokers support that, and it costs extra disk syncs and network round trips (Ref: DDIA: chapter 9 page 360). The practical answer is to make the database the only thing the request writes to, and to get the event out of the database afterwards.
+Making both writes succeed or fail together is the atomic commit problem, and solving it across two different systems needs two-phase commit across them, which Chapter 23 explained (Ref: DDIA: chapter 11 page 453). Few brokers support that, and it costs extra disk syncs and network round trips (Ref: DDIA: chapter 9 page 360). The practical answer is to make the database the only thing the request writes to, and to get the event out of the database afterward.
 
 ## Four ways to get events out of a database
 
@@ -79,9 +79,9 @@ A relay that reads the outbox can work in two ways, and this lab builds both:
 | Relay | How it finds new rows | Pros | Cons |
 | --- | --- | --- | --- |
 | Polling | Every 100 ms: `SELECT ... WHERE published_at IS NULL ORDER BY id`, then marks what it published | Plain SQL, works anywhere, easy to understand | Adds up to the poll interval to every event; queries the database constantly, even when idle; marking rows is more writes |
-| Log-tailing (CDC) | Postgres streams each committed insert to it through a replication slot | Events arrive milliseconds after the commit, in commit order; no queries while idle | Needs `wal_level = logical`; a stopped reader makes Postgres keep its log until the disk fills; more moving parts |
+| Log-tailing (CDC) | Postgres streams each committed insert to it through a replication slot | Events arrive milliseconds after the commit, in commit order; while idle, only a heartbeat every 10 seconds | Needs `wal_level = logical`; a stopped reader makes Postgres keep its log until the disk fills; more moving parts |
 
-In this lab's sandbox, polling every 100 ms delivered events to the history service in about 60 ms at the median and 105 ms at most, and ran 49 transactions in 5 idle seconds. Log-tailing delivered them in about 2 ms at the median, and ran none.
+In this lab's sandbox, polling every 100 ms delivered events to the history service in about 55 ms at the median and 105 ms at most, and ran 98 transactions in 10 idle seconds. Log-tailing delivered them in about 2 ms at the median, and ran 1, its heartbeat.
 
 ## At least once, so consumers must be idempotent
 
@@ -112,7 +112,7 @@ Both are logs: an append-only sequence of events that consumers read at their ow
 | Scale | One Redis node per stream | Many brokers, millions of events a second (Ref: DDIA: chapter 11 page 448) |
 | Running it | Already in the stack (Chapter 9) | Another cluster to run; since Kafka 4.0, KRaft, its own Raft quorum, replaces ZooKeeper (Chapter 23) |
 | Pros | Simple, fast, nothing new to run | Long retention and replay, high throughput, a large ecosystem (Kafka Connect, Debezium) |
-| Cons | Memory-bound; a consumer that falls too far behind loses trimmed events | Operating it is real work; a slow event blocks the rest of its partition (Ref: DDIA: chapter 11 page 449) |
+| Cons | Memory-bound; a consumer that falls too far behind loses trimmed events | Operating it is real work; a slow event blocks the rest of its partition (Ref: DDIA: chapter 11 page 449); one busy key, such as a note edited constantly, makes a hot partition (Chapter 20) |
 
 A Kafka consumer records an offset, the position in each partition it has handled up to, instead of acknowledging events one by one. That offset plays the role a log sequence number plays for a database replica, which is why a restarted consumer can resume where it left off (Ref: DDIA: chapter 11 page 449). It also means that when one event fails, the consumer can't skip it without losing its place: the lab's Kafka bus pauses that partition until a restart.
 
@@ -139,6 +139,8 @@ Postgres writes every change to its write-ahead log before it changes the tables
 
 The slot's guarantee is also its danger. A reader that stops makes Postgres keep log without limit: in this lab, 1,000 note writes held back about 2 MB, so a relay stopped for a weekend at 100 writes a second would hold back tens of gigabytes. Watch `pg_replication_slots`, alert when a slot falls behind, set `max_slot_wal_keep_size` so Postgres gives up on a slot before the disk fills, and drop slots you no longer use.
 
+A reader that runs can hold log too. A slot moves only when its reader acknowledges a commit, and Postgres sends this relay only the transactions that insert into the outbox; since version 15, it skips the rest. So while nobody writes notes, the relay has nothing to acknowledge, and the slot holds every byte the server writes meanwhile: other tables, other databases, the history service's own writes. On a busy server, the alert for a slot that falls behind then fires with nothing pending, and `max_slot_wal_keep_size` could even invalidate a healthy relay's slot. The fix is a heartbeat. Every 10 seconds, this lab's relay writes a tiny logical message through its own slot, with `pg_logical_emit_message`. It arrives as a transaction with nothing to publish, and acknowledging it moves the slot. Debezium's `heartbeat.action.query` does the same job, usually with an insert into a small heartbeat table. Pros: the slot's confirmed position stays within about 10 seconds of the end of the log, so an alert on how far it's behind means something. Cons: the relay now writes even when nothing happens, one commit and about 120 bytes of log every 10 seconds; a longer interval writes less, but lets the slot hold more.
+
 A slot only sees changes made after it was created. A new derived system therefore starts from a consistent snapshot of the data, taken at a known log position, and applies changes from that position on (Ref: DDIA: chapter 11 page 455). This lab sidesteps that: switching from the polling relay to CDC, start the CDC relay first, so its slot exists, and stop the poller once it has published everything older; any event both relays send is a duplicate that the history service ignores.
 
 Event sourcing is a related idea, one level up. With CDC, the application updates rows as usual and the log of changes is extracted from the database. With event sourcing, the application's own record is an append-only log of business events, such as "note renamed", and current state is computed from them (Ref: DDIA: chapter 11 page 457). The outbox sits between the two: the notes table stays the source of truth, and the outbox records business facts about it. Event sourcing's pros: the whole history comes free, and a new view can be built by replaying the log from the start. Its cons: every read needs state computed from events, or a view kept up to date; events can only be added, never corrected; and every old version of every event must stay readable forever.
@@ -153,7 +155,7 @@ The notes app keeps its routes, its database and its tests. Its store gains one 
 
 **Core, this week (week 1):**
 
-- **DDIA** chapter 4, "Dataflow Through Services: REST and RPC", page 131-136, and "Message-Passing Dataflow", page 136-139. Chapter 11, "Messaging Systems", page 441-446, and "Keeping Systems in Sync", page 452-454.
+- **DDIA** chapter 4, "Dataflow Through Services: REST and RPC", page 131-136, and "Message-Passing Dataflow", page 136-139. Chapter 11, "Messaging Systems", page 441-446, and "Keeping Systems in Sync", page 452-453.
 - **AlgoMaster** Microservices: [Monolith vs Microservices](https://algomaster.io/learn/microservices/monolith-vs-microservices), [When to Adopt Microservices (and When Not To)](https://algomaster.io/learn/microservices/when-to-adopt-microservices), [Synchronous vs Asynchronous Communication](https://algomaster.io/learn/microservices/sync-vs-async-communication), [Database-Per-Service Pattern](https://algomaster.io/learn/microservices/database-per-service) and [The Outbox Pattern and CDC](https://algomaster.io/learn/microservices/outbox-pattern-and-cdc). Kafka: [Commands vs Events](https://algomaster.io/learn/kafka/commands-vs-events) and [Designing Idempotent Consumers](https://algomaster.io/learn/kafka/designing-idempotent-consumers).
 - **Jordan has no life** (YouTube): [Monolith Vs. Microservices + Docker + Kubernetes](https://www.youtube.com/watch?v=kDHb99gTByU).
 - **Free:** microservices.io's patterns [Transactional outbox](https://microservices.io/patterns/data/transactional-outbox.html) and [Polling publisher](https://microservices.io/patterns/data/polling-publisher.html). Martin Fowler's [Monolith First](https://martinfowler.com/bliki/MonolithFirst.html).
@@ -167,7 +169,7 @@ The notes app keeps its routes, its database and its tests. Its store gains one 
 
 **Go deeper:**
 
-- **DDIA** chapter 11, "Event Sourcing", page 457-459. Chapter 9, "Distributed Transactions in Practice", page 360-364, on why two-phase commit across a database and a broker is rare. Chapter 12, "The End-to-End Argument for Databases", page 516-521, on duplicate suppression with operation ids.
+- **DDIA** chapter 11, "Event Sourcing", page 457-459. Chapter 9, "Distributed Transactions in Practice", page 360-364, on why two-phase commit across a database and a broker is rare. Chapter 12, "The End-to-End Argument for Databases", page 516-520, on duplicate suppression with operation ids.
 - **AlgoMaster** Microservices: [Decomposing a Monolith](https://algomaster.io/learn/microservices/decomposing-a-monolith), [Choreography vs Orchestration](https://algomaster.io/learn/microservices/choreography-vs-orchestration) and [Saga Pattern](https://algomaster.io/learn/microservices/saga-pattern). Kafka: [Event Versioning and Contract Evolution](https://algomaster.io/learn/kafka/event-versioning-and-contract-evolution) and [Understanding KRaft](https://algomaster.io/learn/kafka/understanding-kraft). System Design: [Delivery Semantics](https://algomaster.io/learn/system-design/delivery-semantics) and [Event-Driven Architecture](https://algomaster.io/learn/system-design/event-driven-architecture). System Design Interviews: [Keeping Data in Sync](https://algomaster.io/learn/system-design-interviews/keeping-data-in-sync).
 - **Free:** Martin Fowler's [What do you mean by "Event-Driven"?](https://martinfowler.com/articles/201701-event-driven.html) and, with James Lewis, [Microservices](https://martinfowler.com/articles/microservices.html). Debezium's [Outbox Event Router](https://debezium.io/documentation/reference/stable/transformations/outbox-event-router.html). Kafka's [Design](https://kafka.apache.org/41/design/design/) documentation. Redis's [Redis Streams](https://redis.io/docs/latest/develop/data-types/streams/). [KafkaJS](https://kafka.js.org/), and Confluent's [JavaScript Client for Apache Kafka](https://docs.confluent.io/kafka-clients/javascript/current/overview.html).
 
@@ -191,7 +193,7 @@ The copy adds these files and replaces none:
 - `bus-redis.mjs`, complete, and `bus-kafka.mjs`, whose publishing and consuming you write in week 2; `buses.mjs` picks one from the environment
 - `history/`: the history service, with its own `schema.sql`, `store.mjs` (whose `applyEvent` you write), `app.mjs` (its routes) and `server.mjs`
 - `compare.mjs`, which measures both relays, and `compose.kafka.yaml`, one Kafka broker, both complete
-- `test/ch26.test.mjs`, 12 tests for week 1; `test/ch26-kafka.test.mjs` and `test/ch26-cdc.test.mjs`, 3 each for week 2, which run only when you ask for them
+- `test/ch26.test.mjs`, 12 tests for week 1; `test/ch26-kafka.test.mjs` and `test/ch26-cdc.test.mjs`, 3 and 4 tests for week 2, which run only when you ask for them
 
 All 108 earlier tests still pass, and the 12 new ones fail. The week 2 tests are skipped until Step 5 and Step 6.
 
@@ -302,7 +304,7 @@ node relay.mjs
 HISTORY_DATABASE_URL=postgres://localhost/notes_history node history/server.mjs
 ```
 
-The app and the relay take `DATABASE_URL` (your `notes_dev`) and `REDIS_URL`, as in Chapter 9; the history service takes `REDIS_URL` and its own `HISTORY_DATABASE_URL`. Sign up, create a note tagged `travel`, and change it to add `family`, as in Chapter 6, then ask the history service, with the user id that `/auth/me` returns:
+The app and the relay take `DATABASE_URL` (your `notes_dev`) and `REDIS_URL`, as in Chapter 9; the history service takes `REDIS_URL` and its own `HISTORY_DATABASE_URL`. If you run Chapter 9's worker too, start it as `OUTBOX=true node worker.mjs`, or the notes it imports send no events. Sign up, create a note tagged `travel`, and change it to add `family`, as in Chapter 6, then ask the history service, with the user id that `/auth/me` returns:
 
 ```bash
 curl -s -H "x-user-id: <your user id>" localhost:8081/notes/<the note's id>/history
@@ -358,17 +360,18 @@ brew services restart postgresql@16
 psql -d notes_dev -c "SHOW wal_level"
 ```
 
-Write the message handler in `relay-cdc.mjs`. Everything around it, creating the publication and the slot, starting and stopping, is complete. So is the `acknowledge` helper the handler calls, which remembers the last position it acknowledged. The library has a timer that acknowledges every position that has arrived, even before the bus has its events, so the relay turns it off. It answers Postgres's keepalives itself, with the last position it acknowledged:
+Write the message handler in `relay-cdc.mjs`. Everything around it, creating the publication and the slot, starting and stopping, and the heartbeat, is complete. So is the `acknowledge` helper the handler calls, which remembers the last position it acknowledged. The library has a timer that acknowledges every position that has arrived, even before the bus has its events, so the relay turns it off. It answers Postgres's keepalives itself, with the last position it acknowledged:
 
 ```js
     service.on('data', async (lsn, message) => {
       if (failed) return;
-      // TODO: message.tag is 'begin', 'relation', 'insert', 'commit' or another kind.
+      // TODO: message.tag is 'begin', 'relation', 'insert', 'message', 'commit' or another kind.
       // - 'begin': start an empty batch.
       // - 'insert' where message.relation.name is 'outbox': add toEvent(message.new) to the batch.
       // - 'commit': publish the batch (if it isn't empty), then acknowledge the transaction with
-      //   await acknowledge(message.commitEndLsn), the helper above. If either throws, acknowledge
-      //   nothing: set `failed` to the error, log it, and call service.stop(), so Postgres sends this
+      //   await acknowledge(message.commitEndLsn), the helper above, even when there was nothing to
+      //   publish: a heartbeat (below) is such a transaction. If either throws, acknowledge nothing:
+      //   set `failed` to the error, log it, and call service.stop(), so Postgres sends this
       //   transaction again on the next start. Ignore every other tag.
       throw new Error('TODO: the CDC relay');
     });
@@ -386,7 +389,7 @@ SELECT slot_name, active, pg_wal_lsn_diff(pg_current_wal_lsn(), confirmed_flush_
 
 ### Step 7: measure the difference
 
-`compare.mjs` writes 100 notes, 20 ms apart, through each relay in turn, and measures how long each event takes from its commit to the history service. Then it counts the polling relay's transactions in 5 idle seconds; the CDC relay makes none. It works in two databases of its own, `notes_compare` and `notes_compare_history`, and drops them at the end, so it leaves your notes, outbox and history alone:
+`compare.mjs` writes 100 notes, 20 ms apart, through each relay in turn, and measures how long each event takes from its commit to the history service. Then it counts each relay's transactions in 10 idle seconds: the polling relay's polls, and the CDC relay's heartbeats. It works in two databases of its own, `notes_compare` and `notes_compare_history`. At the end it drops them, its slot and its stream or topic, even when you stop it with Ctrl-C, so it leaves your notes, outbox and history alone:
 
 ```bash
 export DATABASE_URL=postgres://localhost/notes_dev
@@ -396,21 +399,21 @@ KAFKA_BROKERS=localhost:9092 node compare.mjs
 
 The reference's runs in the sandbox, three on each bus:
 
-| Bus | Relay | Delay, median | Delay, max | Transactions in 5 s idle |
+| Bus | Relay | Delay, median | Delay, max | Transactions in 10 s idle |
 | --- | --- | --- | --- | --- |
-| Redis stream | Polling every 100 ms | 59–61 ms | 103–107 ms | 49 |
-| Redis stream | CDC | 1.7–2.1 ms | 4–6 ms | 0 |
-| Kafka | Polling every 100 ms | 75–81 ms | 133–179 ms | 49 |
-| Kafka | CDC | 3.8–4.2 ms | 10–22 ms | 0 |
+| Redis stream | Polling every 100 ms | 54–57 ms | 99–107 ms | 98 |
+| Redis stream | CDC | 1.5–2.2 ms | 8–12 ms | 1 |
+| Kafka | Polling every 100 ms | 68–76 ms | 135–147 ms | 98–99 |
+| Kafka | CDC | 2.8–3.1 ms | 8–12 ms | 1 |
 
-Polling adds about half its interval on average, because an event waits for the next poll. CDC adds almost nothing, and costs nothing while idle. Copy your table into your write-up.
+Polling adds about half its interval on average, because an event waits for the next poll. CDC adds almost nothing, and while idle it makes only its heartbeat, about a hundredth of the polling relay's transactions. Copy your table into your write-up.
 
 ## Break it
 
 1. **Mark, then publish.** In `runOnce`, mark the rows published and `COMMIT`, then publish in a new transaction. The test `a failed publish marks nothing` fails with `nothing marked after the failure`: the bus was down, and the rows already say they were published, so those events are lost for good.
 2. **Forget `ON CONFLICT`.** Remove `ON CONFLICT DO NOTHING` from the version insert in `applyEvent`. A redelivered event now fails with `duplicate key value violates unique constraint "note_versions_pkey"`, and a consumer that retries it fails forever. The idempotency check is what turns at-least-once delivery into an effect that happens once.
 3. **Publish without a key.** In `bus-kafka.mjs`, send messages without `key`. KafkaJS then spreads one note's events across partitions, and `events keyed by note keep their order` fails with `note n-a's events arrive in the order they were sent`, in 3 runs of 3. In one run, n-a's events arrived as 5, 17, 29, 1, 13, 25, 37, 9, 21, 33.
-4. **Stop the CDC reader.** Create the slot, stop the relay, and write 1,000 notes with 500-character bodies. The query in Step 6 shows Postgres holding about 2 MB of log for the slot (1,980,728 bytes in the reference's run). Start the relay, and once it catches up, the number falls to 0; after that it shows only the few bytes of Postgres's own housekeeping written since. That number is how far the reader is behind. The log Postgres actually keeps for the slot starts at its `restart_lsn`, a little further back, and the log is shared by every database on the server; `wal_status` and `safe_wal_size` in the same view warn when it's running out of room. Left stopped, it grows until the disk fills.
+4. **Stop the CDC reader.** Create the slot, stop the relay, and write 1,000 notes with 500-character bodies. The query in Step 6 shows Postgres holding about 2 MB of log for the slot (1,980,728 bytes in the reference's run). Start the relay, and once it catches up, the number falls to 0. After that, it shows only what the server has written since the relay's last heartbeat, at most about 10 seconds' worth. That number is how far the reader is behind. The log Postgres actually keeps for the slot starts at its `restart_lsn`, a little further back, and the log is shared by every database on the server; `wal_status` and `safe_wal_size` in the same view warn when it's running out of room. Left stopped, it grows until the disk fills.
 
 ## Check
 
@@ -418,7 +421,7 @@ Polling adds about half its interval on average, because an event waits for the 
 
 <details><summary>Answer</summary>
 
-Because those are two writes to two systems, and nothing makes them both happen. A crash after the commit and before the publish loses the event; publishing first announces a change that may then roll back; and two concurrent updates can commit in one order and publish in the other. The outbox makes the event part of the database transaction, so it exists if and only if the change committed, and a relay delivers it afterwards, retrying as long as it takes.
+Because those are two writes to two systems, and nothing makes them both happen. A crash after the commit and before the publish loses the event; publishing first announces a change that may then roll back; and two concurrent updates can commit in one order and publish in the other. The outbox makes the event part of the database transaction, so it exists if and only if the change committed, and a relay delivers it afterward, retrying as long as it takes.
 
 </details>
 
@@ -460,7 +463,7 @@ The replication slot keeps every bit of write-ahead log since the relay's last a
 
 **2. Port the bus to Confluent's client.** Rewrite `bus-kafka.mjs` with `@confluentinc/kafka-javascript`, using its KafkaJS-compatible API. Done when the 3 Kafka tests pass with it, and your write-up lists every difference you hit, including what `npm audit` reports after installing it and why.
 
-**3. Keep the outbox small, and try the trigger.** First, a cleanup job that deletes outbox rows published more than a day ago, in batches of 1,000, without slowing the relay's query. Under the CDC relay nothing sets `published_at`, so delete by age instead, once the slot's confirmed position has passed the rows. Then a second migration, on a copy of the database, that writes outbox rows from a deferred constraint trigger instead of `recordEvent`. Done when the cleanup keeps the table near a day's rows under Chapter 12's load test, and the trigger writes the same rows as `recordEvent` for a create, an update that changes only tags, and a delete; your write-up compares the two.
+**3. Keep the outbox small, and try the trigger.** First, a cleanup job that deletes outbox rows published more than a day ago, in batches of 1,000, without slowing the relay's query. Under the CDC relay nothing sets `published_at`, so delete by age alone: the slot reads each insert from the log, not from the table, so a deleted row's event still arrives. Keep a day's rows anyway: if the slot is ever lost, the polling relay can send them again from the table. Then a second migration, on a copy of the database, that writes outbox rows from a deferred constraint trigger instead of `recordEvent`. Done when the cleanup keeps the table near a day's rows under Chapter 12's load test, and the trigger writes the same rows as `recordEvent` for a create, an update that changes only tags, and a delete; your write-up compares the two.
 
 **4. Debezium for real.** Run Debezium Server, or Kafka Connect with Debezium's Postgres connector, against the notes database, with its outbox event router reading your `outbox` table and publishing to Kafka. Done when the history service consumes Debezium's events, unchanged or with a small adapter, and your write-up says what Debezium gives you that `relay-cdc.mjs` doesn't, such as snapshots and schema changes.
 

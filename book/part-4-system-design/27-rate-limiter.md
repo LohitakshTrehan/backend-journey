@@ -20,7 +20,7 @@ A frontend throttle protects your page from your own code. A server limits clien
 - **Abuse:** a password guesser gets a few tries, not millions. This keeps Chapter 6's promise, whose Hard problem 2 throttled guessing.
 - **Protection:** a downstream service, such as a payment provider, may have its own limit that you must stay under.
 
-A rate limit is not the same as Chapter 15's in-flight limit. That limit counts work in progress, whoever sent it, and turns requests away when the server is busy: that's load shedding, and Chapter 28 builds more of it. A rate limit counts one client's requests over time, and refuses them even when the server is idle. Stripe runs both kinds: a request rate limiter per user, which it calls the most important, and load shedders that look at the whole fleet.
+A rate limit is not the same as Chapter 15's in-flight limit. That limit counts work in progress, whoever sent it, and turns requests away when the server is busy: that's load shedding, and Chapter 28 builds more of it. A rate limit counts one client's requests over time, and refuses them even when the server is idle. Stripe runs both kinds: a request rate limiter per user, which it calls the most important, and load shedders that look at the whole fleet or at each server's workers.
 
 |  | Rate limit | Load shedding |
 | --- | --- | --- |
@@ -36,7 +36,7 @@ Take one rule, 10 requests a minute per user, and count it six ways. The last th
 **Fixed window.** Keep one counter per user per clock minute, in a key such as `rl:api:ada:29959042`, where the number is the minute since 1970. Each request runs `INCR` on it and is allowed if the count is 10 or less; `EXPIRE` deletes the key after the minute.
 
 - Example: a client sends 10 requests at 0:59, and all pass. At 1:01 a new minute starts at zero, so 10 more pass: 20 requests in 2 seconds, twice the limit.
-- Pros: one counter per user, and an atomic `INCR`. Send `EXPIRE` with it, in `MULTI` or a script as the lab's fixed window does: if a client crashes between the two commands, the key never expires and stays in Redis's memory. It's easy to explain to clients: "the count resets at the top of each minute."
+- Pros: one counter per user, and an atomic `INCR`. Send `EXPIRE` with it, in a script as the lab's fixed window does, or between `MULTI` and `EXEC`: Redis queues the commands sent after `MULTI` and runs them together at `EXEC`. If a client sends the two separately and crashes between them, the key never expires and stays in Redis's memory. It's easy to explain to clients: "the count resets at the top of each minute."
 - Cons: the boundary lets bursts of up to twice the limit through. And every client's count resets at the same moment, so throttled clients all retry together at :00.
 
 **Sliding log.** Keep a timestamp for every request, in a Redis sorted set. Each request removes timestamps older than a minute (`ZREMRANGEBYSCORE`), counts what's left (`ZCARD`), and adds itself if there's room (`ZADD`).
@@ -90,7 +90,7 @@ A token bucket reads two numbers, computes, and writes them back. If two app cop
 
 A token bucket needs more than one command, so the lab sends the whole check to Redis as a Lua script. Redis runs a script start to finish with no other command in between, the same idea as a database that runs each transaction as a stored procedure on one thread (Ref: DDIA: chapter 7 page 253-255). The alternatives each cost something:
 
-- **`WATCH`, `MULTI` and `EXEC`:** optimistic. Redis aborts the transaction if another client changed the key, and you retry. Pros: plain commands, with no script to write, through any client. Cons: under the heavy contention that a limiter sees during an attack, many attempts abort.
+- **`WATCH`, `MULTI` and `EXEC`:** optimistic. You `WATCH` the key, read it, and send the writes between `MULTI` and `EXEC`; Redis aborts the transaction at `EXEC` if another client changed the key since `WATCH`, and you retry. Pros: plain commands, with no script to write, through any client. Cons: under the heavy contention that a limiter sees during an attack, many attempts abort.
 - **A lock around the check:** Pros: it works for any read-modify-write, even one that spans Redis and another store. Cons: two more round trips, and a lock to expire if a client dies holding it.
 - **Lua:** one round trip, and nothing to retry. In this chapter's sandbox, one check took 0.02 to 0.05 ms at the median against Redis on the same machine, and 20,000 checks sent at once finished in 0.2 to 0.3 seconds. The cost is that a slow script blocks every other client of that Redis, so keep scripts short.
 
@@ -158,7 +158,7 @@ RateLimit-Policy: api;q=20;w=2
 RateLimit: api;a=9;w=2
 ```
 
-`RateLimit-Policy` describes the rule: the policy named `api` has a quota (`q`) of 20 over a window (`w`) of 2 seconds, the time an empty bucket takes to fill. `RateLimit` describes the client's state: 9 requests available (`a`), and the client shouldn't use more than those within the next 2 seconds (`w`). The draft says `Retry-After` shouldn't point earlier than the end of that window, so on a refusal the lab sets the window to the same number of seconds as `Retry-After`. The draft also defines a JSON problem type for 429 bodies; the lab keeps the app's own error format.
+`RateLimit-Policy` describes the rule: the policy named `api` has a quota (`q`) of 20 over a window (`w`) of 2 seconds, the time an empty bucket takes to fill. `RateLimit` describes the client's state: 9 requests available (`a`), and the client shouldn't use more than those within the next 2 seconds (`w`). The draft says `Retry-After` shouldn't point earlier than the end of that window, so on a refusal the lab sets the window to the same number of seconds as `Retry-After`. The draft also defines JSON problem types for refusals, such as `quota-exceeded` for a 429 and `temporary-reduced-capacity` for a 503; the lab keeps the app's own error format.
 
 **Fail open or fail closed?** When Redis can't be reached, the limiter can't count. Slow counts as down: a Redis that stops answering without closing its connection would hold every request, so the lab's middleware waits at most 100 ms (`timeoutMs`). In the reference's run, with Redis frozen by `kill -STOP`, a sign-in went through after 104 ms; without the timeout, it waited until the client gave up.
 
@@ -263,7 +263,7 @@ The test about three app copies fails until Step 2, because it checks both scrip
 
 <details><summary>Hint 2: why the expiry</summary>
 
-Without an expiry, every client that ever made a request keeps a key forever. A bucket left alone refills completely in `capacity / refill` seconds, and after that a deleted bucket and a full one are the same, so the key can go. The extra second covers rounding.
+Without an expiry, every client that ever made a request keeps a key forever. A bucket left alone refills completely in `capacity / refill` seconds, and after that a deleted bucket and a full one are the same, so the key can go. The extra second is a margin for app copies whose clocks run up to a second behind: by the time the key goes, the bucket is full by their clocks too.
 
 </details>
 
@@ -376,7 +376,7 @@ npm test
 
 ### Step 5: the server
 
-In `server.mjs`, import the limiter, and build the limits when Redis is configured and `RATE_LIMITS=true`. They're off by default, because Chapter 12's load test sends far more than 10 requests a second per user:
+In `server.mjs`, import the limiter, and build the limits when Redis is configured and `RATE_LIMITS=true`. They're off by default, because the load tests would hit them: Chapter 12's run at 600 requests a second averages about 13 a second for each of its 50 users, and Chapter 28's spike about 32, where the limit allows 10:
 
 ```js
 import { createLimiter, loginKey, rateLimit } from './rate-limit.mjs';
@@ -544,13 +544,13 @@ Each nginx keeps its counts in its own shared memory zone, shared by its worker 
 
 <details><summary>Hint 1: the one number</summary>
 
-With a refill of r a second, each request "costs" 1/r seconds. Keep `tat`, initially now. A request is allowed if `tat - now <= (capacity - 1) / r`, and then `tat = max(tat, now) + 1/r`. The tokens left are `capacity - (tat - now) × r`, rounded down.
+With a refill of r a second, a request of cost c "costs" c/r seconds. Keep `tat`, initially now. A request is allowed if `max(tat, now) - now <= (capacity - c) / r`, and then `tat = max(tat, now) + c/r`. The tokens left are `capacity - max(0, tat - now) × r`, rounded down. Times in milliseconds since 1970 are about 1.8 × 10^12, so adding a fraction of a millisecond to one rounds it. Save `tat` with `string.format('%.17g', tat)`, because `tostring` keeps only 14 digits, and take a thousandth of a millisecond off `tat - now` before you compare it or count tokens from it.
 
 </details>
 
 <details><summary>Answer</summary>
 
-The bucket's rule ties its two numbers together: a bucket with n tokens at time t is full again at t + (capacity - n) / r, and GCRA stores that one moment. From it and the time now, the tokens left are worked out, so nothing is lost. The clock test fails because GCRA measures everything from the caller's clock. A copy whose clock runs 3 s behind sees the stored time 3 s further ahead of its now, so it reports 0 tokens left where the test expects 3, though it still allows the request. The expiry test fails if the key expires when it stops mattering, at the stored time: one request at 10 a second sets it 100 ms ahead, and the test expects the bucket's fixed lifetime of more than 2 seconds.
+The bucket's rule ties its two numbers together: a bucket with n tokens at time t is full again at t + (capacity - n) / r, and GCRA stores that one moment. From it and the time now, the tokens left are worked out, so nothing is lost. The clock test fails because GCRA measures everything from the caller's clock. A copy whose clock runs 3 s behind sees the stored time 3 s further ahead of its now, so it reports 0 tokens left where the test expects 3, though it still allows the request. The expiry test fails if the key expires when it stops mattering, at the stored time: one request at 10 a second sets it 100 ms ahead, and the test expects the bucket to last the 2 seconds it takes to fill, plus a second.
 
 </details>
 

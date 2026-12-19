@@ -4,7 +4,7 @@
 // It can't tell whether a design is good: that's the review's job. It checks that the doc has what
 // every review needs: scope, goals and non-goals, numbers, alternatives with their trade-offs, the
 // estimates (recomputed by Chapter 25's checker), and the cross-cutting concerns.
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 
 // The sections a design doc has, in this order, as ## headings.
 export const REQUIRED = [
@@ -67,8 +67,10 @@ function prose(markdown) {
 // The doc's shape: a # title first, the "Status:", "Author:" and "Reviewers:" lines, each with text,
 // between it and the first ## section, every REQUIRED section as a ## heading, in order (reported
 // only when none is missing), none of them empty (a section whose only text is in its subsections
-// isn't empty), and no <placeholder>, even one that spans lines, or TODO left from the template.
-// Code (fenced blocks and inline code), <!-- comments --> and <https://...> links aren't placeholders.
+// isn't empty), and no <placeholder>, even one that spans lines, or TODO left from the template. A
+// placeholder has a letter or a dot right after its <, so a comparison such as "p99 < 60 s", an
+// arrow such as <-> and a <!-- comment --> aren't one; neither are code (fenced blocks and inline
+// code), <https://...> links, or the HTML tags details, summary, br, kbd, sub, sup and img.
 export function checkStructure(markdown) {
   throw new Error('checkStructure is not written yet (Step 1)');
 }
@@ -91,7 +93,7 @@ export function checkNumbers(markdown) {
 }
 
 // Alternatives considered: at least two ### alternatives, each with a "- Pros:" bullet, a "- Cons:"
-// bullet and a "- Why not:" bullet, each with text after the colon.
+// bullet and a "- Why not:" bullet (a * bullet counts too), each with text after the colon.
 export function checkAlternatives(markdown) {
   throw new Error('checkAlternatives is not written yet (Step 3)');
 }
@@ -119,15 +121,18 @@ export function checkDoc(markdown, { check }) {
 
 // The Part IV milestone: a table with the columns Date, Drill, Minutes, Reference, Score and Missed,
 // found by name in any order, and at least ten rows below the header and its separator (a row of
-// dashes, with or without colons). Each row has a YYYY-MM-DD date, a drill named only once in the
-// table (ignoring case), whole minutes from 1 to 90, a reference that is a Markdown link with a text
-// and a URL, a rubric score from 1 to 4, and what the reference had that you missed. A file with no
-// table is a problem, not an error. Returns { designs, problems }: designs counts the rows.
+// dashes, with or without colons). The table ends at its first line that isn't a table row, and
+// other tables in the file are ignored. Each row has a real date, as YYYY-MM-DD, a drill named only
+// once in the table (ignoring case), whole minutes from 1 to 90, a reference that is a Markdown link
+// with a text and a URL, a rubric score from 1 to 4, and what the reference had that you missed. A
+// file with no such table is a problem, not an error. Returns { designs, problems }: designs counts
+// the rows.
 export function checkMilestone(markdown) {
   throw new Error('checkMilestone is not written yet (Step 5)');
 }
 
-if (import.meta.filename === process.argv[1]) {
+// Run as a command, not imported. realpathSync: through a symbolic link, argv[1] keeps the link's path.
+if (process.argv[1] && import.meta.filename === realpathSync(process.argv[1])) {
   const args = process.argv.slice(2);
   const flag = args[0] === '--milestone' ? args.shift() : null;
   const file = args[0];

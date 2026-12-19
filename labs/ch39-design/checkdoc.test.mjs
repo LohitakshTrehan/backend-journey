@@ -41,6 +41,8 @@ test('sections splits a document at its headings, and skips code', () => {
   assert.equal(sections('# T\n\n1. Run:\n\n   ```bash\n   # migrate\n   ```\n').length, 1, 'a fenced block inside a list item');
   assert.equal(sections('# T\n\n~~~sql\n# take the lock\n~~~\n').length, 1, 'a ~~~ fence');
   assert.equal(sections('# T\n\n````md\n```\n# still code\n````\n').length, 1, 'a ``` line inside a ```` block');
+  assert.equal(sections('# T\n\n~~~md\n```\n# still code\n~~~\n').length, 1, 'a ``` line inside a ~~~ block: a fence ends only with the character it began with');
+  assert.equal(sections('# T\n\n```\ncode\n````\n## Two\n').length, 2, 'a closing fence can be longer than the opening one');
   assert.deepEqual(sections('# T\r\nline one\r\nline two\r\n## Two\r\n'), [{ level: 1, title: 'T', body: 'line one\nline two' }, { level: 2, title: 'Two', body: '' }], '\\r\\n line ends');
   assert.equal(sections('# T\n\n    # an indented code line\n').length, 1, 'an indented # is not a heading');
   const list = sections(design);
@@ -59,6 +61,7 @@ test('a missing, misplaced or empty section is reported, each once', () => {
   has(checkStructure(edit('## Rollout\n', '### Rollout\n')), /missing sections: Rollout/, 'Rollout demoted to ###');
   const moved = edit('## Open questions', '## Open questions (moved)').replace('## Context and scope', '## Open questions\n\n- Which?\n\n## Context and scope');
   assert.deepEqual(checkStructure(moved), [`sections out of order: Open questions, ${['Context and scope', 'Goals and non-goals', 'Requirements', 'Estimates', 'Design', 'Alternatives considered', 'Cross-cutting concerns', 'Rollout'].join(', ')}`]);
+  has(checkStructure(edit('## Open questions\n', '## Design\n\nMore.\n\n## Open questions\n')), /sections out of order/, 'a section repeated after the others');
   const questions = design.slice(design.indexOf('## Open questions\n') + '## Open questions\n'.length);
   assert.deepEqual(checkStructure(edit(questions, '\n')), ['the Open questions section is empty']);
   has(checkStructure(edit('## Rollout\n\n1. Build', '## Rollout\n\n### Steps\n\n### Rollback\n\n## Later\n\n1. Build')), /the Rollout section is empty/, 'only empty subsections');
@@ -75,6 +78,15 @@ test('a placeholder or a TODO left from the template is reported', () => {
   assert.deepEqual(checkStructure(edit('## Rollout\n', '## Rollout\n\nIt uses `Map<string, number>` in code.\n')), [], '< > inside inline code is fine');
   assert.deepEqual(checkStructure(edit('## Rollout\n', '## Rollout\n\n```ts\nconst seen = new Map<string, number>(); // TODO later\n```\n')), [], '< > and TODO in a fenced block are fine');
   assert.deepEqual(checkStructure(edit('## Rollout\n', '## Rollout\n\nSee <https://example.com/plan>.\n<!-- reviewers: read the flows first -->\n')), [], 'a link in <> and a comment are fine');
+  for (const [what, text] of [
+    ['a comparison, then an arrow', 'A token lives < 60 s.\n\nclient -> owner -> Postgres'],
+    ['a two-way arrow', 'The client <-> owner socket carries edits.'],
+    ['a comparison, then a quote', 'Batches are < 64 KB.\n\n> Decision: approved with changes.'],
+    ['a toggle', '<details><summary>Earlier options</summary>\n\nNone.\n\n</details>'],
+  ]) {
+    assert.deepEqual(checkStructure(edit('## Rollout\n', `## Rollout\n\n${text}\n`)), [], `${what} is not a placeholder`);
+  }
+  assert.deepEqual(checkStructure(edit('## Rollout\n', '## Rollout\n\nAdd it to a todo list.\n')), [], 'todo in lowercase is a word, not a TODO');
 });
 
 test('the title comes first, with its Status, Author and Reviewers lines', () => {
@@ -83,6 +95,7 @@ test('the title comes first, with its Status, Author and Reviewers lines', () =>
   has(checkStructure(edit('Reviewers: security engineer, site reliability engineer, product manager\n', '')), /missing "Reviewers:"/, 'no reviewers');
   has(checkStructure(edit('Reviewers: security engineer, site reliability engineer, product manager\n', '').replace('## Open questions\n', '## Open questions\n\nReviewers: security engineer\n')), /missing "Reviewers:"/, 'Reviewers after the first section');
   has(checkStructure(edit('Status: draft, a worked example for Chapter 39', 'Status:')), /missing "Status:"/, 'an empty Status');
+  has(checkStructure(edit('# Design: shared notes, edited together\n\nStatus: draft, a worked example for Chapter 39\n', 'Status: draft, a worked example for Chapter 39\n\n# Design: shared notes, edited together\n')), /missing "Status:"/, 'Status above the title');
   assert.doesNotThrow(() => checkStructure(''), 'an empty file');
   has(checkStructure(''), /# title/, 'an empty file has no title');
 });
@@ -96,6 +109,7 @@ test('goals and non-goals each need two bullets', () => {
   assert.deepEqual(checkGoals(nonGoals('* Public links.\n* Rich text.')), [], '* bullets count');
   assert.deepEqual(checkGoals(nonGoals('No public links in this version,\nand no rich text.')), ['Non-goals needs at least two bullets, not 0'], 'two lines of prose');
   assert.deepEqual(checkGoals(nonGoals('-\n-')), ['Non-goals needs at least two bullets, not 0'], 'bare dashes');
+  assert.deepEqual(checkGoals(nonGoals('1. Public links.\n2. Rich text.')), ['Non-goals needs at least two bullets, not 0'], 'numbered items are not bullets');
   const elsewhere = design.replace(/### Non-goals\n[\s\S]*?\n(?=## Requirements)/, '').replace('### Overview\n', '### Non-goals\n\n- a\n- b\n\n### Overview\n');
   assert.deepEqual(checkGoals(elsewhere), ['Goals and non-goals needs a "### Non-goals" part'], 'Non-goals under Design');
 });
@@ -111,6 +125,7 @@ test('requirements need a latency, an availability and a scale, as numbers', () 
   has(checkNumbers(edit(LATENCY, 'at p99 for 50 editors')), /latency/, 'a percentile and a number that is not a time');
   has(checkNumbers(edit(LATENCY, 'at p99').replace('- Durability:', '- Durability, within 2 s:')), /latency/, 'the percentile and the time on different lines');
   assert.deepEqual(checkNumbers(edit(LATENCY, 'within 2 seconds at the 99th percentile')), [], 'the 99th percentile, in seconds');
+  has(checkNumbers(edit(LATENCY, 'within 2 minutes at p99')), /latency/, 'a time in minutes: the spec names ms, s and seconds');
   assert.deepEqual(checkNumbers(edit(AVAILABILITY, '- Availability: highly available.')), ['Requirements needs an availability, such as 99.9%']);
   has(checkNumbers(edit(AVAILABILITY, '- Availability: 99% of edits.')), /availability/, '99% has no decimal point');
   has(checkNumbers(edit(AVAILABILITY, '- Growth: 2.5% a month.')), /availability/, '2.5% is not an availability');
@@ -120,6 +135,8 @@ test('requirements need a latency, an availability and a scale, as numbers', () 
   }
   const contextOnly = edit(SCALE, '- Scale: lots of people.').replace('The notes app lets one person keep notes', 'The notes app has 10 million users and lets one person keep notes');
   has(checkNumbers(contextOnly), /scale/, 'a scale only in Context');
+  has(checkNumbers(edit(SCALE, '- Scale: 5 teams and their many users.')), /scale/, 'more than two words between the number and what it counts');
+  has(checkNumbers(edit(SCALE, '- Scale: 1 user.')), /scale/, 'what it counts is plural: one user is not a scale');
   assert.deepEqual(checkNumbers(edit('### Functional\n\n', '').replace('### Non-functional\n\n', '')), [], 'numbers in the Requirements body itself');
 });
 
@@ -127,6 +144,7 @@ test('cross-cutting concerns need each part, and an SLO', () => {
   assert.deepEqual(checkNumbers(drop('### Security and privacy')), ['Cross-cutting concerns needs a "### Security and privacy" part']);
   assert.deepEqual(checkNumbers(design.replace(/### Cost\n\n[\s\S]*?\n\n## Rollout/, '### Cost\n\n## Rollout')), ['the "### Cost" part of Cross-cutting concerns is empty']);
   has(checkNumbers(design.replace('### Cost\n', '### Costs\n').replace('### Overview\n', '### Cost\n\nCheap.\n\n### Overview\n')), /### Cost/, 'Cost under Design');
+  has(checkNumbers(edit('### Cost\n', '#### Cost\n')), /### Cost/, 'a #### Cost, under Observability, is not a ### part');
   const noSlo = edit("- The SLO is the notes app's: 99.9% of edits acknowledged over 30 days, alerted on burn rate as in Chapter 38.", "- The SLO is the notes app's, over 30 days.");
   assert.deepEqual(checkNumbers(noSlo), ['Reliability needs its SLO as a percentage']);
   has(checkNumbers(noSlo.replace('- Metrics: edits a second', '- Metrics: 99.9% of edits, edits a second')), /Reliability needs its SLO/, 'the percentage in Observability');
@@ -144,6 +162,7 @@ test('each alternative needs pros, cons and why not, as bullets with text', () =
   assert.deepEqual(checkAlternatives(edit('- Pros: simple; no merging at all; the existing note model is unchanged.', '- Pros:')), ['alternative "Last write wins, with a lock per note" needs a "- Pros: ..." bullet'], 'an empty Pros before a Cons');
   assert.deepEqual(checkAlternatives(edit('- Why not: concurrent editing is the feature users asked for.', 'Why not: concurrent editing is the feature users asked for.')), ['alternative "Last write wins, with a lock per note" needs a "- Why not: ..." bullet'], 'a paragraph, not a bullet');
   assert.deepEqual(checkAlternatives(edit('- Pros: simple; no merging at all;', '* Pros: simple; no merging at all;')), [], '* bullets');
+  assert.deepEqual(checkAlternatives(edit('loses.\n- Why not:', 'loses. - Why not:')), ['alternative "Last write wins, with a lock per note" needs a "- Why not: ..." bullet'], 'a Why not run into the Cons line');
 });
 
 test('one alternative is not a comparison, and #### is not an alternative', () => {
@@ -173,6 +192,7 @@ test("the estimates are checked by Chapter 25's checker", () => {
   assert.deepEqual(checkEstimates(noJson, () => ((called = true), allOk())), ["Estimates needs a ```json block of inputs and claims, for Chapter 25's checker"]);
   assert.equal(called, false, "without a json block, Chapter 25's check isn't called");
   has(checkEstimates(noJson.replace('### API\n', '### API\n\n```json\n{"type": "ack"}\n```\n'), allOk), /Estimates needs a ```json block/, 'json only under Design');
+  has(checkEstimates(edit('```json\n', '```jsonc\n'), allOk), /Estimates needs a ```json block/, 'a jsonc block');
   has(checkEstimates(edit('## Estimates\n', '## Numbers\n').replace('### Overview\n', '### Estimates\n\n```json\n{}\n```\n\n### Overview\n'), allOk), /Estimates needs a ```json block/, 'a ### Estimates');
 });
 
@@ -201,6 +221,9 @@ test('ten different designs, each complete, meet the milestone', () => {
   const reordered = `# Milestone\n\n| Drill | Date | Score | Minutes | Missed | Reference |\n| --- | --- | --- | --- | --- | --- |\n${Array.from({ length: 10 }, (_, i) => `| Drill ${i} | 2027-11-0${(i % 9) + 1} | 2.5 | 40 | sharding | [r](https://example.com) |\n`).join('')}`;
   assert.deepEqual(checkMilestone(reordered).problems, [], 'columns are found by name, in any order');
   assert.equal(checkMilestone(table([...nine, row(10, { score: '9' })])).designs, 10, 'designs counts the rows, valid or not');
+  const averages = '| Dimension | Average |\n| --- | --- |\n| Data model | 2.5 |\n';
+  assert.deepEqual(checkMilestone(`${table([...nine, row(10)])}\n## Scores by dimension\n\n${averages}`), { designs: 10, problems: [] }, 'another table after it is not part of the milestone');
+  assert.deepEqual(checkMilestone(`# Milestone\n\n${averages}\n${header}${[...nine, row(10)].join('')}`), { designs: 10, problems: [] }, 'the table is found by its columns, wherever it is');
 });
 
 test('a row without a reference, a fair score or a fair time is reported', () => {
@@ -216,7 +239,9 @@ test('a row without a reference, a fair score or a fair time is reported', () =>
   for (const minutes of ['0', '1.5', '120', '']) has(checkMilestone(table([...nine, row(10, { minutes })])).problems, /Drill 10: minutes/, `minutes ${JSON.stringify(minutes)}`);
   has(checkMilestone(table([...nine, row(10, { drill: 'drill 1' })])).problems, /the same drill twice/, 'the same drill in another case');
   has(checkMilestone(table([...nine, row(10, { date: '2027-1-5' })])).problems, /Drill 10: the date/, 'a short date');
+  for (const date of ['2027-13-45', '2027-02-30']) has(checkMilestone(table([...nine, row(10, { date })])).problems, /Drill 10: the date/, `no such day as ${date}`);
   has(checkMilestone(table([...nine, row(10, { reference: '[Ref]()' })])).problems, /Drill 10: the reference/, 'an empty link');
+  has(checkMilestone(table([...nine, row(10, { reference: '[](https://example.com/10)' })])).problems, /Drill 10: the reference/, 'a link with no text');
 });
 
 test('a milestone file without the table is reported, not an error', () => {

@@ -4,7 +4,8 @@
 //   DATABASE_URL=postgres://localhost/feed_bench REDIS_URL=redis://localhost:6379 node bench.mjs
 //
 // It seeds the database the first time (or with --seed): 100,001 users, about 2.6 million follows
-// and 500,000 posts, which takes under a minute. Its Redis keys start with bench:feed:.
+// and 500,000 posts, which takes under a minute. Its Redis keys start with bench:feed:, and it
+// deletes them when it's done; the database stays, for the next run.
 import pg from 'pg';
 import { createClient } from 'redis';
 import { performance } from 'node:perf_hooks';
@@ -37,7 +38,12 @@ if (count === 0 || process.argv.includes('--seed')) {
   await seed(pool);
   console.log(`seeded in ${((performance.now() - started) / 1000).toFixed(0)} s`);
 }
-for await (const keys of redis.scanIterator({ MATCH: `${prefix}*` })) if (keys.length) await redis.del(keys);
+// Deletes the bench's feeds: before it starts, in case a run was stopped, and when it's done, so
+// they don't keep their memory in Redis.
+async function deleteFeeds() {
+  for await (const keys of redis.scanIterator({ MATCH: `${prefix}*`, COUNT: 1000 })) if (keys.length) await redis.del(keys);
+}
+await deleteFeeds();
 
 const stats = await pool.query(`
   SELECT (SELECT count(*) FROM users) AS users, (SELECT count(*) FROM follows) AS follows,
@@ -139,5 +145,6 @@ const bytes = await redis.memoryUsage(`${prefix}feed:${sample}`);
 const entries = await redis.zCard(`${prefix}feed:${sample}`);
 console.log(`\none feed of ${entries} post ids takes ${bytes} bytes in Redis (MEMORY USAGE)`);
 
+await deleteFeeds();
 await redis.close();
 await pool.end();

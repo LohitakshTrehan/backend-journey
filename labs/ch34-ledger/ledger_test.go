@@ -95,6 +95,12 @@ func TestPostInsufficientFunds(t *testing.T) {
 		t.Fatalf("the same key after Alice had 150: %v", err)
 	}
 	wantBalances(t, ctx, "after the retry", map[string]int64{"wallet:alice": 0, "wallet:bob": 150, "cash": 150 - 5000})
+	// Two postings on one wallet count as their sum: Alice, at 0, ends up 10 richer, though her
+	// first posting alone would overdraw her.
+	if _, err := Post(ctx, db, "netted", []Posting{{"wallet:alice", 50}, {"wallet:alice", -60}, {"wallet:bob", 10}}); err != nil {
+		t.Fatalf("a transfer that debits Alice's empty wallet 50 and credits it 60 got %v, want it to go through: change each account's balance once, by its net change", err)
+	}
+	wantBalances(t, ctx, "after a transfer with two postings on Alice's wallet", map[string]int64{"wallet:alice": 10, "wallet:bob": 140})
 
 	// 60 payments of 30 at once from Carol's 1,000: 33 go through, and every other one is
 	// refused with ErrInsufficientFunds, however the transfers interleave.
@@ -253,6 +259,9 @@ func TestStartTopUpOnce(t *testing.T) {
 	if err != nil || again.ID != pay.ID || again.ChargeID != pay.ChargeID {
 		t.Fatalf("StartTopUp again with the key returned %+v, %v, want the same payment and charge", again, err)
 	}
+	if n := p.Calls(); n != 1 {
+		t.Fatalf("two StartTopUps with one key asked the provider %d times, want once: a payment that has a charge id needs no new call. A real provider forgets keys after a day or so, and then a late retry charges the card again.", n)
+	}
 	// The provider makes a charge, but its answer is lost; the retry must find that charge.
 	p.LoseNextResponse()
 	if _, err := StartTopUp(ctx, db, p, "wallet:bob", 500, "topup-2"); err == nil {
@@ -374,6 +383,14 @@ func TestWebhookOutOfOrder(t *testing.T) {
 	}
 	if s := status(t, ctx, "topup-2"); s != "failed" {
 		t.Fatalf("after a failure and then a success event, the payment is %s, want failed", s)
+	}
+	staleRefund := refunded
+	staleRefund.ID, staleRefund.ChargeID, staleRefund.Reference, staleRefund.Amount = "evt_stale_refund", failing.ChargeID, "topup-2", 700
+	if err := HandleWebhook(ctx, db, staleRefund); err != nil {
+		t.Fatalf("a refund event for a failed payment got %v, want it ignored: a failed charge moved no money, so there's nothing to give back", err)
+	}
+	if s := status(t, ctx, "topup-2"); s != "failed" {
+		t.Fatalf("after a failure and then a refund event, the payment is %s, want failed: only a succeeded payment can be refunded", s)
 	}
 	wantBalances(t, ctx, "after a failed top-up", map[string]int64{"wallet:bob": 0, ProviderAccount: 0})
 }
@@ -539,6 +556,17 @@ func TestReconcileMatches(t *testing.T) {
 	}
 	wantBalances(t, ctx, "after reconciling the batch twice", want)
 
+	// Two more runs at once, as when a job starts again while the first still runs. The test holds
+	// the bank's row until both wait for a lock (or have finished): the second waits for the
+	// first's payments, then changes nothing.
+	for i, err := range whileHeld(t, ctx, `SELECT id FROM accounts WHERE id = 'bank:operating' FOR UPDATE`,
+		func() error { return reconcileAgain(ctx, s, 4) }, func() error { return reconcileAgain(ctx, s, 4) }) {
+		if err != nil {
+			t.Fatalf("run %d of two runs of one file at once: %v. Lock the payments FOR UPDATE: two runs that both hold FOR SHARE locks deadlock when each goes on to change a payment.", i+1, err)
+		}
+	}
+	wantBalances(t, ctx, "after two more runs at once", want)
+
 	// The next day's file pays the first charge again, by mistake.
 	repeat := Settlement{Batch: "2027-09-13", Lines: []Line{s.Lines[0]}}
 	third, err := Reconcile(ctx, db, repeat)
@@ -552,6 +580,16 @@ func TestReconcileMatches(t *testing.T) {
 	want[FeesAccount] += s.Lines[0].Fee
 	want[SuspenseAccount] = s.Lines[0].Gross
 	wantBalances(t, ctx, "after a batch that pays a charge twice", want)
+}
+
+// reconcileAgain reconciles a settlement that was reconciled before, and checks that it matches
+// as many lines as before.
+func reconcileAgain(ctx context.Context, s Settlement, matched int) error {
+	r, err := Reconcile(ctx, db, s)
+	if err == nil && r.Matched != matched {
+		err = fmt.Errorf("reported %+v, want the same %d lines matched", r, matched)
+	}
+	return err
 }
 
 func TestReconcileFindsDifferences(t *testing.T) {
@@ -574,6 +612,8 @@ func TestReconcileFindsDifferences(t *testing.T) {
 	bothMissed := start("wallet:alice", 350, "k-both-missed")
 	lateRefunded := start("wallet:carol", 250, "k-late-refunded")
 	wrongRefunded := start("wallet:bob", 300, "k-wrong-refunded")
+	wrongMissed := start("wallet:alice", 1200, "k-wrong-missed")
+	flipped := start("wallet:carol", 450, "k-flipped")
 	if err := HandleWebhook(ctx, db, p.Succeed(matched.ChargeID)); err != nil {
 		t.Fatal(err)
 	}
@@ -590,11 +630,13 @@ func TestReconcileFindsDifferences(t *testing.T) {
 	if err := HandleWebhook(ctx, db, p.Fail(failed.ChargeID)); err != nil {
 		t.Fatal(err)
 	}
-	for _, ev := range []Event{p.Succeed(wrongRefunded.ChargeID), p.Refund(wrongRefunded.ChargeID)} {
+	for _, ev := range []Event{p.Succeed(wrongRefunded.ChargeID), p.Refund(wrongRefunded.ChargeID),
+		p.Succeed(flipped.ChargeID), p.Refund(flipped.ChargeID)} {
 		if err := HandleWebhook(ctx, db, ev); err != nil {
 			t.Fatal(err)
 		}
 	}
+	p.Succeed(wrongMissed.ChargeID) // its webhook never arrives
 	s := settle(t, p, "2027-09-13")
 	// The success for "late" arrives after the provider cut the file, so it's settled tomorrow,
 	// and so does "late-refunded", refunded at once: both are unsettled.
@@ -619,6 +661,14 @@ func TestReconcileFindsDifferences(t *testing.T) {
 		if l.ChargeID == wrongRefunded.ChargeID && l.Type == "charge" {
 			s.Lines[i].Gross, s.Lines[i].Net = 310, 310-l.Fee
 		}
+		// Its webhook never came, and its line's amount disagrees: the line proves nothing.
+		if l.ChargeID == wrongMissed.ChargeID {
+			s.Lines[i].Gross, s.Lines[i].Net = 1250, 1250-l.Fee
+		}
+		// Its charge line matches, but its refund line has the wrong sign.
+		if l.ChargeID == flipped.ChargeID && l.Type == "refund" {
+			s.Lines[i].Gross, s.Lines[i].Net = 450, 450
+		}
 	}
 	s.Lines = append(s.Lines,
 		Line{ChargeID: "ch_99", Reference: "k-stranger", Type: "charge", Gross: 700, Fee: Fee(700), Net: 700 - Fee(700)},
@@ -635,13 +685,22 @@ func TestReconcileFindsDifferences(t *testing.T) {
 			t.Fatalf("%s: %v, want %v (the whole report: %+v)", what, got, want, report)
 		}
 	}
+	if s := status(t, ctx, "k-wrong-missed"); s != "pending" {
+		t.Fatalf("a payment whose webhook never came, and whose line has another amount, is %s, want pending: a line that disagrees with the payment proves nothing, so don't apply it", s)
+	}
+	if !slices.Contains(report.Mismatched, flipped.ChargeID) {
+		t.Fatalf("a refund line of +450 for a payment of 450 wasn't mismatched (the whole report: %+v): a refund's gross is minus the payment's amount", report)
+	}
 	check("Recovered", report.Recovered, []string{missed.ChargeID, refundMissed.ChargeID, bothMissed.ChargeID})
-	check("Mismatched", report.Mismatched, []string{wrong.ChargeID, failed.ChargeID, wrongRefunded.ChargeID})
+	check("Mismatched", report.Mismatched, []string{wrong.ChargeID, failed.ChargeID, wrongRefunded.ChargeID, wrongMissed.ChargeID, flipped.ChargeID})
 	check("Unknown", report.Unknown, []string{"ch_99"})
 	check("Unsettled", report.Unsettled, []string{wrong.ChargeID, late.ChargeID, lateRefunded.ChargeID, wrongRefunded.ChargeID})
+	if want := []string{wrong.ChargeID, late.ChargeID, lateRefunded.ChargeID, wrongRefunded.ChargeID}; !slices.Equal(report.Unsettled, want) {
+		t.Fatalf("Unsettled is %v, want %v: list them in payment id order, oldest first", report.Unsettled, want)
+	}
 	check("Blocked", report.Blocked, nil)
-	if report.Matched != 4 {
-		t.Fatalf("%d lines matched, want 4: the matched charge, the charge lines of the two missed refunds, and one refund line", report.Matched)
+	if report.Matched != 5 {
+		t.Fatalf("%d lines matched, want 5: the matched charge, the charge lines of the two missed refunds and of the refund with the wrong sign, and one refund line", report.Matched)
 	}
 	if s := status(t, ctx, "k-missed"); s != "succeeded" {
 		t.Fatalf("the charge whose webhook never came is %s, want succeeded: the file proves it", s)
@@ -652,13 +711,14 @@ func TestReconcileFindsDifferences(t *testing.T) {
 	if s := status(t, ctx, "k-both-missed"); s != "refunded" {
 		t.Fatalf("the charge whose success and refund never came is %s, want refunded", s)
 	}
-	var suspense int64 = 3100 + 700 + 600 + 310
+	var suspense int64 = 3100 + 700 + 600 + 310 + 1250 + 450
 	want := map[string]int64{
 		"wallet:alice": 1000 + 500, "wallet:bob": 2000, "wallet:carol": 3000,
 		BankAccount: s.Payout(), SuspenseAccount: suspense,
 		// Still owed: the late charge, the one whose line didn't match, and the one whose refund
-		// was cleared but whose charge line wasn't.
-		ProviderAccount: 500 + 3000 + 300,
+		// was cleared but whose charge line wasn't. Less the refund whose line had the wrong sign:
+		// the provider took it back, but its line wasn't cleared.
+		ProviderAccount: 500 + 3000 + 300 - 450,
 	}
 	wantBalances(t, ctx, "after reconciling a file with differences", want)
 	if !strings.HasPrefix(report.Batch, "2027-09-13") {
@@ -835,40 +895,73 @@ func TestReconcileBesideWebhooks(t *testing.T) {
 	p.Succeed(a.ChargeID) // lost: Reconcile recovers it
 	evB := p.Succeed("ch_2")
 	s := settle(t, p, "b1") // A's line, then B's
-	// B's webhook arrives just after Reconcile has changed a balance for A: it locks B's payment,
-	// found by its key, then waits for the provider account, which Reconcile holds.
-	var once sync.Once
-	var webhookErr error
-	started := false
-	done := make(chan struct{})
-	testHook = func(e string) {
-		if e == "updated" {
-			once.Do(func() {
-				started = true
-				go func() { webhookErr = HandleWebhook(ctx, db, evB); close(done) }()
-				time.Sleep(300 * time.Millisecond)
-			})
-		}
+	// B's webhook and Reconcile both wait for B's payment, which the test holds. Then the webhook
+	// gets it first, and goes on to provider:fake.
+	var report Report
+	errs := whileHeld(t, ctx, `SELECT id FROM payments WHERE key = 'k-b' FOR UPDATE`,
+		func() error { return HandleWebhook(ctx, db, evB) },
+		func() (err error) { report, err = Reconcile(ctx, db, s); return err })
+	if errs[0] != nil || errs[1] != nil {
+		t.Fatalf("Reconcile got %v and B's webhook got %v, want neither to fail. Lock the file's payments first (by charge id, or by key if they have none), in id order, before any account, as HandleWebhook locks a payment before any account.", errs[1], errs[0])
 	}
-	report, err := Reconcile(ctx, db, s)
-	if !started {
-		if err != nil {
-			t.Fatalf("Reconcile: %v", err)
-		}
-		t.Fatal(`testHook("updated") never ran during Reconcile: Post calls it after changing each account's balance`)
-	}
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("B's webhook was still waiting 10 seconds after Reconcile returned")
-	}
-	if err != nil || webhookErr != nil {
-		t.Fatalf("Reconcile got %v and B's webhook got %v, want neither to fail. Lock the file's payments first (by charge id, or by key if they have none), in id order, before any account, as HandleWebhook locks a payment before any account.", err, webhookErr)
-	}
-	if len(report.Recovered) != 2 {
-		t.Fatalf("Reconcile reported %+v, want A and B recovered", report)
+	if !slices.Contains(report.Recovered, a.ChargeID) || report.Matched+len(report.Recovered) != 2 {
+		t.Fatalf("Reconcile reported %+v, want A recovered, and B recovered or matched", report)
 	}
 	wantBalances(t, ctx, "after Reconcile and a webhook at once", map[string]int64{"wallet:alice": 1000, "wallet:bob": 500, ProviderAccount: 0})
+
+	// Two more lost successes, Bob's then Alice's (whose answer from the provider was lost too),
+	// while Alice pays Bob. The transfer has changed Alice's balance, so it holds her row, when
+	// Reconcile starts; it goes on to Bob's row once Reconcile waits for a lock. Alice's wallet
+	// changes last before that, so a lock taken without ORDER BY would find Bob's row first.
+	c, err := StartTopUp(ctx, db, p, "wallet:bob", 700, "k-c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.LoseNextResponse()
+	if _, err := StartTopUp(ctx, db, p, "wallet:alice", 300, "k-d"); err == nil {
+		t.Fatal("want the lost answer's error")
+	}
+	p.Succeed(c.ChargeID)    // lost
+	p.Succeed("ch_4")        // D's, lost
+	s2 := settle(t, p, "b2") // C's line, then D's
+	fund(t, ctx, "wallet:alice", 200)
+	transferErr, err := whilePaused(t, ctx,
+		func() error {
+			_, err := Post(ctx, db, "alice-pays-bob", move("wallet:alice", "wallet:bob", 500))
+			return err
+		},
+		func() (err error) { report, err = Reconcile(ctx, db, s2); return err })
+	if err != nil || transferErr != nil {
+		t.Fatalf("Reconcile got %v and Alice's transfer to Bob got %v, want neither to fail. After the payments, lock every account the file may change, in id order, before any Post: the house accounts and those payments' wallets. Otherwise Reconcile can hold Bob's wallet while it waits for Alice's, which the transfer holds while it waits for Bob's.", err, transferErr)
+	}
+	if len(report.Recovered) != 2 {
+		t.Fatalf("Reconcile reported %+v, want C and D recovered", report)
+	}
+	wantBalances(t, ctx, "after Reconcile and a transfer at once", map[string]int64{"wallet:alice": 1000, "wallet:bob": 1700, ProviderAccount: 0})
+
+	// A webhook for a top-up of Bob's that the file doesn't name has changed provider:fake, and
+	// will change Bob's wallet next, when Reconcile starts on a file with another of Bob's.
+	e, err := StartTopUp(ctx, db, p, "wallet:bob", 250, "k-e")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := StartTopUp(ctx, db, p, "wallet:bob", 150, "k-g")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Succeed(g.ChargeID) // lost
+	s3 := settle(t, p, "b3")
+	evE := p.Succeed(e.ChargeID)
+	webhookErr, err := whilePaused(t, ctx,
+		func() error { return HandleWebhook(ctx, db, evE) },
+		func() (err error) { report, err = Reconcile(ctx, db, s3); return err })
+	if err != nil || webhookErr != nil {
+		t.Fatalf("Reconcile got %v and a webhook for another of Bob's top-ups got %v, want neither to fail. Lock the house accounts and the wallets in one id order: the webhook holds provider:fake and waits for Bob's wallet, so Reconcile mustn't hold Bob's wallet and wait for provider:fake.", err, webhookErr)
+	}
+	if !slices.Equal(report.Recovered, []string{g.ChargeID}) {
+		t.Fatalf("Reconcile reported %+v, want G recovered", report)
+	}
+	wantBalances(t, ctx, "after Reconcile and another top-up's webhook at once", map[string]int64{"wallet:bob": 2100, ProviderAccount: 250})
 }
 
 // A last check, of everything together: random top-ups, transfers and refunds, events delivered

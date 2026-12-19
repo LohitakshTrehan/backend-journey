@@ -6,7 +6,7 @@ import pg from 'pg';
 import { LogicalReplicationService, PgoutputPlugin } from 'pg-logical-replication';
 import { toEvent } from './outbox.mjs';
 
-export function createCdcRelay({ connectionString, bus, slot = 'notes_outbox', publication = 'notes_outbox', log = console.log }) {
+export function createCdcRelay({ connectionString, bus, slot = 'notes_outbox', publication = 'notes_outbox', heartbeatMs = 10_000, log = console.log }) {
   // Creates the publication (which tables the slot sends) and the slot (which remembers how far
   // this relay has read) if they're missing. The slot only sees changes made after it exists.
   async function setup() {
@@ -26,6 +26,8 @@ export function createCdcRelay({ connectionString, bus, slot = 'notes_outbox', p
 
   let service = null;
   let failed = null; // the error that stopped the relay, if one did
+  let heartbeat = null; // the heartbeat's timer and connection, while the relay runs
+  let heartbeats = 0; // how many heartbeats this relay has written
 
   // Streams the outbox from the slot until stop(). For each committed transaction, it publishes the
   // outbox rows the transaction inserted, then acknowledges the transaction's end, which tells
@@ -42,16 +44,18 @@ export function createCdcRelay({ connectionString, bus, slot = 'notes_outbox', p
       await service.acknowledge(lsn);
       acknowledged = lsn;
     };
-    const plugin = new PgoutputPlugin({ protoVersion: 1, publicationNames: [publication] });
+    // messages: true asks pgoutput for logical messages too, which the heartbeat below writes.
+    const plugin = new PgoutputPlugin({ protoVersion: 1, publicationNames: [publication], messages: true });
     let batch = []; // the current transaction's events
     service.on('data', async (lsn, message) => {
       if (failed) return;
-      // TODO: message.tag is 'begin', 'relation', 'insert', 'commit' or another kind.
+      // TODO: message.tag is 'begin', 'relation', 'insert', 'message', 'commit' or another kind.
       // - 'begin': start an empty batch.
       // - 'insert' where message.relation.name is 'outbox': add toEvent(message.new) to the batch.
       // - 'commit': publish the batch (if it isn't empty), then acknowledge the transaction with
-      //   await acknowledge(message.commitEndLsn), the helper above. If either throws, acknowledge
-      //   nothing: set `failed` to the error, log it, and call service.stop(), so Postgres sends this
+      //   await acknowledge(message.commitEndLsn), the helper above, even when there was nothing to
+      //   publish: a heartbeat (below) is such a transaction. If either throws, acknowledge nothing:
+      //   set `failed` to the error, log it, and call service.stop(), so Postgres sends this
       //   transaction again on the next start. Ignore every other tag.
       throw new Error('TODO: the CDC relay');
     });
@@ -70,6 +74,22 @@ export function createCdcRelay({ connectionString, bus, slot = 'notes_outbox', p
       });
     });
     await started;
+
+    // The slot moves only when the relay acknowledges a commit, and pgoutput sends only transactions
+    // that insert into the outbox. While the outbox is quiet, the slot would hold every byte of log
+    // the server writes, for other tables and other databases too. So every heartbeatMs, the relay
+    // writes a logical message through the slot, as Debezium's heartbeat does. It arrives as 'begin',
+    // 'message' and 'commit', with nothing to publish, and acknowledging its commit moves the slot.
+    if (heartbeatMs > 0) {
+      const beat = new pg.Pool({ connectionString, max: 1 });
+      beat.on('error', (err) => log(`cdc relay heartbeat: ${err.message}`));
+      const timer = setInterval(() => {
+        if (failed) return;
+        beat.query("SELECT pg_logical_emit_message(true, 'outbox.heartbeat', '')")
+          .then(() => { heartbeats += 1; }, (err) => log(`cdc relay heartbeat: ${err.message}`));
+      }, heartbeatMs);
+      heartbeat = { beat, timer };
+    }
   }
 
   // The position the slot has confirmed: where the next start reads from.
@@ -86,6 +106,11 @@ export function createCdcRelay({ connectionString, bus, slot = 'notes_outbox', p
   }
 
   async function stop() {
+    if (heartbeat) {
+      clearInterval(heartbeat.timer);
+      await heartbeat.beat.end();
+      heartbeat = null;
+    }
     if (service) await service.stop();
     service = null;
   }
@@ -115,5 +140,5 @@ export function createCdcRelay({ connectionString, bus, slot = 'notes_outbox', p
     }
   }
 
-  return { setup, start, stop, retainedBytes, dropSlot, failure: () => failed };
+  return { setup, start, stop, retainedBytes, dropSlot, failure: () => failed, heartbeats: () => heartbeats };
 }

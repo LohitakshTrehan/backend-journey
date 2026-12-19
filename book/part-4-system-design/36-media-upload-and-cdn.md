@@ -40,7 +40,7 @@ Three places to keep a file, compared:
 | Pros | One transaction with the rest of the data; one backup | Simple, fast | Cheap per gigabyte, built for big files, durable across machines, readable straight from a CDN |
 | Cons | Big rows bloat the database, its backups and its replicas; every read passes through it | Lost with the server; a second copy of the app doesn't see it | One more system; no transaction with your database, so you need an order of writes that survives a crash |
 
-The last con shapes the lab. It starts the store's upload, then records the row as `uploading`; the bytes follow; only when the store holds the whole object does the row become `uploaded`. A crash at any point leaves at worst an unfinished upload to clean up, never an `uploaded` row whose object is missing. If the app stops after the store has joined the parts but before its own commit, the next completion, or the hourly sweep, finds the object and finishes the row.
+The last con shapes the lab. It starts the store's upload, then records the row as `uploading`; the bytes follow; only when the store holds the whole object does the row become `uploaded`. A crash at any point leaves at worst an unfinished upload to clean up, never an `uploaded` row whose object is missing. If the app stops after the store has joined the parts but before its own commit, the next completion finds the object and finishes the row, and so does the hourly sweep once the upload is a day old.
 
 ## Uploading a big file
 
@@ -59,7 +59,7 @@ Three ways to get a 50 MB video from a browser into the store:
 **A presigned multipart upload,** the lab's choice. The file goes up in parts: S3 allows 1 to 10,000 parts, each of 5 MiB to 5 GiB except the last, which can be smaller. The store keeps each part as it arrives, and the app's completion joins them into one object.
 
 - Example: an 11 MiB file is three parts, of 5, 5 and 1 MiB, sent three at a time.
-- Pros: parts go in parallel, a failed part is sent again alone, and an upload cut off yesterday can resume today.
+- Pros: parts go in parallel, a failed part is sent again alone, and an upload cut off can resume hours later, until it's a day old and the sweep aborts it.
 - Cons: three kinds of request instead of one, and parts that nobody completes still take space, until something deletes them.
 
 A *presigned URL* lets the browser do one thing the app could do, without ever holding the app's credentials. The app signs, with its secret key, the method, the bucket and key, the query (for a part: the upload's id and the part's number) and an expiry. The store recomputes the signature with the same key and refuses the request if anything differs, or if the time is past. S3 allows up to 7 days; the lab signs part URLs for an hour. For a part, the lab also signs its size, the `Content-Length` header, so the store refuses a body of any other size: without it, a client could park up to 5 GiB in a part meant for 5 MiB until something aborts the upload.
@@ -72,7 +72,7 @@ A trap waits in the SDK. Since version 3.729, released in January 2025, AWS's Ja
 
 The store remembers every part it has received, until the upload is completed or aborted. So resuming is a question to the store, not to the client's memory: `uploadStatus` lists the parts, a page of 1,000 at a time, keeps those of the right size, and signs fresh URLs for the rest. `completeUpload` lists them again, refuses with the missing part numbers if any are still missing or the wrong size, and completes with the ETags the store listed. The browser never reads a response header, which matters: a page can read a cross-origin response's `ETag` only if the bucket's CORS rules expose it.
 
-Completing must be safe to repeat, since the client can't tell a lost answer from a failure. The lab locks the attachment's row while it completes, returns a finished upload as it is, and treats "no such upload" as done if the object is already there with the right size: an earlier completion whose database transaction never committed.
+Completing must be safe to repeat, since the client can't tell a lost answer from a failure. The lab locks the attachment's row while it completes, returns a finished upload as it is, and treats "no such upload" as done if the object is already there with the right size: an earlier completion whose database transaction never committed. `uploadStatus` does the same, so a client that resumes such an upload is told nothing is missing, and goes on to complete it.
 
 Uploads that are started and never finished leave parts behind, and parts cost storage. Two cleanups, from both ends. `abortStaleUploads` aborts uploads the table says are over a day old, and completes one the store already finished; the thumbnail worker runs it every hour. A bucket lifecycle rule, `AbortIncompleteMultipartUpload`, makes S3 drop any upload older than a set number of days, including ones the table never heard of.
 
@@ -86,7 +86,7 @@ Three ways to make the smaller copies:
 - **In a background worker,** the lab's choice. Example: the app records the upload and adds an event; a worker hears it, makes the thumbnails and marks the attachment ready. Pros: uploads stay fast, and a failure is retried. Cons: for a second or two the image has no thumbnails, so the page shows a placeholder.
 - **On demand at the edge,** as image CDNs such as imgix and Cloudinary do: `/media/<key>?w=320` is resized on its first request, then cached. Pros: any size, made only if someone asks. Cons: the first request for each size is slow, and the resizer must refuse sizes nobody should ask for, or anyone can make it work for free.
 
-The worker hears of uploads through the outbox, not Chapter 9's job queue. The event is written in the same transaction as the `uploaded` status, so there's no moment when an upload is finished but its job is lost; enqueueing a job after the commit is a dual write, as Chapter 26 showed. Every earlier consumer of the events, from the history service to the search index, ignores a type it doesn't know.
+The worker hears of uploads through the outbox, not Chapter 9's job queue. The event is written in the same transaction as the `uploaded` status, so there's no moment when an upload is finished but its job is lost; enqueueing a job after the commit is a dual write, as Chapter 26 showed. Every earlier consumer of the events, from the history service to the search index, ignores a type it doesn't know. Chapter 35's reindex also counts only note events when it reads a note's version, because an upload writes its event without taking the note's row lock.
 
 Three details matter in the worker. A phone stores a photo as the sensor saw it, with an EXIF note saying how to turn it; sharp's output keeps no metadata unless asked, so the worker calls `rotate()` first, or the thumbnail comes out sideways. That loss of metadata is also a feature: the thumbnails don't carry the photo's GPS position, though the original still does. And sharp refuses an image of more than about 268 million pixels by default, so a small file that claims enormous dimensions can't make the worker decode it.
 
@@ -113,7 +113,7 @@ That's the frontend's hashed bundle names again. A URL whose bytes can never cha
 
 ## The edge
 
-Most of a page's wait is round trips, and a round trip can't beat the speed of light in fiber: The table in *High Performance Browser Networking* (HPBN) puts New York to Sydney at 160 ms there and back at best, before any server does anything. A content delivery network (CDN) keeps copies in hundreds of *edge* locations near users, so most requests travel a few milliseconds. HPBN's "Primer on Web Performance" shows why latency, not bandwidth, sets the speed of most pages. Earlier chapters left work here: Chapter 25's worked example needed most of its bandwidth for media a CDN would serve, Chapter 28's live event served one answer to everyone, Chapter 29's hottest short links belong at the edge, and Chapter 30's photos need a size for each screen.
+Most of a page's wait is round trips, and a round trip can't beat the speed of light in fiber: the table in *High Performance Browser Networking* (HPBN) puts New York to Sydney at 160 ms there and back at best, before any server does anything. A content delivery network (CDN) keeps copies in hundreds of *edge* locations near users, so most requests travel a few milliseconds. HPBN's "Primer on Web Performance" shows why latency, not bandwidth, sets the speed of most pages. Earlier chapters left work here: Chapter 28's live event served one answer to everyone, Chapter 29's hottest short links belong at the edge, and Chapter 30's photos need a size for each screen. Chapter 25's worked example, too, said a CDN would carry most of its read bandwidth if the notes were public.
 
 An edge server is a cache with a key, an origin to fill it from, and rules for how long a copy lives:
 
@@ -169,7 +169,7 @@ The lab adds an `attachments/` module to the notes app, and a migration. `s3.mjs
 - **HPBN** chapter 10, [Primer on Web Performance](https://hpbn.co/primer-on-web-performance/), above all "More Bandwidth Doesn't Matter (Much)".
 - **DDIA** chapter 10, "MapReduce and Distributed Filesystems", page 397-398, on distributed filesystems and object stores, and chapter 6, "Partitioning by Hash of Key", page 204, on consistent hashing for CDNs.
 - **AlgoMaster** System Design: [Object Storage](https://algomaster.io/learn/system-design/object-storage) and [Content Delivery Network (CDN)](https://algomaster.io/learn/system-design/content-delivery-network-cdn). System Design Interviews: [Uploading and Serving Large Files](https://algomaster.io/learn/system-design-interviews/handling-large-files).
-- **Jordan has no life** (YouTube): [What Are Object Stores Used For?](https://www.youtube.com/watch?v=0lO2zEHFoh4) and [Content Delivery Networks](https://www.youtube.com/watch?v=h5YK640kwXY).
+- **Jordan has no life** (YouTube): [What Are Object Stores Used For?](https://www.youtube.com/watch?v=0lO2zEHFoh4) and [Content Delivery Networks - You Need Them](https://www.youtube.com/watch?v=h5YK640kwXY).
 - **Free:** Amazon's [multipart upload overview](https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpuoverview.html), [its limits](https://docs.aws.amazon.com/AmazonS3/latest/userguide/qfacts.html) and [presigned URLs](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html). web.dev's [Prevent unnecessary network requests with the HTTP Cache](https://web.dev/articles/http-cache).
 
 **Go deeper:**
@@ -310,7 +310,7 @@ export async function completeUpload({ pool, s3, ownerId, attachmentId }) {
 MEDIA_TESTS=1 node --test --test-name-pattern='go straight|resumes|wrong size|stops working|one transaction' test/ch36.test.mjs
 ```
 
-The resume test stops the client after one part, as a closed laptop would. Another puts a part that's too short, then one too long, straight into the store, and checks that each counts as missing; a presigned URL refuses either. The last checks that completing is one transaction, and that the sweep finishes an upload the store completed.
+The resume test stops the client after one part, as a closed laptop would. Another puts a part that's too short, then one too long, straight into the store, and checks that each counts as missing; a presigned URL refuses either. The last checks that completing is one transaction, with its event inside it, and that the sweep finishes an upload the store completed. It also checks that a client resuming such an upload is told nothing is missing.
 
 <details><summary>Hint 1: one transaction around the store's calls</summary>
 
@@ -327,8 +327,11 @@ Write `makeThumbnails` in `attachments/thumbnails.mjs`:
 // thumbnail per width in WIDTHS (never wider than the original), stored as thumbs/<sha256>.webp and
 // recorded in thumbnails with its real width and height (two that come out the same size are
 // recorded once), then the attachment is marked ready. A file whose bytes aren't an image, or are
-// another format, or that sharp can't decode, is marked rejected with a reason. A PDF is marked ready
-// with no thumbnails if its first five bytes are %PDF-, and rejected if not; read only those bytes.
+// another format, or that sharp can't decode, is marked rejected with a reason: "not an image",
+// "declared <the content type>, but the bytes are <sharp's format>" (such as "declared image/png,
+// but the bytes are jpeg"), or "cannot decode: <sharp's message>". A PDF is marked ready with no
+// thumbnails if its first five bytes are %PDF-, and rejected if not, with "declared application/pdf,
+// but the bytes aren't a PDF"; read only those bytes.
 // Make every thumbnail before writing any, so an image that fails to decode partway is rejected, not
 // retried forever. Returns 'ready', 'rejected', 'done' (already ready or rejected: a repeat) or
 // 'ignored' (another type of event, or an attachment that's gone). Safe to run twice for one event.

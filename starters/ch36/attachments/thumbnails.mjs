@@ -21,8 +21,11 @@ export const PDF_MAGIC = '%PDF-';
 // thumbnail per width in WIDTHS (never wider than the original), stored as thumbs/<sha256>.webp and
 // recorded in thumbnails with its real width and height (two that come out the same size are
 // recorded once), then the attachment is marked ready. A file whose bytes aren't an image, or are
-// another format, or that sharp can't decode, is marked rejected with a reason. A PDF is marked ready
-// with no thumbnails if its first five bytes are %PDF-, and rejected if not; read only those bytes.
+// another format, or that sharp can't decode, is marked rejected with a reason: "not an image",
+// "declared <the content type>, but the bytes are <sharp's format>" (such as "declared image/png,
+// but the bytes are jpeg"), or "cannot decode: <sharp's message>". A PDF is marked ready with no
+// thumbnails if its first five bytes are %PDF-, and rejected if not, with "declared application/pdf,
+// but the bytes aren't a PDF"; read only those bytes.
 // Make every thumbnail before writing any, so an image that fails to decode partway is rejected, not
 // retried forever. Returns 'ready', 'rejected', 'done' (already ready or rejected: a repeat) or
 // 'ignored' (another type of event, or an attachment that's gone). Safe to run twice for one event.

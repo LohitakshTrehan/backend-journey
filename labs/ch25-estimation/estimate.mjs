@@ -54,13 +54,15 @@ export function serversNeeded({ peakPerSecond, perServerPerSecond, targetUtiliza
 const SCALE = { '': 1, k: 1e3, m: 1e6, g: 1e9, t: 1e12, p: 1e15, ki: 2 ** 10, mi: 2 ** 20, gi: 2 ** 30, ti: 2 ** 40, pi: 2 ** 50 };
 
 // "219 TB" -> 219e12, "320 GiB" -> 320 * 2^30, "1.2K/s" -> 1200, "7,638" -> 7638.
-// Throw an Error that quotes the text when it isn't a number with an optional unit.
+// Throw an Error that quotes the text when it isn't a number with an optional unit, or when its unit
+// ends in a lowercase b, which means bits: 10 Mb/s is 1.25 MB/s, not 10.
 export function parseQuantity(text) {
   throw new Error('TODO: parseQuantity');
 }
 
 // 219e12 -> "219 TB", 55.6e6 -> "55.6 MB": powers of 1,000, three significant digits.
-// Number(x.toPrecision(3)) rounds to three digits and drops trailing zeros.
+// Number(x.toPrecision(3)) rounds to three digits and drops trailing zeros. Pick the unit after
+// rounding: 999,600 rounds to 1,000 KB, which is "1 MB".
 export function formatBytes(n) {
   throw new Error('TODO: formatBytes');
 }

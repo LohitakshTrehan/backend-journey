@@ -45,6 +45,7 @@ test('maxThroughput names the resource that runs out first', () => {
   assert.throws(() => maxThroughput([{ name: 'pool', units: 10, demandSeconds: 0 }]), RangeError);
   assert.throws(() => maxThroughput([]), RangeError);
   assert.throws(() => maxThroughput([{ name: 'app', units: 0, demandSeconds: 0.001 }]), RangeError, 'no workers at all');
+  assert.throws(() => maxThroughput([app, { name: 'pool', units: 0, demandSeconds: 0.001 }]), RangeError, 'every resource is checked, not only the first');
 });
 
 test('serversNeeded runs each server at the target utilization, plus spares', () => {
@@ -59,12 +60,14 @@ test('parseQuantity reads the numbers people write', () => {
   assert.equal(parseQuantity('219 TB'), 219e12);
   assert.equal(parseQuantity('320 GiB'), 320 * 2 ** 30);
   assert.equal(parseQuantity('1.2K/s'), 1200);
+  assert.equal(parseQuantity('1.2 kB'), 1200, 'kB, the SI symbol, with a lowercase k');
   assert.equal(parseQuantity('56 MB/s'), 56e6);
   assert.equal(parseQuantity('7,638'), 7638);
   assert.equal(parseQuantity('12'), 12);
   assert.throws(() => parseQuantity('lots'), /lots/);
   assert.throws(() => parseQuantity('2.5e6'), /2\.5e6/, 'the whole text must be a quantity, not just its start');
   assert.throws(() => parseQuantity('10 Mbit/s'), /Mbit/, 'bits are not bytes: 10 Mbit/s is 1.25 MB/s');
+  assert.throws(() => parseQuantity('10 Mb/s'), /10 Mb\/s/, 'a lowercase b is bits too, not bytes');
 });
 
 test('formatBytes uses powers of 1,000 and three significant digits', () => {
@@ -75,6 +78,8 @@ test('formatBytes uses powers of 1,000 and three significant digits', () => {
   assert.equal(formatBytes(1e12), '1 TB', 'exactly 1,000 GB is the next unit');
   assert.equal(formatBytes(1_234_567), '1.23 MB');
   assert.equal(formatBytes(3.2e18), '3200 PB');
+  assert.equal(formatBytes(999_600), '1 MB', '999.6 KB rounds to 1,000 KB: that is 1 MB');
+  assert.equal(formatBytes(999_999_999_999), '1 TB');
 });
 
 const NOTES_APP = {
@@ -94,11 +99,15 @@ test('model puts the pieces together for a product', () => {
   assert.equal(m.servers, 12);
   assert.deepEqual(Object.keys(m).sort(), ['cacheBytes', 'peakEgressBytesPerSecond', 'peakReadsPerSecond', 'peakWritesPerSecond',
     'readsPerSecond', 'servers', 'storageBytes', 'writesPerSecond']);
+  const other = model({ ...NOTES_APP, hotFraction: 0.5, spares: 3 });
+  close(other.cacheBytes, 800e9, 'cacheBytes with hotFraction 0.5: the model passes hotFraction on');
+  assert.equal(other.servers, 14, 'servers with 3 spares: 11 + 3, so the model passes spares on');
 });
 
 test('model names the first input that is missing', () => {
   const { peakFactor, ...rest } = NOTES_APP;
   assert.throws(() => model(rest), /missing input: peakFactor/);
+  assert.throws(() => model({}), /missing input: dailyActiveUsers/, 'the first in INPUTS order, not the last');
   assert.throws(() => model({ ...NOTES_APP, years: null }), /missing input: years/);
   assert.throws(() => model({ ...NOTES_APP, spares: '1' }), /missing input: spares/, 'a number written as a string is still missing');
 });

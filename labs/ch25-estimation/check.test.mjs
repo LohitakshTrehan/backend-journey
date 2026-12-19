@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { check } from './check.mjs';
 
 const doc = (claims, inputs = {}) => `# Test\n\n\`\`\`json\n${JSON.stringify({
@@ -13,8 +15,8 @@ const doc = (claims, inputs = {}) => `# Test\n\n\`\`\`json\n${JSON.stringify({
 }, null, 2)}\n\`\`\`\n`;
 
 // node check.mjs FILE, with a timeout, so a hang fails instead of blocking the run.
-const run = (file) => new Promise((resolve) => {
-  execFile(process.execPath, ['check.mjs', file], { cwd: import.meta.dirname, timeout: 10_000 }, (error, stdout, stderr) => {
+const run = (file, script = 'check.mjs') => new Promise((resolve) => {
+  execFile(process.execPath, [script, file], { cwd: import.meta.dirname, timeout: 10_000 }, (error, stdout, stderr) => {
     resolve({ code: error ? error.code : 0, stdout, stderr });
   });
 });
@@ -44,6 +46,7 @@ test('a claim that names no estimate is reported, not ignored', () => {
   const rows = check(doc({ reads: 115, servers: 3 }));
   assert.equal(rows[0].ok, false);
   assert.match(rows[0].problem, /no such estimate: reads/);
+  assert.equal(rows[0].computed, null, 'computed is null for a claim that names no estimate');
   assert.match(check(doc({ constructor: 1 }))[0].problem, /no such estimate: constructor/, 'only the model\'s own results count');
   const none = check(doc({ writesPerSecond: 0, peakWritesPerSecond: 1 }, { writesPerUser: 0 }));
   assert.deepEqual(none.map((r) => r.ok), [true, false], 'a claim of 0 is right when the model says 0, and 1 is wrong');
@@ -58,4 +61,14 @@ test('the command prints each claim and fails when one is wrong', { timeout: 20_
   const bad = await run('testdata/forgot-the-peak.md');
   assert.equal(bad.code, 1, bad.stderr);
   assert.match(bad.stdout, /^WRONG peakReadsPerSecond: you wrote 2315, the model says 6,944$/m);
+
+  // Run through a symbolic link, as anything under /tmp is on a Mac: it must still check the file.
+  const dir = mkdtempSync(join(tmpdir(), 'ch25-'));
+  try {
+    symlinkSync(import.meta.dirname, join(dir, 'lab'), 'dir');
+    const linked = await run('testdata/forgot-the-peak.md', join(dir, 'lab', 'check.mjs'));
+    assert.equal(linked.code, 1, `run through a symbolic link, the command printed ${JSON.stringify(linked.stdout)}`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -15,14 +15,16 @@ const ADA = TEST_USER;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let url, pool, slot;
 const relays = []; // every relay a test starts, stopped in after() even when the test fails
+// A heartbeat every 100 ms, not every 10 s, so the tests see heartbeats arrive between writes.
 function newRelay(bus) {
-  const relay = createCdcRelay({ connectionString: url, bus, slot, log: () => {} });
+  const relay = createCdcRelay({ connectionString: url, bus, slot, heartbeatMs: 100, log: () => {} });
   relays.push(relay);
   return relay;
 }
 
-// A replication slot belongs to the whole Postgres server, and a database with a slot can't be
-// dropped: drop this file's slot from an earlier run first, then make the database.
+// A replication slot belongs to the whole Postgres server. Dropping a database drops its slots too,
+// but Postgres refuses while a slot is in use. So end any reader an earlier run left on this file's
+// slot, and drop the slot, before making the database; and drop it after the run, so it holds no log.
 async function dropSlots(database) {
   const admin = new pg.Client({ connectionString: process.env.TEST_DATABASE_URL ?? 'postgres://localhost/notes_test' });
   await admin.connect();
@@ -60,8 +62,10 @@ function memoryBus() {
   const events = [];
   return {
     events,
+    calls: 0, // how many times publish was called
     failNext: false, // true, or a number of ms to wait before failing, as a bus that times out does
     async publish(batch) {
+      this.calls += 1;
       if (this.failNext) {
         const wait = this.failNext === true ? 0 : this.failNext;
         this.failNext = false;
@@ -81,6 +85,10 @@ async function until(check, what, ms = 10_000) {
 }
 const slotActive = async () => (await pool.query('SELECT active FROM pg_replication_slots WHERE slot_name = $1', [slot])).rows[0]?.active;
 const confirmedLsn = async () => (await pool.query('SELECT confirmed_flush_lsn::text AS lsn FROM pg_replication_slots WHERE slot_name = $1', [slot])).rows[0]?.lsn;
+// Where the log ends now, and whether the slot has confirmed a position at or past lsn.
+const currentLsn = async () => (await pool.query('SELECT pg_current_wal_lsn()::text AS lsn')).rows[0].lsn;
+const confirmedPast = async (lsn) => (await pool.query(
+  'SELECT confirmed_flush_lsn >= $1::pg_lsn AS past FROM pg_replication_slots WHERE slot_name = $2', [lsn, slot])).rows[0]?.past;
 
 test('the CDC relay publishes each committed write, in commit order, without touching the table', { skip, timeout: 30_000 }, async () => {
   const bus = memoryBus();
@@ -135,27 +143,31 @@ test('a transaction is acknowledged only once it is published, so a failure send
   const store = createPgStore(pool, { outbox: true });
   let relay = newRelay(bus);
   await relay.start();
-  const before = await confirmedLsn();
   // A slow failure: 1.5 s, longer than a status timer that acknowledges what has merely arrived would wait.
   bus.failNext = 1_500;
+  let after;
   try {
     await store.create({ title: 'Retried', body: '', ownerId: ADA.id });
+    await until(() => bus.calls >= 1, 'the relay to start publishing');
+    // A second write commits while the first is still being published. Heartbeats commit in between
+    // too. A relay that reads on and acknowledges them past the failed one loses the failed one.
+    await store.create({ title: 'After', body: '', ownerId: ADA.id });
+    after = await currentLsn();
+    assert.equal(relay.failure(), null, 'the second write committed while the first publish was still running');
     await until(() => relay.failure() !== null, 'the relay to stop on the failure');
     await until(async () => !(await slotActive()), 'the failed relay to stop reading, and let go of the slot', 5_000);
-    await store.create({ title: 'After', body: '', ownerId: ADA.id }); // a later commit mustn't be acknowledged past the failed one
-    await sleep(300);
   } finally {
     await relay.stop();
   }
-  assert.equal(bus.events.length, 0);
-  assert.equal(await confirmedLsn(), before, 'nothing was acknowledged');
+  assert.deepEqual(bus.events.map((e) => e.note.title), [], 'nothing published after the failure: the relay stops at the failed transaction');
 
+  // Had anything at or past the failed transaction been acknowledged, Postgres wouldn't send it again.
   relay = newRelay(bus);
   await relay.start();
   try {
     await until(() => bus.events.length >= 2, 'both events, sent again');
-    assert.deepEqual(bus.events.map((e) => e.note.title), ['Retried', 'After']);
-    await until(async () => (await confirmedLsn()) !== before, 'the acknowledgement');
+    assert.deepEqual(bus.events.map((e) => e.note.title), ['Retried', 'After'], 'both, in commit order: nothing past the failure was acknowledged');
+    await until(() => confirmedPast(after), 'the acknowledgement of both');
   } finally {
     await relay.stop();
   }
@@ -167,4 +179,24 @@ test('a transaction is acknowledged only once it is published, so a failure send
     await relay.stop();
   }
   assert.equal(bus.events.length, 2, 'once acknowledged, they are not sent a third time');
+});
+
+test('an idle relay still moves its slot, with heartbeats, while only other tables are written', { skip, timeout: 30_000 }, async () => {
+  const bus = memoryBus();
+  const relay = newRelay(bus);
+  await relay.start();
+  try {
+    const start = await currentLsn();
+    await until(() => confirmedPast(start), 'the slot to reach the end of the log, as it does when every commit is acknowledged, heartbeats too', 5_000);
+    bus.events.length = 0; // anything a failed earlier test left unacknowledged
+    // Notes written without the outbox: log the slot must let go of, with nothing in it to publish.
+    const plain = createPgStore(pool);
+    for (let i = 0; i < 20; i++) await plain.create({ title: `quiet ${i}`, body: 'x'.repeat(1000), ownerId: ADA.id });
+    const written = await currentLsn();
+    await until(() => confirmedPast(written), 'the slot to move past writes to other tables, within 5 seconds', 5_000);
+    assert.ok(relay.heartbeats() > 0, 'the relay wrote heartbeats');
+    assert.deepEqual(bus.events, [], 'a heartbeat publishes nothing');
+  } finally {
+    await relay.stop();
+  }
 });

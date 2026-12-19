@@ -134,7 +134,7 @@ Part IV ends when you have written ten designs, each reviewed against a referenc
 **Core, this week:**
 
 - **Malte Ubl,** [Design Docs at Google](https://www.industrialempathy.com/posts/design-docs-at-google/): the sections, when not to write one, and how long.
-- **DDIA** chapter 12, "Combining Specialized Tools by Deriving Data", page 490-494, and "The End-to-End Argument for Databases", page 516-521: the two ideas the worked design leans on.
+- **DDIA** chapter 12, "Combining Specialized Tools by Deriving Data", page 490-494, and "The End-to-End Argument for Databases", page 516-520: the two ideas the worked design leans on.
 - **AlgoMaster** System Design Interviews: [Answering Framework for System Design Interviews](https://algomaster.io/learn/system-design-interviews/answering-framework), [Expectations by Experience Level](https://algomaster.io/learn/system-design-interviews/expectations-by-level), [Must-Know Tradeoffs](https://algomaster.io/learn/system-design-interviews/tradeoffs) and [Design Google Docs](https://algomaster.io/learn/system-design-interviews/design-google-docs). Behavioral: [Leading a project](https://algomaster.io/learn/behavioral/leading-project), [Cross-team collaboration](https://algomaster.io/learn/behavioral/cross-team-collaboration) and [Choosing best solution](https://algomaster.io/learn/behavioral/choosing-best-solution).
 - **Jordan has no life** (YouTube), two design reviews of the channel's own projects: [Introducing The Data Harness](https://www.youtube.com/watch?v=tbp0-o9sUfQ) and [Concurrent Writes Are Hard](https://www.youtube.com/watch?v=66MXMbflNRI).
 
@@ -181,8 +181,10 @@ export function sections(markdown) {
 // The doc's shape: a # title first, the "Status:", "Author:" and "Reviewers:" lines, each with text,
 // between it and the first ## section, every REQUIRED section as a ## heading, in order (reported
 // only when none is missing), none of them empty (a section whose only text is in its subsections
-// isn't empty), and no <placeholder>, even one that spans lines, or TODO left from the template.
-// Code (fenced blocks and inline code), <!-- comments --> and <https://...> links aren't placeholders.
+// isn't empty), and no <placeholder>, even one that spans lines, or TODO left from the template. A
+// placeholder has a letter or a dot right after its <, so a comparison such as "p99 < 60 s", an
+// arrow such as <-> and a <!-- comment --> aren't one; neither are code (fenced blocks and inline
+// code), <https://...> links, or the HTML tags details, summary, br, kbd, sub, sup and img.
 export function checkStructure(markdown) {
   throw new Error('checkStructure is not written yet (Step 1)');
 }
@@ -198,10 +200,10 @@ Walk the lines, remembering the fence that opened the code block you're in, if a
 
 <details><summary>Hint 2: placeholders but not code</summary>
 
-The `prose` helper drops fenced blocks and inline code, so `Map<string, number>` in backticks isn't a placeholder. A placeholder can span lines: look for a `<`, then anything but `<` or `>`, then a `>`, and skip `<!--` comments and links such as `<https://example.com>`.
+The `prose` helper drops fenced blocks and inline code, so `Map<string, number>` in backticks isn't a placeholder. A placeholder can span lines: look for a `<` followed by a letter or a dot, then anything but `<` or `>`, then a `>`. That leaves out `p99 < 60 s`, the arrow `<->` and `<!--` comments. Skip links such as `<https://example.com>` with a lookahead, and the HTML tags the comment names with another.
 
 ```js
-const placeholder = /<(?!!--)(?!https?:\/\/)[^<>]+>/.exec(prose(markdown));
+const placeholder = /<(?!https?:\/\/)(?!\/?(?:details|summary|br|kbd|sub|sup|img)\b)[A-Za-z.][^<>]*>/.exec(prose(markdown));
 ```
 
 </details>
@@ -233,7 +235,7 @@ export function checkNumbers(markdown) {
 }
 ```
 
-The `bullets` helper above them counts a section's bullet lines. For the numbers, join the bodies of Requirements and its subsections, then look for a line that matches each kind: a percentile, such as `p99`, and a time together; a percentage with a decimal point; and a number followed closely by what it counts.
+The `bullets` helper above them returns a section's bullet lines, so its `length` counts them. For the numbers, join the bodies of Requirements and its subsections, then look for a line that matches each kind: a percentile, such as `p99`, and a time together; a percentage with a decimal point; and a number followed closely by what it counts.
 
 After this step, 8 tests pass.
 
@@ -243,13 +245,13 @@ Write `checkAlternatives`:
 
 ```js
 // Alternatives considered: at least two ### alternatives, each with a "- Pros:" bullet, a "- Cons:"
-// bullet and a "- Why not:" bullet, each with text after the colon.
+// bullet and a "- Why not:" bullet (a * bullet counts too), each with text after the colon.
 export function checkAlternatives(markdown) {
   throw new Error('checkAlternatives is not written yet (Step 3)');
 }
 ```
 
-Take the `###` sections under Alternatives considered, and look in each body for a line that starts with `- Pros:`, `- Cons:` and `- Why not:`, each followed by a space and text.
+Take the `###` sections under Alternatives considered, and look in each body for three bullet lines, each marked `-` or `*`, that start with `Pros:`, `Cons:` and `Why not:`, each followed by a space and text.
 
 After this step, 10 tests pass.
 
@@ -285,16 +287,18 @@ Write `checkMilestone`:
 ```js
 // The Part IV milestone: a table with the columns Date, Drill, Minutes, Reference, Score and Missed,
 // found by name in any order, and at least ten rows below the header and its separator (a row of
-// dashes, with or without colons). Each row has a YYYY-MM-DD date, a drill named only once in the
-// table (ignoring case), whole minutes from 1 to 90, a reference that is a Markdown link with a text
-// and a URL, a rubric score from 1 to 4, and what the reference had that you missed. A file with no
-// table is a problem, not an error. Returns { designs, problems }: designs counts the rows.
+// dashes, with or without colons). The table ends at its first line that isn't a table row, and
+// other tables in the file are ignored. Each row has a real date, as YYYY-MM-DD, a drill named only
+// once in the table (ignoring case), whole minutes from 1 to 90, a reference that is a Markdown link
+// with a text and a URL, a rubric score from 1 to 4, and what the reference had that you missed. A
+// file with no such table is a problem, not an error. Returns { designs, problems }: designs counts
+// the rows.
 export function checkMilestone(markdown) {
   throw new Error('checkMilestone is not written yet (Step 5)');
 }
 ```
 
-Find the columns by name in the header row, so their order doesn't matter, skip the separator row, colons and all, and report each row's problems with its drill's name. After this step, all 15 tests pass, and `node checkdoc.mjs --milestone milestone.md` prints `0 designs recorded`.
+Split the file into tables, runs of lines that start with `|`, and take the first whose header has the six columns, so a table of averages beside it doesn't count. Find the columns by name in the header row, so their order doesn't matter, skip the separator row, colons and all, and report each row's problems with its drill's name. A date such as 2027-02-30 has the right shape but no such day: `new Date` moves it to March, so compare what it gives back. After this step, all 15 tests pass, and `node checkdoc.mjs --milestone milestone.md` prints `0 designs recorded`.
 
 ### Step 6: review the worked design
 
@@ -325,7 +329,7 @@ It picks a drill you haven't recorded, and prints each phase as it starts, over 
 1. **Read headings inside code.** In `sections`, drop the fence check. The first test fails with a `deepEqual` diff in which `# not a heading` has become a section of level 1, splitting "One" in two. A design doc with a shell snippet would lose part of its section to a fake heading.
 2. **Accept any order.** In `checkStructure`, skip the order check. The structure test fails with a `deepEqual` diff: it got `[]`, where it wanted `sections out of order: Open questions, Context and scope, ...`.
 3. **Look for the words, not the bullets.** In `checkAlternatives`, test only that the body includes `Why not`, anywhere. The alternatives test fails with a `deepEqual` diff: it got `[]`, where it wanted `alternative "Last write wins, with a lock per note" needs a "- Why not: ..." bullet`. An empty "Why not:" passes, and so would a sentence that merely mentions the words.
-4. **Let Chapter 25's error through.** In `checkEstimates`, call `check(markdown)` without the `try`. The estimates test fails with `Error: TODO: check`, and the command line stops with a stack trace when Chapter 25's lab isn't finished, instead of reporting it with the doc's other problems.
+4. **Let Chapter 25's error through.** In `checkEstimates`, drop the `try` around the `check` call. The estimates test fails with `Error: TODO: check`, and the command line stops with a stack trace when Chapter 25's lab isn't finished, instead of reporting it with the doc's other problems.
 
 ## Check
 
@@ -377,7 +381,7 @@ A trade-off tied to a requirement, not a preference. For example: writes are 50,
 
 <details><summary>Answer</summary>
 
-Delete the note's cache key right after each snapshot commits. Give each note's owner a lease from a consensus store (Chapter 23's lock service), and put its token on every edit's insert, so a stale owner's write fails cleanly and its editors reconnect. Cap a batch at 64 KB and rate-limit edits per user with Chapter 27's token bucket. For connections, Chapter 25's `inFlight` gives the open sockets. A million daily users who keep a shared note open for 30 minutes a day are about 21,000 sockets at the average, and about 62,500 at a peak factor of 3. At tens of kilobytes each, that's a few gigabytes of memory across the copies.
+Delete the note's cache key right after each snapshot commits. Give each note's owner a lease from a consensus store (Chapter 23's lock service), and put its token on every edit's insert. The insert refuses a token lower than the newest the note has seen, as Chapter 23's fencing store does, so a stale owner's write fails cleanly and its editors reconnect. Cap a batch at 64 KB and rate-limit edits per user with Chapter 27's token bucket. For connections, Chapter 25's `inFlight` gives the open sockets. A million daily users who keep a shared note open for 30 minutes a day are about 21,000 sockets at the average, and about 62,500 at a peak factor of 3. At tens of kilobytes each, that's a few gigabytes of memory across the copies.
 
 </details>
 

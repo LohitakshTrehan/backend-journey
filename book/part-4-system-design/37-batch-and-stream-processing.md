@@ -9,7 +9,7 @@ Frontend code does both kinds of processing every day:
 | On the frontend | In data processing |
 | --- | --- |
 | `items.map(f).reduce(g)` over an array you already have | A batch job: a bounded input, read in full, the answer computed once |
-| A click listener, debounced | A stream: events that keep coming, handled as they arrive |
+| A click listener, or a WebSocket's `onmessage` | A stream: events that keep coming, handled as they arrive |
 | An analytics chart of "the last 5 minutes" | A window: the events whose time falls in a range |
 | An offline app that sends queued actions, with their original times, when the network returns | Event time against processing time, and events that arrive late |
 | Saving a draft to IndexedDB, then replaying unsent edits after a reload | A checkpoint, then replaying the log from the checkpoint's position |
@@ -33,7 +33,7 @@ MapReduce, Google's framework from 2004, runs the same shape on thousands of mac
 
 ![Each reduce task reads one file from every map task](../images/ch37-mapreduce.png)
 
-The lab's word count over Chapter 35's twelve books shows where the work goes. 12.9 MB of text became 2.29 million pairs, 48.5 MB of intermediate files, which reduced to 422 KB of output: 38,275 distinct words. The shuffle moved almost four times the input's bytes: on a cluster that's network traffic, and usually the expensive part. MapReduce's *combiner* runs the reduce function on each map task's own output before the shuffle, so a map task sends `("whale", "57")` once instead of `("whale", "1")` 57 times (Hard problem 1). The same shape builds Chapter 35's table of suggestions from a query log: map each logged query to each of its prefixes, and reduce each prefix to its ten most frequent queries.
+The lab's word count over Chapter 35's twelve books shows where the work goes. 12.9 MB of text became 2.29 million pairs, 48.5 MB of intermediate files, which reduced to 422 KB of output: 38,275 distinct words. The shuffle moved almost four times the input's bytes: on a cluster that's network traffic, and usually the expensive part. MapReduce's *combiner* runs a combine function, often the reduce function itself, on each map task's own output before the shuffle, so a map task sends `("whale", "57")` once instead of `("whale", "1")` 57 times (Hard problem 1). The same shape builds Chapter 35's table of suggestions from a query log: map each logged query to each of its prefixes, and reduce each prefix to its ten most frequent queries.
 
 ## Faults: run the task again, not the job
 
@@ -61,7 +61,7 @@ A worker that's slow without being dead, a *straggler*, holds up the whole job, 
 
 ## Beyond MapReduce
 
-MapReduce writes every intermediate result to disk, and a job of ten steps is ten jobs, each starting from files. Dataflow engines such as Spark and Flink treat the whole job as one graph of operators, pass data between them in memory or through local disk rather than a distributed filesystem, and plan the work themselves (Ref: DDIA: chapter 10 page 419-424). Three ways to write a batch job today:
+MapReduce writes every intermediate result to disk, and a job of ten steps is ten jobs, each starting from files. Dataflow engines such as Spark and Flink treat the whole job as one graph of operators, pass data between them in memory or through local disk rather than a distributed filesystem, and plan the work themselves (Ref: DDIA: chapter 10 page 419-423). Three ways to write a batch job today:
 
 |  | Hand-written MapReduce (the lab) | Spark | SQL in a warehouse (BigQuery, Snowflake) |
 | --- | --- | --- | --- |
@@ -118,7 +118,7 @@ On the lab's stream of 100,000 clicks over almost three hours, with 2% of them 2
 
 A stream processor's state, the open windows' counts, lives in memory, and a crash loses it. Restarting from the beginning of the log is too slow when the log holds months. Three ways to recover:
 
-- **Microbatching,** Spark's way: cut the stream into batches of about a second, and treat each as a small batch job (Ref: DDIA: chapter 11 page 477). Pros: batch's simple recovery. Cons: a second of latency at least. Spark's older DStream API windowed by processing time unless you carried state between batches yourself; its Structured Streaming keeps event-time windows and watermarks across batches for you.
+- **Microbatching,** Spark's default: cut the stream into small batches, and treat each as a small batch job (Ref: DDIA: chapter 11 page 477). Pros: batch's simple recovery. Cons: each batch must be planned and scheduled, which puts a floor under the latency: about 100 ms in Spark 4.3's documentation, and about a second in the older DStream API that DDIA describes. That older API windowed by processing time unless you carried state between batches yourself; Structured Streaming keeps event-time windows and watermarks across batches for you. Spark 4.1 added a real-time mode that keeps its tasks running and answers in milliseconds, for some kinds of query.
 - **Checkpoints,** Flink's way and the lab's: now and then, save every operator's state together with the log offset it reflects. After a crash, restore the state and read the log again from that offset (Ref: DDIA: chapter 11 page 477-479). Pros: low latency, and the state is exactly as if nothing failed. Cons: the events between the checkpoint and the crash are processed twice.
 - **Rebuild from a changelog.** Example: Kafka Streams writes every change to its state to a compacted Kafka topic, and replays that topic after a crash (Ref: DDIA: chapter 11 page 479). Pros: no snapshots to coordinate. Cons: every state change is written twice, and a large state takes long to replay.
 
@@ -128,7 +128,7 @@ Processing those events twice is harmless inside the engine: its state was resto
 
 Week 3 sends the same clicks through Kafka to Flink, whose SQL job counts them in the same one-minute windows with the same 10-second watermark. On a stream with no late events, the Go processor, Flink and the batch recompute gave exactly the same 668 window counts. On the stream with late events they disagreed. The Go processor dropped 3,724 events, Flink only 197, and the batch none.
 
-Neither engine is wrong. The Go processor moves its watermark after every event. Flink moves it periodically, every 200 ms by default, and it read the backlog of three hours of clicks in seconds, so many events went by between two watermarks: many late events arrived while their windows were still open. Set to emit a watermark every millisecond, it dropped 2,723. A stream's answer depends on when its watermark moved, which depends on how fast it read; replaying the same log can give a different answer, which is one reason Flink's exactly-once sinks hold output back until a checkpoint commits (Ref: DDIA: chapter 11 page 470-471). Only the batch recompute, and a processor like the lab's that moves its watermark by the log alone, is a function of the data.
+Neither engine is wrong. The Go processor moves its watermark after every event. Flink moves it periodically, every 200 ms by default, and it read the backlog of three hours of clicks in seconds, so many events went by between two watermarks: many late events arrived while their windows were still open. Set to emit a watermark every millisecond, it dropped 2,723. A stream's answer depends on when its watermark moved, which depends on how fast it read (Ref: DDIA: chapter 11 page 470-471). Replaying the same log can give a different answer, which is one reason Flink's exactly-once sinks hold output back until a checkpoint commits (Ref: DDIA: chapter 11 page 477-478). Only the batch recompute, and a processor like the lab's that moves its watermark by the log alone, is a function of the data.
 
 That's why many systems run both. The *lambda architecture* runs a fast stream job for fresh, approximate answers, and a batch job later that replaces them with exact ones. The *kappa architecture* runs only the stream, and recomputes by replaying the log through a new version of the job (Ref: DDIA: chapter 12 page 497-498). Lambda's pros: exact answers in the end, and fresh ones now. Its cons: the same logic written twice, for two systems, which drift apart. Kappa's pros: one codebase. Its cons: the log must be kept long enough to replay, a replay takes time, and, as above, it can give another answer unless the replay runs with enough allowed lateness or in Flink's batch mode.
 
@@ -140,14 +140,14 @@ That's why many systems run both. The *lambda architecture* runs a fast stream j
 
 **Core, this week:**
 
-- **DDIA**, one part a week. Week 1: chapter 10, "MapReduce Job Execution", page 399-403, "Comparing Hadoop to Distributed Databases", page 414-419, on faults, and "Materialization of Intermediate State", page 419-424. Week 2: chapter 11, "Uses of Stream Processing", page 465-468, "Reasoning About Time", page 468-472, and "Fault Tolerance", page 476-479. Week 3: chapter 12, "Batch and Stream Processing", page 494-499.
+- **DDIA**, one part a week. Week 1: chapter 10, "MapReduce Job Execution", page 399-403, "Comparing Hadoop to Distributed Databases", page 414-418, on faults, and "Materialization of Intermediate State", page 419-423. Week 2: chapter 11, "Uses of Stream Processing", page 465-468, "Reasoning About Time", page 468-472, and "Fault Tolerance", page 476-479. Week 3: chapter 12, "Batch and Stream Processing", page 494-498.
 - **AlgoMaster** System Design: [Batch vs Stream Processing](https://algomaster.io/learn/system-design/batch-vs-stream-processing), [MapReduce](https://algomaster.io/learn/system-design/mapreduce) and [Streaming Engines](https://algomaster.io/learn/system-design/streaming-engines). System Design Interviews: [Spark Deep Dive](https://algomaster.io/learn/system-design-interviews/spark) and [Flink for System Design Interviews](https://algomaster.io/learn/system-design-interviews/flink).
 - **Jordan has no life** (YouTube): [WTF is MapReduce?? \[Batch Processing\]](https://www.youtube.com/watch?v=lHp7M078nHo), [You Should Be Using Spark, Not MapReduce](https://www.youtube.com/watch?v=ZYTZ4JwRZqE), [What's Stream Processing + When Do We Use It?](https://www.youtube.com/watch?v=7PjPhgCoT9c) and [Apache Flink - A Must-Have For Your Streams](https://www.youtube.com/watch?v=fYO5-6Owt0w).
 - **Free:** Google's [MapReduce paper](https://research.google/pubs/mapreduce-simplified-data-processing-on-large-clusters/) (OSDI 2004), sections 3 and 4: execution, fault tolerance, backup tasks and the combiner. Flink's [Timely Stream Processing](https://nightlies.apache.org/flink/flink-docs-release-2.3/docs/concepts/time/) and [Generating Watermarks](https://nightlies.apache.org/flink/flink-docs-release-2.3/docs/dev/datastream/event-time/generating_watermarks/).
 
 **Go deeper:**
 
-- **DDIA** chapter 10, "Reduce-Side Joins and Grouping", page 403-408, "Map-Side Joins", page 408-411, and "The Output of Batch Workflows", page 411-414; chapter 11, "Stream Joins", page 472-476.
+- **DDIA** chapter 10, "Reduce-Side Joins and Grouping", page 403-408, "Map-Side Joins", page 408-410, and "The Output of Batch Workflows", page 411-414; chapter 11, "Stream Joins", page 472-476.
 - **AlgoMaster** System Design: [Lambda Architecture](https://algomaster.io/learn/system-design/lambda-architecture) and [Kappa Architecture](https://algomaster.io/learn/system-design/kappa-architecture). Kafka: [Exactly-Once Semantics](https://algomaster.io/learn/kafka/exactly-once-semantics) and [Aggregations, Windows, and Joins](https://algomaster.io/learn/kafka/aggregations-windows-and-joins). System Design Interviews: [Design Ad Click Aggregator](https://algomaster.io/learn/system-design-interviews/design-ad-click-aggregator).
 - **Jordan has no life:** [WTF is Hadoop?](https://www.youtube.com/watch?v=ix88Zj0asjs), [The \*Right\* Way to do Batch Job Data Joins](https://www.youtube.com/watch?v=gqxbQTVgdkI), [Stop messing up your stream processing joins!](https://www.youtube.com/watch?v=oiPCC8G6ufg), [Kafka Replication - Can You Lose Messages??](https://www.youtube.com/watch?v=330elaZHWbE), [Kafka Transactions - \*Exactly\* Once Processing??](https://www.youtube.com/watch?v=nKLjz1INBMA) and [Design an Ad Click Aggregator](https://www.youtube.com/watch?v=6TroztUV3f8).
 - **Free:** Google's [The Dataflow Model](https://research.google/pubs/the-dataflow-model-a-practical-approach-to-balancing-correctness-latency-and-cost-in-massive-scale-unbounded-out-of-order-data-processing/) (VLDB 2015), the paper behind watermarks, triggers and Beam. The [RDD paper](https://www.usenix.org/system/files/conference/nsdi12/nsdi12-final138.pdf) (NSDI 2012), on Spark's lineage. [Lightweight Asynchronous Snapshots for Distributed Dataflows](https://arxiv.org/abs/1506.08603), on Flink's checkpoints. Flink's [Stateful Stream Processing](https://nightlies.apache.org/flink/flink-docs-release-2.3/docs/concepts/stateful-stream-processing/), [Windowing TVF](https://nightlies.apache.org/flink/flink-docs-release-2.3/docs/sql/reference/queries/window-tvf/), [Window Aggregation](https://nightlies.apache.org/flink/flink-docs-release-2.3/docs/sql/reference/queries/window-agg/) and [Kafka connector](https://nightlies.apache.org/flink/flink-docs-release-2.3/docs/connectors/table/kafka/) pages. Spark's [RDD Programming Guide](https://spark.apache.org/docs/4.3.0/rdd-programming-guide.html) and [Structured Streaming Programming Guide](https://spark.apache.org/docs/4.3.0/structured-streaming-programming-guide.html). MIT 6.5840's [Lab 1: MapReduce](https://pdos.csail.mit.edu/6.824/labs/lab-mr.html), another MapReduce in Go, with workers as processes and RPC: read it after yours, and compare.
@@ -159,7 +159,7 @@ The lab is a standalone Go module in `labs/ch37-dataflow/`. Week 1 builds the Ma
 ```bash
 labs/ch35-search/corpus/fetch.sh
 cd labs/ch37-dataflow
-go test ./...
+go test -race ./...
 ```
 
 The starter has these files:
@@ -169,7 +169,7 @@ The starter has these files:
 - `mapreduce/worker.go`: `runMap` and `runReduce`, which you write; the worker loop and `Run`, complete
 - `stream/stream.go`: `Process` and `fire`, which you write; the types, `Flush`, `Checkpoint`, `Restore` and `Batch`, complete
 - `cmd/wordcount`, `cmd/clicks` and `cmd/compare`, `spark/`, `flink/` and `compose.yaml`: complete
-- `mapreduce/mapreduce_test.go` (8 tests) and `stream/stream_test.go` (7 tests)
+- `mapreduce/mapreduce_test.go` (9 tests) and `stream/stream_test.go` (7 tests)
 
 All 16 tests fail at the start. The MapReduce tests run the job on a small set of files in a temporary folder, and crash or stall workers with a test hook; the stream tests feed events by hand.
 
@@ -179,8 +179,8 @@ Write `RequestTask` and `ReportDone` in `mapreduce/coordinator.go`:
 
 ```go
 // RequestTask returns the next task for a worker: an idle map task, or a map task whose attempt has
-// run past the timeout; once every map task is done, the same for reduce tasks; WaitTask when every
-// task of the current phase is running; ExitTask once every reduce task is done.
+// run for the timeout or longer; once every map task is done, the same for reduce tasks; WaitTask
+// when every task of the current phase is running; ExitTask once every reduce task is done.
 //
 // TODO (Step 1): under c.mu, look for a map task to hand out, then, once every map task is done,
 // for a reduce task. Mark the one you hand out running, with c.now() as its start, and count the
@@ -195,12 +195,12 @@ func (c *Coordinator) RequestTask(worker string) Task {
 // deterministic and outputs are written atomically, so every attempt's files are the same. A report
 // for a task that is already done changes nothing.
 //
-// TODO (Step 1).
+// TODO (Step 1): under c.mu.
 func (c *Coordinator) ReportDone(t Task) {
 }
 ```
 
-A task's state is `idle`, `running` or `done`. Hand out a task that is idle, or one that has been running for at least the timeout: that worker may be dead. Reduce tasks wait until every map task is done, since each reads a file from every map task. A worker that finds nothing to do gets `WaitTask`, and asks again 5 ms later.
+A task's state is `idle`, `running` or `done`. Hand out a task that is idle, or one that has been running for at least the timeout: that worker may be dead. Reduce tasks wait until every map task is done, since each reads a file from every map task. A worker that finds nothing to do gets `WaitTask`, and asks again 5 ms later. Workers are goroutines that call the coordinator at the same time, so both methods hold `c.mu`. A missing lock rarely changes a result, so plain `go test` usually passes without one; the race detector finds it, which is why the lab runs `go test -race`.
 
 <details><summary>Hint 1: one loop for both phases</summary>
 

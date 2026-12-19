@@ -59,7 +59,7 @@ Each extra nine of availability costs more and allows less downtime:
 | 99.99% | 53 minutes | 4.3 minutes |
 | 99.999% | 5.3 minutes | 26 seconds |
 
-A target like "p99 under 200 ms in 99.9% of the 5-minute windows each month" is a service level objective, SLO. When it's written into a contract with consequences, it's a service level agreement, SLA (Ref: DDIA: chapter 1 page 15). Chapter 38 writes one for the notes app.
+A target like "p99 under 200 ms in 99.9% of the 5-minute windows each month" is a service level objective, SLO. When it's written into a contract with consequences, it's a service level agreement, SLA (Ref: DDIA: chapter 1 page 15). Chapter 38 writes an SLO for the notes app.
 
 ## Load parameters
 
@@ -205,13 +205,13 @@ Then write `model`, which composes them into one estimate for a product. Its com
 
 <details><summary>Hint 1: parseQuantity</summary>
 
-One regular expression does it: a number that may have commas and a decimal point, optional spaces, an optional prefix from `SCALE`'s keys, an optional `B`, and an optional `/s`. Use the `i` flag, so `kb` and `KB` both work, and look the prefix up lowercased. Remove the commas before `Number(...)`.
+One regular expression does it: a number that may have commas and a decimal point, optional spaces, an optional prefix from `SCALE`'s keys, an optional `B`, and an optional `/s`. Use the `i` flag, so `kB` and `KB` both work, and look the prefix up lowercased. The `i` flag lets a lowercase `b` match too, so capture it, and throw when it's lowercase: `Mb` means megabits, an eighth of `MB`. Remove the commas before `Number(...)`.
 
 </details>
 
 <details><summary>Hint 2: formatBytes</summary>
 
-Find the largest unit that `n` reaches: start at bytes, and step up while `n >= 1000 ** (i + 1)`, stopping at PB. Then divide, and round with `Number((n / 1000 ** i).toPrecision(3))`. That turns 55.5555 into 55.6, and 2.00 into 2.
+Start at bytes: divide by `1000 ** i`, and round with `Number((n / 1000 ** i).toPrecision(3))`. That turns 55.5555 into 55.6, and 2.00 into 2. Step up a unit while the rounded number is 1,000 or more, stopping at PB. Round before you choose the unit: 999,600 bytes is 999.6 KB, which rounds to 1,000 KB, so it shows as 1 MB.
 
 </details>
 
@@ -301,7 +301,7 @@ Fill in the assumptions table first, with a reason for every input. Then work ou
 
 1. **Forget the peak factor.** `testdata/forgot-the-peak.md` claims the day's averages as the peak. `node check.mjs testdata/forgot-the-peak.md` prints `WRONG peakReadsPerSecond: you wrote 2315, the model says 6,944` and exits with 1. Servers sized for 2,315 a second would be about a third of what the busiest hour needs.
 2. **Forget the copies.** In a copy of `estimates/notes-app.md`, claim `"storageBytes": "73 TB"`, the data before replication. The checker prints `WRONG storageBytes: you wrote 73 TB, the model says 219 TB`. Replicas, backups and indexes each multiply storage, and they're the easiest inputs to leave out.
-3. **Measure the whole run.** Take the first snapshot before starting k6 with `-e RATE=100 -e DURATION=1m`, and the second after it ends. The reference then measured 12.8 seconds of app CPU for 6,714 requests, 1.9 ms each, more than twice the 0.85 ms its windows gave, and a predicted ceiling of about 525 requests a second. Most of the difference is the 50 sign-ins in k6's setup. Each checks a password with scrypt, which is slow on purpose (Chapter 6): on their own, the 50 cost about 4.5 seconds of CPU, 90 ms each. Measure in a window of steady load.
+3. **Measure the whole run.** Take the first snapshot before starting k6 with `-e RATE=100 -e DURATION=1m`, and the second after it ends. Give both only the `app` and `postgres` labels: k6 isn't running then, and `cpu-seconds.mjs` stops with `no process matches k6=k6`. The reference then measured 12.8 seconds of app CPU for 6,714 requests, 1.9 ms each, more than twice the 0.85 ms its windows gave, and a predicted ceiling of about 525 requests a second. Most of the difference is the 50 sign-ins in k6's setup. Each checks a password with scrypt, which is slow on purpose (Chapter 6): on their own, the 50 cost about 4.5 seconds of CPU, 90 ms each. Measure in a window of steady load.
 4. **Run past the ceiling.** At `RATE=1200`, k6 prints `level=error msg="thresholds on metrics 'http_req_duration{name:GET /notes/:id}, http_req_duration{name:GET /notes?limit}, http_req_duration{name:GET /notes?tag}, http_req_duration{name:POST /notes}' have been crossed"` and exits with 99. In the reference's run, every p99 was over 2 seconds, and k6 dropped 20,214 iterations, because its virtual users were all waiting for answers. Past the ceiling, the queue grows for as long as the load lasts.
 
 ## Check
@@ -356,11 +356,11 @@ Fan-out: how many followers each tweet reaches. Writing each tweet into every fo
 
 **4. Three interview estimates.** Pick three problems from AlgoMaster's System Design Interviews, such as [Design YouTube](https://algomaster.io/learn/system-design-interviews/design-youtube), [Design WhatsApp](https://algomaster.io/learn/system-design-interviews/design-whatsapp) and [Design URL Shortener](https://algomaster.io/learn/system-design-interviews/design-url-shortener). Before reading each one, write its estimate as a document in `estimates/`, with a reason for every input. Done when all three pass `node check.mjs`, and each has a "What the numbers change" section that you then compare with the lesson's design.
 
-**5. Puzzle: nines and tails.** A request to your service calls three other services in a row, each available 99.9% of the time, and your service is too. What's the best availability the whole request can have? Then: a page fans out to 100 backend calls in parallel, each with a p99 of 10 ms. What share of pages wait more than 10 ms? Done when you can show both calculations, and say what each suggests changing.
+**5. Puzzle: nines and tails.** A request to your service calls three other services in a row, each available 99.9% of the time, and your service is too. What availability can the whole request count on? Then: a page fans out to 100 backend calls in parallel, each with a p99 of 10 ms. What share of pages wait more than 10 ms? Done when you can show both calculations, and say what each suggests changing.
 
 <details><summary>Answer</summary>
 
-Calls in a row multiply: 0.999^4 ≈ 0.996, so at best 99.6%, about 35 hours down a year instead of 8.8. To do better, make dependencies optional, so the request can be served without them, or call two replicas, either of which will do. If their failures were independent, both would be down together only 0.1% × 0.1% of the time; shared causes, such as one bad deploy, often make them fail together. For the fan-out, each call is fast with probability 0.99, so all 100 are fast with probability 0.99^100 ≈ 0.366, and 63% of pages wait on at least one slow call. That's tail latency amplification (Ref: DDIA: chapter 1 page 16). Fixes include fewer calls per page, and hedged requests: send a second copy of a call that's slower than its p95, and take whichever answers first.
+Calls in a row multiply, if their failures are independent: 0.999^4 ≈ 0.996, about 99.6%, or about 35 hours down a year instead of 8.8. That's also the worst case: if the four never fail at the same time, the request fails 4 × 0.1% = 0.4% of the time, so it's up 99.6% again. Failures that overlap do better, up to 99.9% when all four always fail together, but you can't plan on that. To do better, make dependencies optional, so the request can be served without them, or call two replicas, either of which will do. If their failures were independent, both would be down together only 0.1% × 0.1% of the time; shared causes, such as one bad deploy, often make them fail together. For the fan-out, each call is fast with probability 0.99, so all 100 are fast with probability 0.99^100 ≈ 0.366, and 63% of pages wait on at least one slow call. That's tail latency amplification (Ref: DDIA: chapter 1 page 16). Fixes include fewer calls per page, and hedged requests: send a second copy of a call that's slower than its p95, and take whichever answers first.
 
 </details>
 

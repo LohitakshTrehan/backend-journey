@@ -95,7 +95,7 @@ A lease in one Redis isn't proof against every failure. If Redis fails over and 
 The time in an ID comes from the machine's time-of-day clock, which NTP corrects. When a clock ran fast, NTP can step it backwards, and the next IDs would be smaller than the last ones, or even repeat them (Ref: DDIA: chapter 8 page 288-289). A monotonic clock never goes back, but its value means nothing across machines, so it can't go into an ID. In Go, `time.Now()` carries both readings, and `now.Sub(Epoch)` uses the time of day, because `Epoch` has no monotonic reading. Four answers:
 
 - **Wait it out**, the lab's choice for small steps. Example: the clock steps back 5 ms, so the generator sleeps 5 ms and carries on. Pros: IDs keep increasing, and callers barely notice. Cons: every caller waits, so it only works for short steps.
-- **Refuse**, the lab's choice for big steps, over 10 ms. Example: the clock steps back a whole second, so `Next` returns `ErrClockMovedBackwards` until the clock passes the last ID's time again. Pros: no duplicates, no stall; the error is visible and can alert someone. Cons: no IDs from this worker for a while. Twitter's Snowflake refused in this case.
+- **Refuse**, the lab's choice for big steps, over 10 ms. Example: the clock steps back a whole second, so `Next` returns `ErrClockMovedBackwards` until the clock is back within 10 ms of the last ID's time, and then waits out the rest. Pros: no duplicates, no stall; the error is visible and can alert someone. Cons: no IDs from this worker for a while. Twitter's Snowflake refused in this case.
 - **Keep the old time.** Example: keep using the last ID's millisecond, and its sequence, until the clock catches up. Pros: never stalls. Cons: the 4,096 IDs of one millisecond must stretch over the whole step back, and the IDs' times are wrong while they do.
 - **Avoid big steps.** Example: run NTP so it slews (slows or speeds the clock gently) rather than steps, or smear leap seconds over a day. Pros: no step to handle. Cons: it depends on every machine's configuration, so the generator still needs one of the answers above.
 
@@ -154,7 +154,7 @@ Either way, spread the links across shards by a hash of the code (Ref: DDIA: cha
 
 **Go deeper:**
 
-- **DDIA** chapter 8, "Process Pauses", page 295-300, which opens with a lease like the lab's. Chapter 6, "Partitioning by Hash of Key", page 203-205.
+- **DDIA** chapter 8, "Process Pauses", page 295-299, which opens with a lease like the lab's. Chapter 6, "Partitioning by Hash of Key", page 203-205.
 - **AlgoMaster** System Design Interviews: [Design Pastebin](https://algomaster.io/learn/system-design-interviews/design-pastebin).
 - **Jordan has no life:** [Design PasteBin](https://www.youtube.com/watch?v=V_yOcipUqUE).
 - **Free:** Discord's [How Discord Stores Billions of Messages](https://discord.com/blog/how-discord-stores-billions-of-messages). Redis's [SET](https://redis.io/docs/latest/commands/set/) command and [Distributed Locks with Redis](https://redis.io/docs/latest/develop/clients/patterns/distributed-locks/). Go's [time](https://pkg.go.dev/time) package, on its monotonic clock. X's [X IDs](https://docs.x.com/fundamentals/x-ids) page, on `id_str`. MDN's [Number.MAX\_SAFE\_INTEGER](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Number/MAX_SAFE_INTEGER) and [301 Moved Permanently](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/301).
@@ -298,7 +298,7 @@ go test -race -timeout 60s -run 'Acquire|Renew|Release|Lease|KeepAlive|Losing' .
 go test -race -timeout 60s -count=3 ./...
 ```
 
-The lease tests use real time with short TTLs (200 to 400 ms), and the whole suite takes about 3 seconds.
+The lease tests use real time with short TTLs (200 to 400 ms), and the whole suite takes about 3 seconds. A renewal that finds its key gone or taken must end the lease. One that can't reach Redis must return the error and keep the lease's deadline, so `KeepAlive` can try again at its next tick.
 
 <details><summary>Hint 1: why the token</summary>
 
@@ -333,7 +333,7 @@ In the reference's run, the moment it woke it logged `lost worker ID 365: ids: t
 
 ## Break it
 
-1. **Forget the sequence's limit.** In `Next`, never wait for a full sequence: replace `g.seq == MaxSequence` with `false`. With `go test -timeout 60s ./...`, four tests fail, among them `TestFullSequenceWaitsForTheNextMillisecond`, with `the 4,097th ID = {Time:2026-01-01 00:00:05 +0000 UTC Worker:3 Sequence:0}, want the next millisecond with sequence 0`. Sequence 4,096 carried into the worker bits and turned worker 2 into worker 3, and `TestTwoWorkersNeverCollide` shows the result: `workers 1 and 2 both made ID 29360132096`.
+1. **Forget the sequence's limit.** In `Next`, never wait for a full sequence: replace `g.seq == MaxSequence` with `false`. With `go test -timeout 60s ./...`, four tests fail, among them `TestFullSequenceWaitsForTheNextMillisecond`, with `the 4,097th ID = {Time:2026-01-01 00:00:05 +0000 UTC Worker:3 Sequence:0}, want the next millisecond with sequence 0`. Sequence 4,096 needs a 13th bit, the worker's lowest, so the `|` that joins the parts sets that bit and leaves the sequence bits at 0. Worker 3's lowest bit is already set, so the 4,097th ID above is its first ID of the millisecond again; worker 1 repeats itself the same way, and worker 2 would make worker 3's first ID. `TestTwoWorkersNeverCollide` shows the result: `ID 29360132096 was made twice: first by worker 1, then by worker 1`.
 2. **Ignore the clock stepping back.** Replace `ms < g.last` with `false`. `TestSmallStepBackIsWaitedOut` fails with `after a 5 ms step back, got 37727776768, not above 37748748288`: the generator went back in time with the clock. `TestLargeStepBackIsRefused` fails with `Next after a 1 s step back: err = <nil>, want ErrClockMovedBackwards`.
 3. **Renew without the token.** Make the renew script a plain `PEXPIRE`. `TestRenewKeepsTheLeaseAndExpiryFreesIt` fails with `A renewing after B took the worker ID: err = <nil>, want ErrLeaseLost`: A's renewal extended B's key, and A would go on making IDs with B's worker ID.
 4. **Send numbers to JavaScript.** Make `MarshalJSON` write the digits without quotes. `TestIDsTravelAsJSONStrings` fails with `JSON = {"id":10871635968004097}, want {"id":"10871635968004097"}: as a string, so a browser can't round it`. In Node, `JSON.parse("10871635968004097")` gives 10871635968004096.

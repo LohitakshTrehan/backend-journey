@@ -79,10 +79,13 @@ export async function startUpload({ pool, s3, ownerId, noteId, filename, content
 
 // What the store has of an upload, for a client resuming it: { status, partSize, partCount,
 // uploaded: [{ partNumber, size }], missing: [{ partNumber, url }] }. A part of the wrong size counts
-// as missing, and its new upload replaces it. An upload that's finished has nothing missing.
+// as missing, and its new upload replaces it. An upload that's finished has nothing missing, and
+// neither has one the store joined when the app's commit then failed: the store has no such upload,
+// but the object is there at its size, so the client goes on to complete it.
 //
 // TODO (Step 3): list the parts the store has, keep those of the right size, and presign the rest
-// (the row's size is a bigint, which pg returns as a string: Number(a.size)).
+// (the row's size is a bigint, which pg returns as a string: Number(a.size)). If the list fails with
+// NoSuchUpload, ask for the object with HEAD: at its size, nothing is missing; otherwise throw.
 export async function uploadStatus({ pool, s3, ownerId, attachmentId, expiresIn = URL_TTL }) {
   throw new Error('uploadStatus: not written yet (Step 3)');
 }

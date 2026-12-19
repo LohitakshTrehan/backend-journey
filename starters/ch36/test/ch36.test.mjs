@@ -266,23 +266,35 @@ test('a presigned URL stops working when it expires, and the status hands out ne
 });
 
 test('completing is one transaction: a failure leaves nothing, a dropped upload stays unfinished, a refusal holds no lock', M, async () => {
+  const sent = new Map(); // each upload's bytes, by attachment id
   const ready = async (size = 1000) => {
     const data = randomBytes(size);
     const plan = await (await post(`/notes/${noteA.id}/attachments`, { filename: 'x.pdf', contentType: 'application/pdf', size })).json();
     await putParts({ data, partSize: plan.partSize, parts: plan.parts });
+    sent.set(plan.attachmentId, data);
     return plan.attachmentId;
   };
   const first = await ready();
   await assert.rejects(completeUpload({ pool: faultyPool((sql) => sql === 'COMMIT'), s3, ownerId: ADA.id, attachmentId: first }));
   assert.equal((await row(first)).status, 'uploading', 'the COMMIT failed: nothing changed in the database');
   assert.equal((await events(first)).length, 0, 'and no event went out');
-  const again = await completeUpload({ pool, s3, ownerId: ADA.id, attachmentId: first });
+  const status = await get(`/attachments/${first}/upload`);
+  assert.equal(status.status, 200, 'a client resuming asks for the status: the store has no such upload, but the object is whole');
+  assert.deepEqual((await status.json()).missing, [], 'so nothing is missing, and the client goes on to complete');
+  const again = await resumeUpload({ api, attachmentId: first, data: sent.get(first) });
   assert.equal(again.status, 'uploaded', 'the store finished the upload already: no such upload, but the object is there, so it counts as done');
   assert.equal((await events(first)).length, 1, 'with exactly one event');
+
+  const lost = await ready();
+  await assert.rejects(completeUpload({ pool: faultyPool((sql) => sql.includes('INSERT INTO outbox')), s3, ownerId: ADA.id, attachmentId: lost }));
+  assert.equal((await row(lost)).status, 'uploading', 'the event failed, so the status change rolled back with it: written after the commit, a crash between the two would leave an upload that never gets its event');
+  assert.equal((await completeUpload({ pool, s3, ownerId: ADA.id, attachmentId: lost })).status, 'uploaded');
+  assert.equal((await events(lost)).length, 1, 'the retry wrote the event, once');
 
   const dropped = await ready();
   const d = await row(dropped);
   await s3.client.send(new AbortMultipartUploadCommand({ Bucket: s3.bucket, Key: d.object_key, UploadId: d.upload_id }));
+  assert.notEqual((await get(`/attachments/${dropped}/upload`)).status, 200, 'an upload the store dropped, with no object, has nothing to resume');
   assert.notEqual((await post(`/attachments/${dropped}/complete`, {})).status, 200, 'an upload the store dropped, with no object, isn\'t done');
   assert.equal((await row(dropped)).status, 'uploading');
   assert.equal((await events(dropped)).length, 0);

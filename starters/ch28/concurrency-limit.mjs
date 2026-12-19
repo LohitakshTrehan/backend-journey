@@ -81,7 +81,7 @@ export function createConcurrencyLimit({ limit, reserved = 0, maxWaitMs = 100, q
 // about. Reading one note, or who you're signed in as, is normal. Lists, searches by tag, job status,
 // imports (Chapter 7's and Chapter 9's) and static files are low: they can be retried, or wait.
 export function defaultPriority(req) {
-  if (req.path.startsWith('/auth/')) return req.method === 'GET' ? 'normal' : 'critical';
+  if (req.path.startsWith('/auth/')) return req.method === 'GET' || req.method === 'HEAD' ? 'normal' : 'critical';
   if (req.path.startsWith('/imports') || req.path.startsWith('/jobs') || req.path === '/notes/import') return 'low';
   if (req.method !== 'GET' && req.method !== 'HEAD') return 'critical';
   if (/^\/notes\/[^/]+$/.test(req.path)) return 'normal';
