@@ -65,6 +65,19 @@ async function adaWatches(store, { channels = ['email', 'push'], tag = 'urgent',
   await store.setPreferences(ADA.id, { email: 'ada@example.com', phone: '+15555550100', pushToken: 'push-ada', ...prefs });
 }
 const rows = async () => (await pool.query('SELECT * FROM deliveries ORDER BY event_id, channel')).rows;
+// Runs fn, and returns, for each client given back to pool meanwhile, whether it came back with an
+// error: true for client.release(err), which makes the pool close that connection, false for release().
+async function releasedWithError(pool, fn) {
+  const released = [];
+  const record = (err) => released.push(Boolean(err));
+  pool.on('release', record);
+  try {
+    await fn();
+  } finally {
+    pool.off('release', record);
+  }
+  return released;
+}
 
 // --- Quiet hours -------------------------------------------------------------------------------
 
@@ -325,7 +338,10 @@ test('a redrive sends to the address the user has now, with a new key, or stays 
   assert.deepEqual(await dispatcher.runOnce(), { sent: 0, retry: 0, dead: 3 });
   // Ada fixes her number, removes her email address, and turns push off.
   await store.setPreferences(ADA.id, { email: null, phone: '+15555550100', pushToken: 'push-ada', channels: ['email', 'sms'] });
-  assert.deepEqual(await store.redrive(ADA.id, e.id, 'sms', clock.now()), { redriven: true });
+  const worked = await releasedWithError(pool, async () => assert.deepEqual(await store.redrive(ADA.id, e.id, 'sms', clock.now()), { redriven: true }));
+  assert.deepEqual(worked, [false], 'a redrive gives its client back with no error, so the pool can lend it out again');
+  const failed = await releasedWithError(pool, () => assert.rejects(store.redrive(ADA.id, '99999999999999999999', 'sms', clock.now()), { code: '22003' }));
+  assert.deepEqual(failed, [true], 'a redrive that fails, here on an id too big for a bigint, gives its client back with the error, so the pool closes that connection instead of lending it out again');
   assert.deepEqual(await dispatcher.runOnce(), { sent: 1, retry: 0, dead: 0 });
   assert.deepEqual(providers.sms.attempts.map((a) => [a.to, a.idempotencyKey]), [
     ['+1555BAD', `${e.id}:${ADA.id}:sms:0`],

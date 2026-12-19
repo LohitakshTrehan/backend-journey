@@ -3,11 +3,14 @@
 import pg from 'pg';
 
 // A pg Client that closes its connection when one of its queries times out (pg's query_timeout). That
-// timeout gives up on the caller's side only: Postgres may still run the query, or run it once the hang
-// ends, so a transaction may be left open on the connection. Code that borrows a client and releases it
-// without the error, as the store's inTransaction does, would hand it to the next caller, whose
-// statements would then run inside that transaction: a write it reported done could be rolled back.
-// Closed, the connection can't be reused: Postgres rolls back what it held, and the pool opens a new one.
+// timeout gives up on the caller's side only. The query was sent: Postgres may still run it, or run it
+// once the hang ends, and the connection waits for its answer before it sends anything else. So each
+// later query on it, such as the ROLLBACK after a BEGIN that timed out, would wait out a deadline of its
+// own, and a late BEGIN could leave a transaction open. Code that gives the client back with the error,
+// client.release(err), has the pool close it in the end; code that releases it without the error would
+// lend it to the next caller, whose writes would run inside that transaction and be lost. Closed at once,
+// the connection fails what's queued on it at once, Postgres rolls back what it held, and the pool opens
+// a new one, however the client is given back.
 export class ClosingClient extends pg.Client {
   query(...args) {
     const closeIfTimedOut = (err) => {

@@ -17,6 +17,21 @@ export const URL_TTL = 3600; // presigned part URLs work for an hour
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const fail = (code, message, extra = {}) => Object.assign(new Error(message), { code, ...extra });
+// An upload the store no longer has, with no object to show for it: aborted by a lifecycle rule, say.
+// The routes answer 410, which tells the client it's gone for good: start a new upload. A 500 would
+// tell it to try again later, which can never work.
+const gone = () => fail('upload_gone', 'the store no longer has this upload: start a new one');
+
+// The object's size in the store, or null if there's no such object. Any other error is thrown: a
+// store that's down says nothing about whether the upload is gone.
+async function storedSize(s3, key) {
+  try {
+    return (await s3.client.send(new HeadObjectCommand({ Bucket: s3.bucket, Key: key }))).ContentLength;
+  } catch (err) {
+    if (err.name === 'NotFound' || err.$metadata?.httpStatusCode === 404) return null;
+    throw err;
+  }
+}
 
 // The part size and count for an upload of size bytes: the smallest whole number of MiB, and at least
 // minPart, that fits the upload into maxParts parts. The last part holds the rest.
@@ -99,7 +114,8 @@ export async function startUpload({ pool, s3, ownerId, noteId, filename, content
 // uploaded: [{ partNumber, size }], missing: [{ partNumber, url }] }. A part of the wrong size counts
 // as missing, and its new upload replaces it. An upload that's finished has nothing missing, and
 // neither has one the store joined when the app's commit then failed: the store has no such upload,
-// but the object is there at its size, so the client goes on to complete it.
+// but the object is there at its size, so the client goes on to complete it. One the store dropped,
+// with no object at its size, fails with upload_gone.
 export async function uploadStatus({ pool, s3, ownerId, attachmentId, expiresIn = URL_TTL }) {
   const a = await attachmentOf(pool, ownerId, attachmentId);
   if (!a) throw fail('not_found', 'attachment not found');
@@ -112,9 +128,8 @@ export async function uploadStatus({ pool, s3, ownerId, attachmentId, expiresIn 
   } catch (err) {
     if (err.name !== 'NoSuchUpload') throw err;
     // The store joined the parts already, and the completion's commit failed: the object is whole.
-    const head = await s3.client.send(new HeadObjectCommand({ Bucket: s3.bucket, Key: a.object_key })).catch(() => null);
-    if (head?.ContentLength === Number(a.size)) return whole;
-    throw err;
+    if (await storedSize(s3, a.object_key) === Number(a.size)) return whole;
+    throw gone(); // or the store dropped the upload, and there's nothing to resume
   }
   const good = parts.filter((p) => p.size === expectedSize(a, p.partNumber));
   const have = new Set(good.map((p) => p.partNumber));
@@ -131,9 +146,11 @@ export async function uploadStatus({ pool, s3, ownerId, attachmentId, expiresIn 
 // Finishes an upload once the store has every part, each of the right size: completes the multipart
 // upload with the parts the store lists, then marks the attachment uploaded and adds an
 // attachment.uploaded event to the outbox, in one transaction. Safe to call again: a finished upload
-// returns as it is. Errors: not_found, or incomplete (with missing: [part numbers]).
+// returns as it is. Errors: not_found, incomplete (with missing: [part numbers]), or upload_gone (the
+// store dropped the upload, and there's no object at its size).
 export async function completeUpload({ pool, s3, ownerId, attachmentId }) {
   const client = await pool.connect();
+  let failed;
   try {
     await client.query('BEGIN');
     const a = await attachmentOf(client, ownerId, attachmentId, { lock: true });
@@ -162,8 +179,11 @@ export async function completeUpload({ pool, s3, ownerId, attachmentId }) {
         MultipartUpload: { Parts: Array.from({ length: partCount }, (_, i) => ({ PartNumber: i + 1, ETag: byNumber.get(i + 1).etag })) },
       }));
     }
-    const head = await s3.client.send(new HeadObjectCommand({ Bucket: s3.bucket, Key: a.object_key }));
-    if (head.ContentLength !== Number(a.size)) throw new Error(`the stored object has ${head.ContentLength} bytes, not ${a.size}`);
+    const size = await storedSize(s3, a.object_key);
+    if (size !== Number(a.size)) {
+      if (!parts) throw gone(); // no such upload, and no object at its size: the store dropped it
+      throw new Error(`the stored object has ${size} bytes, not ${a.size}`);
+    }
     await client.query("UPDATE attachments SET status = 'uploaded', upload_id = NULL, uploaded_at = now() WHERE id = $1", [a.id]);
     await client.query(
       "INSERT INTO outbox (note_id, owner_id, type, payload) VALUES ($1, $2, 'attachment.uploaded', $3)",
@@ -171,10 +191,11 @@ export async function completeUpload({ pool, s3, ownerId, attachmentId }) {
     await client.query('COMMIT');
     return { attachmentId: a.id, status: 'uploaded' };
   } catch (err) {
-    await client.query('ROLLBACK').catch(() => {});
+    failed = err;
+    await client.query('ROLLBACK').catch(() => {}); // a failed ROLLBACK mustn't hide err
     throw err;
   } finally {
-    client.release();
+    client.release(failed); // with the error, the pool closes the connection instead of lending it out again
   }
 }
 

@@ -15,7 +15,7 @@ import { migrate } from '../migrate.mjs';
 import { createPollingRelay } from '../relay.mjs';
 import { createMemoryBus } from '../bus-memory.mjs';
 import { createS3 } from '../attachments/s3.mjs';
-import { planParts, MIN_PART, MAX_SIZE, startUpload, completeUpload, abortStaleUploads } from '../attachments/uploads.mjs';
+import { planParts, MIN_PART, MAX_SIZE, startUpload, uploadStatus, completeUpload, abortStaleUploads } from '../attachments/uploads.mjs';
 import { signMediaUrl } from '../attachments/signing.mjs';
 import { makeThumbnails, consume } from '../attachments/thumbnails.mjs';
 import { attachmentsRouter } from '../attachments/routes.mjs';
@@ -111,8 +111,10 @@ const events = async (id) => (await pool.query("SELECT * FROM outbox WHERE type 
 const noise = (width, height, format = 'png') => sharp(randomBytes(width * height * 3), { raw: { width, height, channels: 3 } })[format]().toBuffer();
 const toEvent = (e) => ({ type: e.type, id: String(e.id), noteId: e.note_id, ownerId: e.owner_id, note: e.payload });
 // A pool whose next query that matches failIf, on the pool or on one of its clients, fails once.
+// released holds what each client was given back with: its error, or undefined.
 function faultyPool(failIf) {
   let armed = true;
+  const released = [];
   const check = (sql) => {
     if (armed && failIf(String(sql))) {
       armed = false;
@@ -120,10 +122,11 @@ function faultyPool(failIf) {
     }
   };
   return {
+    released,
     query: async (sql, params) => (check(sql), pool.query(sql, params)),
     connect: async () => {
       const c = await pool.connect();
-      return { query: async (sql, params) => (check(sql), c.query(sql, params)), release: (e) => c.release(e) };
+      return { query: async (sql, params) => (check(sql), c.query(sql, params)), release: (e) => (released.push(e), c.release(e)) };
     },
   };
 }
@@ -275,7 +278,10 @@ test('completing is one transaction: a failure leaves nothing, a dropped upload 
     return plan.attachmentId;
   };
   const first = await ready();
-  await assert.rejects(completeUpload({ pool: faultyPool((sql) => sql === 'COMMIT'), s3, ownerId: ADA.id, attachmentId: first }));
+  const commitFails = faultyPool((sql) => sql === 'COMMIT');
+  await assert.rejects(completeUpload({ pool: commitFails, s3, ownerId: ADA.id, attachmentId: first }));
+  assert.equal(commitFails.released.length, 1, 'one client, given back once');
+  assert.ok(commitFails.released[0], 'a failed completion gives its client back with the error, client.release(err), so the pool closes that connection instead of lending it out again');
   assert.equal((await row(first)).status, 'uploading', 'the COMMIT failed: nothing changed in the database');
   assert.equal((await events(first)).length, 0, 'and no event went out');
   const status = await get(`/attachments/${first}/upload`);
@@ -288,14 +294,27 @@ test('completing is one transaction: a failure leaves nothing, a dropped upload 
   const lost = await ready();
   await assert.rejects(completeUpload({ pool: faultyPool((sql) => sql.includes('INSERT INTO outbox')), s3, ownerId: ADA.id, attachmentId: lost }));
   assert.equal((await row(lost)).status, 'uploading', 'the event failed, so the status change rolled back with it: written after the commit, a crash between the two would leave an upload that never gets its event');
-  assert.equal((await completeUpload({ pool, s3, ownerId: ADA.id, attachmentId: lost })).status, 'uploaded');
+  const fine = faultyPool(() => false);
+  assert.equal((await completeUpload({ pool: fine, s3, ownerId: ADA.id, attachmentId: lost })).status, 'uploaded');
+  assert.deepEqual(fine.released, [undefined], 'a completion that worked gives its client back with no error, client.release(), so the pool can lend it out again');
   assert.equal((await events(lost)).length, 1, 'the retry wrote the event, once');
 
   const dropped = await ready();
   const d = await row(dropped);
   await s3.client.send(new AbortMultipartUploadCommand({ Bucket: s3.bucket, Key: d.object_key, UploadId: d.upload_id }));
-  assert.notEqual((await get(`/attachments/${dropped}/upload`)).status, 200, 'an upload the store dropped, with no object, has nothing to resume');
-  assert.notEqual((await post(`/attachments/${dropped}/complete`, {})).status, 200, 'an upload the store dropped, with no object, isn\'t done');
+  // An upload the store dropped, with no object, is gone for good. A 500 would tell the client to try
+  // again later, which can never work; 410 with upload_gone tells it to start a new upload.
+  for (const [what, res] of [['GET /attachments/:id/upload', await get(`/attachments/${dropped}/upload`)], ['POST /attachments/:id/complete', await post(`/attachments/${dropped}/complete`, {})]]) {
+    assert.equal(res.status, 410, `${what} answers 410 for an upload the store dropped, with no object: there's nothing to resume or finish`);
+    assert.equal((await res.json()).error?.code, 'upload_gone', `${what} says why: { error: { code: 'upload_gone' } }`);
+  }
+  await assert.rejects(resumeUpload({ api, attachmentId: dropped, data: sent.get(dropped) }), (err) => err.status === 410 && err.code === 'upload_gone',
+    'the client reports the 410 with its code, so its caller can start again');
+  // A store that fails to answer the HEAD says nothing about the upload: that's a 500, not a 410.
+  for (const call of [uploadStatus, completeUpload]) {
+    await assert.rejects(call({ pool, s3: s3Where(HeadObjectCommand), ownerId: ADA.id, attachmentId: dropped }), (err) => err.code !== 'upload_gone',
+      `${call.name}: only a store that says there's no object makes an upload gone, not a HEAD that failed`);
+  }
   assert.equal((await row(dropped)).status, 'uploading');
   assert.equal((await events(dropped)).length, 0);
 

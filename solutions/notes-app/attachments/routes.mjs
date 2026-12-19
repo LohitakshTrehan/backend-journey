@@ -2,13 +2,14 @@
 //   POST /notes/:id/attachments     { filename, contentType, size } -> 201, the upload's part URLs
 //   GET  /attachments/:id/upload     what the store has, and fresh URLs for the missing parts
 //   POST /attachments/:id/complete   finish the upload -> 200, or 409 with the missing parts
+//   Both answer 410 upload_gone when the store dropped the upload: the client starts a new one.
 //   GET  /notes/:id/attachments      the note's attachments, with signed URLs through the edge for those
 //                                    the worker has checked (ready)
 import express from 'express';
 import { startUpload, uploadStatus, completeUpload } from './uploads.mjs';
 import { signMediaUrl } from './signing.mjs';
 
-const STATUS = { not_found: 404, bad_request: 400, too_large: 413, unsupported_type: 415, incomplete: 409 };
+const STATUS = { not_found: 404, bad_request: 400, too_large: 413, unsupported_type: 415, incomplete: 409, upload_gone: 410 };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function attachmentsRouter({ pool, s3, edge = { secret: 'dev-edge-secret', base: '' }, now = Date.now }) {

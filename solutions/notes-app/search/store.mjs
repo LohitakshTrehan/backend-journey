@@ -98,6 +98,7 @@ export async function tombstone(db, generation, noteId, ownerId, version) {
 export async function applyEvent(pool, event, { now = () => new Date() } = {}) {
   if (!KNOWN.has(event.type)) return 'ignored';
   const client = await pool.connect();
+  let failed;
   try {
     await client.query('BEGIN');
     // A generation marked building after this read misses this event, and doesn't need it: the
@@ -117,10 +118,11 @@ export async function applyEvent(pool, event, { now = () => new Date() } = {}) {
     await client.query('COMMIT');
     return changed ? 'applied' : 'unchanged';
   } catch (err) {
-    await client.query('ROLLBACK').catch(() => {});
+    failed = err;
+    await client.query('ROLLBACK').catch(() => {}); // a failed ROLLBACK mustn't hide err
     throw err;
   } finally {
-    client.release();
+    client.release(failed); // with the error, the pool closes the connection instead of lending it out again
   }
 }
 
@@ -218,6 +220,7 @@ export async function searchStatus(pool) {
 // them, delivered again later, would bring it back.
 export async function readNotesSnapshot(notesPool, { batchSize = 500, onBatch, onDeleted = async () => {} }) {
   const client = await notesPool.connect();
+  let failed;
   try {
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     await client.query(`DECLARE backfill NO SCROLL CURSOR FOR
@@ -248,10 +251,11 @@ export async function readNotesSnapshot(notesPool, { batchSize = 500, onBatch, o
     }
     await client.query('COMMIT');
   } catch (err) {
-    await client.query('ROLLBACK').catch(() => {});
+    failed = err;
+    await client.query('ROLLBACK').catch(() => {}); // a failed ROLLBACK mustn't hide err
     throw err;
   } finally {
-    client.release();
+    client.release(failed); // with the error, the pool closes the connection instead of lending it out again
   }
 }
 
@@ -269,6 +273,7 @@ export async function readNotesSnapshot(notesPool, { batchSize = 500, onBatch, o
 // hook(stage) is for tests: it's called with 'building' after step 2 and 'batch' after each batch.
 export async function reindex({ pool, notesPool, batchSize = 500, hook = async () => {} }) {
   const lock = await pool.connect();
+  let lockFailed; // closing the lock's connection, rather than reusing it, also ends any lock it still holds
   try {
     const { rows: [{ locked }] } = await lock.query('SELECT pg_try_advisory_lock($1) AS locked', [REINDEX_LOCK]);
     if (!locked) throw Object.assign(new Error('a reindex is already running'), { code: 'reindex_running' });
@@ -298,22 +303,28 @@ export async function reindex({ pool, notesPool, batchSize = 500, hook = async (
       // events change pages again and the next autovacuum marks them.
       await pool.query(`VACUUM (ANALYZE) ${docsTable(next)}`);
       const client = await pool.connect();
+      let failed;
       try {
         await client.query('BEGIN');
         await client.query("UPDATE search_generations SET status = 'retired' WHERE status = 'live'");
         await client.query("UPDATE search_generations SET status = 'live', live_at = now() WHERE generation = $1", [next]);
         await client.query('COMMIT');
       } catch (err) {
-        await client.query('ROLLBACK').catch(() => {});
+        failed = err;
+        await client.query('ROLLBACK').catch(() => {}); // a failed ROLLBACK mustn't hide err
         throw err;
       } finally {
-        client.release();
+        client.release(failed); // with the error, the pool closes the connection instead of lending it out again
       }
       return { generation: next, notes };
     } finally {
-      await lock.query('SELECT pg_advisory_unlock($1)', [REINDEX_LOCK]);
+      // If the unlock fails, the lock may still be held: release(lockFailed) then closes the connection.
+      await lock.query('SELECT pg_advisory_unlock($1)', [REINDEX_LOCK]).catch((err) => { lockFailed ??= err; });
     }
+  } catch (err) {
+    lockFailed = err;
+    throw err;
   } finally {
-    lock.release();
+    lock.release(lockFailed);
   }
 }

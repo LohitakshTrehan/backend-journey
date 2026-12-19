@@ -634,9 +634,13 @@ test('a deadline on Postgres turns a hang into a fast 500, and throws away a con
     await pool.query('SELECT 1');
     assert.equal(fake.opened, 1, `two queries on a healthy Postgres opened ${fake.opened} connections, not 1: the pool should keep one that works`);
     fake.answering = false;
-    const client = await pool.connect(); // as the store's inTransaction does: no error passed to release
+    const client = await pool.connect();
     await assert.rejects(client.query('BEGIN'), /Query read timeout/, 'a query with no answer times out on the client');
-    client.release();
+    const rollback = Date.now();
+    await assert.rejects(client.query('ROLLBACK'));
+    const waited = Date.now() - rollback;
+    client.release(); // without the error, as code that forgets it would
+    assert.ok(waited < 100, `the ROLLBACK after the BEGIN that timed out waited ${waited} ms: the connection still waits for the BEGIN's answer, so each later query on it waits out a deadline of its own. Make ClosingClient the pool's Client, which closes it at once`);
     for (let i = 0; i < 50 && fake.closed === 0; i++) await sleep(10);
     assert.equal(fake.closed, 1, "the connection whose BEGIN timed out went back to the pool: Postgres may still run that BEGIN, and leave a transaction open on it for the next caller's writes. Make ClosingClient the pool's Client");
     fake.answering = true;

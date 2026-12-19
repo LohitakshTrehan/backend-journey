@@ -3,6 +3,7 @@
 //   CDC_TESTS=1 node --test test/ch26-cdc.test.mjs
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import net from 'node:net';
 import pg from 'pg';
 import { createPgStore } from '../store-pg.mjs';
 import { migrate } from '../migrate.mjs';
@@ -16,8 +17,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let url, pool, slot;
 const relays = []; // every relay a test starts, stopped in after() even when the test fails
 // A heartbeat every 100 ms, not every 10 s, so the tests see heartbeats arrive between writes.
-function newRelay(bus) {
-  const relay = createCdcRelay({ connectionString: url, bus, slot, heartbeatMs: 100, log: () => {} });
+function newRelay(bus, options = {}) {
+  const relay = createCdcRelay({ connectionString: url, bus, slot, heartbeatMs: 100, log: () => {}, ...options });
   relays.push(relay);
   return relay;
 }
@@ -89,6 +90,61 @@ const confirmedLsn = async () => (await pool.query('SELECT confirmed_flush_lsn::
 const currentLsn = async () => (await pool.query('SELECT pg_current_wal_lsn()::text AS lsn')).rows[0].lsn;
 const confirmedPast = async (lsn) => (await pool.query(
   'SELECT confirmed_flush_lsn >= $1::pg_lsn AS past FROM pg_replication_slots WHERE slot_name = $2', [lsn, slot])).rows[0]?.past;
+const confirmedBeyond = async (lsn) => (await pool.query(
+  'SELECT confirmed_flush_lsn > $1::pg_lsn AS beyond FROM pg_replication_slots WHERE slot_name = $2', [lsn, slot])).rows[0]?.beyond;
+// The process id of the connection reading the slot.
+const slotPid = async () => (await pool.query('SELECT active_pid FROM pg_replication_slots WHERE slot_name = $1', [slot])).rows[0]?.active_pid;
+
+// A stand-in for the network between a relay and Postgres. hold() keeps what Postgres sends, and
+// release() delivers it all at once, in one read, as a busy network often does.
+async function heldNetwork(target) {
+  const { host, port } = new pg.Client({ connectionString: target }); // where Postgres listens
+  let held = null; // while holding: each relay connection's undelivered bytes
+  const sockets = new Set();
+  const server = net.createServer((relaySide) => {
+    const pgSide = host.startsWith('/') ? net.connect(`${host}/.s.PGSQL.${port}`) : net.connect(port, host);
+    for (const socket of [relaySide, pgSide]) {
+      sockets.add(socket);
+      socket.on('error', () => {}).on('close', () => { relaySide.destroy(); pgSide.destroy(); });
+    }
+    relaySide.on('data', (bytes) => pgSide.write(bytes));
+    pgSide.on('data', (bytes) => {
+      if (held) held.set(relaySide, Buffer.concat([held.get(relaySide) ?? Buffer.alloc(0), bytes]));
+      else relaySide.write(bytes);
+    });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return {
+    // A connection string to Postgres through this network, with startup options such as '-c name=value'.
+    url(options) {
+      const through = new URL(target);
+      through.hostname = '127.0.0.1';
+      through.port = String(server.address().port);
+      through.searchParams.delete('host');
+      through.searchParams.set('options', options);
+      return through.toString();
+    },
+    hold() { held = new Map(); },
+    heard: (check) => [...(held?.values() ?? [])].some(check),
+    release() {
+      const bytes = held;
+      held = null;
+      for (const [socket, chunk] of bytes) socket.write(chunk);
+    },
+    close() {
+      for (const socket of sockets) socket.destroy();
+      return new Promise((resolve) => server.close(resolve));
+    },
+  };
+}
+// Whether bytes from Postgres hold a keepalive that asks for a reply: a CopyData message ('d', length
+// 22) holding 'k', the server's position (8 bytes), its clock (8 bytes), and 1 for "reply now".
+function asksForReply(bytes) {
+  for (let i = bytes.indexOf(0x64); i >= 0 && i + 22 < bytes.length; i = bytes.indexOf(0x64, i + 1)) {
+    if (bytes.readInt32BE(i + 1) === 22 && bytes[i + 5] === 0x6b && bytes[i + 22] === 1) return true;
+  }
+  return false;
+}
 
 test('the CDC relay publishes each committed write, in commit order, without touching the table', { skip, timeout: 30_000 }, async () => {
   const bus = memoryBus();
@@ -198,5 +254,54 @@ test('an idle relay still moves its slot, with heartbeats, while only other tabl
     assert.deepEqual(bus.events, [], 'a heartbeat publishes nothing');
   } finally {
     await relay.stop();
+  }
+});
+
+// Postgres asks a reader for a reply once it hasn't heard from it for half of wal_sender_timeout (60 s
+// by default), and drops a reader that stays silent for all of it. This test lowers it to 2 s. The relay
+// reads nothing while it publishes (flow control), so a keepalive meets a write still waiting to be
+// published only when both arrive in one read, which heldNetwork arranges.
+const KEEPALIVE_TIMEOUT_MS = 2_000;
+
+test('the relay answers keepalives in time, and only with a position it has published', { skip, timeout: 30_000 }, async () => {
+  const bus = memoryBus();
+  const store = createPgStore(pool, { outbox: true });
+  const network = await heldNetwork(url);
+  // No heartbeats, so only the relay's answers to Postgres's keepalives keep it connected while idle.
+  const options = { connectionString: network.url(`-c wal_sender_timeout=${KEEPALIVE_TIMEOUT_MS}`), heartbeatMs: 0 };
+  let relay = newRelay(bus, options);
+  try {
+    await relay.start();
+    // Once the relay acknowledges a write, Postgres has just heard from it, so it asks again a second later.
+    const start = await currentLsn();
+    await store.create({ title: 'Before', body: '', ownerId: ADA.id });
+    await until(() => confirmedBeyond(start), 'the relay to acknowledge the first write');
+    bus.events.length = 0; // the first write, and anything a failed earlier test left
+    // The network holds what Postgres sends: a write, then the question.
+    network.hold();
+    const beforeHeld = await currentLsn();
+    await store.create({ title: 'Held', body: '', ownerId: ADA.id });
+    await until(() => network.heard(asksForReply), 'Postgres to ask the relay for a reply (is wal_sender_timeout lowered on its connection?)', KEEPALIVE_TIMEOUT_MS);
+    // Both arrive in one read: the relay answers before it publishes the write, and the publish fails.
+    bus.failNext = 500;
+    network.release();
+    await until(() => relay.failure() !== null, 'the relay to stop on the failed publish');
+    await relay.stop();
+    assert.equal(await confirmedBeyond(beforeHeld), false,
+      'the relay answered a keepalive with a position past a write it had not published, so Postgres will not send that write again');
+
+    // Started again, the relay gets the failed write, then stays connected with nothing to acknowledge.
+    relay = newRelay(bus, options);
+    await relay.start();
+    await until(() => bus.events.length >= 1, 'the held write, sent again');
+    assert.deepEqual(bus.events.map((e) => e.note.title), ['Held'], 'the failed write, sent again: nothing was lost');
+    const pid = await slotPid();
+    await sleep(KEEPALIVE_TIMEOUT_MS * 1.5);
+    assert.equal(relay.failure()?.message ?? null, null,
+      'Postgres dropped the idle relay: it must answer a keepalive that asks for a reply within wal_sender_timeout');
+    assert.equal(await slotPid(), pid, 'the same connection still reads the slot');
+  } finally {
+    await relay.stop();
+    await network.close();
   }
 });

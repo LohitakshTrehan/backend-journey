@@ -14,9 +14,10 @@ const ownerOf = (scope = {}) => {
 export function createPgStore(pool) {
   async function inTransaction(fn) {
     const client = await pool.connect();
+    let failed; // with the error, the pool closes this connection instead of lending it out again
     try { await client.query('BEGIN'); const result = await fn(client); await client.query('COMMIT'); return result; }
-    catch (err) { await client.query('ROLLBACK'); throw err; }
-    finally { client.release(); }
+    catch (err) { failed = err; await client.query('ROLLBACK').catch(() => {}); throw err; } // a failed ROLLBACK mustn't hide err
+    finally { client.release(failed); }
   }
   async function setTags(client, noteId, tags) {
     await client.query('DELETE FROM note_tags WHERE note_id = $1', [noteId]);

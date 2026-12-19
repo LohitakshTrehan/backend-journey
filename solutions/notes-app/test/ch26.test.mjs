@@ -77,6 +77,20 @@ function memoryBus() {
   };
 }
 
+// Runs fn, and returns, for each client given back to pool meanwhile, whether it came back with an
+// error: true for client.release(err), which makes the pool close that connection, false for release().
+async function releasedWithError(pool, fn) {
+  const released = [];
+  const record = (err) => released.push(Boolean(err));
+  pool.on('release', record);
+  try {
+    await fn();
+  } finally {
+    pool.off('release', record);
+  }
+  return released;
+}
+
 // Lines up two concurrent calls at one stage of applyEvent: each waits there for the other, for up
 // to waitMs. Code that locks correctly never lets the second one reach the stage while the first
 // is there, so the first goes on alone once waitMs has passed.
@@ -223,10 +237,12 @@ test('a failed publish marks nothing, and the next run publishes the same events
   const bus = memoryBus();
   const relay = createPollingRelay({ pool, bus, log: () => {} });
   bus.failNext = true;
-  await assert.rejects(relay.runOnce(), /bus is down/);
+  const failed = await releasedWithError(pool, () => assert.rejects(relay.runOnce(), /bus is down/));
   assert.ok((await outboxRows()).every((r) => r.published_at === null), 'nothing marked after the failure');
   assert.equal(await relayLockFree(), true, 'the failed run rolled back, and let go of the relay lock');
-  assert.equal(await relay.runOnce(), 2);
+  assert.deepEqual(failed, [true], 'the failed run gives its client back with the error, client.release(err), so the pool closes that connection instead of lending it out again');
+  const worked = await releasedWithError(pool, async () => assert.equal(await relay.runOnce(), 2));
+  assert.deepEqual(worked, [false], 'a run that worked gives its client back with no error, client.release(), so the pool can lend it out again');
   assert.deepEqual(bus.events.map((e) => e.note.title), ['One', 'Two']);
 });
 
@@ -280,7 +296,8 @@ test('applyEvent applies each event once, however often it arrives', async () =>
   await reset();
   const n = randomUUID();
   const e = event(10, 'note.created', n, ['a', 'b']);
-  assert.equal(await applyEvent(historyPool, e), 'applied');
+  const worked = await releasedWithError(historyPool, async () => assert.equal(await applyEvent(historyPool, e), 'applied'));
+  assert.deepEqual(worked, [false], 'an event that applied gives its client back with no error, client.release(), so the pool can lend it out again');
   assert.equal(await applyEvent(historyPool, e), 'duplicate');
   assert.equal(await applyEvent(historyPool, { ...e }), 'duplicate');
   assert.deepEqual(await tagCounts(historyPool, ADA.id), [{ tag: 'a', count: 1 }, { tag: 'b', count: 1 }]);
@@ -289,7 +306,8 @@ test('applyEvent applies each event once, however often it arrives', async () =>
   // A failure partway through rolls the whole event back, the version included, so a retry applies it.
   const m = randomUUID();
   const fails = async (stage) => { if (stage === 'read') throw new Error('crashed after the version'); };
-  await assert.rejects(applyEvent(historyPool, event(20, 'note.created', m, ['c']), { hook: fails }), /crashed/);
+  const failed = await releasedWithError(historyPool, () => assert.rejects(applyEvent(historyPool, event(20, 'note.created', m, ['c']), { hook: fails }), /crashed/));
+  assert.deepEqual(failed, [true], 'a failed event gives its client back with the error, client.release(err), so the pool closes that connection instead of lending it out again');
   assert.equal(await applyEvent(historyPool, event(20, 'note.created', m, ['c'])), 'applied', 'the retry is not taken for a duplicate');
   assert.deepEqual(await tagCounts(historyPool, ADA.id), [{ tag: 'a', count: 1 }, { tag: 'b', count: 1 }, { tag: 'c', count: 1 }]);
 });

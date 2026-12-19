@@ -14,6 +14,7 @@ export function createPollingRelay({ pool, bus, batchSize = 100, intervalMs = 10
   // one transaction: a crash in between publishes the batch again (at-least-once), never loses it.
   async function runOnce() {
     const client = await pool.connect();
+    let failed;
     try {
       await client.query('BEGIN');
       const { rows: [{ locked }] } = await client.query('SELECT pg_try_advisory_xact_lock($1) AS locked', [RELAY_LOCK]);
@@ -29,10 +30,11 @@ export function createPollingRelay({ pool, bus, batchSize = 100, intervalMs = 10
       await client.query('COMMIT');
       return rows.length;
     } catch (err) {
-      await client.query('ROLLBACK').catch(() => {});
+      failed = err;
+      await client.query('ROLLBACK').catch(() => {}); // a failed ROLLBACK mustn't hide err
       throw err;
     } finally {
-      client.release();
+      client.release(failed); // with the error, the pool closes the connection instead of lending it out again
     }
   }
 

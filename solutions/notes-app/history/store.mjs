@@ -18,6 +18,7 @@ export async function applyEvent(pool, event, { hook = async () => {} } = {}) {
   const eventId = BigInt(event.id);
   const tags = event.note?.tags ?? [];
   const client = await pool.connect();
+  let failed;
   try {
     await client.query('BEGIN');
     // The event id is the idempotency key: a second copy of the event inserts nothing.
@@ -60,10 +61,11 @@ export async function applyEvent(pool, event, { hook = async () => {} } = {}) {
     await client.query('COMMIT');
     return 'applied';
   } catch (err) {
-    await client.query('ROLLBACK').catch(() => {});
+    failed = err;
+    await client.query('ROLLBACK').catch(() => {}); // a failed ROLLBACK mustn't hide err
     throw err;
   } finally {
-    client.release();
+    client.release(failed); // with the error, the pool closes the connection instead of lending it out again
   }
 }
 

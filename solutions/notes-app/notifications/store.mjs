@@ -199,6 +199,7 @@ export function createNotificationStore(pool) {
     async redrive(userId, eventId, channel, now) {
       if (!Object.hasOwn(ADDRESS, channel)) return { redriven: false, reason: 'no such dead letter' };
       const client = await pool.connect();
+      let failed;
       try {
         await client.query('BEGIN');
         const { rows } = await client.query(
@@ -232,10 +233,11 @@ export function createNotificationStore(pool) {
         await client.query('COMMIT');
         return reason ? { redriven: false, reason } : { redriven: true };
       } catch (err) {
-        await client.query('ROLLBACK');
+        failed = err;
+        await client.query('ROLLBACK').catch(() => {}); // a failed ROLLBACK mustn't hide err
         throw err;
       } finally {
-        client.release();
+        client.release(failed); // with the error, the pool closes the connection instead of lending it out again
       }
     },
   };
