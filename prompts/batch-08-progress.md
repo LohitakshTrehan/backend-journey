@@ -25,7 +25,7 @@ The session writing batch 8 (`prompts/batch-08.md`) keeps this file current, so 
 - [x] Chapter 44 (doc, starter, reference, export, ERRATA, CLAUDE.md)
 - [x] Part V page and every index
 - [x] Reviews: one technical reviewer per chapter and one reading reviewer; every finding reproduced and fixed, ERRATA rows written, accepted mutants rerun until only equivalents pass (all committed)
-- [ ] Final report to the owner
+- [x] Final report to the owner
 
 ## Review fix queue (2026-12-19, evening)
 
