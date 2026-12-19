@@ -7,8 +7,10 @@
 // Give the corpus an account of its own (sign up corpus@example.com like any user): it keeps your own
 // notes out of the corpus, and out of any eval that sends passages to a hosted model.
 //
-// The chunks are notes tagged `corpus`; a chunk's id comes from its file and position, so the same chunk
-// keeps its id from one run to the next, and its title is its heading path, as a citation shows it.
+// The chunks are notes tagged `corpus`; a chunk's id comes from its owner, file and position, so the same
+// chunk keeps its id from one run to the next, and its title is its heading path, as a citation shows it.
+// Ingest owns every note tagged `corpus` in the account: one it didn't make is deleted as gone from the
+// files, another reason to give the corpus an account of its own.
 import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -27,16 +29,19 @@ export function uuidFrom(name) {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-// The notes for a list of { source, text } documents: [{ id, title, body, source, index }].
-export function chunkDocuments(documents, { maxWords = 200, overlap = 40 } = {}) {
+// The notes for a list of { source, text } documents, for one owner: [{ id, title, body, source, index }].
+// A chunk's id comes from its owner, file and position, so two accounts can each hold the corpus.
+export function chunkDocuments(documents, { ownerId, maxWords = 200, overlap = 40 } = {}) {
+  if (!ownerId) throw new TypeError('chunkDocuments needs the ownerId the chunks belong to');
+  const cut = (s, n) => [...s].slice(0, n).join(''); // by characters, so an emoji is never split
   const notes = [];
   for (const { source, text } of documents) {
     for (const chunk of chunkByHeading(text, { maxWords, overlap })) {
       const heading = chunk.path.length ? chunk.path.join(' › ') : path.basename(source);
       notes.push({
-        id: uuidFrom(`${source}#${chunk.index}`),
-        title: heading.length > MAX_TITLE ? `${heading.slice(0, MAX_TITLE - 1)}…` : heading,
-        body: chunk.text.slice(0, MAX_BODY),
+        id: uuidFrom(`${ownerId}:${source}#${chunk.index}`),
+        title: [...heading].length > MAX_TITLE ? `${cut(heading, MAX_TITLE - 1)}…` : heading,
+        body: cut(chunk.text, MAX_BODY),
         source,
         index: chunk.index,
       });
@@ -47,7 +52,7 @@ export function chunkDocuments(documents, { maxWords = 200, overlap = 40 } = {})
 
 // Brings ownerId's corpus notes in line with the documents. Returns the counts.
 export async function ingestDocuments({ store, ownerId, documents, maxWords, overlap, log = () => {} }) {
-  const wanted = chunkDocuments(documents, { maxWords, overlap });
+  const wanted = chunkDocuments(documents, { ownerId, maxWords, overlap });
   const counts = { created: 0, updated: 0, unchanged: 0, deleted: 0, chunks: wanted.length };
   for (const note of wanted) {
     const existing = await store.get(note.id, { ownerId });

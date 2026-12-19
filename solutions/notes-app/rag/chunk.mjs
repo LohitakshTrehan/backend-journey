@@ -4,13 +4,14 @@
 
 const WORD = /\S+/g;
 
-// Fixed-size chunks of `size` words, each starting `size - overlap` words after the one before, so the
+// Fixed-size chunks of `size` words (a word is a run of characters other than white space, so digits
+// and punctuation belong to it), each starting `size - overlap` words after the one before, so the
 // last `overlap` words of one chunk are also the first of the next. A chunk's text is the original
 // text from its first word's first character to its last word's last character, so the line breaks
 // and spaces inside it are kept. Returns [{ text, start, end }], where start and end count words (end
 // not included). The last chunk ends at the last word, and no chunk starts after the one before has
-// reached the end. Text with no words gives []. Throws a RangeError unless size is a whole number of
-// at least 1, and overlap a whole number from 0 to size - 1.
+// reached the end. Text with no words gives []. Throws a RangeError, before it looks at the text, unless
+// size is a whole number of at least 1, and overlap a whole number from 0 to size - 1.
 //
 // TODO (Step 1).
 export function chunkFixed(text, { size = 200, overlap = 40 } = {}) {

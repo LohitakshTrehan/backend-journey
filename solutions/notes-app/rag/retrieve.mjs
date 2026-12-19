@@ -3,15 +3,25 @@
 // services that Chapter 26's events already keep up to date.
 import { hybridSearch } from '../vectors/hybrid.mjs';
 
+// A note's text cut to its first maxBytes bytes of UTF-8, at a word, with " ..." after it. The corpus's
+// chunks are short, but an ordinary note can run to 10,000 characters: whole, it would never fit the
+// prompt's budget, and selectEvidence would stop at it. Hard problem 4 picks a better part of it.
+export function excerpt(text, maxBytes = 3000) {
+  if (Buffer.byteLength(text) <= maxBytes) return text;
+  const cut = Buffer.from(text).subarray(0, maxBytes).toString('utf8').replace(/\uFFFD+$/, ''); // a character cut in two
+  const lastSpace = cut.search(/\s\S*$/); // end at a word, if there's a word break to end at
+  return `${(lastSpace > 0 ? cut.slice(0, lastSpace) : cut).trimEnd()} ...`;
+}
+
 // Returns retrieve({ ownerId, q }), which resolves to up to `candidates` passages, best first:
-// [{ noteId, title, text, fused, keywordRank, semanticRank }]. A note deleted since it was indexed is
-// left out.
-export function createRetriever({ searchPool, vectorsPool, embedder, store, candidates = 20, efSearch = 40 }) {
+// [{ noteId, title, text, fused, keywordRank, semanticRank }], each text cut by excerpt. A note deleted
+// since it was indexed is left out.
+export function createRetriever({ searchPool, vectorsPool, embedder, store, candidates = 20, efSearch = 40, maxBytes = 3000 }) {
   return async function retrieve({ ownerId, q }) {
     const { results } = await hybridSearch({ searchPool, vectorsPool, embedder, ownerId, q, limit: candidates, candidates: Math.max(50, candidates), efSearch });
     const notes = await Promise.all(results.map((r) => store.get(r.noteId, { ownerId })));
     return results.flatMap((r, i) => (notes[i]
-      ? [{ noteId: r.noteId, title: notes[i].title, text: notes[i].body, fused: r.score, keywordRank: r.keywordRank, semanticRank: r.semanticRank }]
+      ? [{ noteId: r.noteId, title: notes[i].title, text: excerpt(notes[i].body, maxBytes), fused: r.score, keywordRank: r.keywordRank, semanticRank: r.semanticRank }]
       : []));
   };
 }
