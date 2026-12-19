@@ -52,7 +52,8 @@ This folder is a Markdown snapshot of the living book at https://claude.ai/artif
   39. [Leading a design at Google: design docs, reviews and drills](part-4-system-design/39-leading-a-design-at-google.md)
 - [Part V · AI engineering](part-5-ai-engineering/README.md)
   40. [How LLMs work, for engineers: tokens, context windows and sampling](part-5-ai-engineering/40-how-llms-work.md)
+  41. [Calling models from a backend: streaming, retries, cancellation and budgets](part-5-ai-engineering/41-calling-models-from-a-backend.md)
 
-Chapters 41 to 60 are not written yet. [Start here](00-start-here.md) lists them all.
+Chapters 42 to 60 are not written yet. [Start here](00-start-here.md) lists them all.
 
 Known gaps and corrections: [ERRATA.md](ERRATA.md).

@@ -124,4 +124,10 @@ docker compose -f compose.media.yaml up -d --wait
 cp -R starters/ch38/. notes-app/
 ```
 
+**Chapter 41** adds `models/` (a small interface to Ollama, Gemini and a fake model, with the stream parsers you write), `ai/` (the ask route, its budget and cost), migration `007_ai_usage.sql`, `public/ask.html`, the tests and the fake model server they run against. You add the `ai` option to `app.mjs` and the route's lines to `server.mjs`, as the chapter shows. It needs no new packages; its tests need Postgres, and never a real model:
+
+```bash
+cp -R starters/ch41/. notes-app/
+```
+
 Each chapter in the book says which of these files are complete and which you finish.

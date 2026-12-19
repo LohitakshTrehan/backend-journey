@@ -53,6 +53,7 @@ DIAGRAMS = {
     'A circuit breaker has three states': 'ch38-breaker.png',
     'Every editor of a note talks to its one owner': 'ch39-shared-notes.png',
     'Each new token runs the model again': 'ch40-loop.png',
+    'No retry once a token has reached the browser': 'ch41-ask.png',
 }
 
 
@@ -162,6 +163,7 @@ LINKS = {
     'part-5-ai-engineering/README.md': [
         (f'| {name} |', f'| [{name}]({file}) |') for name, file in [
             ('40 \u00b7 How LLMs work', '40-how-llms-work.md'),
+            ('41 \u00b7 Calling models from a backend', '41-calling-models-from-a-backend.md'),
         ]
     ],
 }
