@@ -54,7 +54,7 @@ A good start is the dependency's own latency, measured over a long period: pick 
 
 A timeout frees the caller, not the work. When `withTimeout` gives up, the query or HTTP request it started may still be running, and holding a connection. Pass the timeout's `AbortSignal` on to anything that accepts one, such as `fetch`, so the work stops too.
 
-A database driver has timeouts of its own, and each covers a different wait. node-postgres has three:
+A database driver has timeouts of its own, and each covers a different wait. node-postgres has three that matter for a hang:
 
 **A connection timeout** (`connectionTimeoutMillis`). Example: give up when a new connection hasn't finished signing in within a second, or no pooled connection comes free within a second.
 
@@ -71,7 +71,7 @@ A database driver has timeouts of its own, and each covers a different wait. nod
 - Pros: Postgres stops the work and lets go of its locks.
 - Cons: it needs Postgres to answer. A database that hangs, or a network that drops its replies, never delivers the cancellation.
 
-For a hang, the first two are the ones that work, and Step 10 uses both. Hard problem 3 adds the third, for a query that's slow rather than unanswered.
+For a hang, the first two are the ones that work, and Step 10 uses both. Hard problem 3 adds the third, for a query that's slow rather than unanswered. node-postgres passes two more of Postgres's own settings. `lock_timeout` cancels a wait for a lock, and Hard problem 3 weighs it against `statement_timeout`. `idle_in_transaction_session_timeout` ends a session left idle inside an open transaction, such as one whose code never sent `COMMIT`. Postgres enforces both, so neither ends the app's wait when Postgres's answers don't arrive.
 
 ## Retries, and a budget for them
 
@@ -161,7 +161,7 @@ The notes app's SLO lives in `slo/notes-app.md`: availability at 99.9%, and 99% 
 - Pros: easy to explain as time, and every window counts the same.
 - Cons: a window just over the threshold counts as fully bad, and the result depends on the window's length.
 
-Where you measure matters too. The app's own metrics, the lab's choice, miss requests that never reached the app, such as nginx being down. A load balancer's logs catch those, and a prober that calls the app from outside catches DNS and network failures as well (Hard problem 4). The app's metrics also count a request the client gave up on as good: it got no status, and most such requests come from people who navigated away, which is no failure of the app. So a Postgres that hangs, the slow dependency this chapter began with, makes no 5xx at all, and the page never fires (Step 10 measures it). The latency SLI (Hard problem 2) misses that hang too: the requests are stuck in sign-in, before Express picks their route, so they carry no `http.route` label. What turns a hang into errors the SLO counts is the app's own deadline on Postgres, this chapter's first pattern; a prober from outside sees it too.
+Where you measure matters too. The app's own metrics, the lab's choice, miss requests that never reached the app, such as nginx being down. A load balancer's logs catch those, and a prober that calls the app from outside catches DNS and network failures as well (Hard problem 4). The app's metrics also count a request the client gave up on as good: it got no status, and most such requests come from people who navigated away, which is no failure of the app. So a Postgres that hangs, the kind of slow dependency this chapter began with, makes no 5xx at all, and the page never fires (Step 10 measures it). The latency SLI (Hard problem 2) misses that hang too: the requests are stuck in sign-in, before Express picks their route, so they carry no `http.route` label. What turns a hang into errors the SLO counts is the app's own deadline on Postgres, this chapter's first pattern; a prober from outside sees it too.
 
 A health check is the app measuring itself, and it has a choice of its own. **A shallow check,** the notes app's: `/health` answers as long as the process serves HTTP, and asks no dependency. Example: Chapter 13's Compose health check, which marks a copy unhealthy when it stops answering.
 
@@ -275,7 +275,8 @@ node --test test/ch38.test.mjs
 
 The starter has these files:
 
-- `resilience.mjs`: `withTimeout`, `createRetryBudget`, `createCircuitBreaker` and `createBulkhead`, which you write; `ResilienceError`, `isRetryable` and `resilient`, complete; and `guard-postgres.mjs`: `postgresTimeouts`, which you write, and `ClosingClient`, complete
+- `resilience.mjs`: `withTimeout`, `createRetryBudget`, `createCircuitBreaker` and `createBulkhead`, which you write; `ResilienceError`, `isRetryable` and `resilient`, complete
+- `guard-postgres.mjs`: `postgresTimeouts`, which you write, and `ClosingClient`, complete
 - `slo.mjs`: `errorBudget`, `burnRate` and `createSloMonitor`, which you write; `BURN_RATE_ALERTS`, complete
 - `deploy/slo-rules.yaml`: the error ratios, complete, and the alerts, which you write
 - `guard-redis.mjs`, `gameday.mjs`, `compose.gameday.yaml`, `deploy/slo-rules.test.yaml`, `deploy/toxiproxy.json`, `deploy/prometheus-gameday.yaml`, `slo/notes-app.md`, `postmortems/TEMPLATE.md` and `postmortems/check.mjs`: complete
@@ -529,11 +530,11 @@ Copy `postmortems/TEMPLATE.md` to `postmortems/<date>-postgres-down.md`, fill it
 node postmortems/check.mjs postmortems/<date>-postgres-down.md
 ```
 
-It passes when every section is there, the timeline's times are in order and agree with your time to detect and to mitigate, the impact has numbers, there are at least three typed and owned action items, and none of the phrases it knows as blame appear. No placeholder from the template may be left either. A list of words can't judge every sentence, so the review does the rest; and it flags "should have" even about a system: say what the system did, and what it will do. Keep the stack running for Step 10.
+It passes when every section is there, the timeline's times are in order and agree with your time to detect and to mitigate, the impact has numbers, there are at least three typed and owned action items, and none of the phrases it knows as blame appear. No placeholder from the template may be left either. A list of words can't judge every sentence, so the review does the rest; and it flags "should have" even about a system: say what the system did, and what it will do. Keep the stack running for Step 10, or start it again then with the `up` command above: Prometheus loads your rules as it starts, and Step 10 needs nothing else from this run.
 
 ### Step 10: a database that hangs
 
-Postgres can also fail without refusing anything: a stuck disk, or a network that drops its replies, leaves every connection open and silent. The game day's third scenario does that for two minutes. It adds toxiproxy's `timeout` toxic with a timeout of 0, which holds everything Postgres sends back until the toxic is removed: new connections never finish signing in, and queries get no answer. Wait until the page from Step 9 has stopped, about 30 minutes after its recovery, then run it on the app as it is:
+Postgres can also fail without refusing anything: a stuck disk, or a network that drops its replies, leaves every connection open and silent. The game day's third scenario does that for two minutes. It adds toxiproxy's `timeout` toxic with a timeout of 0, which drops everything Postgres sends back while it's in place: new connections never finish signing in, and queries get no answer. Removing it closes every connection that was open through it, so no late answer arrives, as one can when a real network stalls and then recovers. Wait until the page from Step 9 has stopped, about 30 minutes after its recovery, then run it on the app as it is:
 
 ```bash
 node gameday.mjs postgres-hang
@@ -555,7 +556,7 @@ export function postgresTimeouts(ms) {
 }
 ```
 
-Which of node-postgres's options does each wait need? The lesson's three kinds of database timeout say. `ClosingClient`, complete in the same file, handles what a client-side timeout leaves behind. node-postgres gives up on the caller's side only. The query was sent, so Postgres may still run it, or run it once the hang ends, and the connection waits for its answer before it sends anything else. So every later query on that connection waits out a deadline of its own, such as the store's `ROLLBACK` after a `BEGIN` that timed out. On a fake Postgres that never answered, the store's transaction failed after 400 ms, with a deadline of 200 ms. And a late `BEGIN` can leave a transaction open. Code that gives the client back with the error, as Chapter 4's `inTransaction` does, has the pool close it. A client released without the error goes back to the pool, and the next request's writes run inside the stale transaction, to be rolled back when the connection closes. In a run on a real Postgres behind a proxy that held its answers, with an `inTransaction` that released without the error, an `INSERT` after the hang reported one row and left none. `ClosingClient` closes a connection the moment one of its queries times out, however it's given back: what was queued on it fails at once, Postgres rolls back what it held, and the pool opens a new one.
+Which of node-postgres's options does each wait need? The lesson's three kinds of database timeout say. `ClosingClient`, complete in the same file, handles what a client-side timeout leaves behind. node-postgres gives up on the caller's side only. The query was sent, so Postgres may still run it, or run it once the hang ends, and the connection waits for its answer before it sends anything else. So every later query on that connection waits out a deadline of its own, such as the store's `ROLLBACK` after a `BEGIN` that timed out. On a fake Postgres that never answered, the store's transaction failed after 400 ms, with a deadline of 200 ms. And a late `BEGIN` can leave a transaction open. Code that gives the client back with the error, as Chapter 4's `inTransaction` does, has the pool close it. A client released without the error goes back to the pool, and the next caller's statements run inside the stale transaction. A single statement, such as the `INSERT` of a new session at sign-in, reports its row, but nothing commits it: unless a later caller's `COMMIT` does, the connection's close rolls it back. That later caller gets Postgres's warning `there is already a transaction in progress` at its `BEGIN`; its `COMMIT` saves the stale writes with its own, and its `ROLLBACK` throws them all away. In a run on a real Postgres behind a proxy that held its answers, with an `inTransaction` that released without the error, an `INSERT` after the hang reported one row and left none. `ClosingClient` closes a connection the moment one of its queries times out, however it's given back: what was queued on it fails at once, Postgres rolls back what it held, and the pool opens a new one.
 
 <details><summary>Hint 1: the options</summary>
 
@@ -580,7 +581,7 @@ import { postgresTimeouts } from './guard-postgres.mjs';
 const pool = new pg.Pool({ connectionString: config.databaseUrl, ...postgresTimeouts(Number(process.env.DB_TIMEOUT_MS ?? 0)) });
 ```
 
-After this step, all 20 tests pass. The last one runs two fake Postgres servers, one that never answers and one that answers the sign-in and then nothing. It checks that a connection whose query timed out is closed at once, so a `ROLLBACK` after it fails without waiting out a second deadline, and starts `server.mjs` itself, with and without `DB_TIMEOUT_MS`.
+After this step, all 20 tests pass. The last one runs two fake Postgres servers, one that never answers and one that answers the sign-in and then nothing. It checks the exact options `postgresTimeouts` returns, and that a connection whose query timed out is closed at once, so a `ROLLBACK` after it fails without waiting out a second deadline. Then it starts `server.mjs` itself, with and without `DB_TIMEOUT_MS`, and watches the one without for 3 seconds.
 
 `compose.gameday.yaml` sets `DB_TIMEOUT_MS` to 1000, a second. A query here takes a millisecond or two, so a second is far above the 99.9th percentile the lesson suggests starting from, and it still ends a request in about a second instead of whenever the client gives up. `/health` still asks nothing of Postgres, for the reasons the lesson gives. Rebuild the app, and run the hang again:
 
@@ -590,7 +591,7 @@ node gameday.mjs postgres-hang
 curl -s localhost:9090/api/v1/alerts
 ```
 
-Here, every read during the hang failed in about a second (p50 1,002 ms, p99 1,004 to 1,005 ms), each with a 500 the SLO counts. The script's report showed the page firing 30 seconds after the cut, and Prometheus gave its `activeAt` as 26 seconds after it. Once the toxic was removed, reads succeeded again within a second, with no restart. Stop the stack with `docker compose -f compose.yaml -f compose.gameday.yaml down` when you're done.
+Here, every read during the hang failed in about a second (p50 1,002 ms, p99 1,003 to 1,005 ms), each with a 500 the SLO counts. The script's report showed the page firing 30 seconds after the cut, and Prometheus gave its `activeAt` as 26 seconds after it. Once the toxic was removed, reads succeeded again within a second, with no restart: removing it closed the connections open through it, and the pool opened new ones. Two reads failed in the 10 seconds after it, then none. Stop the stack with `docker compose -f compose.yaml -f compose.gameday.yaml down` when you're done.
 
 ## Break it
 
@@ -659,11 +660,17 @@ The bad events are the requests slower than 250 ms: the count minus the 0.25 buc
 
 </details>
 
-**3. A query that's slow, not unanswered.** `DB_TIMEOUT_MS` gives up on the app's side only. A query that waits on a lock goes on waiting in Postgres after the app closed its connection, and keeps its server process. During `redis-slow`'s steady traffic, hold a lock from `psql` for two minutes (`BEGIN; LOCK TABLE sessions;`, then `ROLLBACK`), and count the server processes waiting, with `wait_event_type = 'Lock'` in `pg_stat_activity`. Then add a `statement_timeout` a little below the app's deadline, so Postgres ends the wait itself. Done when, during the lock, the waiting processes stay at or below the pools' total size, every request fails within a second, and the app recovers by itself when the lock is released.
+**3. A query that's slow, not unanswered.** `DB_TIMEOUT_MS` gives up on the app's side only. A query that waits on a lock goes on waiting in Postgres after the app closed its connection, and keeps its server process. During `redis-slow`'s steady traffic, hold a lock from `psql` for two minutes (`BEGIN; LOCK TABLE sessions;`, then `ROLLBACK`), and count the server processes waiting, with `wait_event_type = 'Lock'` in `pg_stat_activity`. Then add a `statement_timeout` a little below the app's deadline, so Postgres ends the wait itself. Add it beside `postgresTimeouts` in `server.mjs`: Step 10's test checks that `postgresTimeouts` returns its three options and nothing else. Done when, during the lock, the waiting processes stay at or below the pools' total size, every request fails within a second, and the app recovers by itself when the lock is released.
 
 <details><summary>Answer</summary>
 
-With the app's deadline alone, each request's query times out in the app, which closes the connection, while its server process goes on waiting for the lock: Postgres notices a closed connection only when it next reads from it or writes to it. In a run with a pool of 3 and a 300 ms deadline, 36 queries left 36 processes waiting. At 40 requests a second they would reach `max_connections` (100 by default) within seconds, and Postgres would then refuse new connections, whoever opened them. With `statement_timeout` at 250 ms, the same 36 queries failed with `canceling statement due to statement timeout`, and no process was left waiting.
+With the app's deadline alone, each request's query times out in the app, which closes the connection, while its server process goes on waiting for the lock: by default, Postgres notices a closed connection only when it next reads from it or writes to it. In a run with a pool of 3 and a 300 ms deadline, 36 queries left 36 processes waiting. At 40 requests a second they would reach `max_connections` (100 by default) within seconds, and Postgres would then refuse new connections, whoever opened them. With `statement_timeout` at 250 ms, the same 36 queries failed with `canceling statement due to statement timeout`, and no process was left waiting.
+
+Two other settings end the wait too, and the same run tried each:
+- **`lock_timeout`**, such as 250 ms: Postgres cancels a statement that waits longer than that for any one lock. The 36 queries failed with `canceling statement due to lock timeout`, and no process was left waiting. It limits only the wait, never the work, which suits a migration: an `ALTER TABLE` that can't get its lock soon gives up, instead of making every later query queue behind it, yet may run for minutes once it has the lock. But in a request with a deadline, a statement that's slow for another reason, such as a scan of a big table, runs on after the app gave up. And the limit applies to each lock separately, so a statement that waits for several locks can wait several times as long.
+- **`client_connection_check_interval`** (Postgres 14 and later), such as 100 ms: while a query runs, its server process checks that often whether its client has closed the connection, and ends the query if so. The 36 queries failed at the app's deadline, and at most 6 processes waited at once, against 3 with `statement_timeout`. It ends every query the app gave up on, whatever it waits for, with no second deadline to keep below the app's. But each wait lasts the app's whole deadline and up to one interval more. It works only where the operating system reports a closed socket (Linux, macOS, illumos and the BSDs). A client that vanished without closing, such as a machine that lost power, is noticed only when TCP's keepalives give up. node-postgres has no option for it: set it for the app's role with `ALTER ROLE`, or in the pool's `options` as `-c client_connection_check_interval=100`.
+
+The problem asks for `statement_timeout` because the app gives up at its deadline anyway. A statement still running after that is wasted, whatever it waits for, and a `statement_timeout` a little below the deadline ends every one of them, with Postgres's own error to log. Once it's set, `lock_timeout` adds something only at a lower value, and `client_connection_check_interval` is a good backstop for a statement allowed to run longer, such as a report whose client crashed while it ran.
 
 </details>
 
