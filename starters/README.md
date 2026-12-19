@@ -144,4 +144,10 @@ cd notes-app
 npm install @huggingface/transformers@4.3.2
 ```
 
+**Chapter 44** adds `evals/`: an eval set of 53 questions about the book with gold passages, the metrics, Cohen's kappa, a judge, a regression gate, and the scripts that run the eval, label answers by hand and calibrate the judge. It changes no earlier file and needs no new package; its 10 tests need no database or model:
+
+```bash
+cp -R starters/ch44/. notes-app/
+```
+
 Each chapter in the book says which of these files are complete and which you finish.
