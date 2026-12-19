@@ -10,8 +10,8 @@ My path from frontend engineer to owning features across the whole stack: backen
 ```
 book/            the book, one Markdown file per chapter, plus its diagrams
 labs/            standalone labs, one folder per chapter (Chapters 1, 2, 14, 16 to 25, 29 to 31, 33 to 35, 37, 39 and 40)
-notes-app/       the app that grows from Chapter 3 on: Parts I and II, Chapter 15 (in Go) and Chapters 26 to 28, 32, 35, 36, 38 and 41
-starters/        files to add to notes-app when you reach Chapters 4 to 13, 15, 26 to 28, 32, 35, 36, 38 and 41
+notes-app/       the app that grows from Chapter 3 on: Parts I and II, Chapter 15 (in Go) and Chapters 26 to 28, 32, 35, 36, 38, 41 and 42
+starters/        files to add to notes-app when you reach Chapters 4 to 13, 15, 26 to 28, 32, 35, 36, 38, 41 and 42
 notes/           your write-ups (ch01.md, ch02.md, ...) and your L6 work log
 tools/           scripts that export the living book to book/ and check it (you don't need them)
 ```
@@ -26,7 +26,7 @@ tools/           scripts that export the living book to book/ and check it (you 
 
 ## Progress
 
-Chapters 1 to 41 are written: tick a chapter's box when you finish it. Chapters 42 to 60 (the rest of Part V, then Parts VI and VII) come later; [Start here](book/00-start-here.md) lists them all.
+Chapters 1 to 42 are written: tick a chapter's box when you finish it. Chapters 43 to 60 (the rest of Part V, then Parts VI and VII) come later; [Start here](book/00-start-here.md) lists them all.
 
 ## Part I progress
 
@@ -83,3 +83,4 @@ Chapters 1 to 41 are written: tick a chapter's box when you finish it. Chapters 
 
 - [ ] 40 · How LLMs work, for engineers: tokens, context windows and sampling
 - [ ] 41 · Calling models from a backend: streaming, retries, cancellation and budgets
+- [ ] 42 · Embeddings and vector search: pgvector, HNSW against exact search, and hybrid search

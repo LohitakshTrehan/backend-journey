@@ -130,4 +130,10 @@ cp -R starters/ch38/. notes-app/
 cp -R starters/ch41/. notes-app/
 ```
 
+**Chapter 42** adds `models/embeddings.mjs` (Ollama, Gemini and fake embedders), the `vectors/` service (its own database in pgvector, fed by Chapter 26's events, with semantic and hybrid search on port 8084), `compose.vectors.yaml` (pgvector on port 5442) and the tests. It changes no earlier file and needs no new packages. Seven of its 11 tests need pgvector, and run only with `VECTOR_TESTS=1`:
+
+```bash
+cp -R starters/ch42/. notes-app/
+```
+
 Each chapter in the book says which of these files are complete and which you finish.

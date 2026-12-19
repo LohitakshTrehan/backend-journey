@@ -1,0 +1,18 @@
+# Chapter 42: Postgres with pgvector, for the vectors service, on port 5442.
+#   docker compose -f compose.vectors.yaml up -d --wait
+services:
+  pgvector:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_PASSWORD: dev
+    ports:
+      - "127.0.0.1:5442:5432"
+    volumes:
+      - pgvector-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+volumes:
+  pgvector-data:
