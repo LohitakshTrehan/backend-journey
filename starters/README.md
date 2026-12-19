@@ -136,4 +136,12 @@ cp -R starters/ch41/. notes-app/
 cp -R starters/ch42/. notes-app/
 ```
 
+**Chapter 43** adds the `rag/` module (chunking, re-rankers, evidence, citations, the `POST /ai/ask` route, an ingest script for the book, and a comparison of re-rankers) and its tests. It changes no earlier file; you add the `RAG` lines to `server.mjs`, as the chapter shows. It needs one package, transformers.js, for the cross-encoder. One of its 12 tests needs pgvector, and runs only with `VECTOR_TESTS=1`:
+
+```bash
+cp -R starters/ch43/. notes-app/
+cd notes-app
+npm install @huggingface/transformers@4.3.2
+```
+
 Each chapter in the book says which of these files are complete and which you finish.

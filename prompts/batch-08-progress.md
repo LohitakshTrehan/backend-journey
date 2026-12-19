@@ -21,7 +21,7 @@ The session writing batch 8 (`prompts/batch-08.md`) keeps this file current, so 
 - [x] Chapter 40 (doc, lab, reference, export, ERRATA, CLAUDE.md; Start here waits for the end of the batch)
 - [x] Chapter 41 (doc, starter, reference, export, ERRATA, CLAUDE.md)
 - [x] Chapter 42 (doc, starter, reference, export, ERRATA, CLAUDE.md)
-- [ ] Chapter 43
+- [x] Chapter 43 (doc, starter, reference, export, ERRATA, CLAUDE.md)
 - [ ] Chapter 44
 - [ ] Part V page and every index
 - [ ] Reviews (one technical reviewer per chapter, one reading reviewer), fixes, ERRATA
@@ -29,8 +29,9 @@ The session writing batch 8 (`prompts/batch-08.md`) keeps this file current, so 
 
 ## Ids and facts for the rest of the batch
 
-- Doc tabs: Part V `c299ceb3-62ab` (body `114b7cfd-23ed`, order `b5`), Chapter 40 `6fbb8937-cf1b` (body `5fdafe26-1235`, order `b40`); its loop widget `2331b596-3ba2`. Chapter 41 `45be3bb3-9b3b` (body `ab17c859-79ec`); its widget `c19546a9-f09d`. Chapter 42 `7040ee48-48d5` (body `ec77b58e-6a95`); its HNSW widget `d404d603-4759`. Chapters 41 to 44 get orders `b41` to `b44` under Part V.
+- Doc tabs: Part V `c299ceb3-62ab` (body `114b7cfd-23ed`, order `b5`), Chapter 40 `6fbb8937-cf1b` (body `5fdafe26-1235`, order `b40`); its loop widget `2331b596-3ba2`. Chapter 41 `45be3bb3-9b3b` (body `ab17c859-79ec`); its widget `c19546a9-f09d`. Chapter 42 `7040ee48-48d5` (body `ec77b58e-6a95`); its HNSW widget `d404d603-4759`. Chapter 43 `d5487e0b-10ab` (body `09ce72d8-5478`); its pipeline widget `732a257c-199f`. Chapters 41 to 44 get orders `b41` to `b44` under Part V.
 - AlgoMaster's AI Engineering course (`https://algomaster.io/learn/ai-engineering/<slug>`) replaced its Generative AI and RAG courses; every lesson loaded on 2026-12-19. Start here's rows 40 to 44 still name the old courses: fix them at the end of the batch.
 - Ollama's log shows the sampler chain and prompt truncation (`truncating input prompt`): Qwen3's overlong prompt is cut silently, Gemma's refused with a 400.
 - Gemini's docs: 3.5 Flash and later ignore temperature, top-p and top-k. Prices on 2026-12-19: 2.5 Flash-Lite $0.10/$0.40, 3.8 Flash $0.75/$3.75 (to $1.50/$7.50 on January 1, 2027), Gemini Embedding 001 $0.15 per million.
 - Chapter 42's vector tests: `docker run -d --name pgvector-try -e POSTGRES_PASSWORD=dev -p 127.0.0.1:5442:5432 pgvector/pgvector:pg16` (or the chapter's `compose.vectors.yaml`), then `VECTOR_TESTS=1`. Its book benchmark caches EmbeddingGemma's vectors in `vectors/.bench-cache/`; embedding the 1,993 paragraphs took about 7 minutes on the sandbox CPU.
+- Chapter 43's corpus in the sandbox: databases `rag_exp`, `rag_exp_search` (local Postgres) and `rag_exp_vectors` (pgvector); the comparison's output is in the scratchpad's `exp43/compare.md`. The Docker daemon stops after 2 hours: restart it and `docker start pgvector-try`.

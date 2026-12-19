@@ -54,7 +54,8 @@ This folder is a Markdown snapshot of the living book at https://claude.ai/artif
   40. [How LLMs work, for engineers: tokens, context windows and sampling](part-5-ai-engineering/40-how-llms-work.md)
   41. [Calling models from a backend: streaming, retries, cancellation and budgets](part-5-ai-engineering/41-calling-models-from-a-backend.md)
   42. [Embeddings and vector search: pgvector, HNSW and hybrid search](part-5-ai-engineering/42-embeddings-and-vector-search.md)
+  43. [RAG pipelines: chunks, re-ranking and answers with citations](part-5-ai-engineering/43-rag-pipelines.md)
 
-Chapters 43 to 60 are not written yet. [Start here](00-start-here.md) lists them all.
+Chapters 44 to 60 are not written yet. [Start here](00-start-here.md) lists them all.
 
 Known gaps and corrections: [ERRATA.md](ERRATA.md).

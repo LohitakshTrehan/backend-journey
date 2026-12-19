@@ -55,6 +55,7 @@ DIAGRAMS = {
     'Each new token runs the model again': 'ch40-loop.png',
     'No retry once a token has reached the browser': 'ch41-ask.png',
     'A search drops through the layers': 'ch42-hnsw.png',
+    'A question becomes an answer with checked sources': 'ch43-rag.png',
 }
 
 
@@ -166,6 +167,7 @@ LINKS = {
             ('40 \u00b7 How LLMs work', '40-how-llms-work.md'),
             ('41 \u00b7 Calling models from a backend', '41-calling-models-from-a-backend.md'),
             ('42 \u00b7 Embeddings and vector search', '42-embeddings-and-vector-search.md'),
+            ('43 \u00b7 RAG pipelines', '43-rag-pipelines.md'),
         ]
     ],
 }

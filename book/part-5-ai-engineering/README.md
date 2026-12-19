@@ -9,7 +9,7 @@ It ends when you pitch an AI feature for your own product, built on what the cha
 | [40 · How LLMs work](40-how-llms-work.md) | 7–9 | 50 |
 | [41 · Calling models from a backend](41-calling-models-from-a-backend.md) | 7–9 | 51 |
 | [42 · Embeddings and vector search](42-embeddings-and-vector-search.md) | 8–10 | 52–53 |
-| 43 · RAG pipelines | 8–10 | 54 |
+| [43 · RAG pipelines](43-rag-pipelines.md) | 8–10 | 54 |
 | 44 · Evals | 8–10 | 55 |
 | 45 · Prompting, RAG or fine-tuning? | 6–8 | 56 |
 | 46 · Tool use and agents | 6–8 | 57 |
