@@ -89,6 +89,8 @@ else if (CORPUS === 'book') vectors = await embedAll(await bookParagraphs(), emb
 else throw new Error('CORPUS must be book or synthetic');
 const random = seeded(7);
 const order = vectors.map((v, i) => [random(), i]).sort((a, b) => a[0] - b[0]).map(([, i]) => i);
+// The held-out paragraphs are their own queries, embedded as documents: recall compares exact and HNSW
+// search for the same query vector, so how a query was written doesn't matter here.
 const queries = order.slice(0, QUERIES).map((i) => vectors[i]);
 const stored = order.slice(QUERIES);
 console.error(`${stored.length} vectors stored, ${queries.length} queries, corpus ${CORPUS}`);
@@ -100,8 +102,14 @@ for (let i = 0; i < stored.length; i += 500) {
   await pool.query('INSERT INTO bench_vectors SELECT * FROM unnest($1::int[], $2::text[]::vector[])', [ids, ids.map((id) => toSql(vectors[id]))]);
 }
 let started = performance.now();
-await pool.query('SET maintenance_work_mem = \'512MB\'');
-await pool.query('CREATE INDEX bench_vectors_hnsw ON bench_vectors USING hnsw (embedding vector_cosine_ops) WITH (m = 16, ef_construction = 64)');
+// A SET lasts for its connection only, so the setting and the build share one client.
+const builder = await pool.connect();
+try {
+  await builder.query('SET maintenance_work_mem = \'512MB\'');
+  await builder.query('CREATE INDEX bench_vectors_hnsw ON bench_vectors USING hnsw (embedding vector_cosine_ops) WITH (m = 16, ef_construction = 64)');
+} finally {
+  builder.release();
+}
 const buildSeconds = (performance.now() - started) / 1000;
 const { rows: [{ size }] } = await pool.query("SELECT pg_size_pretty(pg_relation_size('bench_vectors_hnsw')) AS size");
 await pool.query('VACUUM ANALYZE bench_vectors');

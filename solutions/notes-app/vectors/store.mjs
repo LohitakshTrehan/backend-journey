@@ -66,8 +66,9 @@ export async function inTransaction(pool, fn) {
 
 // The k notes of ownerId's nearest to vector, exactly: every one of the owner's live notes is compared,
 // by cosine distance (<=>), and sorted, nearest first, ties by note id. Returns [{ noteId, similarity }],
-// where similarity is 1 minus the distance. With the HNSW index in place, the planner would use it for
-// ORDER BY ... LIMIT, so turn index scans off for this one transaction: SET LOCAL enable_indexscan = off.
+// where similarity is 1 minus the distance. The tie-break on note_id already keeps the planner off the
+// HNSW index, which can only produce rows in order of distance alone; SET LOCAL enable_indexscan = off,
+// for this one transaction, makes sure.
 //
 // TODO (Step 3).
 export async function exactSearch(pool, { ownerId, vector, k = 10 }) {

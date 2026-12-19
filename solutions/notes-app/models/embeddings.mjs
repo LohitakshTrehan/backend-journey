@@ -74,6 +74,7 @@ export function createGeminiEmbedder({ apiKey, model = 'gemini-embedding-001', d
         }
         if (!res.ok) throw errorFromResponse(res, await res.text());
         const { embeddings } = await res.json();
+        if (embeddings?.length !== requests.length) throw new ModelError('model_error', `asked for ${requests.length} embeddings, got ${embeddings?.length}`);
         out.push(...embeddings.map((e) => unit(e.values)));
       }
       return out;

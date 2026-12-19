@@ -36,8 +36,9 @@ export function createVectorsApp({ vectorsPool, searchPool, embedder }) {
   app.get('/search/semantic', async (req, res, next) => {
     const q = query(req, res);
     if (q === null) return;
-    const k = Math.min(50, Math.max(1, Number(req.query.k ?? 10) || 10));
-    const efSearch = Math.min(1000, Math.max(1, Number(req.query.ef ?? 40) || 40));
+    // Whole numbers only: a k of 2.5 would reach SQL's LIMIT, and an ef of 1.5 annSearch's RangeError.
+    const k = Math.min(50, Math.max(1, Math.trunc(Number(req.query.k ?? 10)) || 10));
+    const efSearch = Math.min(1000, Math.max(1, Math.trunc(Number(req.query.ef ?? 40)) || 40));
     try {
       const [vector] = await embedder.embed([{ text: q }], { kind: 'query' });
       const found = await annSearch(vectorsPool, { ownerId: req.userId, vector, k, efSearch });
@@ -50,7 +51,7 @@ export function createVectorsApp({ vectorsPool, searchPool, embedder }) {
   app.get('/search/hybrid', async (req, res, next) => {
     const q = query(req, res);
     if (q === null) return;
-    const limit = Math.min(50, Math.max(1, Number(req.query.limit ?? 10) || 10));
+    const limit = Math.min(50, Math.max(1, Math.trunc(Number(req.query.limit ?? 10)) || 10));
     try {
       const { results } = await hybridSearch({ searchPool, vectorsPool, embedder, ownerId: req.userId, q, limit });
       const titles = await titlesOf(searchPool, req.userId, results.map((r) => r.noteId));
