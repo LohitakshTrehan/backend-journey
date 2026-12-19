@@ -14,8 +14,13 @@ export async function backfill({ notesPool, vectorsPool, embedder, batchSize = 3
   await readNotesSnapshot(notesPool, {
     batchSize,
     onBatch: async (batch) => {
-      const vectors = await embedder.embed(batch.map(documentOf), { kind: 'document' });
-      for (const [i, note] of batch.entries()) {
+      // The model is the slow part: skip notes already embedded at this version or later (a rerun, or an
+      // event the service applied first).
+      const { rows } = await vectorsPool.query('SELECT note_id, version FROM note_vectors WHERE note_id = ANY($1::uuid[])', [batch.map((n) => n.id)]);
+      const stored = new Map(rows.map((r) => [r.note_id, BigInt(r.version)]));
+      const todo = batch.filter((n) => !(stored.get(n.id) >= BigInt(n.version)));
+      const vectors = todo.length ? await embedder.embed(todo.map(documentOf), { kind: 'document' }) : [];
+      for (const [i, note] of todo.entries()) {
         await vectorsPool.query(`
           INSERT INTO note_vectors (note_id, owner_id, version, model, embedding) VALUES ($1, $2, $3, $4, $5::vector)
           ON CONFLICT (note_id) DO UPDATE SET owner_id = excluded.owner_id, deleted = false, model = excluded.model,

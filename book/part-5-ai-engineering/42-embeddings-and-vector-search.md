@@ -66,14 +66,14 @@ Four places to keep the vectors:
 **An in-memory library.** Example: FAISS or hnswlib inside the service.
 
 - Pros: the fastest, with no network hop.
-- Cons: no durability, filtering or concurrent writes unless you build them.
+- Cons: you build what a database gives you, such as writes beside reads, transactions and backups; both libraries can save an index to a file and filter during a search.
 
 **The search engine's vector field.** Example: OpenSearch's k-NN, beside the inverted index from Chapter 35's Hard problems.
 
 - Pros: keyword and vector search in one engine.
 - Cons: a whole search cluster to run, for a feature Postgres may cover.
 
-The lab's vectors service mirrors Chapter 35's search service: its own database, on pgvector in Docker on port 5442, fed by the notes app's events. Each row keeps the version of the newest event it reflects, and a delete leaves a tombstone, so an event delivered late can never bring a deleted note back. Embedding costs model time, so `applyEvent` reads the row's version first, and skips a stale event before calling the model.
+The lab's vectors service mirrors Chapter 35's search service: its own database, on pgvector in Docker on port 5442, fed by the notes app's events. Each row keeps the version of the newest event it reflects, and a delete leaves a tombstone, so an event delivered late can never bring a deleted note back. Embedding costs model time, so `applyEvent` reads the row's version first, and skips a stale event before calling the model. If the model is down when an event arrives, the event stays pending on Chapter 26's Redis bus until the service subscribes again, so restart it after an outage. It also refuses to start on an index that holds another model's vectors: they aren't comparable.
 
 ## Exact search, and why it's slow
 
@@ -113,7 +113,7 @@ Four ways to search, compared:
 
 ### Filtering
 
-The notes app searches one owner's notes, so every query filters on `owner_id`. The HNSW index holds every owner's vectors, though, and the filter throws away other owners' after the index has found them. If the index stops after `ef_search` candidates and most belonged to others, fewer than ten survive. pgvector 1.0 keeps going by default: with *iterative scans*, it fetches more candidates until enough pass the filter, up to 20,000 tuples. On the cloud machine, with the index forced on 20,000 vectors and a filter that kept 1% of them, a search with iterative scans off returned 3 of the 10 rows asked for; with pgvector 1.0's default, all 10. When a filter keeps very few rows, the planner usually skips the vector index altogether and sorts those few exactly.
+The notes app searches one owner's notes, so every query filters on `owner_id`. The HNSW index holds every owner's vectors, though, and the filter throws away other owners' after the index has found them. If the index stops after `ef_search` candidates and most belonged to others, fewer than ten survive. pgvector 1.0 keeps going by default: with *iterative scans*, it fetches more candidates until enough pass the filter, up to 20,000 tuples. On the cloud machine, with the index forced on 20,000 vectors and a filter that kept 1% of them, a search with iterative scans off returned 3 of the 10 rows asked for; with pgvector 1.0's default, all 10. When a filter keeps very few rows, the planner usually skips the vector index altogether and sorts those few exactly. Two more effects of the graph. An update or delete leaves a dead entry in it until VACUUM, and dead entries can hide live rows behind them, so recall falls until they're cleaned up; pgvector's README covers vacuuming. And hybrid search asks for 50 candidates while `ef_search` is 40: iterative scans, on by default in 1.0, are what let it return all 50.
 
 ## Hybrid search
 
@@ -246,8 +246,9 @@ Write `exactSearch` and `annSearch`:
 ```js
 // The k notes of ownerId's nearest to vector, exactly: every one of the owner's live notes is compared,
 // by cosine distance (<=>), and sorted, nearest first, ties by note id. Returns [{ noteId, similarity }],
-// where similarity is 1 minus the distance. With the HNSW index in place, the planner would use it for
-// ORDER BY ... LIMIT, so turn index scans off for this one transaction: SET LOCAL enable_indexscan = off.
+// where similarity is 1 minus the distance. The tie-break on note_id already keeps the planner off the
+// HNSW index, which can only produce rows in order of distance alone; SET LOCAL enable_indexscan = off,
+// for this one transaction, makes sure.
 //
 // TODO (Step 3).
 export async function exactSearch(pool, { ownerId, vector, k = 10 }) {
@@ -404,7 +405,7 @@ The pool lends the same connection to one request after another. A plain `SET` c
 
 <details><summary>Answer</summary>
 
-BM25: the code is one rare token, and the note that contains it ranks first. An embedding model has no special meaning for the string, so its vector lands somewhere vague, near other notes about errors or TLS, and the right note may rank tenth or not at all. Reciprocal rank fusion gives the note 1/61 for its first place in the BM25 list. Another note can only beat that by ranking high in both lists, so the right note stays at or near the top of the fused list.
+BM25: Postgres reads the code as five words that must appear together (err, tls, cert, altnam, invalid), a phrase only that note holds, so it ranks first. An embedding model has no special meaning for the string, so its vector lands somewhere vague, near other notes about errors or TLS, and the right note may rank tenth or not at all. Reciprocal rank fusion gives the note 1/61 for its first place in the BM25 list. With k at 60, a note anywhere in the top 50 of both lists beats a lone first place (2/110 is more than 1/61), but every note in the BM25 list must hold the phrase, so the right note stays at or near the top of the fused list.
 
 </details>
 

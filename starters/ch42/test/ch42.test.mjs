@@ -46,12 +46,14 @@ function clustered(n, { seed = 1, clusters = 30, spread = 0.08 } = {}) {
 test('dot, norm and cosine similarity', T, () => {
   assert.equal(dot([1, 2, 3], [4, 5, 6]), 32);
   assert.throws(() => dot([1, 2], [1, 2, 3]), RangeError, 'vectors of different lengths have no dot product');
+  assert.throws(() => dot([1, 2, 3], [1, 2]), RangeError, 'whichever is longer');
   close(norm([3, 4]), 5, 'the length of [3, 4]');
   close(cosineSimilarity([1, 0], [5, 0]), 1, 'the same direction, whatever the length');
   close(cosineSimilarity([1, 0], [0, 2]), 0, 'at right angles');
   close(cosineSimilarity([1, 1], [-2, -2]), -1, 'opposite');
   close(cosineSimilarity([3, 4], [4, 3]), 24 / 25, '(12 + 12) / (5 × 5)');
   assert.equal(cosineSimilarity([0, 0], [1, 2]), 0, 'a zero vector has no direction, not NaN');
+  assert.equal(cosineSimilarity([1, 2], [0, 0]), 0, 'on either side');
 });
 
 test('truncate keeps the first dimensions and scales them back to length 1', T, () => {
@@ -60,6 +62,10 @@ test('truncate keeps the first dimensions and scales them back to length 1', T, 
   close(v[1], 0.8, 'second');
   assert.equal(v.length, 2);
   close(norm(truncate(unit([1, 2, 3, 4, 5, 6]), 4)), 1, 'any cut is scaled back to length 1');
+  const input = [3, 4, 12];
+  truncate(input, 2);
+  assert.deepEqual(input, [3, 4, 12], "the caller's vector is left as it was");
+  close(norm(truncate([3, 4], 2)), 1, 'a cut to the full length is allowed: it only scales');
   for (const bad of [0, 4, 1.5]) assert.throws(() => truncate([1, 2, 3], bad), RangeError, `dimensions ${bad}`);
   assert.throws(() => truncate([0, 0, 5], 2), RangeError, 'a cut of zeros has no direction');
 });
@@ -69,6 +75,8 @@ test('recallAtK counts how many of the true nearest the approximate search found
   assert.equal(recallAtK(['a', 'b'], ['b', 'a', 'c'], 10), 1, 'fewer true neighbors than k: divide by how many there are');
   assert.equal(recallAtK(['a', 'b', 'c'], ['x', 'y', 'a'], 2), 0, 'a was found, but not within the first 2');
   assert.equal(recallAtK([], ['a'], 5), 1, 'nothing to find, nothing missed');
+  assert.equal(recallAtK(['a', 'b'], ['x', 'y', 'a'], 10), 1 / 2, 'found is cut at k, not at the length of truth');
+  assert.equal(recallAtK(['a', 'b', 'c'], ['a', 'a', 'a'], 3), 1 / 3, 'a repeat in found counts once');
 });
 
 // --- Step 5: fusing two rankings ------------------------------------------------------------------
@@ -82,9 +90,14 @@ test('reciprocalRankFusion: scores of 1 / (k + rank), summed, with ties, weights
   close(fused.find((f) => f.id === 'b').score, 1 / 62, 'one list only');
   const weighted = reciprocalRankFusion([['a', 'b'], ['b', 'a']], { weights: [3, 1] });
   assert.deepEqual(weighted.map((f) => f.id), ['a', 'b'], '3/61 + 1/62 beats 3/62 + 1/61');
+  close(weighted[0].score, 3 / 61 + 1 / 62, 'the weight multiplies each list\'s share');
+  assert.deepEqual(reciprocalRankFusion([['a', 'b'], ['b', 'a']], { weights: [1, 3] }).map((f) => f.id), ['b', 'a'], 'the heavier list wins');
+  assert.deepEqual(reciprocalRankFusion([['z', 'a'], ['y', 'a']], { k: 0 }).map((f) => f.id), ['y', 'z', 'a'], 'all three score 1: ties go to the better best rank (y and z were first), then to the smaller id');
   const zero = reciprocalRankFusion([['x', 'y'], ['y']], { k: 0 });
   close(zero[0].score, 1 / 2 + 1, 'with k = 0, rank 1 scores 1');
-  assert.deepEqual(reciprocalRankFusion([['a', 'b', 'a']]).map((f) => [f.id, f.ranks[0]]), [['a', 1], ['b', 2]], 'a repeat counts at its first rank only');
+  const repeated = reciprocalRankFusion([['a', 'b', 'a']]);
+  assert.deepEqual(repeated.map((f) => [f.id, f.ranks[0]]), [['a', 1], ['b', 2]], 'a repeat counts at its first rank only');
+  close(repeated[0].score, 1 / 61, 'and adds nothing to the score');
   assert.deepEqual(reciprocalRankFusion([[], []]), []);
   assert.throws(() => reciprocalRankFusion([['a']], { k: -1 }), RangeError);
   assert.throws(() => reciprocalRankFusion([['a'], ['b']], { weights: [1] }), RangeError, 'one weight per list');
@@ -137,8 +150,11 @@ function recording(pool) {
   const wrap = (q) => async (text, values) => {
     const sql = typeof text === 'string' ? text : text.text;
     const params = typeof text === 'string' ? values : text.values;
-    log.push({ sql, params });
-    return q(text, values);
+    const entry = { sql, params };
+    log.push(entry);
+    const result = await q(text, values);
+    entry.rows = result.rows?.length;
+    return result;
   };
   return {
     log,
@@ -159,6 +175,20 @@ async function planOf(log) {
     const last = statements.at(-1);
     const { rows } = await client.query(`EXPLAIN ${last.sql}`, last.params);
     return rows.map((r) => r['QUERY PLAN']).join('\n');
+  } finally {
+    await client.query('ROLLBACK');
+    client.release();
+  }
+}
+
+// Replays a recorded transaction up to its last statement, and returns the hnsw.ef_search in effect there.
+async function efSearchIn(log) {
+  const statements = log.filter((s) => !/^(BEGIN|COMMIT|ROLLBACK)$/i.test(s.sql.trim()));
+  const client = await vectorsPool.connect();
+  try {
+    await client.query('BEGIN');
+    for (const s of statements.slice(0, -1)) await client.query(s.sql, s.params);
+    return (await client.query('SHOW hnsw.ef_search')).rows[0]['hnsw.ef_search'];
   } finally {
     await client.query('ROLLBACK');
     client.release();
@@ -202,6 +232,29 @@ test('applyEvent embeds a created note, re-embeds an update, and skips what it s
   assert.equal(row.version, '12');
   assert.equal(await applyEvent(vectorsPool, embedder, { ...event(13, 'attachment.uploaded', note) }), 'ignored', 'a type it does not know');
   assert.equal(await applyEvent(vectorsPool, embedder, event('10000000000000001', 'note.updated', updated)), 'applied', 'event ids are bigint strings: compare them as numbers, not as text');
+  assert.equal(await applyEvent(vectorsPool, embedder, event('20000000000000003', 'note.updated', updated)), 'applied');
+  ({ rows: [row] } = await vectorsPool.query('SELECT version FROM note_vectors WHERE note_id = $1', [note.id]));
+  assert.equal(row.version, '20000000000000003', 'the version is written exactly, not through a Number');
+  assert.equal(await applyEvent(vectorsPool, embedder, event('20000000000000004', 'note.updated', updated)), 'applied', 'past 2^53, a Number can\'t tell these two apart: compare them as BigInt');
+  // The title goes in the title slot, the body in the text: EmbeddingGemma's document prompt has both.
+  const seen = [];
+  const spy = { name: 'other-model', embed: (items, opts) => { seen.push(items); return embedder.embed(items, opts); } };
+  const retitled = { ...updated, title: 'Lisbon trip' };
+  assert.equal(await applyEvent(vectorsPool, spy, event('20000000000000005', 'note.updated', retitled)), 'applied');
+  assert.deepEqual(seen, [[{ title: 'Lisbon trip', text: updated.body }]], 'documentOf(note): the title and the body, apart');
+  ({ rows: [row] } = await vectorsPool.query('SELECT model FROM note_vectors WHERE note_id = $1', [note.id]));
+  assert.equal(row.model, 'other-model', 'the row names the model of its embedding');
+  // An event that goes stale while it's being embedded: event 21 is applied during event 20's call to the model.
+  const racer = { id: randomUUID(), ownerId: ADA, title: 'Race', body: 'first' };
+  await applyEvent(vectorsPool, embedder, event(19, 'note.created', racer));
+  let once = true;
+  const slow = { name: 'fake', embed: async (items, opts) => {
+    if (once) { once = false; await applyEvent(vectorsPool, embedder, event(21, 'note.updated', { ...racer, body: 'newest' })); }
+    return embedder.embed(items, opts);
+  } };
+  assert.equal(await applyEvent(vectorsPool, slow, event(20, 'note.updated', { ...racer, body: 'middle' })), 'unchanged', 'a newer event landed while this one was embedded: the write must not go through');
+  ({ rows: [row] } = await vectorsPool.query('SELECT version FROM note_vectors WHERE note_id = $1', [racer.id]));
+  assert.equal(row.version, '21', 'INSERT ... ON CONFLICT ... WHERE note_vectors.version < excluded.version');
 });
 
 test('a delete leaves a tombstone that an older event cannot undo', V, async () => {
@@ -217,6 +270,9 @@ test('a delete leaves a tombstone that an older event cannot undo', V, async () 
   assert.equal(await applyEvent(vectorsPool, embedder, event(41, 'note.deleted', other)), 'applied');
   const { rows: [gone] } = await vectorsPool.query('SELECT deleted, embedding, version FROM note_vectors WHERE note_id = $1', [other.id]);
   assert.deepEqual([gone.deleted, gone.embedding, gone.version], [true, null, '41']);
+  assert.equal(await applyEvent(vectorsPool, embedder, event(42, 'note.created', other)), 'applied', 'created again with the same id, as an import retried after a delete');
+  const { rows: [back] } = await vectorsPool.query('SELECT deleted, embedding IS NOT NULL AS has FROM note_vectors WHERE note_id = $1', [other.id]);
+  assert.deepEqual([back.deleted, back.has], [false, true], 'a newer create clears the tombstone');
 });
 
 // --- Step 3: exact and approximate search ------------------------------------------------------------
@@ -224,7 +280,7 @@ test('a delete leaves a tombstone that an older event cannot undo', V, async () 
 let corpus; // { ids, vectors } of Ada's 3,000 clustered vectors
 async function loadCorpus() {
   if (corpus) return corpus;
-  await vectorsPool.query('DELETE FROM note_vectors');
+  await vectorsPool.query('TRUNCATE note_vectors'); // not DELETE: HNSW keeps deleted rows in its graph until VACUUM, and a search can miss live rows behind them
   const vectors = clustered(3000, { seed: 5 });
   const ids = await insertVectors(ADA, vectors);
   await insertVectors(BOB, clustered(50, { seed: 6 }));
@@ -246,11 +302,23 @@ test('exactSearch is exact: the owner\'s nearest by cosine, as a brute force fin
   await vectorsPool.query('UPDATE note_vectors SET deleted = true WHERE note_id = $1', [tomb.id]);
   try {
     const found = await exactSearch(vectorsPool, { ownerId: ADA, vector: tomb.v, k: 3 });
+    assert.equal(found.length, 3, 'k results');
     assert.ok(!found.some((f) => f.noteId === tomb.id), 'a tombstone is never found, even by its own vector');
   } finally {
     await vectorsPool.query('UPDATE note_vectors SET deleted = false WHERE note_id = $1', [tomb.id]);
   }
-  assert.ok((await exactSearch(vectorsPool, { ownerId: BOB, vector: rows[1].v, k: 60 })).every((f) => !corpus.ids.includes(f.noteId)), "Bob never sees Ada's notes");
+  const bobs = await exactSearch(vectorsPool, { ownerId: BOB, vector: rows[1].v, k: 60 });
+  assert.equal(bobs.length, 50, 'all 50 of Bob\'s notes, and no more');
+  assert.ok(bobs.every((f) => !corpus.ids.includes(f.noteId)), "Bob never sees Ada's notes");
+  // Two notes with the same text have the same vector: ties go to the smaller note id.
+  const carol = randomUUID();
+  const twins = ['ffffffff-0000-4000-8000-000000000000', '00000000-ffff-4000-8000-000000000000'];
+  for (const id of twins) await vectorsPool.query("INSERT INTO note_vectors (note_id, owner_id, version, model, embedding) VALUES ($1, $2, 1, 'test', $3::vector)", [id, carol, toSql(rows[4].v)]);
+  try {
+    assert.deepEqual((await exactSearch(vectorsPool, { ownerId: carol, vector: rows[4].v, k: 2 })).map((f) => f.noteId), [...twins].sort(), 'ties by note id');
+  } finally {
+    await vectorsPool.query('DELETE FROM note_vectors WHERE owner_id = $1', [carol]);
+  }
   const rec = recording(vectorsPool);
   await exactSearch(rec, { ownerId: ADA, vector: rows[2].v, k: 10 });
   const plan = await planOf(rec.log);
@@ -266,9 +334,21 @@ test('annSearch uses the HNSW index, and its ef_search lasts only for its own tr
   assert.ok(Math.abs(found[0].similarity - 1) < 1e-5);
   const plan = await planOf(rec.log);
   assert.match(plan, /Index Scan using note_vectors_hnsw/, `the approximate search must use the HNSW index:\n${plan}`);
+  assert.equal(await efSearchIn(rec.log), '64', 'the search runs with the efSearch it was given');
   await annSearch(onePool, { ownerId: ADA, vector: rows[3].v, k: 10, efSearch: 7 });
   const { rows: [after] } = await onePool.query('SHOW hnsw.ef_search');
   assert.equal(after['hnsw.ef_search'], '40', 'the connection goes back to the pool with the default: SET LOCAL, or set_config(..., true)');
+  for (const good of [1, 1000]) assert.equal((await annSearch(vectorsPool, { ownerId: ADA, vector: rows[3].v, efSearch: good })).length, 10, `efSearch ${good} is allowed`);
+  // A small owner's search skips the index; a tombstone (no embedding) must still never come back.
+  const dana = randomUUID();
+  const live = await insertVectors(dana, clustered(3, { seed: 8 }));
+  for (let i = 0; i < 2; i++) await vectorsPool.query('INSERT INTO note_vectors (note_id, owner_id, version, deleted) VALUES ($1, $2, 5, true)', [randomUUID(), dana]);
+  try {
+    const few = await annSearch(vectorsPool, { ownerId: dana, vector: rows[3].v, k: 10 });
+    assert.deepEqual(few.map((f) => f.noteId).sort(), [...live].sort(), 'only the live notes: NOT deleted');
+  } finally {
+    await vectorsPool.query('DELETE FROM note_vectors WHERE owner_id = $1', [dana]);
+  }
   for (const bad of [0, 1001, 1.5, '40']) await assert.rejects(annSearch(vectorsPool, { ownerId: ADA, vector: rows[3].v, efSearch: bad }), RangeError, `efSearch ${bad}`);
 });
 
@@ -289,6 +369,7 @@ test('with a wider ef_search, HNSW finds nearly all of the true nearest', V, asy
   assert.ok(wide >= 0.95, `recall@10 at ef_search 200 should be at least 0.95, not ${wide}`);
   const narrow = await recall(10);
   assert.ok(narrow <= wide, `a narrower search can't find more: ${narrow} at 10, ${wide} at 200`);
+  assert.ok(narrow < 0.9, `at ef_search 10 the graph search should miss some (about 0.6 to 0.7 here), not ${narrow}: is efSearch set?`);
 });
 
 // --- Step 6: hybrid search ------------------------------------------------------------------------------
@@ -297,7 +378,7 @@ const synonyms = { plane: 'flight', airplane: 'flight', depart: 'leave', departs
 let hybridNotes;
 async function loadHybrid() {
   if (hybridNotes) return hybridNotes;
-  await vectorsPool.query('DELETE FROM note_vectors');
+  await vectorsPool.query('TRUNCATE note_vectors'); // not DELETE: HNSW keeps deleted rows in its graph until VACUUM, and a search can miss live rows behind them
   corpus = null;
   const store = createPgStore(notesPool, { outbox: true });
   const bus = createMemoryBus({ log: () => {} });
@@ -335,6 +416,27 @@ test('hybridSearch fuses BM25 and meaning: a question in other words, and an exa
   assert.deepEqual([top.keywordRank, top.semanticRank], [1, 1], 'found by both');
   close(top.score, 2 / 61, 'first in both lists: 1/61 twice');
   assert.ok(code.results.every((r, i) => i === 0 || r.score <= code.results[i - 1].score), 'best first');
+  assert.equal(embedder.calls.at(-1).kind, 'query', 'the question is embedded as a query');
+  assert.equal((await hybridSearch({ searchPool, vectorsPool, embedder, ownerId: ADA, q: 'TP 1351', limit: 1 })).results.length, 1, 'cut to limit');
+  close((await hybridSearch({ searchPool, vectorsPool, embedder, ownerId: ADA, q: 'TP 1351', k: 0 })).results[0].score, 2, 'k reaches the fusion: 1/1 twice');
+  const empty = await hybridSearch({ searchPool, vectorsPool, embedder, ownerId: ADA, q: '' });
+  assert.equal(empty.results.length, 3, 'an empty q still gets the semantic list');
+  // The two lists' sizes and ef_search, from the statements each pool ran.
+  // Both lists hold up to `candidates`, not `limit`: all three of Ada's notes match "flight or plane or milk".
+  const s = recording(searchPool);
+  const v = recording(vectorsPool);
+  const wide = await hybridSearch({ searchPool: s, vectorsPool: v, embedder, ownerId: ADA, q: 'flight or plane or milk', limit: 2, candidates: 7, efSearch: 13 });
+  assert.equal(wide.results.length, 2);
+  assert.ok(s.log.some((x) => /websearch_to_tsquery/.test(x.sql) && x.rows === 3), 'BM25 returned all 3 candidates, not just `limit`');
+  assert.ok(v.log.some((x) => /<=>/.test(x.sql) && x.rows === 3), 'the vector search returned all 3 candidates, not just `limit`');
+  assert.equal(await efSearchIn(v.log), '13', 'the vector search ran with efSearch');
+  // In parallel: each side waits until the other has started; one after the other would time out.
+  const started = {};
+  const signal = (name) => { started[name] = true; };
+  const waitFor = async (name) => { for (let i = 0; i < 100 && !started[name]; i++) await new Promise((r) => setTimeout(r, 10)); if (!started[name]) throw new Error(`hybridSearch must run BM25 and the vector search in parallel: ${name} never started`); };
+  const ps = { query: async (text, values) => { if (/websearch_to_tsquery/.test(text)) { signal('bm25'); await waitFor('embedding'); } return searchPool.query(text, values); } };
+  const pe = { name: 'fake', embed: async (items, opts) => { signal('embedding'); await waitFor('bm25'); return embedder.embed(items, opts); } };
+  await hybridSearch({ searchPool: ps, vectorsPool, embedder: pe, ownerId: ADA, q: 'TP 1351' });
 });
 
 test('the vectors app answers semantic and hybrid searches for the user in X-User-Id only', V, async () => {

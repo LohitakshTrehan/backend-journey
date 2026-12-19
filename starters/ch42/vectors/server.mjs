@@ -14,6 +14,9 @@ const vectorsPool = new pg.Pool({ connectionString: process.env.VECTORS_DATABASE
 const searchPool = new pg.Pool({ connectionString: process.env.SEARCH_DATABASE_URL });
 await migrateVectors(vectorsPool);
 const embedder = embedderFromEnv(process.env);
+// One index, one model: vectors from two models aren't comparable, so refuse to mix them.
+const { rows: models } = await vectorsPool.query('SELECT DISTINCT model FROM note_vectors WHERE NOT deleted AND model IS DISTINCT FROM $1', [embedder.name]);
+if (models.length) throw new Error(`note_vectors holds vectors from ${models.map((m) => m.model).join(', ')}, not ${embedder.name}: empty it and run vectors/backfill.mjs with this model`);
 const bus = await busFromEnv(process.env);
 const subscription = await bus.subscribe({ group: 'vectors', handler: (event) => applyEvent(vectorsPool, embedder, event) });
 const server = createVectorsApp({ vectorsPool, searchPool, embedder }).listen(Number(process.env.PORT ?? 8084), () => {
