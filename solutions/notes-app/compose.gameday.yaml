@@ -3,6 +3,8 @@
 # the SLO's rules. From notes-app/:
 #   docker compose -f compose.yaml -f compose.gameday.yaml up --build -d --wait
 # REDIS_GUARD=true before the command puts Chapter 38's circuit breaker in front of the cache.
+# DB_TIMEOUT_MS is the app's deadline on Postgres, once server.mjs reads it (Step 10): 1000 unless set,
+# and 0 turns it off.
 services:
   toxiproxy:
     image: ghcr.io/shopify/toxiproxy:2.12.0
@@ -15,6 +17,7 @@ services:
       DATABASE_URL: postgres://postgres:dev-only-password@toxiproxy:15432/notes
       REDIS_URL: redis://toxiproxy:16379
       REDIS_GUARD: ${REDIS_GUARD:-false}
+      DB_TIMEOUT_MS: ${DB_TIMEOUT_MS:-1000}
     depends_on:
       toxiproxy: { condition: service_started }
 

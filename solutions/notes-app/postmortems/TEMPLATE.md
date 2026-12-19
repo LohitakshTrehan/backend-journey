@@ -54,12 +54,12 @@ Time to mitigate: <M:SS from Start to Mitigated>
 
 ### What went well
 
-<...>
+<What helped: an alert that fired, a fallback that held, a runbook that was right.>
 
 ### What went wrong
 
-<...>
+<What made it worse, longer or harder to find.>
 
 ### Where we got lucky
 
-<...>
+<What kept it from being worse, by chance rather than by design.>

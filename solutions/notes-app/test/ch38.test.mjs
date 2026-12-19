@@ -1,14 +1,24 @@
 // Chapter 38: timeouts, a retry budget, a circuit breaker and a bulkhead, the cache behind a breaker,
-// and an SLO's error budget with burn-rate alerts. No Postgres or Redis: fake clocks and fakes.
+// an SLO's error budget with burn-rate alerts, and a deadline on Postgres. No Postgres or Redis: fake
+// clocks and fakes, and for the deadline, fake Postgres servers that never answer.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import net from 'node:net';
+import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { getEventListeners } from 'node:events';
+import { getEventListeners, once } from 'node:events';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import pg from 'pg';
 import { withTimeout, createRetryBudget, createCircuitBreaker, createBulkhead, resilient } from '../resilience.mjs';
 import { guardRedis } from '../guard-redis.mjs';
 import { createCachedStore } from '../cache.mjs';
 import { createMemoryStore } from '../store-memory.mjs';
 import { errorBudget, burnRate, createSloMonitor, MINUTE, HOUR, DAY } from '../slo.mjs';
+import { postgresTimeouts } from '../guard-postgres.mjs';
+import { createApp } from '../app.mjs';
+import { createPgStore } from '../store-pg.mjs';
+import { fakeAuth } from './helpers.mjs';
 
 const fakeClock = (start = 1_800_000_000_000) => {
   const clock = { t: start, now: () => clock.t, advance: (ms) => (clock.t += ms) };
@@ -142,6 +152,9 @@ test('the breaker counts only failures isFailure accepts, and only within its wi
   const breaker = createCircuitBreaker({ minimumCalls: 4, windowMs: 10_000, isFailure: (err) => err.status >= 500, now: clock.now });
   for (let i = 0; i < 10; i++) await assert.rejects(breaker.call(notFound));
   assert.equal(breaker.state(), 'closed', 'a 404 means the dependency works: isFailure says it is not a failure');
+  assert.deepEqual(breaker.stats(), { state: 'closed', calls: 10, failures: 0 }, 'an error isFailure rejects counts as a success: the dependency answered');
+  for (let i = 0; i < 4; i++) await assert.rejects(breaker.call(fail));
+  assert.deepEqual(breaker.stats(), { state: 'closed', calls: 14, failures: 4 }, '4 failures in 14 calls is below 0.5: the 404s count as successes, so it stays closed');
   const fresh = createCircuitBreaker({ minimumCalls: 4, windowMs: 10_000, now: clock.now });
   for (let i = 0; i < 3; i++) await assert.rejects(fresh.call(fail));
   clock.advance(10_000);
@@ -182,6 +195,17 @@ test('after openMs one probe goes through: success closes the breaker, failure o
   clock.advance(5_000);
   await assert.rejects(picky.call(notFound));
   assert.equal(picky.state(), 'closed', 'a probe answered with a 404 found the dependency working: it closes the breaker');
+  const sync = createCircuitBreaker({ minimumCalls: 2, openMs: 5_000, now: clock.now });
+  const throwsAtOnce = () => { throw Object.assign(new Error('thrown at once'), { status: 503 }); };
+  await assert.rejects(sync.call(throwsAtOnce), /thrown at once/);
+  await assert.rejects(sync.call(throwsAtOnce), /thrown at once/);
+  assert.equal(sync.state(), 'open', 'a fn that throws before it returns a promise fails too: two such calls open it (call fn inside try)');
+  clock.advance(5_000);
+  await assert.rejects(sync.call(throwsAtOnce), /thrown at once/);
+  assert.equal(sync.state(), 'open', 'a probe that throws at once opens the breaker again, with no probe left running');
+  clock.advance(5_000);
+  assert.equal(await sync.call(() => 'not a promise'), 'not a promise', 'the next probe goes through, and a plain value is a success');
+  assert.equal(sync.state(), 'closed');
 });
 
 test('a call that started before the breaker changed state does not count when it ends', async () => {
@@ -255,6 +279,10 @@ test('a bulkhead runs at most limit calls, queues up to queue more, and refuses 
   await calls[2];
   assert.deepEqual(bulkhead.stats(), { active: 0, waiting: 0 }, 'a failed call frees its slot too');
   assert.equal(await bulkhead.run(ok), 'ok');
+  await assert.rejects(bulkhead.run(() => { throw new Error('thrown at once'); }), /thrown at once/);
+  assert.deepEqual(bulkhead.stats(), { active: 0, waiting: 0 }, 'a fn that throws before it returns a promise frees its slot too: call it inside try');
+  assert.equal(await bulkhead.run(() => 'not a promise'), 'not a promise', 'a fn may return a plain value');
+  assert.deepEqual(bulkhead.stats(), { active: 0, waiting: 0 }, 'a fn that returns a plain value frees its slot too');
   const fifo = createBulkhead({ limit: 1, queue: 3 });
   const gate = deferred();
   const order = [];
@@ -406,7 +434,7 @@ test('a full outage pages within two minutes; the fast page stops within 6 minut
   assert.ok(slowStopped !== null && slowStopped >= 29 && slowStopped <= 31, `the slow-burn page stopped ${slowStopped ?? 'more than 35'} minutes after the errors did, not about 30, when they leave its 30-minute window`);
 });
 
-test('a slow burn at twice the allowance opens a ticket after about 36 hours, and never pages', { timeout: 60_000 }, () => {
+test('a slow burn at twice the allowance opens a ticket after about 36 hours, never pages, and the ticket stops about 3 hours after it ends', { timeout: 60_000 }, () => {
   const { clock, monitor } = steadyMonitor(1000);
   let ticket = null;
   for (let m = 1; m <= 48 * 60; m++) {
@@ -419,6 +447,16 @@ test('a slow burn at twice the allowance opens a ticket after about 36 hours, an
     }
   }
   assert.ok(ticket !== null && ticket >= 35 && ticket <= 37, `the ticket opened after ${ticket ?? 'more than 48'} hours, not about 36`);
+  let closed = null;
+  for (let m = 1; m <= 6 * 60 && closed === null; m++) {
+    monitor.record(1000, 0); // the errors stop
+    clock.advance(MINUTE);
+    if (m % 10 === 0 && !names(monitor.evaluate()).includes('steady-burn')) {
+      closed = m / 60;
+      assert.ok(monitor.burn(3 * DAY) > 1, 'when the ticket stops, the 3 days still burn faster than 1: the 6-hour window stopped it');
+    }
+  }
+  assert.ok(closed !== null && closed >= 2.5 && closed <= 3.5, `the ticket stopped ${closed ?? 'more than 6'} hours after the errors did, not about 3, when the last 6 hours burn below 1: does its short window stop it?`);
 });
 
 test('the monitor keeps 30 days of buckets and forgets older ones', { timeout: 60_000 }, () => {
@@ -455,4 +493,177 @@ test('the monitor buckets by bucketMs, and uses its own alerts and periodMs', ()
   assert.ok(near(five.budget().allowed, 0.55), `the budget counts the 11 buckets that start after an hour ago, 55 requests, 1% of them 0.55, not ${five.budget().allowed}`);
   five.record(0, 5);
   assert.deepEqual(names(five.evaluate()), ['any-errors'], 'evaluate checks the alerts it was given');
+});
+
+// --- Step 10: a deadline on Postgres ----------------------------------------------------------------
+
+// A fake Postgres on a port of its own. 'silent' accepts each connection and never says a word.
+// 'after-startup' answers the startup (AuthenticationOk, then ReadyForQuery), then answers a simple
+// query only while `answering` is true, and otherwise swallows it: a database that hangs after the
+// pool has connected to it. It counts the connections opened and closed.
+async function fakePostgres(kind) {
+  const fake = { answering: false, opened: 0, closed: 0 };
+  const sockets = new Set();
+  const ready = Buffer.from([0x5a, 0, 0, 0, 5, 0x49]); // ReadyForQuery, idle
+  const server = net.createServer((socket) => {
+    fake.opened++;
+    sockets.add(socket);
+    socket.on('close', () => (fake.closed++, sockets.delete(socket)));
+    socket.on('error', () => {});
+    if (kind === 'silent') return;
+    let buffer = Buffer.alloc(0);
+    let started = false;
+    socket.on('data', (data) => {
+      buffer = Buffer.concat([buffer, data]);
+      for (;;) {
+        const at = started ? 1 : 0; // the startup message has no type byte
+        if (buffer.length < at + 4 || buffer.length < at + buffer.readInt32BE(at)) return;
+        const type = started ? String.fromCharCode(buffer[0]) : 'startup';
+        buffer = buffer.subarray(at + buffer.readInt32BE(at));
+        if (type === 'startup') {
+          started = true;
+          socket.write(Buffer.concat([Buffer.from([0x52, 0, 0, 0, 8, 0, 0, 0, 0]), ready])); // AuthenticationOk
+        } else if (type === 'Q' && fake.answering) {
+          const tag = Buffer.from('SELECT 0\0');
+          const complete = Buffer.from([0x43, 0, 0, 0, 4 + tag.length]); // CommandComplete
+          socket.write(Buffer.concat([complete, tag, ready]));
+        }
+      }
+    });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  fake.url = `postgres://test@127.0.0.1:${server.address().port}/hung`;
+  fake.close = () => {
+    for (const socket of sockets) socket.destroy();
+    server.close();
+  };
+  return fake;
+}
+
+// One request, with a cookie so sign-in reads Postgres: its status and how long it took, or 'waiting'
+// if no answer came within waitMs (the request is then aborted).
+async function request(url, waitMs) {
+  const controller = new AbortController();
+  const start = Date.now();
+  const answer = fetch(url, { headers: { cookie: 'sid=no-such-session' }, signal: controller.signal }).then((res) => res.status, () => 'aborted');
+  const status = await Promise.race([answer, sleep(waitMs).then(() => 'waiting')]);
+  controller.abort();
+  return { status, ms: Date.now() - start };
+}
+
+// The notes app, from createApp, on a pool to `fake` with these options.
+async function appOn(fake, options) {
+  const pool = new pg.Pool({ connectionString: fake.url, ...options });
+  pool.on('error', () => {}); // a fake server's socket closed under an idle client
+  const server = createApp({ store: createPgStore(pool), auth: fakeAuth(), log: () => {} }).listen(0);
+  await once(server, 'listening');
+  return {
+    url: `http://127.0.0.1:${server.address().port}/notes/${randomUUID()}`,
+    async close() {
+      fake.close();
+      server.closeAllConnections();
+      server.close();
+      await Promise.race([pool.end(), sleep(1_000)]);
+    },
+  };
+}
+
+// server.mjs itself, as a program, on `fake`, with no Redis or telemetry: its URL, and stop().
+async function serverOn(fake, env) {
+  const free = net.createServer().listen(0, '127.0.0.1');
+  await once(free, 'listening');
+  const port = free.address().port;
+  await new Promise((resolve) => free.close(resolve));
+  let output = '';
+  const child = spawn(process.execPath, ['server.mjs'], {
+    cwd: fileURLToPath(new URL('..', import.meta.url)),
+    env: { PATH: process.env.PATH, DATABASE_URL: fake.url, PORT: String(port), SECURE_COOKIES: 'false', ...env },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  child.stdout.on('data', (data) => (output += data));
+  child.stderr.on('data', (data) => (output += data));
+  const exited = once(child, 'exit');
+  const stop = async () => {
+    child.kill('SIGKILL');
+    await Promise.race([exited, sleep(2_000)]);
+    fake.close();
+  };
+  const url = `http://127.0.0.1:${port}`;
+  for (let tries = 0; ; tries++) {
+    if (await fetch(`${url}/health`).then((res) => res.ok, () => false)) break;
+    if (child.exitCode !== null || tries === 200) {
+      await stop();
+      throw new Error(`server.mjs didn't answer /health within 10 s:\n${output}`);
+    }
+    await sleep(50);
+  }
+  return { url: `${url}/auth/me`, stop };
+}
+
+test('a deadline on Postgres turns a hang into a fast 500, and throws away a connection whose query timed out', { timeout: 30_000 }, async () => {
+  const hangs = {
+    silent: 'a Postgres that accepts connections and never answers: give opening a connection, and waiting for a free one, a deadline (connectionTimeoutMillis)',
+    'after-startup': "a Postgres that answered the startup, then never answers a query: give each query a deadline on the client's side (query_timeout). statement_timeout is Postgres's own, and a Postgres that doesn't answer can't tell you it gave up",
+  };
+  for (const [kind, why] of Object.entries(hangs)) {
+    const options = postgresTimeouts(200);
+    const fake = await fakePostgres(kind);
+    const app = await appOn(fake, options);
+    try {
+      const { status, ms } = await request(app.url, 3_000);
+      assert.notEqual(status, 'waiting', `with postgresTimeouts(200), GET /notes/:id was still waiting after 3 s on ${why}`);
+      assert.equal(status, 500, `a request Postgres can't answer fails with a 500, which the SLO counts, not ${status}`);
+      assert.ok(ms >= 150 && ms < 1_500, `it failed after ${ms} ms, not about the 200 ms deadline`);
+    } finally {
+      await app.close();
+    }
+  }
+  for (const unset of [0, undefined, -1]) {
+    assert.deepEqual(postgresTimeouts(unset), {}, `postgresTimeouts(${unset}) changed the pool: without DB_TIMEOUT_MS, or with 0 or less, it returns {}, so the app waits exactly as before`);
+  }
+
+  const options = postgresTimeouts(200);
+  const fake = await fakePostgres('after-startup');
+  const pool = new pg.Pool({ connectionString: fake.url, max: 1, ...options });
+  pool.on('error', () => {});
+  try {
+    fake.answering = true;
+    await pool.query('SELECT 1');
+    await sleep(20);
+    await pool.query('SELECT 1');
+    assert.equal(fake.opened, 1, `two queries on a healthy Postgres opened ${fake.opened} connections, not 1: the pool should keep one that works`);
+    fake.answering = false;
+    const client = await pool.connect(); // as the store's inTransaction does: no error passed to release
+    await assert.rejects(client.query('BEGIN'), /Query read timeout/, 'a query with no answer times out on the client');
+    client.release();
+    for (let i = 0; i < 50 && fake.closed === 0; i++) await sleep(10);
+    assert.equal(fake.closed, 1, "the connection whose BEGIN timed out went back to the pool: Postgres may still run that BEGIN, and leave a transaction open on it for the next caller's writes. Make ClosingClient the pool's Client");
+    fake.answering = true;
+    await pool.query('SELECT 1');
+    assert.equal(fake.opened, 2, 'the next query opens a new connection');
+  } finally {
+    fake.close();
+    await Promise.race([pool.end(), sleep(1_000)]);
+  }
+
+  // server.mjs: DB_TIMEOUT_MS reaches the pool, and without it nothing changes.
+  const started = await Promise.allSettled([
+    fakePostgres('silent').then((f) => serverOn(f, { DB_TIMEOUT_MS: '200' })),
+    fakePostgres('silent').then((f) => serverOn(f, {})),
+  ]);
+  const failed = started.find((s) => s.status === 'rejected');
+  if (failed) {
+    await Promise.all(started.map((s) => s.value?.stop()));
+    throw failed.reason;
+  }
+  const [timed, untimed] = started.map((s) => s.value);
+  try {
+    const [withDeadline, without] = await Promise.all([request(timed.url, 3_000), request(untimed.url, 1_500)]);
+    assert.equal(withDeadline.status, 500, `server.mjs with DB_TIMEOUT_MS=200 ${withDeadline.status === 'waiting' ? 'was still waiting after 3 s' : `answered ${withDeadline.status}`} on a Postgres that never answers, not a 500 after about 200 ms: build its pool with ...postgresTimeouts(Number(process.env.DB_TIMEOUT_MS ?? 0))`);
+    assert.ok(withDeadline.ms < 1_500, `server.mjs with DB_TIMEOUT_MS=200 took ${withDeadline.ms} ms to fail`);
+    assert.equal(without.status, 'waiting', `server.mjs without DB_TIMEOUT_MS answered ${without.status}: unset, the pool waits exactly as before`);
+  } finally {
+    await Promise.all([timed.stop(), untimed.stop()]);
+  }
 });

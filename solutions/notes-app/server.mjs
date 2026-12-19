@@ -18,11 +18,13 @@ import { createS3 } from './attachments/s3.mjs';
 import { attachmentsRouter } from './attachments/routes.mjs';
 import { guardRedis } from './guard-redis.mjs';
 import { createCircuitBreaker } from './resilience.mjs';
+import { postgresTimeouts } from './guard-postgres.mjs';
 
 const config = loadConfig(); // crashes now, with a clear message, if the environment is wrong
 const otel = startTelemetry({ serviceName: 'notes-app', otlpEndpoint: config.otlpEndpoint });
 const logger = createLogger();
-const pool = new pg.Pool({ connectionString: config.databaseUrl });
+// Chapter 38: with DB_TIMEOUT_MS, a connection or a query that Postgres doesn't answer in time fails.
+const pool = new pg.Pool({ connectionString: config.databaseUrl, ...postgresTimeouts(Number(process.env.DB_TIMEOUT_MS ?? 0)) });
 pool.on('error', (err) => logger.error('idle database client failed', { error: err })); // or it crashes the process
 const auth = createAuth({ pool, secureCookies: config.secureCookies });
 if (config.google) auth.router.use(googleSignIn({ auth, pool, secureCookies: config.secureCookies, ...config.google }));

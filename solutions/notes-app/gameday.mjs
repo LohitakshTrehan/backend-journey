@@ -2,6 +2,7 @@
 // on a schedule, and prints what users saw every 10 seconds, and when Prometheus's SLO alert fired.
 //   node gameday.mjs redis-slow      Redis answers 300 ms late for two minutes
 //   node gameday.mjs postgres-down   Postgres is unreachable for 90 seconds
+//   node gameday.mjs postgres-hang   Postgres answers nothing for two minutes, and refuses nothing either
 // With the stack of compose.yaml and compose.gameday.yaml running. Optional: APP_URL (default
 // http://localhost:8080), TOXIPROXY_URL (http://localhost:8474), PROMETHEUS_URL (http://localhost:9090),
 // RATE (requests a second, default 40), and SPEED (default 1; 2 runs every phase twice as fast).
@@ -27,6 +28,13 @@ const SCENARIOS = {
     { name: 'steady', seconds: 60 },
     { name: 'postgres down', seconds: 90, start: () => toxiproxy('POST', '/proxies/postgres', { enabled: false }) },
     { name: 'recovered', seconds: 180, start: () => toxiproxy('POST', '/proxies/postgres', { enabled: true }) },
+  ],
+  // The timeout toxic, with a timeout of 0, holds everything Postgres sends back until it's removed: new
+  // connections open and never finish signing in, and queries arrive but get no answer.
+  'postgres-hang': [
+    { name: 'steady', seconds: 60 },
+    { name: 'postgres hangs', seconds: 120, start: () => toxiproxy('POST', '/proxies/postgres/toxics', { name: 'hang', type: 'timeout', stream: 'downstream', attributes: { timeout: 0 } }) },
+    { name: 'recovered', seconds: 180, start: () => toxiproxy('DELETE', '/proxies/postgres/toxics/hang') },
   ],
 };
 

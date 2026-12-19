@@ -67,6 +67,26 @@ tests:
             exp_annotations:
               summary: The notes app is spending its error budget faster than it earns it
 
+  # The same 30-minute outage, then eight hours of good traffic. The last three days still burn far
+  # faster than 1, but once the outage leaves the 6-hour window, the ticket stops.
+  - interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{http_route="/notes/:id", http_response_status_code="200"}'
+        values: '0+600x480 288000x29 288600+600x480'
+      - series: 'http_server_request_duration_seconds_count{http_route="/notes/:id", http_response_status_code="500"}'
+        values: '0x480 600+600x29 18000x480'
+    alert_rule_test:
+      - eval_time: 860m
+        alertname: NotesErrorBudgetTicket
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+            exp_annotations:
+              summary: The notes app is spending its error budget faster than it earns it
+      - eval_time: 880m
+        alertname: NotesErrorBudgetTicket
+        exp_alerts: []
+
   # A slow burn: 0.2% of requests fail, all day. It opens a ticket, and never pages.
   - interval: 1m
     input_series:

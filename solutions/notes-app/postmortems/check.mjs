@@ -9,18 +9,21 @@ const MOMENTS = ['Start', 'Detected', 'Mitigated', 'Resolved'];
 // Words that look for someone to blame instead of a cause to fix. A list of words can't judge every
 // sentence: it catches the usual ones, and the review catches the rest. "Should have" is on it even
 // for a system ("the alert should have said why"): say what it did and what it will do instead.
+// An apostrophe may be straight or curly (’), as editors with smart quotes type it.
 const BLAME = [
-  /\bshould have\b/i, /\bshould've\b/i, /\bhuman error\b/i, /\bcareless/i, /\bblame(?!less)/i, /\bforgot\b/i,
-  /\b(failed to|didn't|did not) notice\b/i, /\bstupid\b/i, /\bnegligen/i, /\b(made|making) a mistake\b/i,
-  /\b(his|her|their|my|your|\w+'s) (fault|mistake)\b/i, /\b(at )?fault of\b/i, /\bat fault\b/i,
+  /\bshould have\b/i, /\bshould['’]ve\b/i, /\bhuman error\b/i, /\bcareless/i, /\bblame(?!less)/i, /\bforgot\b/i,
+  /\b(failed to|didn['’]t|did not) notice\b/i, /\bstupid\b/i, /\bnegligen/i, /\b(made|making) a mistake\b/i,
+  /\b(his|her|their|my|your|\w+['’]s) (fault|mistake)\b/i, /\b(at )?fault of\b/i, /\bat fault\b/i,
 ];
 const EMAIL = /[\w.+-]+@[\w-]+\.[\w.-]+/;
 
 export function checkPostmortem(text) {
   const problems = [];
   const lines = text.replace(/\r\n/g, '\n').split('\n').map((l) => l.trimEnd());
-  // A placeholder starts with a letter, so "p50 < 10 ms and p99 > 10 ms" isn't one.
-  if (/<[A-Za-z][^<>\n]*>/.test(lines.join('\n').replace(/`[^`\n]*`/g, ''))) problems.push('a <placeholder> from the template is still there');
+  // A placeholder is <...>, or starts with a letter, so "p50 < 10 ms and p99 > 10 ms" isn't one. It
+  // may span lines. Inline code, <!-- comments -->, <https://...> links and <br> aren't placeholders.
+  const prose = lines.join('\n').replace(/`[^`\n]*`/g, '').replace(/<!--[\s\S]*?-->/g, '');
+  if (/<(?!https?:\/\/)(?!br\s*\/?>)(\.\.\.|[A-Za-z][^<>]*)>/i.test(prose)) problems.push('a <placeholder> from the template is still there');
 
   // Sections: the ## headings, in order.
   const headings = lines.filter((l) => /^## /.test(l)).map((l) => l.slice(3).trim());
