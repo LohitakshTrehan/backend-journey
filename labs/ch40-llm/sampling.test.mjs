@@ -16,6 +16,10 @@ test('softmax turns logits into probabilities, and temperature sharpens or flatt
   close(softmax([0, -Infinity, 0]), [0.5, 0, 0.5], 'a logit of -Infinity has probability 0');
   assert.ok(Math.abs(softmax([0.3, -1.2, 4, 2.2]).reduce((x, y) => x + y, 0) - 1) < 1e-12, 'probabilities sum to 1');
   assert.throws(() => softmax([1, 2], 0), RangeError, 'temperature 0 is a division by zero: sample() handles it as argmax');
+  assert.throws(() => softmax([1, 2], -1), RangeError, 'a negative temperature is refused too');
+  const vocabulary = Array.from({ length: 262_144 }, (_, i) => Math.sin(i));
+  const p = softmax(vocabulary);
+  assert.ok(Math.abs(p.reduce((s, x) => s + x, 0) - 1) < 1e-9, 'a real vocabulary: 262,144 logits, too many to spread into Math.max');
 });
 
 test('topK keeps the k largest logits, ties going to the lower index', () => {
@@ -36,11 +40,16 @@ test('topP keeps the smallest set of likeliest tokens that reaches p', () => {
   assert.deepEqual(kept(topP(logits, 0.01)), [1], 'the likeliest token is always kept');
   assert.deepEqual(kept(topP(logits, 1)), [0, 1, 2], 'p of 1 keeps everything');
   assert.deepEqual(kept(topP([0, 0, 0, 0], 0.5)), [0, 1], 'ties go to the lower index');
+  assert.deepEqual(topP([1, 3, 2], 0), [-Infinity, 3, -Infinity], 'the likeliest token always stays, even at p = 0');
+  assert.deepEqual(topP([0, -40], 1), [0, -40], 'p = 1 keeps every token');
 });
 
 test('sample with temperature 0 is greedy: the argmax, whatever the random draw', () => {
   assert.equal(sample([1, 4, 2], { temperature: 0, random: () => 0.999 }), 1);
   assert.equal(sample([4, 1, 4], { temperature: 0, random: () => 0.999 }), 0, 'a tie goes to the first');
+  let draws = 0;
+  sample([1, 2, 3], { temperature: 0, random: () => { draws++; return 0.5; } });
+  assert.equal(draws, 0, 'temperature 0 draws nothing, so a seeded stream is not used up');
 });
 
 test('sample walks the tokens in order and takes the first whose running total passes the draw', () => {
@@ -49,6 +58,7 @@ test('sample walks the tokens in order and takes the first whose running total p
   assert.equal(sample(logits, { random: () => 0.25 }), 1, 'running totals 0.1, 0.3, 1.0');
   assert.equal(sample(logits, { random: () => 0.95 }), 2);
   assert.equal(sample(logits, { topK: 1, random: () => 0.05 }), 2, 'top-k of 1 leaves only the likeliest');
+  assert.equal(sample(ln([0.1, 0.2, 0.7]), { topK: 1, random: () => 0 }), 2, 'a draw of 0 still lands on a token that was kept');
 });
 
 test('sample applies top-k and top-p before temperature, as llama.cpp does', () => {
@@ -58,6 +68,9 @@ test('sample applies top-k and top-p before temperature, as llama.cpp does', () 
   const logits = ln([0.5, 0.3, 0.2]);
   assert.equal(sample(logits, { temperature: 3, topP: 0.75, random: () => 0.99 }), 1, 'token 2 was cut by top-p before temperature flattened the rest');
   assert.equal(sample(logits, { temperature: 3, topP: 0.75, random: () => 0.53 }), 0, 'after the cut, token 0 has about 0.54');
+  assert.equal(sample(ln([0.5, 0.3, 0.2]), { topK: 2, topP: 0.6, random: () => 0.9 }), 0, 'top-p works on what top-k kept: 0.5 of the 0.8 left is over 0.6');
+  const big = Array.from({ length: 262_144 }, (_, i) => Math.sin(i));
+  assert.equal(typeof sample(big, { topK: 40, topP: 0.9, random: seededRandom(1) }), 'number', 'sampling a real vocabulary works');
 });
 
 test('a seeded random source makes sampling repeatable, and draws follow the probabilities', () => {

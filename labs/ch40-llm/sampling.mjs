@@ -4,7 +4,8 @@
 
 // Turns logits into probabilities that sum to 1: e^(logit / temperature), each divided by the total.
 // Subtracting the largest logit first changes nothing in the result, and keeps e^x from overflowing.
-// A logit of -Infinity gets probability 0. temperature must be above 0.
+// A logit of -Infinity gets probability 0. temperature must be above 0. A real vocabulary has up to
+// 262,144 logits, more than Math.max(...logits) can take as arguments: find the largest with a loop.
 export function softmax(logits, temperature = 1) {
   throw new Error('softmax: not written yet (Step 3)');
 }

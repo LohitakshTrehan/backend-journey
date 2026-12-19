@@ -11,6 +11,10 @@ test('train merges the most frequent pair first, counts each word as often as it
   assert.deepEqual(merges, [[a, a], [a, b], [256, 257], [space, 258]], 'expected aa, ab, aaab, " aaab", then a stop: no pair appears twice');
   assert.deepEqual(train('aaab aaab aaab', { vocabSize: 258 }), [[a, a], [a, b]], 'vocabSize 258 leaves room for two merges');
   assert.throws(() => train('x', { vocabSize: 100 }), RangeError, 'a vocabulary must hold the 256 bytes');
+  assert.deepEqual(train('acab acab', { vocabSize: 257 }), [[a, b]], 'a tie on the left id goes to the smaller right id: a+b before a+c');
+  assert.deepEqual(train('aaa aaa bc bc bc', { vocabSize: 257 }), [[a, a]], 'aaa holds a+a twice: pairs overlap, so a+a (4) beats b+c (3)');
+  assert.deepEqual(train('ab cd', { vocabSize: 300 }), [], 'every pair occurs once: nothing is worth a merge');
+  assert.deepEqual(train('ab ab', { vocabSize: 256 }), [], 'vocabSize 256 leaves room for no merge');
 });
 
 test('train never merges across the pieces splitWords makes', () => {
@@ -25,6 +29,7 @@ test('encode applies merges in the order they were learned, not left to right', 
   assert.deepEqual(encode('abc', merges), [a, 256], 'merge the pair learned first, wherever it is in the piece');
   assert.deepEqual(encode('abab', merges), [257, 257], 'merge every occurrence of a pair');
   assert.deepEqual(encode('', merges), []);
+  assert.deepEqual(encode('a  b', [[space, space]]), [a, space, space, b], 'encode splits with splitWords first: the two spaces are in different pieces');
 });
 
 test('encode gives the training text the tokens training ended with', () => {

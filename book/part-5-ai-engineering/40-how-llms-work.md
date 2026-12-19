@@ -37,7 +37,7 @@ A model needs a fixed vocabulary: its last layer has one output per token, and i
 
 |  | By character (or byte) | By word | By subword (BPE) |
 | --- | --- | --- | --- |
-| Example | `u` `n` `h` `a` `p` ...: 17 units, the space included | `unhappiness` `,` `1234`: one unit each | `un` `happiness` `,` `123` `4`: common pieces whole, rare ones in parts |
+| Example | `u` `n` `h` `a` `p` ...: 17 units, the space included | `unhappiness` `,` `1234`: one unit each | `un` `happiness` `,` `  123 ` `4`: common pieces whole, rare ones in parts, the space going with the digits after it |
 | Pros | A tiny vocabulary, and every text works | Few units per text | Few units per text, and any text still works |
 | Cons | Long sequences: every token costs a pass, and the window fills fast | Millions of words, and a new word or a typo has no token | The split depends on the training text, so it differs between models |
 
@@ -102,7 +102,7 @@ A long window is expensive even when it fits. Every request pays for every token
 
 ## Sampling: choosing the next token
 
-The model's scores become probabilities through *softmax*: raise e to each score, and divide each by the total. A score 1 higher means a token is about 2.7 times as likely. Then a *sampler* chooses. The common settings:
+The model's scores become probabilities through *softmax*: raise e to each score, and divide each by the total. At temperature 1, a score 1 higher means a token is about 2.7 times as likely. Then a *sampler* chooses. The common settings:
 
 | Setting | What it does | Example | Pros | Cons |
 | --- | --- | --- | --- | --- |
@@ -112,7 +112,7 @@ The model's scores become probabilities through *softmax*: raise e to each score
 | Top-p (nucleus) | Keeps the smallest set of likeliest tokens whose probabilities add up to p | p = 0.95 | Adapts: one token when the model is sure, many when it isn't | Needs a sort of the vocabulary every step |
 | Seed | Fixes the random draws | `seed: 42` | The same prompt and settings repeat their answer | Only on the same software and hardware |
 
-Engines apply these in different orders, and the order changes the result. llama.cpp, the engine Ollama runs these models on, applies top-k and top-p first and temperature last, so temperature reshapes only the tokens that survived. Hugging Face's transformers library applies temperature first, so a high temperature lets more tokens into the top-p set. The lab follows llama.cpp, and Ollama's server log confirms the order, printing each request's chain as `top-k -> ?typical -> top-p -> ?min-p -> ?xtc -> temp-ext`.
+Engines apply these in different orders, and the order changes the result. llama.cpp, the engine Ollama runs this chapter's GGUF models on, applies top-k and top-p first and temperature last, so temperature reshapes only the tokens that survived. Hugging Face's transformers library applies temperature first, so a high temperature lets more tokens into the top-p set. The lab follows llama.cpp, and Ollama's server log confirms the order, printing each request's chain as `top-k -> ?typical -> top-p -> ?min-p -> ?xtc -> temp-ext`.
 
 Gemma 4's model card recommends temperature 1.0 with top-p 0.95 and top-k 64. For answers that must be the same each time, such as a classifier or Chapter 44's grader, use temperature 0. Even then, a hosted model can vary slightly, because the order of floating-point additions changes with how requests are batched together on the server.
 
@@ -128,10 +128,12 @@ Ollama's listing gives the sizes that matter on a 16 GB laptop:
 
 | Model | Download | In memory | Window | Input |
 | --- | --- | --- | --- | --- |
-| `gemma4:e2b`, the main model | 4.6 GB | about 7.5 GB | 128K | Text, images |
-| `gemma4:e4b`, for comparison | 6.6 GB | about 9.5 GB | 128K | Text, images |
+| `gemma4:e2b-it-q4_K_M`, the main model | 4.6 GB | about 7.5 GB | 128K | Text, images |
+| `gemma4:e4b-it-q4_K_M`, for comparison | 6.6 GB | about 9.5 GB | 128K | Text, images |
 | `qwen3:4b`, for comparison | 2.5 GB |  | 256K | Text |
 | `embeddinggemma`, Chapter 42 | 622 MB |  | 2K | Text |
+
+The sizes are for the 4-bit GGUF files that llama.cpp runs, which is why the book names Gemma 4 by its full tags. On Apple silicon, Ollama 0.40 serves the short names, `gemma4:e2b` and `gemma4:e4b`, from another engine, MLX: their downloads are 7.5 and 9.5 GB, and its sampler applies temperature before top-p. The full tags get the same files on every machine: the ones this chapter measured.
 
 Decode reads every weight once per token, so a rough ceiling on writing speed is memory bandwidth divided by the bytes read per token. An M1's memory moves about 68 GB a second. E2B's layers hold roughly 1.5 GB at 4 bits, so it can't write much more than about 45 tokens a second. Real speeds are lower: roughly 15 to 25 tokens a second for E2B, 12 to 20 for Qwen3 4B and 10 to 18 for E4B, all approximate. Published figures for the M1 disagree widely, which is why you'll measure your own. Reading a prompt is faster per token but adds up: roughly 5 to 20 seconds for 2,000 tokens, so a question with retrieved documents takes 15 to 40 seconds to answer on a laptop.
 
@@ -370,15 +372,15 @@ All 23 pass. Now install Ollama, start it, and download the three models: about 
 ```bash
 brew install ollama
 brew services start ollama
-ollama pull gemma4:e2b
+ollama pull gemma4:e2b-it-q4_K_M
 ollama pull qwen3:4b
-ollama pull gemma4:e4b
+ollama pull gemma4:e4b-it-q4_K_M
 ```
 
 Ollama 0.40 needs macOS 14 or later. Ask it something, to check:
 
 ```bash
-ollama run gemma4:e2b "Explain a cache in one sentence."
+ollama run gemma4:e2b-it-q4_K_M "Explain a cache in one sentence."
 ```
 
 ### Step 6: run the experiments
@@ -393,7 +395,7 @@ It trains your tokenizer on this book's text, then prints six tables: tokens per
 
 ```bash
 MODELS=qwen3:4b node experiments.mjs > results-qwen.md
-MODELS=gemma4:e4b node experiments.mjs > results-e4b.md
+MODELS=gemma4:e4b-it-q4_K_M node experiments.mjs > results-e4b.md
 ```
 
 Each model is unloaded when its runs are done. Look at what the tables show:

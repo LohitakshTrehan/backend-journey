@@ -8,7 +8,7 @@ import { ModelError, errorFromResponse, networkError } from './errors.mjs';
 // { type: 'done', usage: { inputTokens, cachedInputTokens, outputTokens, thinkingTokens },
 // finishReason }. messages is [{ role: 'user' | 'assistant', content }], oldest first.
 export function createOllamaModel({ url = 'http://localhost:11434', model, price = { input: 0, output: 0 }, think = false, fetch: send = fetch }) {
-  if (!model) throw new Error('createOllamaModel needs a model name, such as gemma4:e2b');
+  if (!model) throw new Error('createOllamaModel needs a model name, such as gemma4:e2b-it-q4_K_M');
   return {
     provider: 'ollama',
     name: model,

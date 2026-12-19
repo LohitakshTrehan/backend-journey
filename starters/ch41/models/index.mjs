@@ -1,6 +1,6 @@
 // Chooses the model from the environment (Chapter 41):
 //   MODEL_PROVIDER  ollama (the default), gemini or fake
-//   MODEL_NAME      gemma4:e2b for Ollama, gemini-3.1-flash-lite for Gemini, unless set
+//   MODEL_NAME      gemma4:e2b-it-q4_K_M for Ollama, gemini-3.1-flash-lite for Gemini, unless set
 //   OLLAMA_URL      http://localhost:11434
 //   GEMINI_API_KEY  the key from AI Studio: on the server only, never in the browser or the repo
 import { createOllamaModel } from './ollama.mjs';
@@ -22,7 +22,7 @@ export const SHADOW_PRICE = PRICES['gemini-3.1-flash-lite'];
 export function modelFromEnv(env = process.env) {
   const provider = env.MODEL_PROVIDER ?? 'ollama';
   if (provider === 'ollama') {
-    return createOllamaModel({ url: env.OLLAMA_URL ?? 'http://localhost:11434', model: env.MODEL_NAME ?? 'gemma4:e2b', price: SHADOW_PRICE });
+    return createOllamaModel({ url: env.OLLAMA_URL ?? 'http://localhost:11434', model: env.MODEL_NAME ?? 'gemma4:e2b-it-q4_K_M', price: SHADOW_PRICE });
   }
   if (provider === 'gemini') {
     const model = env.MODEL_NAME ?? 'gemini-3.1-flash-lite';

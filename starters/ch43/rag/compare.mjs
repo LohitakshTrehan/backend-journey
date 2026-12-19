@@ -5,7 +5,7 @@
 //
 //   DATABASE_URL=postgres://localhost/notes_dev SEARCH_DATABASE_URL=postgres://localhost/notes_search \
 //   VECTORS_DATABASE_URL=postgres://postgres:dev@localhost:5442/notes_vectors OWNER_EMAIL=ada@example.com \
-//   MODEL_PROVIDER=ollama MODEL_NAME=gemma4:e2b ANSWER=1 node rag/compare.mjs
+//   MODEL_PROVIDER=ollama MODEL_NAME=gemma4:e2b-it-q4_K_M ANSWER=1 node rag/compare.mjs
 import { readFile } from 'node:fs/promises';
 import pg from 'pg';
 import { createPgStore } from '../store-pg.mjs';
