@@ -10,6 +10,9 @@
 //   { kind: 'cut', after }                         streams `after` tokens, then drops the connection
 //   { kind: 'error-line', after }                  Ollama only: `after` tokens, then {"error": ...}
 //   { kind: 'silent' }                             sends the headers, then nothing at all
+//   { kind: 'hang' }                               sends nothing, not even the headers
+// An 'ok' step also takes blankLines (Ollama: a blank line before each line) and doneReason
+// (Ollama's done_reason, 'stop' by default).
 // requests holds one record per request: { protocol, path, headers, body, aborted, closed }. aborted
 // becomes true if the client closed the connection before the answer was complete; closed resolves
 // when the connection is closed, either way. reset() empties the script.
@@ -55,6 +58,7 @@ export async function startFakeModelServer() {
       return res.writeHead(step.status, headers).end(JSON.stringify(errorBody));
     }
 
+    if (step.kind === 'hang') return; // the client's abort or timeout ends it
     res.writeHead(200, { 'content-type': protocol === 'ollama' ? 'application/x-ndjson' : 'text/event-stream' });
     res.flushHeaders();
     if (step.kind === 'silent') return; // the client's timeout ends it
@@ -66,6 +70,7 @@ export async function startFakeModelServer() {
       if (res.destroyed) return;
       const text = tokens[i % tokens.length];
       if (protocol === 'ollama') {
+        if (step.blankLines) res.write('\n');
         res.write(JSON.stringify({ model: body?.model, created_at: new Date().toISOString(), message: { role: 'assistant', content: text }, done: false }) + '\n');
       } else {
         const chunk = { candidates: [{ content: { parts: [{ text }], role: 'model' }, index: 0 }], usageMetadata: { promptTokenCount: usage.input, totalTokenCount: usage.input + i + 1 } };
@@ -84,7 +89,7 @@ export async function startFakeModelServer() {
     }
     record.finished = true;
     if (protocol === 'ollama') {
-      res.end(JSON.stringify({ model: body?.model, created_at: new Date().toISOString(), message: { role: 'assistant', content: '' }, done: true, done_reason: 'stop', prompt_eval_count: usage.input, eval_count: usage.output }) + '\n');
+      res.end(JSON.stringify({ model: body?.model, created_at: new Date().toISOString(), message: { role: 'assistant', content: '' }, done: true, done_reason: step.doneReason ?? 'stop', prompt_eval_count: usage.input, eval_count: usage.output }) + '\n');
     } else {
       const last = {
         candidates: [{ content: { parts: [{ text: '' }], role: 'model' }, finishReason: 'STOP', index: 0 }],

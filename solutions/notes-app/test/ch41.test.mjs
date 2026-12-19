@@ -13,7 +13,7 @@ import { createGeminiModel } from '../models/gemini.mjs';
 import { ModelError } from '../models/errors.mjs';
 import { reserve, settle, usageToday, testHooks, BudgetError } from '../ai/budget.mjs';
 import { askRouter, openStream, buildPrompt, SYSTEM } from '../ai/ask.mjs';
-import { worstCaseMicros } from '../ai/cost.mjs';
+import { worstCaseMicros, promptTokens, estimateTokens } from '../ai/cost.mjs';
 import { startFakeModelServer } from './fake-model-server.mjs';
 import { freshDatabase } from './db.mjs';
 import { TEST_USER } from './helpers.mjs';
@@ -134,6 +134,30 @@ test('readSse: fields, joined data lines, comments, names and ids, CRLF, and an 
 
 // --- Step 2: the Ollama adapter (and the Gemini one, complete) -------------------------------------
 
+test('readLines and readSse at the edges: a CR that ends a chunk, a character cut at the very end, one space dropped, and ids', T, async () => {
+  let release;
+  const gate = new Promise((resolve) => (release = resolve));
+  async function* slow() {
+    yield new TextEncoder().encode('first\r');
+    await gate;
+    yield new TextEncoder().encode('second');
+  }
+  const lines = readLines(slow());
+  const first = await Promise.race([lines.next(), sleep(500).then(() => 'still waiting')]);
+  assert.deepEqual(first, { value: 'first', done: false }, 'a line ended by a lone \\r is a whole line at once: the next chunk may be a long time coming');
+  release();
+  assert.deepEqual(await collect(lines), ['second']);
+  async function* raw(...chunks) {
+    for (const chunk of chunks) yield new Uint8Array(chunk);
+  }
+  assert.deepEqual(await collect(readLines(raw(Buffer.from('ab'), Buffer.from([0xc3])))), ['ab\uFFFD'], 'a character the stream ends in the middle of is U+FFFD, not lost');
+  assert.deepEqual(await collect(readSse(bytes('id: 1\ndata:  two \n\nid\ndata: x\n\nid: a\u0000b\ndata: y\n\n'))), [
+    { event: 'message', data: ' two ', id: '1' },
+    { event: 'message', data: 'x', id: '' },
+    { event: 'message', data: 'y', id: '' },
+  ], 'one space after the colon is dropped, no more; an id with no value is the empty string; an id holding NUL is ignored');
+});
+
 test('the Ollama adapter streams the text, then the usage, from /api/chat', T, async () => {
   fake.next({ kind: 'ok', tokens: ['Hello', ' there', '.'], usage: { input: 21, output: 3 } });
   const events = await collect(ollama().stream({ ...prompt, maxTokens: 64 }));
@@ -231,6 +255,21 @@ test('the Gemini adapter (complete) sends the key in a header, and reads the usa
 
 // --- Step 3: the budget -----------------------------------------------------------------------------
 
+test('the Ollama adapter sends think and maxTokens, skips blank lines, reads the finish reason, and an abort rejects with its own reason', T, async () => {
+  fake.next({ kind: 'ok', tokens: ['A', 'B'], blankLines: true, doneReason: 'length', usage: { input: 5, output: 2 } });
+  const events = await collect(ollama().stream({ ...prompt, maxTokens: 7 }));
+  assert.deepEqual(events.map((e) => e.type), ['text', 'text', 'done'], 'blank lines between the JSON lines are skipped');
+  assert.equal(events.at(-1).finishReason, 'length', 'the done line\'s done_reason');
+  const sent = fake.requests.at(-1).body;
+  assert.equal(sent.think, false, 'think is sent: a model that thinks by default must be told not to');
+  assert.equal(sent.options.num_predict, 7);
+  fake.next({ kind: 'hang' });
+  const controller = new AbortController();
+  const reason = new Error('the browser went away');
+  setTimeout(() => controller.abort(reason), 50);
+  await assert.rejects(collect(ollama().stream({ ...prompt, signal: controller.signal })), (err) => err === reason, 'an abort before any response rejects with the signal\'s own reason');
+});
+
 test('reserve records a reservation, settle settles it once, and today counts both but not yesterday', T, async () => {
   const user = await newUser();
   const now = new Date('2027-03-10T12:00:00Z');
@@ -279,6 +318,32 @@ test('concurrent reservations never spend past the budget', T, async () => {
 });
 
 // --- Step 4: opening the stream: retries, deadline, breaker -------------------------------------
+
+test('reserve and settle: a budget row that already exists, a failed reservation\'s client, and every field settled', T, async () => {
+  const user = await newUser();
+  await pool.query('INSERT INTO ai_budgets (user_id, daily_micros) VALUES ($1, 1000)', [user]);
+  testHooks.afterSum = () => sleep(40);
+  try {
+    const results = await Promise.allSettled(Array.from({ length: 8 }, () => reserve(pool, { userId: user, model: 'm', estimateMicros: 300, dailyMicros: 1000, now: new Date('2027-03-10T12:00:00Z') })));
+    assert.equal(results.filter((r) => r.status === 'fulfilled').length, 3, 'the budget row is locked even when it already exists');
+  } finally {
+    testHooks.afterSum = async () => {};
+  }
+  const small = new pg.Pool({ connectionString: pool.options.connectionString, max: 1 });
+  const released = [];
+  small.on('release', (err) => released.push(err));
+  try {
+    await assert.rejects(reserve(small, { userId: '00000000-0000-4000-8000-0000000000ff', model: 'm', estimateMicros: 1, now: new Date() }));
+    assert.ok(released.at(-1) instanceof Error, 'a client that failed goes back with its error, so pg-pool closes it');
+    assert.equal((await small.query('SELECT 1 AS one')).rows[0].one, 1);
+  } finally {
+    await small.end();
+  }
+  const id = await reserve(pool, { userId: user, model: 'm', estimateMicros: 10, dailyMicros: 1_000_000, now: new Date('2027-03-11T12:00:00Z') });
+  await settle(pool, id, { status: 'failed', usage: { inputTokens: 3, outputTokens: 4, thinkingTokens: 5 }, costMicros: 9, estimated: true, error: 'boom', now: new Date('2027-03-11T12:00:05Z') });
+  const { rows: [row] } = await pool.query('SELECT status, cost_micros, input_tokens, output_tokens, thinking_tokens, estimated, error, finished_at FROM ai_usage WHERE id = $1', [id]);
+  assert.deepEqual({ ...row, finished_at: row.finished_at.toISOString() }, { status: 'failed', cost_micros: '9', input_tokens: 3, output_tokens: 4, thinking_tokens: 5, estimated: true, error: 'boom', finished_at: '2027-03-11T12:00:05.000Z' }, 'every field is settled');
+});
 
 test('openStream retries a 429 after the wait it asked for, plus jitter, and returns the first event', T, async () => {
   const sleeps = [];
@@ -339,6 +404,42 @@ test('openStream: a bad request is not retried, and an open breaker refuses with
 });
 
 // --- Step 5: the route ------------------------------------------------------------------------------
+
+test('openStream: the breaker counts each attempt, a browser that leaves is no failure, and waits follow Retry-After and end with the browser', T, async () => {
+  const breaker = createCircuitBreaker({ minimumCalls: 3, failureRate: 0.5, openMs: 60_000 });
+  fake.next({ kind: 'status', status: 503 }, { kind: 'status', status: 503 }, { kind: 'status', status: 503 });
+  await assert.rejects(openStream({ model: ollama(), prompt, maxTokens: 5, signal: new AbortController().signal, breaker, retries: 2, sleep: async () => {} }));
+  assert.equal(breaker.state(), 'open', 'three attempts are three calls through the breaker');
+
+  const calm = createCircuitBreaker({ minimumCalls: 1, failureRate: 0.5, openMs: 60_000 });
+  fake.next({ kind: 'silent' });
+  const leaving = new AbortController();
+  setTimeout(() => leaving.abort(new Error('left')), 50);
+  await assert.rejects(openStream({ model: ollama(), prompt, maxTokens: 5, signal: leaving.signal, breaker: calm, firstTokenMs: 5000 }));
+  assert.equal(calm.state(), 'closed', 'a browser that leaves is not the model failing');
+
+  const sleeps = [];
+  const record = async (ms) => { sleeps.push(ms); };
+  fake.next({ kind: 'silent' }, { kind: 'silent' });
+  await assert.rejects(openStream({ model: ollama(), prompt, maxTokens: 5, signal: new AbortController().signal, firstTokenMs: 50, retries: 1, random: () => 0.5, baseMs: 100, sleep: record }));
+  assert.deepEqual(sleeps, [50], 'after a timeout there is no Retry-After: the wait is the jitter alone, a real number');
+
+  sleeps.length = 0;
+  fake.next({ kind: 'status', status: 503, retryAfter: 5 }, { kind: 'ok' });
+  await openStream({ model: ollama(), prompt, maxTokens: 5, signal: new AbortController().signal, maxWaitMs: 5000, random: () => 0, sleep: record });
+  assert.equal(sleeps.length, 1, 'a Retry-After equal to maxWaitMs is still waited for');
+  sleeps.length = 0;
+  fake.next({ kind: 'status', status: 503, retryAfter: 4 }, { kind: 'ok' });
+  await openStream({ model: ollama(), prompt, maxTokens: 5, signal: new AbortController().signal, maxWaitMs: 5000, random: () => 0.99, sleep: record });
+  assert.ok(sleeps[0] > 5000, 'maxWaitMs bounds what the model asked for (4 s), not the jitter added to it');
+
+  fake.next({ kind: 'status', status: 503, retryAfter: 3 });
+  const browser = new AbortController();
+  setTimeout(() => browser.abort(new Error('left')), 100);
+  const started = Date.now();
+  await assert.rejects(openStream({ model: ollama(), prompt, maxTokens: 5, signal: browser.signal }));
+  assert.ok(Date.now() - started < 1500, 'a browser that leaves during the wait ends it at once, not 3 s later');
+});
 
 test('POST /notes/:id/ask streams token events, then done with the usage and its cost, and records the call', T, async () => {
   const base = await startApp();
@@ -423,6 +524,47 @@ test('a model that stalls mid-answer is cut off at the idle deadline', T, async 
   const upstream = fake.requests.at(-1);
   await upstream.closed;
   assert.equal(upstream.aborted, true, 'the stalled call to the model was closed');
+});
+
+test('the route: an idle deadline per gap, maxTokens sent, no caching, a cancelled call charged exactly, and a browser that leaves before the stream opens', T, async () => {
+  const base = await startApp({ idleMs: 200 });
+  fake.next({ kind: 'ok', tokens: ['a', 'b', 'c', 'd', 'e', 'f'], delayMs: 120 });
+  const res = await ask(base, noteA.id, 'Slowly?');
+  assert.equal(res.headers.get('cache-control'), 'no-cache');
+  assert.match(await res.text(), /event: done/, '720 ms of tokens, 120 ms apart, is no stall at idleMs 200: the deadline is per gap');
+  assert.equal(fake.requests.at(-1).body.options.num_predict, 400, 'maxTokens reaches the model, so it can\'t write past what was reserved');
+
+  fake.next({ kind: 'stall', after: 2 });
+  const leaving = new AbortController();
+  const cut = await ask(base, noteA.id, 'Q?', { signal: leaving.signal });
+  const reader = cut.body.getReader();
+  let got = '';
+  while ((got.match(/event: token/g) ?? []).length < 2) got += new TextDecoder().decode((await reader.read()).value);
+  leaving.abort();
+  await fake.requests.at(-1).closed;
+  const cancelled = await eventually(async () => { const row = await lastUsage(); return row.status === 'cancelled' && row; }, 'the call is settled as cancelled');
+  assert.equal(Number(cancelled.cost_micros), promptTokens(buildPrompt(noteA, 'Q?')) + 2 * estimateTokens('Hello there'), 'the prompt, and the words that arrived, at their prices');
+
+  await pool.query('INSERT INTO ai_budgets (user_id, daily_micros) VALUES ($1, 50000) ON CONFLICT DO NOTHING', [ADA.id]);
+  const calls = fake.requests.length;
+  const { rows: [{ max }] } = await pool.query('SELECT coalesce(max(id), 0) AS max FROM ai_usage');
+  const holder = await pool.connect();
+  try {
+    await holder.query('BEGIN');
+    await holder.query('SELECT 1 FROM ai_budgets WHERE user_id = $1 FOR UPDATE', [ADA.id]);
+    const early = new AbortController();
+    const pending = ask(base, noteA.id, 'Q?', { signal: early.signal }).catch(() => 'left');
+    await sleep(200);
+    early.abort();
+    assert.equal(await pending, 'left');
+    await sleep(100);
+  } finally {
+    await holder.query('COMMIT');
+    holder.release();
+  }
+  const settled = await eventually(async () => (await pool.query("SELECT * FROM ai_usage WHERE id > $1 AND status <> 'reserved'", [max])).rows[0], 'the late request is settled');
+  assert.deepEqual([settled.status, Number(settled.cost_micros)], ['cancelled', 0], 'settled as cancelled, at no cost');
+  assert.equal(fake.requests.length, calls, 'a browser that left while the budget was locked costs no model call');
 });
 
 test('questions are checked, notes are their owner\'s, and a spent budget is a 429 until midnight UTC', T, async () => {
