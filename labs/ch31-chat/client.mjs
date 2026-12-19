@@ -10,13 +10,14 @@ import { backoffDelay } from './backoff.mjs';
 // server can send even when the message was stored, it sends the message again, after a backoff.
 //
 // urls: the servers to try, in turn. After a lost connection it waits (Chapter 28's backoff) and
-// connects to the next one.
+// connects to the next one. The first wait is up to a second by default: when a server dies, all of
+// its clients reconnect at once, and the wider the window, the fewer arrive in each second.
 export function createChatClient({
   urls,
   userId,
   heartbeatMs = 5000,
   onMessage = () => {},
-  reconnect = { baseMs: 100, capMs: 5000 },
+  reconnect = { baseMs: 1000, capMs: 30_000 },
 }) {
   const pending = new Map(); // clientMsgId -> { frame, resolve, reject }, until the ack
   const lastSeq = new Map(); // conversationId -> the last seq handed to onMessage
@@ -163,7 +164,8 @@ export function createChatClient({
       if (closed || socket !== ws) return;
       stats.reconnects += 1;
       next += 1;
-      setTimeout(connect, backoffDelay(attempt++, reconnect));
+      attempt += 1;
+      later(attempt, connect); // close() cancels the wait, so a closed client never reconnects
     });
   }
 

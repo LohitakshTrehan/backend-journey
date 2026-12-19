@@ -32,6 +32,9 @@ export async function startServer({
   await Promise.all([pub.connect(), sub.connect()]);
 
   const local = new Map(); // userId -> the Set of that user's sockets on this server
+  // A conversation's id is a whole number, sent as a string such as '42'. Any other value names no
+  // conversation, so nobody is a member of it.
+  const isConversationId = (id) => typeof id === 'string' && /^[1-9]\d{0,17}$/.test(id);
   const channel = (conversationId) => `${prefix}conversation:${conversationId}`;
   const presenceKey = (userId) => `${prefix}presence:${userId}`;
 
@@ -106,8 +109,18 @@ export async function startServer({
           sendFrame(ws, errorFor(frame, 'bad_message'));
           return;
         }
+        // An id such as 'general' would fail in Postgres, and the client sends again after any
+        // error but a refusal, forever: refuse it as a stranger's send is refused.
+        if (!isConversationId(frame.conversationId)) {
+          sendFrame(ws, errorFor(frame, 'not_a_member'));
+          return;
+        }
         return onSend(ws, userId, frame);
       case 'sync':
+        if (!isConversationId(frame.conversationId)) {
+          sendFrame(ws, errorFor(frame, 'not_a_member'));
+          return;
+        }
         return onSync(ws, userId, frame);
       case 'heartbeat':
         return onHeartbeat(userId);
@@ -130,8 +143,9 @@ export async function startServer({
 
   wss.on('connection', (ws, req) => {
     // A stand-in for real sign-in: Chapter 6's session cookie would arrive with this request. With
-    // cookies, also refuse an upgrade whose Origin header isn't your own site's (ws's verifyClient):
-    // WebSockets aren't covered by CORS, so any page could otherwise open a socket as its visitor.
+    // cookies, also refuse an upgrade whose Origin header isn't your own site's, in the HTTP
+    // server's 'upgrade' event (ws's noServer option): WebSockets aren't covered by CORS, so another
+    // page could otherwise open a socket as its visitor.
     const userId = new URL(req.url, 'http://chat').searchParams.get('user');
     if (!userId) {
       ws.close(1008, 'say who you are: ?user=<id>');
@@ -143,10 +157,15 @@ export async function startServer({
     ws.queue = onHeartbeat(userId).catch((err) => log(`heartbeat: ${err.message}`));
     ws.on('message', (data) => {
       ws.lastSeen = Date.now();
-      let frame;
+      let frame = null;
       try {
         frame = JSON.parse(data);
       } catch {
+        // Not JSON at all: frame stays null, and is refused below.
+      }
+      // A frame is a JSON object. Anything else, even JSON such as null or [], is refused here:
+      // handle reads frame.type, and a throw on that would end the whole server and its sockets.
+      if (frame === null || typeof frame !== 'object' || Array.isArray(frame)) {
         sendFrame(ws, { type: 'error', code: 'bad_json' });
         return;
       }

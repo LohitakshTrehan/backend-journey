@@ -173,6 +173,16 @@ test('servers: a message from outside the conversation is refused and not stored
   assert.deepEqual(await cyB.next('error'), { type: 'error', code: 'not_a_member', clientMsgId: 'x1' });
   cyB.send({ type: 'sync', conversationId: id, afterSeq: 0 });
   assert.equal((await cyB.next('error')).code, 'not_a_member', 'nor can an outsider read the history');
+  // A conversation named, not numbered: refused, not an internal error the client would retry forever.
+  cyB.send({ type: 'send', conversationId: 'two servers', clientMsgId: 'x3', body: 'by name' });
+  assert.deepEqual(await cyB.next('error'), { type: 'error', code: 'not_a_member', clientMsgId: 'x3' }, 'a send to a conversation id that is not a number is refused');
+  cyB.send({ type: 'sync', conversationId: 'two servers', afterSeq: 0 });
+  assert.deepEqual(await cyB.next('error'), { type: 'error', code: 'not_a_member', conversationId: 'two servers' }, 'and so is a sync');
+  // JSON that isn't an object: refused, and the server goes on.
+  annA.ws.send('null');
+  assert.deepEqual(await annA.next('error', 1000), { type: 'error', code: 'bad_json' }, 'a frame of null is refused as bad JSON');
+  annA.ws.send('[1]');
+  assert.deepEqual(await annA.next('error', 1000), { type: 'error', code: 'bad_json' }, 'and so is a list');
   annA.send({ type: 'send', conversationId: id, clientMsgId: 'x2', body: '' });
   assert.equal((await annA.next('error')).code, 'bad_message', 'an empty message is refused');
   assert.deepEqual(await store.since(id, 0), []);
@@ -440,6 +450,22 @@ test('client: a reconnect syncs every joined conversation, and stats count what 
   const two = await second.connection(1);
   await waitFor(() => two.of('sync').length === 2, 'a sync for each joined conversation, even with nothing to resend');
   assert.deepEqual(two.of('sync').map((f) => [f.conversationId, f.afterSeq]).sort(), [['7', 1], ['9', 0]]);
+  // A reconnect's syncs are in flight like any other: a gap seen before they answer waits for them.
+  two.push({ type: 'message', conversationId: '7', seq: 3, senderId: 'bo', body: 'after a gap' });
+  await sleep(100);
+  assert.equal(two.of('sync').length, 2, 'a gap seen while the reconnect sync is in flight waits for it: onOpen must call requestSync');
+  two.push({ type: 'synced', conversationId: '7', seq: 1 });
+  await waitFor(() => two.of('sync').length === 3, 'a sync again once the reconnect sync answers');
+  // A client closed while it waits to reconnect stays closed. Its wait here is 297 ms.
+  const third = await fakeServer();
+  later(() => third.close());
+  const bo = client({ urls: [third.url], userId: 'bo', reconnect: { baseMs: 300, capMs: 300, random: () => 0.99 } });
+  await bo.ready();
+  (await third.connection(1)).ws.terminate();
+  await waitFor(() => bo.stats.reconnects === 1, "bo's client to see its connection drop");
+  bo.close();
+  await sleep(500);
+  assert.equal(third.connections.length, 1, 'a client closed while it waited to reconnect must not connect again');
 });
 
 test('client: an error that might pass is tried again, and only a refusal ends a message or a sync', T, async () => {

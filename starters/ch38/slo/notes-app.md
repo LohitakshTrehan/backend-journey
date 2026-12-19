@@ -38,4 +38,4 @@ From the SRE workbook's multiwindow, multi-burn-rate alerts, for the availabilit
 
 ## What it misses
 
-Measured at the app, it can't see requests that never reached the app: nginx down, DNS, or the network. A prober that calls the app from outside every minute would catch those.
+Measured at the app, it can't see requests that never reached the app: nginx down, DNS, or the network. A prober that calls the app from outside every minute would catch those. Nor does it see a hang: a request the client gave up on has no status and counts as good, so a Postgres that never answers makes no 5xx. Only the latency SLI, or the same prober, sees it.

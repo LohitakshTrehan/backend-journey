@@ -53,11 +53,12 @@ export async function waitFor(check, message, ms = 3000) {
 }
 
 // A WebSocket to a chat server as `user`, which keeps every frame it receives. next(type) waits for
-// the next unread frame of that type.
+// the next frame of that type it hasn't returned yet. Each type keeps its own place, so reading one
+// type never skips a frame of another: the server may send an ack and a copy in either order.
 export async function rawSocket(url, user) {
   const ws = new WebSocket(`${url}/?user=${encodeURIComponent(user)}`);
   const frames = [];
-  let read = 0;
+  const read = new Map(); // type -> how many frames of that type next() has returned
   ws.on('message', (data) => frames.push(JSON.parse(data)));
   ws.on('error', () => {});
   await new Promise((resolve, reject) => {
@@ -71,10 +72,11 @@ export async function rawSocket(url, user) {
     of: (type) => frames.filter((f) => f.type === type),
     async next(type, ms = 3000) {
       return waitFor(() => {
-        const i = frames.findIndex((f, k) => k >= read && f.type === type);
-        if (i < 0) return null;
-        read = i + 1;
-        return frames[i];
+        const done = read.get(type) ?? 0;
+        const frame = frames.filter((f) => f.type === type)[done];
+        if (!frame) return null;
+        read.set(type, done + 1);
+        return frame;
       }, `a frame of type ${type} for ${user}`, ms);
     },
     close: () => ws.terminate(),

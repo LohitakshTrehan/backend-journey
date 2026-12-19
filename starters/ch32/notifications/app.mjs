@@ -12,6 +12,12 @@ const minutes = (hhmm) => {
 };
 const hhmm = (mins) => `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
 const validChannels = (channels) => Array.isArray(channels) && channels.every((c) => CHANNELS.includes(c));
+// A tag as the notes app stores it, trimmed and lowercased, or null if it isn't 1 to 30 characters:
+// its events carry tags that way, so a watch stored as 'Urgent' would never match one.
+const toTag = (tag) => {
+  const trimmed = tag.trim();
+  return trimmed.length >= 1 && trimmed.length <= 30 ? trimmed.toLowerCase() : null;
+};
 // A time zone name such as Asia/Kolkata. Intl also accepts offsets such as -07:00, and Etc/GMT+8 is
 // an offset under a name: both are refused, because an offset is wrong for part of the year.
 const validZone = (zone) => {
@@ -39,13 +45,16 @@ export function createNotificationsApp({ dispatcher, now = () => new Date() }) {
 
   // { "channels": ["email", "push"] }: tell me on these channels when a note with this tag changes.
   app.put('/watches/:tag', wrap(async (req, res) => {
+    const tag = toTag(req.params.tag);
+    if (!tag) return res.status(400).json({ error: 'tag: 1 to 30 characters, as the notes app allows' });
     const { channels } = req.body ?? {};
     if (!validChannels(channels) || channels.length === 0) return res.status(400).json({ error: `channels: one or more of ${CHANNELS.join(', ')}` });
-    await store.setWatch(req.userId, req.params.tag, [...new Set(channels)]);
-    res.json({ tag: req.params.tag, channels: [...new Set(channels)] });
+    await store.setWatch(req.userId, tag, [...new Set(channels)]);
+    res.json({ tag, channels: [...new Set(channels)] });
   }));
   app.delete('/watches/:tag', wrap(async (req, res) => {
-    res.status((await store.removeWatch(req.userId, req.params.tag)) ? 204 : 404).end();
+    const tag = toTag(req.params.tag);
+    res.status(tag && (await store.removeWatch(req.userId, tag)) ? 204 : 404).end();
   }));
   app.get('/watches', wrap(async (req, res) => res.json({ watches: await store.watchesOf(req.userId) })));
 

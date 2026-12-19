@@ -33,12 +33,13 @@ export function createRetryBudget({ ratio = 0.1, minPerSecond = 1, windowMs = 10
 // is refused at once with code 'breaker_open', so a broken dependency costs nothing and gets a rest.
 // After openMs it is half-open: one call goes through as a probe, and the others are still refused.
 // If the probe succeeds, the breaker closes with an empty window; if it fails, it opens again.
-// isFailure(err) decides which errors count: a 404 means the dependency works. Two kinds of call
-// don't count when they end, as a success or a failure: one that started before the breaker last
-// changed state (it measured the old state), and one whose caller gave up, so that `signal`, if
-// call was given one, is aborted (it measured nothing). A probe whose caller gave up leaves the
-// breaker half-open, ready for another probe.
-// Its call is call(fn, { signal }): fn takes no arguments, and signal is optional.
+// isFailure(err) decides which errors are failures; any other error counts as a success, since the
+// dependency answered: a 404 means it works. Two kinds of call don't count when they end, as a
+// success or a failure: one that started before the breaker last changed state (it measured the old
+// state), and one whose caller gave up, so that `signal`, if call was given one, is aborted (it
+// measured nothing). A probe whose caller gave up leaves the breaker half-open, ready for another.
+// Its call is call(fn, { signal }): fn takes no arguments, and may throw at once or return a plain
+// value instead of a promise; signal is optional.
 export function createCircuitBreaker({
   failureRate = 0.5,
   minimumCalls = 10,
@@ -54,6 +55,8 @@ export function createCircuitBreaker({
 // A bulkhead: at most `limit` calls run at once, and at most `queue` more wait for a slot, in order.
 // Any more are refused at once with code 'bulkhead_full'. Give each dependency its own, so a slow
 // one fills only its own slots and leaves the rest of the app its connections, memory and time.
+// Its call is run(fn): fn takes no arguments, and may throw at once or return a plain value instead
+// of a promise.
 export function createBulkhead({ limit, queue = 0 }) {
   throw new Error('createBulkhead is not written yet (Step 4)');
 }

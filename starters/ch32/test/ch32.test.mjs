@@ -101,6 +101,12 @@ test('quietUntil: on the nights the clocks change, quiet hours still end at thei
   // 14 March 2027: at 02:00 winter time the clocks go forward to 03:00. The night is 8 hours long.
   assert.equal(at('2027-03-14T07:00:00Z'), '2027-03-14T14:00:00.000Z', '23:00 PST: quiet until 07:00 PDT, not 08:00 (the night is an hour short)');
   assert.equal(at('2027-03-14T11:00:00Z'), '2027-03-14T14:00:00.000Z', '04:00 PDT, after the change: 07:00 PDT');
+  // Quiet hours that end at 02:30, which that night never comes: they end when the clocks jump past it.
+  const late = { start: 22 * 60, end: 2 * 60 + 30, timeZone: 'America/Los_Angeles' };
+  const lateAt = (iso) => quietUntil(new Date(iso), late)?.toISOString() ?? null;
+  assert.equal(lateAt('2027-03-14T07:13:00Z'), '2027-03-14T10:00:00.000Z', '23:13 PST: quiet until 02:00 PST, when the clocks jump to 03:00 PDT, past the 02:30 end');
+  assert.equal(lateAt('2027-03-14T09:59:30Z'), '2027-03-14T10:00:00.000Z', '01:59:30 PST: half a minute left');
+  assert.equal(lateAt('2027-03-14T10:00:00Z'), null, '03:00 PDT: no longer quiet');
 });
 
 // --- From events to deliveries ----------------------------------------------------------------
@@ -162,20 +168,38 @@ test('a deleted note is matched on the tags it had', T, async () => {
   assert.equal(await dispatcher.handleEvent(event({ type: 'note.created', noteId: other, tags: ['urgent'] })), 1);
   assert.equal(await dispatcher.handleEvent(event({ noteId: other, tags: [] })), 0, 'its tag removed: nothing to tell');
   assert.equal(await dispatcher.handleEvent(event({ type: 'note.deleted', noteId: other })), 0, 'deleted without the tag: rememberNote must have seen the untagged update too');
+  await store.removeWatch(ADA.id, 'urgent');
+  const unwatched = '44444444-4444-4444-8444-444444444444';
+  assert.equal(await dispatcher.handleEvent(event({ type: 'note.created', noteId: unwatched, title: 'Rota', tags: ['urgent'] })), 0, 'nobody watches urgent now');
+  await store.setWatch(ADA.id, 'urgent', ['email']);
+  assert.equal(await dispatcher.handleEvent(event({ type: 'note.deleted', noteId: unwatched })), 1, 'deleted once Ada watches urgent again: rememberNote kept its tags while nobody watched');
 });
 
-test('during quiet hours a delivery waits until they end', T, async () => {
+test('during quiet hours a delivery waits until they end, then goes out as the preferences say then', T, async () => {
   const { dispatcher, store, clock, providers } = setup({ start: '2027-07-01T17:00:00Z' }); // 22:30 in India
-  await adaWatches(store, { channels: ['email', 'sms'], prefs: { quiet: { start: 22 * 60, end: 7 * 60, timeZone: 'Asia/Kolkata' } } });
-  await dispatcher.handleEvent(event());
+  const quiet = { start: 22 * 60, end: 7 * 60, timeZone: 'Asia/Kolkata' };
+  await adaWatches(store, { channels: ['email', 'sms', 'push'], prefs: { quiet } });
+  const e = event();
+  await dispatcher.handleEvent(e);
   const added = await rows();
-  assert.equal(added.length, 2, 'handleEvent added an email and an sms');
+  assert.equal(added.length, 3, 'handleEvent added an email, an sms and a push');
   for (const row of added) assert.equal(row.next_attempt_at.toISOString(), '2027-07-02T01:30:00.000Z', `the ${row.channel}: not before 07:00 in India`);
   clock.set('2027-07-02T01:29:00Z');
   assert.deepEqual(await dispatcher.runOnce(), { sent: 0, retry: 0, dead: 0 }, 'still quiet at 06:59');
+  // In the night, Ada changes her email address, turns sms off and removes her push token.
+  await store.setPreferences(ADA.id, { email: 'ada@new.example.com', phone: '+15555550100', pushToken: null, channels: ['email', 'push'], quiet });
   clock.set('2027-07-02T01:30:00Z');
-  assert.deepEqual(await dispatcher.runOnce(), { sent: 2, retry: 0, dead: 0 });
-  assert.equal(providers.email.delivered.size + providers.sms.delivered.size, 2);
+  assert.deepEqual(await dispatcher.runOnce(), { sent: 1, retry: 0, dead: 0 }, 'at 07:00, only the email goes');
+  assert.deepEqual(providers.email.attempts.map((a) => [a.to, a.idempotencyKey]), [['ada@new.example.com', `${e.id}:${ADA.id}:email:1`]],
+    'to the address she has now, as a new generation: under the old key, a provider would answer with the message it sent to the old address');
+  assert.deepEqual([providers.sms.attempts.length, providers.push.attempts.length], [0, 0], 'nothing on a channel she turned off, or has no address for');
+  assert.deepEqual((await rows()).map((d) => [d.channel, d.status, d.last_error]), [
+    ['email', 'sent', null],
+    ['push', 'cancelled', 'cancelled: the preferences have no address for push'],
+    ['sms', 'cancelled', 'cancelled: sms is turned off in the preferences'],
+  ]);
+  assert.deepEqual(await dispatcher.runOnce(), { sent: 0, retry: 0, dead: 0 }, 'a cancelled delivery is never tried again');
+  assert.deepEqual(await store.deliveriesOf(ADA.id, { status: 'dead' }), [], 'nor is it a dead letter: nothing failed');
 });
 
 // --- Sending -----------------------------------------------------------------------------------
@@ -231,13 +255,16 @@ test('a rate-limited send waits at least as long as the provider asked', T, asyn
   assert.match(row.last_error, /429/);
 
   // Another jitter, and a wait longer than the backoff's cap: the provider's wait is never cut short.
+  // And the attempt is made 10 minutes after the delivery was due, as after an outage: the wait
+  // counts from now, not from when it was due.
   await pool.query('TRUNCATE deliveries');
   const other = setup({ random: () => 0.2, backoff: { baseMs: 1000, capMs: 60_000 } });
   await other.dispatcher.handleEvent(event());
+  other.clock.advance(600_000);
   other.providers.sms.next({ kind: 'rate-limit', retryAfterMs: 90_000 });
   assert.deepEqual(await other.dispatcher.runOnce(), { sent: 0, retry: 1, dead: 0 });
   const [again] = await rows();
-  assert.equal(again.next_attempt_at.getTime() - other.clock.now().getTime(), 108_000, '90 s asked, over the 60 s cap, plus 0.2 of 90 s');
+  assert.equal(again.next_attempt_at.getTime() - other.clock.now().getTime(), 108_000, '90 s asked, over the 60 s cap, plus 0.2 of 90 s, from now (not from 10 minutes ago, when it was due)');
 });
 
 test('a send that times out is tried again with the same key, and delivered once', T, async () => {
@@ -245,10 +272,19 @@ test('a send that times out is tried again with the same key, and delivered once
   await adaWatches(store, { channels: ['push'] });
   await dispatcher.handleEvent(event());
   providers.push.next('timeout');
+  let abortedAfter = null; // how long after the send began its signal aborted
+  const send = providers.push.send;
+  providers.push.send = (m) => {
+    const began = Date.now();
+    m.signal?.addEventListener('abort', () => { abortedAfter = Date.now() - began; });
+    return send(m);
+  };
   const first = await Promise.race([dispatcher.runOnce(), sleep(1500).then(() => 'still waiting')]);
   assert.notEqual(first, 'still waiting', 'runOnce was still waiting after 1.5 s; the timeout is 150 ms: pass send a signal from AbortSignal.timeout(timeoutMs)');
   assert.deepEqual(first, { sent: 0, retry: 1, dead: 0 }, 'the dispatcher gave up waiting');
   assert.equal(providers.push.attempts[0].signal?.aborted, true, 'the abandoned send\'s signal aborted, so the provider\'s request was cancelled too');
+  assert.ok(abortedAfter >= 140 && abortedAfter <= 220, `the send gave up ${abortedAfter} ms after it began; the timeout is 150 ms (AbortSignal.timeout(timeoutMs)), and its lease ends at twice that, when another dispatcher may send it too`);
+  providers.push.send = send;
   clock.advance(60_000);
   assert.deepEqual(await dispatcher.runOnce(), { sent: 1, retry: 0, dead: 0 });
   assert.equal(providers.push.attempts.length, 2, 'two attempts');
@@ -401,7 +437,9 @@ test('the API sets watches and preferences, shows the dead letters, and redrives
   try {
     assert.equal((await call('GET', '/watches', undefined, null)).status, 401, 'no user, no answer');
     assert.equal((await call('PUT', '/watches/urgent', { channels: ['fax'] })).status, 400);
-    assert.equal((await call('PUT', '/watches/urgent', { channels: ['sms'] })).status, 200);
+    assert.equal((await call('PUT', `/watches/${'x'.repeat(31)}`, { channels: ['sms'] })).status, 400, 'a tag longer than the notes app allows');
+    const watched = await call('PUT', '/watches/%20Urgent%20', { channels: ['sms'] });
+    assert.deepEqual([watched.status, await watched.json()], [200, { tag: 'urgent', channels: ['sms'] }], 'the notes app trims and lowercases tags, so its events say urgent: a watch must too');
     const prefs = await call('PUT', '/preferences', { phone: '+15555550100', quietHours: { start: '22:00', end: '07:00', timeZone: 'Europe/Berlin' } });
     assert.deepEqual((await prefs.json()).quietHours, { start: '22:00', end: '07:00', timeZone: 'Europe/Berlin' });
     assert.equal((await call('PUT', '/preferences', { quietHours: { start: '25:00', end: '07:00' } })).status, 400);
@@ -419,7 +457,7 @@ test('the API sets watches and preferences, shows the dead letters, and redrives
     assert.deepEqual(await dispatcher.runOnce(), { sent: 1, retry: 0, dead: 0 });
     const huge = await call('POST', '/dead-letters/99999999999999999999/sms/redrive');
     assert.deepEqual([huge.status, await huge.json()], [404, { error: 'no such dead letter' }], 'an id too big for a bigint: a JSON 404, not a stack trace');
-    assert.equal((await call('DELETE', '/watches/urgent')).status, 204);
+    assert.equal((await call('DELETE', '/watches/URGENT')).status, 204);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
