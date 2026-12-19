@@ -38,15 +38,18 @@ export async function testRedis() {
   return { redis, prefix, cleanup };
 }
 
-// Wraps a pg pool so each pool.query is recorded, with the number of rows it returned.
-export function countingPool(pool) {
+// Wraps a pg pool so each pool.query is recorded, with the number of rows it returned. onQuery, if
+// given, is called with each query's text as it's sent.
+export function countingPool(pool, { onQuery } = {}) {
   const queries = [];
   const proxy = new Proxy(pool, {
     get(target, prop) {
       if (prop === 'query') {
         return async (...args) => {
+          const text = typeof args[0] === 'string' ? args[0] : args[0].text;
+          onQuery?.(text);
           const result = await target.query(...args);
-          queries.push({ text: typeof args[0] === 'string' ? args[0] : args[0].text, rows: result.rowCount });
+          queries.push({ text, rows: result.rowCount });
           return result;
         };
       }
@@ -59,11 +62,13 @@ export function countingPool(pool) {
 
 // Wraps a node-redis client so each call is counted: `pipelines` counts redis.multi(), `commands`
 // every other command sent on its own. inFlight() says how many pipelines have been sent and not
-// yet answered, and `replies` records the length of every array a command returned.
+// yet answered, transactions() how many were sent with exec(), as MULTI/EXEC, rather than
+// execAsPipeline(), and `replies` records the length of every array a command returned.
 export function countingRedis(redis) {
   const counts = { pipelines: 0, commands: 0 };
   const replies = [];
   let inFlight = 0;
+  let transactions = 0;
   const track = (promise) => {
     inFlight += 1;
     promise.then(() => { inFlight -= 1; }, () => { inFlight -= 1; });
@@ -77,9 +82,12 @@ export function countingRedis(redis) {
         if (prop === 'multi' || prop === 'MULTI') {
           counts.pipelines += 1;
           const multi = value.apply(target, args);
-          for (const send of ['execAsPipeline', 'exec']) {
+          for (const send of ['execAsPipeline', 'exec', 'EXEC']) {
             const original = multi[send].bind(multi);
-            multi[send] = (...sendArgs) => track(original(...sendArgs));
+            multi[send] = (...sendArgs) => {
+              if (send !== 'execAsPipeline' && sendArgs[0] !== true) transactions += 1;
+              return track(original(...sendArgs));
+            };
           }
           return multi;
         }
@@ -92,5 +100,5 @@ export function countingRedis(redis) {
       };
     },
   });
-  return { redis: proxy, counts, replies, inFlight: () => inFlight };
+  return { redis: proxy, counts, replies, inFlight: () => inFlight, transactions: () => transactions };
 }

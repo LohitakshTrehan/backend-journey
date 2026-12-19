@@ -99,6 +99,22 @@ test('reserved slots are kept for critical requests', { timeout: 5_000 }, async 
   assert.equal(await soon(critical), 'ok', 'a critical request takes the reserved slot at once');
   await assert.rejects(thirdNormal, (err) => err instanceof Overloaded && err.reason === 'waited too long', 'a normal one may not');
   assert.deepEqual(limiter.stats().shed, { critical: 0, normal: 1, low: 0 });
+  // When a slot frees, the reserved slots still count: a waiting critical request may use every slot...
+  const freed = createConcurrencyLimit({ limit: 2, reserved: 1, maxWaitMs: 200 });
+  const normal = await freed.acquire('normal');
+  await freed.acquire('critical');
+  const waitingCritical = freed.acquire('critical');
+  normal();
+  assert.equal(await soon(waitingCritical), 'ok', 'a freed slot goes to the waiting critical request, which may use every slot');
+  // ...and a waiting normal one may not take a reserved slot that a critical request gave back.
+  const kept = createConcurrencyLimit({ limit: 3, reserved: 1, maxWaitMs: 50 });
+  await kept.acquire('normal');
+  await kept.acquire('normal');
+  const criticalRelease = await kept.acquire('critical');
+  const waitingNormal = kept.acquire('normal');
+  criticalRelease();
+  assert.equal(await soon(kept.acquire('critical')), 'ok', 'a freed reserved slot is never handed to a normal waiter');
+  await assert.rejects(waitingNormal, (err) => err instanceof Overloaded && err.reason === 'waited too long');
 });
 
 test('a low-priority request is shed at once when there is no free slot', { timeout: 5_000 }, async () => {
@@ -114,14 +130,15 @@ test('a low-priority request is shed at once when there is no free slot', { time
 });
 
 test('a waiter whose client goes away leaves the queue, and every slot comes back', { timeout: 5_000 }, async () => {
-  const limiter = createConcurrencyLimit({ limit: 1, maxWaitMs: 1_000 });
+  const limiter = createConcurrencyLimit({ limit: 1, maxWaitMs: 50 });
   const release = await limiter.acquire('critical');
   const controller = new AbortController();
   const waiting = limiter.acquire('normal', { signal: controller.signal });
   controller.abort();
   await assert.rejects(waiting, { name: 'AbortError' });
   assert.equal(limiter.stats().waiting.normal, 0);
-  assert.deepEqual(limiter.stats().shed, { critical: 0, normal: 0, low: 0 }, 'a request whose client left was not shed');
+  await sleep(80); // past its maxWaitMs: the abort stopped its timer, so the timer counts nothing
+  assert.deepEqual(limiter.stats().shed, { critical: 0, normal: 0, low: 0 }, 'a request whose client left was not shed, then or later');
   const late = limiter.acquire('normal', { signal: AbortSignal.abort() });
   assert.equal(limiter.stats().waiting.normal, 0, 'a request whose client has already gone never joins the queue');
   await assert.rejects(late, { name: 'AbortError' });
@@ -160,6 +177,13 @@ test('the notes app sheds low-priority requests first, and still serves writes a
   assert.equal((await list).status, 200);
   assert.equal((await write).status, 201);
   await until(() => limiter.stats().inFlight === 0, 'every slot came back');
+  // Any other error from the limiter is a bug, not load: it reaches the error handler as a 500.
+  const errors = [];
+  const unknown = concurrencyLimit({ limiter: createConcurrencyLimit({ limit: 1 }), priorityOf: () => 'urgent' });
+  const buggy = await listen(createApp({ store: createMemoryStore(), auth: fakeAuth(), log: (line) => errors.push(String(line)), concurrency: unknown }));
+  const broken = await within(1_000, fetch(`${buggy}/notes`), 'a request with a priority the limiter does not know');
+  assert.equal(broken.status, 500, 'an unknown priority is a bug to fix, not a request to shed');
+  assert.ok(errors.some((line) => line.includes('unknown priority urgent')), `the error handler logged it: ${JSON.stringify(errors)}`);
 });
 
 test('requests whose clients give up free their slots', { timeout: 5_000 }, async () => {
@@ -224,6 +248,8 @@ test('defaultPriority: sign-in and writes are critical, one note is normal, the 
   assert.equal(defaultPriority(req('GET', '/jobs/1')), 'low');
   assert.equal(defaultPriority(req('POST', '/notes/import')), 'low', "Chapter 7's import fetches a page: low, like Chapter 9's");
   assert.equal(defaultPriority(req('GET', '/auth/me')), 'normal');
+  assert.equal(defaultPriority(req('HEAD', '/auth/me')), 'normal', 'a HEAD reads, like the GET it mirrors');
+  assert.equal(defaultPriority(req('HEAD', '/notes/abc')), 'normal');
   assert.equal(defaultPriority(req('OPTIONS', '/notes')), 'critical', 'a preflight goes with its write');
 });
 
@@ -358,6 +384,17 @@ test('fetchWithRetry retries a POST only when it carries an Idempotency-Key', { 
   };
   await assert.rejects(fetchWithRetry('http://x/notes', { signal: controller.signal }, { ...options, fetch: canceled }), { name: 'AbortError' });
   assert.equal(calls, 1, 'a request the caller canceled is not retried');
+  // An abort during a wait ends the wait at once, with the default sleep: Retry-After asks for 2 s.
+  calls = 0;
+  const caller = new AbortController();
+  const busy = async (url, init) => {
+    calls++;
+    init.signal.throwIfAborted();
+    setTimeout(() => caller.abort(), 20); // the caller gives up 20 ms into the wait
+    return new Response('', { status: 503, headers: { 'retry-after': '2' } });
+  };
+  await within(500, assert.rejects(fetchWithRetry('http://x/notes', { signal: caller.signal }, { fetch: busy }), { name: 'AbortError' }), 'an abort during the wait');
+  assert.equal(calls, 1, 'and nothing was sent after the abort');
 });
 
 // The scaler on simulated time: one decision every 15 seconds, and the copies change at once.
@@ -405,6 +442,9 @@ test('after a sudden drop, it holds, then steps down slowly, never below the mat
   assert.equal(run.atTime(at(17, 9)).copies, 20, 'no copy goes for the 10-minute cooldown');
   const steps = run.log.filter((d) => d.now >= at(17, 0) && d.now < at(17, 45)).map((d) => d.copies);
   assert.deepEqual(steps.filter((c, i) => c !== steps[i - 1]), [20, 19, 18, 17, 16, 15, 14, 13, 12], 'one copy every 2 minutes, down to the floor');
+  const stepTimes = run.log.filter((d, i) => i > 0 && d.copies < run.log[i - 1].copies && d.now < at(17, 45)).map((d) => d.now);
+  assert.deepEqual(stepTimes.slice(1).map((t, i) => (t - stepTimes[i]) / MIN), [2, 2, 2, 2, 2, 2, 2], 'each step exactly 2 minutes after the last');
+  assert.equal(run.atTime(at(17, 11)).reason, 'stepping down', 'between steps, the reason is the step-down, not the cooldown');
   assert.equal(run.atTime(at(17, 44)).copies, 12, 'the floor holds until the grace period ends at 17:45');
   assert.equal(run.atTime(at(17, 45)).copies, 11, 'and ends at 17:45 exactly');
   assert.equal(run.atTime(at(17, 46)).copies, 11, 'then the steps go on');

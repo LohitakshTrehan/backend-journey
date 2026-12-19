@@ -312,6 +312,10 @@ func TestHoldOneBuyerAtATime(t *testing.T) {
 	if status, by := seat(t, ctx, show.ID, 8); status != "held" || by == nil || *by != h.BuyerID {
 		t.Fatalf("seat 8 is %s, held by %v, want held by buyer %d", status, by, h.BuyerID)
 	}
+	// The buyer who holds seat 8 asks for it again, from a second tab.
+	if again, err := HoldSeat(ctx, db, show.ID, 8, h.BuyerID, t0.Add(time.Minute), 10*time.Minute); !errors.Is(err, ErrSeatTaken) {
+		t.Fatalf("buyer %d, who holds seat 8, asked for it again and got %+v, %v, want ErrSeatTaken: a held seat is taken, even for the buyer who holds it, or one seat could take two of the gate's tokens", h.BuyerID, again, err)
+	}
 	if status, _ := seat(t, ctx, show.ID, 6); status != "free" {
 		t.Fatalf("seat 6 is %s: a hold on seats 7 and 8 shouldn't touch it", status)
 	}
@@ -423,6 +427,9 @@ func TestConfirmTwiceAndRelease(t *testing.T) {
 	}
 	if _, err := HoldSeat(ctx, db, show.ID, 3, 2, t0.Add(24*time.Hour), ttl); !errors.Is(err, ErrSeatTaken) {
 		t.Fatalf("a hold on a sold seat, a day later, got %v, want ErrSeatTaken", err)
+	}
+	if _, err := HoldSeat(ctx, db, show.ID, 3, 1, t0.Add(24*time.Hour), ttl); !errors.Is(err, ErrSeatTaken) {
+		t.Fatalf("buyer 1's hold on seat 3, which they bought, a day later, got %v, want ErrSeatTaken: once the hold ran out, the sweep would free a sold seat", err)
 	}
 	// Releasing a hold that was confirmed changes nothing, even after a sweep.
 	if err := Release(ctx, db, h); err != nil {
@@ -555,7 +562,7 @@ func TestSweep(t *testing.T) {
 
 func TestGateEnter(t *testing.T) {
 	ctx := reset(t)
-	_, gate := testRedis(t, ctx)
+	rdb, gate := testRedis(t, ctx)
 	if err := gate.Open(ctx, 1, 3); err != nil {
 		t.Fatal(err)
 	}
@@ -586,6 +593,26 @@ func TestGateEnter(t *testing.T) {
 	}
 	if ok, err := gate.Enter(ctx, 2); ok || err != nil {
 		t.Fatalf("a buyer at a gate that was never opened got %v, %v, want false and no error: a missing key means no tokens", ok, err)
+	}
+	// The gate is empty again. A buyer is turned away just as a token comes back: the test gives it
+	// back, and sends the next buyer, right after the first buyer's first Redis command.
+	rdb2 := redis.NewClient(rdb.Options())
+	defer rdb2.Close()
+	if err := rdb2.Ping(ctx).Err(); err != nil {
+		t.Fatal(err)
+	}
+	var next bool
+	var nextErr error
+	between := &betweenCommands{then: func() {
+		if nextErr = gate.GiveBack(ctx, 1, 1); nextErr == nil {
+			next, nextErr = gate.Enter(ctx, 1)
+		}
+	}}
+	rdb2.AddHook(between)
+	first, err := NewGate(rdb2, gate.prefix).Enter(ctx, 1)
+	between.once.Do(between.then) // if Enter sent no command that succeeded
+	if err != nil || first || nextErr != nil || !next {
+		t.Fatalf("a buyer at an empty gate got %v, %v; a token came back during that Enter, and the next buyer got %v, %v, want the token: a refused Enter must change nothing, even for a moment. DECR, then INCR back, hides the token from a buyer who comes between them.", first, err, next, nextErr)
 	}
 
 	if err := gate.Open(ctx, 3, seats); err != nil {

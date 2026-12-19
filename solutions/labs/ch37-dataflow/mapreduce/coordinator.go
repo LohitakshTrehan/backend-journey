@@ -45,8 +45,8 @@ type taskState struct {
 }
 
 // Coordinator hands out a job's tasks: every map task first, then every reduce task, since a reduce
-// task needs every map task's output. A task handed out more than timeout ago and not reported done
-// is handed out again: its worker may have died. Safe for concurrent use.
+// task needs every map task's output. A task handed out timeout ago or longer, and not reported
+// done, is handed out again: its worker may have died. Safe for concurrent use.
 type Coordinator struct {
 	mu      sync.Mutex
 	job     Job
@@ -68,8 +68,8 @@ func NewCoordinator(job Job, timeout time.Duration, now func() time.Time) *Coord
 }
 
 // RequestTask returns the next task for a worker: an idle map task, or a map task whose attempt has
-// run past the timeout; once every map task is done, the same for reduce tasks; WaitTask when every
-// task of the current phase is running; ExitTask once every reduce task is done.
+// run for the timeout or longer; once every map task is done, the same for reduce tasks; WaitTask
+// when every task of the current phase is running; ExitTask once every reduce task is done.
 func (c *Coordinator) RequestTask(worker string) Task {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -88,7 +88,7 @@ func (c *Coordinator) RequestTask(worker string) Task {
 	return Task{Kind: ExitTask}
 }
 
-// pick hands out the first task that is idle, or running for longer than the timeout.
+// pick hands out the first task that is idle, or running for the timeout or longer.
 func (c *Coordinator) pick(tasks []taskState, kind TaskKind) (Task, bool) {
 	now := c.now()
 	for i := range tasks {

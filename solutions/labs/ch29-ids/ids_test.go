@@ -179,14 +179,14 @@ func TestTwoWorkersNeverCollide(t *testing.T) {
 	clock := NewFakeClock(at(7_000))
 	a, _ := NewGenerator(1, WithClock(clock))
 	b, _ := NewGenerator(2, WithClock(clock))
-	seen := map[ID]bool{}
+	madeBy := map[ID]int64{}
 	for i := 0; i < 2*(MaxSequence+1); i++ {
 		for _, g := range []*Generator{a, b} {
 			id := mustNext(t, g)
-			if seen[id] {
-				t.Fatalf("workers 1 and 2 both made ID %d", id)
+			if first, ok := madeBy[id]; ok {
+				t.Fatalf("ID %d was made twice: first by worker %d, then by worker %d", id, first, g.worker)
 			}
-			seen[id] = true
+			madeBy[id] = g.worker
 		}
 	}
 }
@@ -338,6 +338,15 @@ func TestRenewKeepsTheLeaseAndExpiryFreesIt(t *testing.T) {
 		t.Fatalf("while A's lease is renewed, B must not get the worker ID: err = %v", err)
 	}
 	time.Sleep(ttl + 100*time.Millisecond) // no more renewals: the key expires
+	if left := rdb.PTTL(ctx, workerKey(p, a.ID)).Val(); left > 0 {
+		t.Fatalf("A's key still has %v to live, 750 ms after a renewal with a TTL of %v: renew with the TTL in milliseconds", left, ttl)
+	}
+	if err := a.Renew(ctx); !errors.Is(err, ErrLeaseLost) {
+		t.Fatalf("A renewing after its key expired: err = %v, want ErrLeaseLost: the key is gone, so the lease is too", err)
+	}
+	if rdb.Exists(ctx, workerKey(p, a.ID)).Val() != 0 {
+		t.Fatal("A's Renew after its key expired made the key again: a renewal only extends a key that still holds its token")
+	}
 	b, err := Acquire(ctx, rdb, p, ttl, LeaseWorkers(1))
 	if err != nil {
 		t.Fatalf("after A's lease expired, B should get the worker ID: %v", err)
@@ -488,7 +497,8 @@ func TestLosingTheKeyEndsTheLeaseAtOnce(t *testing.T) {
 		t.Fatalf("the lost lease's Renew changed the newcomer's key to %q", got)
 	}
 
-	// A Renew that can't reach Redis returns the error, and extends nothing.
+	// A Renew that can't reach Redis returns the error, extends nothing, and ends nothing: the lease
+	// keeps its deadline, so KeepAlive can try again at its next tick.
 	clock := NewFakeClock(at(60_000))
 	other, err := Acquire(ctx, rdb, p, 10*time.Second, LeaseClock(clock))
 	if err != nil {
@@ -501,8 +511,11 @@ func TestLosingTheKeyEndsTheLeaseAtOnce(t *testing.T) {
 		t.Fatalf("Acquire with Redis unreachable: err = %v, want the connection error, not ErrNoWorkerID", err)
 	}
 	clock.Advance(5 * time.Second)
-	if err := other.Renew(ctx); err == nil {
-		t.Fatal("Renew with Redis unreachable returned nil")
+	if err := other.Renew(ctx); err == nil || errors.Is(err, ErrLeaseLost) {
+		t.Fatalf("Renew with Redis unreachable: err = %v, want the connection error, not ErrLeaseLost: nobody else has the key", err)
+	}
+	if !other.ValidAt(clock.Now()) {
+		t.Fatal("a Renew that couldn't reach Redis ended the lease: it should keep its deadline, 8 s after Acquire, so KeepAlive can try again")
 	}
 	if other.ValidAt(at(68_000)) {
 		t.Fatal("a Renew that failed extended the lease")

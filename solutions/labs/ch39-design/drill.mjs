@@ -6,13 +6,21 @@
 import { readFileSync } from 'node:fs';
 
 const here = (file) => new URL(file, import.meta.url);
-// A Markdown table's rows as objects keyed by its header's names, lowercased.
+// The rows of the first Markdown table with a Drill column, as objects keyed by its header's names,
+// lowercased. A table is a run of lines that start with |, so other tables in the file are ignored.
 const table = (markdown) => {
-  const rows = markdown
-    .split('\n')
-    .filter((l) => l.trim().startsWith('|'))
-    .map((l) => l.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim()))
-    .filter((cells) => !cells.every((c) => /^:?-+:?$/.test(c)));
+  const tables = [];
+  let current = null;
+  for (const line of markdown.split('\n')) {
+    if (!line.trim().startsWith('|')) {
+      current = null;
+      continue;
+    }
+    if (!current) tables.push((current = []));
+    const cells = line.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
+    if (!cells.every((c) => /^:?-+:?$/.test(c))) current.push(cells);
+  }
+  const rows = tables.find((t) => t[0]?.some((h) => h.toLowerCase() === 'drill')) ?? [];
   const header = (rows.shift() ?? []).map((c) => c.toLowerCase());
   return rows.map((cells) => Object.fromEntries(header.map((h, i) => [h, cells[i] ?? ''])));
 };

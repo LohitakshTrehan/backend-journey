@@ -16,20 +16,21 @@ type Report struct {
 	Mismatched []string // charge ids whose line disagrees with the payment: amount, state, or a repeat
 	Unknown    []string // charge ids with no payment at all
 	Blocked    []string // charge ids whose missed refund the wallet can't cover: for a person to settle
-	Unsettled  []string // our succeeded or refunded charges that no settlement has paid yet, in id order
+	Unsettled  []string // our succeeded or refunded charges that no settlement has paid yet, in payment id order
 }
 
 // Reconcile checks a settlement against the ledger, in one transaction. It locks the payments the
 // file names first, in id order, as HandleWebhook locks a payment before any account, so the two
-// can't deadlock. A line that agrees with its payment is matched; a line for a charge whose webhook
-// never came first applies it, finding the payment by our key (the line's reference) if we never
-// learned its charge id. A line repeated in the file, or settled in an earlier batch, is
-// mismatched. A missed refund the wallet can no longer cover is blocked: its line is recorded as
-// settled, as the provider settled it, and the rest of the file still posts. Then it posts the
-// payout under the key "settlement:" and the batch: the bank gets every line's net, the fees
-// account every fee, the provider account is cleared of the matched and recovered lines' gross, and
-// the gross of every other line goes to the suspense account to be looked into. Running it again
-// for the same batch changes nothing.
+// can't deadlock. Then it locks every account the file may change, in id order, as Post does, so a
+// transfer, or a webhook for another payment, can't deadlock with it either. A line that agrees
+// with its payment is matched; a line for a charge whose webhook never came first applies it,
+// finding the payment by our key (the line's reference) if we never learned its charge id. A line
+// repeated in the file, or settled in an earlier batch, is mismatched. A missed refund the wallet
+// can no longer cover is blocked: its line is recorded as settled, as the provider settled it, and
+// the rest of the file still posts. Then it posts the payout under the key "settlement:" and the
+// batch: the bank gets every line's net, the fees account every fee, the provider account is
+// cleared of the matched and recovered lines' gross, and the gross of every other line goes to the
+// suspense account to be looked into. Running it again for the same batch changes nothing.
 func Reconcile(ctx context.Context, db *pgxpool.Pool, s Settlement) (Report, error) {
 	r := Report{Batch: s.Batch}
 	if s.Batch == "" {
@@ -45,6 +46,17 @@ func Reconcile(ctx context.Context, db *pgxpool.Pool, s Settlement) (Report, err
 			SELECT id FROM payments
 			WHERE charge_id = ANY($1) OR (charge_id IS NULL AND key = ANY($2))
 			ORDER BY id FOR UPDATE`, charges, refs); err != nil {
+			return err
+		}
+		// Then every account the file may change: the house accounts, and the wallets of the
+		// payments just locked. Each Post below then asks only for locks this transaction holds.
+		// COLLATE "C" sorts by bytes, as Post's slices.Sort does, whatever the database's locale.
+		if _, err := tx.Exec(ctx, `
+			SELECT id FROM accounts
+			WHERE id = ANY($3) OR id IN (SELECT wallet FROM payments
+			  WHERE charge_id = ANY($1) OR (charge_id IS NULL AND key = ANY($2)))
+			ORDER BY id COLLATE "C" FOR UPDATE`, charges, refs,
+			[]string{BankAccount, FeesAccount, ProviderAccount, SuspenseAccount}); err != nil {
 			return err
 		}
 		var net, fees, cleared, suspense int64
@@ -91,7 +103,7 @@ func Reconcile(ctx context.Context, db *pgxpool.Pool, s Settlement) (Report, err
 			SELECT charge_id FROM payments p
 			WHERE status IN ('succeeded', 'refunded') AND charge_id IS NOT NULL
 			  AND NOT EXISTS (SELECT 1 FROM settlement_lines l WHERE l.charge_id = p.charge_id AND l.type = 'charge')
-			ORDER BY charge_id`)
+			ORDER BY id`)
 		if err != nil {
 			return err
 		}

@@ -97,15 +97,26 @@ export async function startUpload({ pool, s3, ownerId, noteId, filename, content
 
 // What the store has of an upload, for a client resuming it: { status, partSize, partCount,
 // uploaded: [{ partNumber, size }], missing: [{ partNumber, url }] }. A part of the wrong size counts
-// as missing, and its new upload replaces it. An upload that's finished has nothing missing.
+// as missing, and its new upload replaces it. An upload that's finished has nothing missing, and
+// neither has one the store joined when the app's commit then failed: the store has no such upload,
+// but the object is there at its size, so the client goes on to complete it.
 export async function uploadStatus({ pool, s3, ownerId, attachmentId, expiresIn = URL_TTL }) {
   const a = await attachmentOf(pool, ownerId, attachmentId);
   if (!a) throw fail('not_found', 'attachment not found');
   const partCount = partCountOf(a);
-  if (a.status !== 'uploading') {
-    return { status: a.status, partSize: a.part_size, partCount, uploaded: Array.from({ length: partCount }, (_, i) => ({ partNumber: i + 1, size: expectedSize(a, i + 1) })), missing: [] };
+  const whole = { status: a.status, partSize: a.part_size, partCount, uploaded: Array.from({ length: partCount }, (_, i) => ({ partNumber: i + 1, size: expectedSize(a, i + 1) })), missing: [] };
+  if (a.status !== 'uploading') return whole;
+  let parts;
+  try {
+    parts = await listParts(s3, { key: a.object_key, uploadId: a.upload_id });
+  } catch (err) {
+    if (err.name !== 'NoSuchUpload') throw err;
+    // The store joined the parts already, and the completion's commit failed: the object is whole.
+    const head = await s3.client.send(new HeadObjectCommand({ Bucket: s3.bucket, Key: a.object_key })).catch(() => null);
+    if (head?.ContentLength === Number(a.size)) return whole;
+    throw err;
   }
-  const good = (await listParts(s3, { key: a.object_key, uploadId: a.upload_id })).filter((p) => p.size === expectedSize(a, p.partNumber));
+  const good = parts.filter((p) => p.size === expectedSize(a, p.partNumber));
   const have = new Set(good.map((p) => p.partNumber));
   const missing = Array.from({ length: partCount }, (_, i) => i + 1).filter((n) => !have.has(n));
   return {

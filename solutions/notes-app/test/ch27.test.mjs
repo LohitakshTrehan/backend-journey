@@ -171,10 +171,11 @@ test('every key the limiters write expires, so idle keys leave Redis', { timeout
   }
   for (const key of keys) {
     const ttl = await redis.pTTL(key);
-    // A bucket must last until it would be full again (2 s); a window's count must last through
-    // the next window, where it is the previous count. Neither should last much longer.
+    // A bucket must last until it would be full again (2 s), plus a second for app copies whose
+    // clocks run a little behind; a window's count must last through the next window, where it is
+    // the previous count. Neither should last much longer.
     // On a busy machine, time passes before PTTL answers: allow for it in the lower bound.
-    const [least, most] = key.includes(':api:') ? [2_000, 3_000] : [60_000, 120_000];
+    const [least, most] = key.includes(':api:') ? [2_900, 3_000] : [60_000, 120_000];
     const elapsed = Date.now() - started;
     assert.ok(ttl > least - elapsed && ttl <= most,
       `${key} expires in ${ttl} ms, ${elapsed} ms after it was written: expected more than ${least - elapsed} and at most ${most}`);
@@ -218,6 +219,7 @@ test('when Redis is down, the middleware lets requests through, or refuses them 
   // A Redis that has stopped answering, without closing the connection: take() never settles.
   const silent = { name: 'api', take: () => new Promise(() => {}) };
   app.get('/silent', rateLimit({ limiter: silent, key: () => 'ada', timeoutMs: 50, log: (m) => logged.push(m) }), (req, res) => res.json({ ok: true }));
+  app.get('/silent-closed', rateLimit({ limiter: silent, key: () => 'ada', failOpen: false, timeoutMs: 50, log: (m) => logged.push(m) }), (req, res) => res.json({ ok: true }));
   const base = await listen(app);
   assert.equal((await fetch(`${base}/open`)).status, 200);
   const closed = await fetch(`${base}/closed`);
@@ -227,10 +229,14 @@ test('when Redis is down, the middleware lets requests through, or refuses them 
   const started = Date.now();
   assert.equal((await fetch(`${base}/silent`, { signal: AbortSignal.timeout(2_000) })).status, 200, 'a silent Redis counts as down');
   assert.ok(Date.now() - started < 1_000, `it waited ${Date.now() - started} ms; timeoutMs is 50`);
-  assert.equal(logged.length, 3);
+  const silentClosed = await fetch(`${base}/silent-closed`, { signal: AbortSignal.timeout(2_000) });
+  assert.equal(silentClosed.status, 503, 'failing closed, a silent Redis is refused like one that is down');
+  assert.deepEqual(await silentClosed.json(), { error: { code: 'unavailable', message: 'Try again in a moment.' } });
+  assert.equal(logged.length, 4);
   assert.match(logged[0], /letting the request through/);
   assert.match(logged[1], /refusing it/);
   assert.match(logged[2], /letting the request through: no answer in 50 ms/);
+  assert.match(logged[3], /refusing it: no answer in 50 ms/);
 });
 
 test('createApp limits each user on their own, on /notes, /imports and /jobs', { timeout: 10_000 }, async () => {

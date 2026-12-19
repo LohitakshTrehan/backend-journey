@@ -4,7 +4,7 @@
 // It can't tell whether a design is good: that's the review's job. It checks that the doc has what
 // every review needs: scope, goals and non-goals, numbers, alternatives with their trade-offs, the
 // estimates (recomputed by Chapter 25's checker), and the cross-cutting concerns.
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 
 // The sections a design doc has, in this order, as ## headings.
 export const REQUIRED = [
@@ -84,14 +84,19 @@ function prose(markdown) {
 // The doc's shape: a # title first, the "Status:", "Author:" and "Reviewers:" lines, each with text,
 // between it and the first ## section, every REQUIRED section as a ## heading, in order (reported
 // only when none is missing), none of them empty (a section whose only text is in its subsections
-// isn't empty), and no <placeholder>, even one that spans lines, or TODO left from the template.
-// Code (fenced blocks and inline code), <!-- comments --> and <https://...> links aren't placeholders.
+// isn't empty), and no <placeholder>, even one that spans lines, or TODO left from the template. A
+// placeholder has a letter or a dot right after its <, so a comparison such as "p99 < 60 s", an
+// arrow such as <-> and a <!-- comment --> aren't one; neither are code (fenced blocks and inline
+// code), <https://...> links, or the HTML tags details, summary, br, kbd, sub, sup and img.
 export function checkStructure(markdown) {
   const problems = [];
   const list = sections(markdown);
   if (list[0]?.level !== 1) problems.push('the doc starts with a # title');
+  const front = markdown.split(/^## /m)[0];
+  const title = front.search(/^# /m);
+  const head = title < 0 ? '' : front.slice(title); // from the title to the first ## section
   for (const field of ['Status', 'Author', 'Reviewers']) {
-    if (!new RegExp(`^${field}: \\S`, 'm').test(markdown.split(/^## /m)[0])) problems.push(`missing "${field}:" line under the title`);
+    if (!new RegExp(`^${field}: \\S`, 'm').test(head)) problems.push(`missing "${field}:" line under the title`);
   }
   const top = list.filter((s) => s.level === 2).map((s) => s.title);
   const missing = REQUIRED.filter((t) => !top.includes(t));
@@ -103,7 +108,7 @@ export function checkStructure(markdown) {
     if (s && !s.body && under(list, title).every((x) => !x.body)) problems.push(`the ${title} section is empty`);
   }
   const text = prose(markdown);
-  if (/<(?!!--)(?!https?:\/\/)[^<>]+>/.test(text)) problems.push('a <placeholder> from the template is still there');
+  if (/<(?!https?:\/\/)(?!\/?(?:details|summary|br|kbd|sub|sup|img)\b)[A-Za-z.][^<>]*>/.test(text)) problems.push('a <placeholder> from the template is still there');
   if (/\bTODO\b/.test(text)) problems.push('a TODO is still there');
   return problems;
 }
@@ -154,7 +159,7 @@ export function checkNumbers(markdown) {
 }
 
 // Alternatives considered: at least two ### alternatives, each with a "- Pros:" bullet, a "- Cons:"
-// bullet and a "- Why not:" bullet, each with text after the colon.
+// bullet and a "- Why not:" bullet (a * bullet counts too), each with text after the colon.
 export function checkAlternatives(markdown) {
   const problems = [];
   const alternatives = under(sections(markdown), 'Alternatives considered').filter((s) => s.level === 3);
@@ -201,26 +206,38 @@ export function checkDoc(markdown, { check }) {
 
 // The Part IV milestone: a table with the columns Date, Drill, Minutes, Reference, Score and Missed,
 // found by name in any order, and at least ten rows below the header and its separator (a row of
-// dashes, with or without colons). Each row has a YYYY-MM-DD date, a drill named only once in the
-// table (ignoring case), whole minutes from 1 to 90, a reference that is a Markdown link with a text
-// and a URL, a rubric score from 1 to 4, and what the reference had that you missed. A file with no
-// table is a problem, not an error. Returns { designs, problems }: designs counts the rows.
+// dashes, with or without colons). The table ends at its first line that isn't a table row, and
+// other tables in the file are ignored. Each row has a real date, as YYYY-MM-DD, a drill named only
+// once in the table (ignoring case), whole minutes from 1 to 90, a reference that is a Markdown link
+// with a text and a URL, a rubric score from 1 to 4, and what the reference had that you missed. A
+// file with no such table is a problem, not an error. Returns { designs, problems }: designs counts
+// the rows.
 export function checkMilestone(markdown) {
   const problems = [];
-  const rows = markdown
-    .split('\n')
-    .filter((l) => l.trim().startsWith('|'))
-    .map((l) => l.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim()))
-    .filter((cells) => !cells.every((c) => /^:?-+:?$/.test(c)));
-  const header = (rows.shift() ?? []).map((c) => c.toLowerCase());
   const columns = ['date', 'drill', 'minutes', 'reference', 'score', 'missed'];
-  if (columns.some((c) => !header.includes(c))) return { designs: 0, problems: [`the table needs the columns ${columns.join(', ')}`] };
+  // Each table: a run of lines that start with |, as rows of cells, without separator rows.
+  const tables = [];
+  let current = null;
+  for (const line of markdown.split('\n')) {
+    if (!line.trim().startsWith('|')) {
+      current = null;
+      continue;
+    }
+    if (!current) tables.push((current = []));
+    const cells = line.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
+    if (!cells.every((c) => /^:?-+:?$/.test(c))) current.push(cells);
+  }
+  const rows = tables.find((t) => t.length > 0 && columns.every((c) => t[0].map((h) => h.toLowerCase()).includes(c)));
+  if (!rows) return { designs: 0, problems: [`the table needs the columns ${columns.join(', ')}`] };
+  const header = rows.shift().map((c) => c.toLowerCase());
   const col = (row, name) => row[header.indexOf(name)] ?? '';
   const seen = new Set();
   for (const row of rows) {
     const drill = col(row, 'drill');
     const where = drill || `row ${rows.indexOf(row) + 1}`;
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(col(row, 'date'))) problems.push(`${where}: the date must be YYYY-MM-DD`);
+    const date = col(row, 'date');
+    const day = new Date(`${date}T00:00:00Z`);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(day.getTime()) || day.toISOString().slice(0, 10) !== date) problems.push(`${where}: the date must be YYYY-MM-DD`);
     if (!drill) problems.push(`${where}: name the drill`);
     else if (seen.has(drill.toLowerCase())) problems.push(`${where}: the same drill twice; ten designs means ten different ones`);
     seen.add(drill.toLowerCase());
@@ -235,7 +252,8 @@ export function checkMilestone(markdown) {
   return { designs: rows.length, problems };
 }
 
-if (import.meta.filename === process.argv[1]) {
+// Run as a command, not imported. realpathSync: through a symbolic link, argv[1] keeps the link's path.
+if (process.argv[1] && import.meta.filename === realpathSync(process.argv[1])) {
   const args = process.argv.slice(2);
   const flag = args[0] === '--milestone' ? args.shift() : null;
   const file = args[0];

@@ -57,17 +57,19 @@ const SCALE = { '': 1, k: 1e3, m: 1e6, g: 1e9, t: 1e12, p: 1e15, ki: 2 ** 10, mi
 
 // "219 TB" -> 219e12, "320 GiB" -> 320 * 2^30, "1.2K/s" -> 1200, "7,638" -> 7638.
 export function parseQuantity(text) {
-  const m = /^\s*(\d[\d,]*(?:\.\d+)?|\.\d+)\s*(ki|mi|gi|ti|pi|k|m|g|t|p)?b?(?:\/s)?\s*$/i.exec(String(text));
+  const m = /^\s*(\d[\d,]*(?:\.\d+)?|\.\d+)\s*(ki|mi|gi|ti|pi|k|m|g|t|p)?(b?)(?:\/s)?\s*$/i.exec(String(text));
   if (!m) throw new Error(`can't read "${text}" as a number`);
+  if (m[3] === 'b') throw new Error(`"${text}" is in bits: write bytes with a capital B`);
   return Number(m[1].replaceAll(',', '')) * SCALE[(m[2] ?? '').toLowerCase()];
 }
 
 // 219e12 -> "219 TB", 55.6e6 -> "55.6 MB": powers of 1,000, three significant digits.
 export function formatBytes(n) {
   const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
+  const rounded = (i) => Number((n / 1000 ** i).toPrecision(3));
   let i = 0;
-  while (i < units.length - 1 && n >= 1000 ** (i + 1)) i++;
-  return `${Number((n / 1000 ** i).toPrecision(3))} ${units[i]}`;
+  while (i < units.length - 1 && rounded(i) >= 1000) i++;
+  return `${rounded(i)} ${units[i]}`;
 }
 
 const INPUTS = ['dailyActiveUsers', 'readsPerUser', 'writesPerUser', 'peakFactor', 'bytesPerWrite', 'bytesPerRead',

@@ -39,6 +39,7 @@ export function pause(ms, signal) {
 
 const RETRY_STATUSES = new Set([429, 502, 503, 504]);
 // Methods that RFC 9110 defines as idempotent: sending one twice has the effect of sending it once.
+// TRACE is one too, but fetch refuses to send it.
 const IDEMPOTENT = new Set(['GET', 'HEAD', 'OPTIONS', 'PUT', 'DELETE']);
 
 // fetch, retried up to `retries` times on 429, 502, 503, 504 or a network error: the default of 2 makes

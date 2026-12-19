@@ -137,8 +137,15 @@ test('read: a page is one SQL query', T, async () => {
 // --- Fan-out on write --------------------------------------------------------------------------
 
 test('write: a post reaches its author and every follower, one pipeline per page of followers', T, async () => {
-  const counted = countingPool(pool);
   const countedRedis = countingRedis(redis);
+  // As each page of followers is read: how many pipelines were started before it, and how many of
+  // those are still on their way.
+  const reads = [];
+  const counted = countingPool(pool, {
+    onQuery: (text) => {
+      if (/follows/i.test(text)) reads.push({ started: countedRedis.counts.pipelines, waiting: countedRedis.inFlight() });
+    },
+  });
   feedNumber += 1;
   const feed = createWriteFeed({ pool: counted.pool, redis: countedRedis.redis, prefix: `${prefix}${feedNumber}:`, batchSize: 700 });
   const [author] = await users(1);
@@ -150,15 +157,25 @@ test('write: a post reaches its author and every follower, one pipeline per page
   assert.equal(fanout, 2501, 'fanout counts the feeds written: 2,500 followers and the author');
   const followerPages = counted.queries.filter((q) => /follows/i.test(q.text));
   assert.ok(
-    followerPages.length >= 4 && followerPages.length <= 5 && followerPages.every((q) => q.rows <= 700),
-    `with batchSize 700, followers should be read 700 at a time (4 or 5 queries), got ${followerPages.map((q) => q.rows).join(', ')} rows`,
-  );
-  const pages = followerPages.filter((q) => q.rows > 0).length;
-  assert.ok(
-    countedRedis.counts.pipelines <= pages,
-    `${countedRedis.counts.pipelines} pipelines for ${pages} pages of followers, want one per page, with the author's own feed in the first`,
+    followerPages.length === 4 && followerPages.every((q) => q.rows <= 700),
+    `with batchSize 700, 2,500 followers should be read 700 at a time, in 4 queries, stopping after the short page: got ${followerPages.map((q) => q.rows).join(', ')} rows`,
   );
   assert.equal(countedRedis.counts.commands, 0, 'every feed write should go through a pipeline: redis.multi() ... .execAsPipeline()');
+  assert.equal(countedRedis.transactions(), 0, 'send each pipeline with .execAsPipeline(), not .exec(): exec() makes the page one MULTI/EXEC transaction, which the fan-out doesn\'t need and Redis Cluster refuses when the feeds are in different slots');
+  assert.equal(
+    countedRedis.counts.pipelines,
+    4,
+    `${countedRedis.counts.pipelines} pipelines for 4 pages of followers, want one per page, with the author's own feed in the first`,
+  );
+  assert.deepEqual(
+    reads.map((r) => r.started),
+    [0, 1, 2, 3],
+    'pipelines started before each page of followers was read: read a page, write its feeds, and only then read the next, so a celebrity\'s followers are never all in memory at once',
+  );
+  assert.ok(
+    reads.every((r) => r.waiting === 0),
+    `a page of followers was read while ${Math.max(...reads.map((r) => r.waiting))} pipelines were still on their way: await each page's pipeline before reading the next`,
+  );
   for (const reader of [author, followers[0], followers[999], followers[1000], followers[2499]]) {
     const key = `${prefix}${feedNumber}:feed:${reader}`;
     assert.deepEqual(await redis.zRange(key, 0, -1), [post.id], `${key} should hold the post's id`);
@@ -168,6 +185,12 @@ test('write: a post reaches its author and every follower, one pipeline per page
   // resolve as if every follower had the post.
   await redis.set(`${prefix}${feedNumber}:feed:${followers[1234]}`, 'not a sorted set');
   await assert.rejects(feed.post(author, 'again'), 'a failed feed write should make post reject');
+  const { rows: [again] } = await pool.query("SELECT id::text FROM posts WHERE author_id = $1 AND body = 'again'", [author]);
+  assert.equal(
+    await redis.zScore(`${prefix}${feedNumber}:feed:${author}`, again.id),
+    Number(again.id),
+    'the author\'s own feed should hold the post although a later page failed: write it with the first page',
+  );
 });
 
 test('write: each feed keeps only its newest posts', T, async () => {

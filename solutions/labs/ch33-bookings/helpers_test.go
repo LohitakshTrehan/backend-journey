@@ -392,6 +392,35 @@ func seat(t *testing.T, ctx context.Context, showID int64, seatNo int) (status s
 	return status, heldBy
 }
 
+// betweenCommands is a Redis client hook that runs then once, just after the first command (or
+// pipeline) the client sends that succeeds.
+type betweenCommands struct {
+	once sync.Once
+	then func()
+}
+
+func (h *betweenCommands) DialHook(next redis.DialHook) redis.DialHook { return next }
+
+func (h *betweenCommands) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error {
+		err := next(ctx, cmd)
+		if err == nil {
+			h.once.Do(h.then)
+		}
+		return err
+	}
+}
+
+func (h *betweenCommands) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return func(ctx context.Context, cmds []redis.Cmder) error {
+		err := next(ctx, cmds)
+		if err == nil {
+			h.once.Do(h.then)
+		}
+		return err
+	}
+}
+
 // testRedis connects to TEST_REDIS_URL (default redis://localhost:6379) and returns a gate whose
 // keys use a random prefix, deleted when the test ends.
 func testRedis(t *testing.T, ctx context.Context) (*redis.Client, *Gate) {

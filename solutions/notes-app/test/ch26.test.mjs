@@ -118,6 +118,13 @@ test('with the outbox on, each write adds one outbox row, with the note as it wa
   await plain.update(quiet.id, { title: 'Still quiet' }, { ownerId: ADA.id });
   await plain.remove(quiet.id, { ownerId: ADA.id });
   assert.equal((await outboxRows()).length, 3, 'still only the three rows from the store with the outbox on');
+
+  // A delete for any owner, as an admin's would be: the event names the note's owner, from the row.
+  const bobs = await store.create({ title: 'Bob\'s', body: '', ownerId: BOB.id });
+  assert.equal(await store.remove(bobs.id, { allOwners: true }), true);
+  const last = (await outboxRows()).at(-1);
+  assert.deepEqual([last.type, last.note_id, last.owner_id], ['note.deleted', bobs.id, BOB.id],
+    "a delete with { allOwners: true } records the owner the row had (RETURNING owner_id), not the caller's scope");
 });
 
 test('a write that fails or finds nothing adds no outbox row', async () => {
@@ -226,27 +233,31 @@ test('a failed publish marks nothing, and the next run publishes the same events
 test('one relay publishes at a time, so two relays never send the same rows', { timeout: 10_000 }, async () => {
   await reset();
   const store = createPgStore(pool, { outbox: true });
-  await store.create({ body: '', title: 'Only once', ownerId: ADA.id });
+  await store.create({ body: '', title: 'First', ownerId: ADA.id });
+  await store.create({ body: '', title: 'Second', ownerId: ADA.id });
   let entered;
   const inPublish = new Promise((r) => { entered = r; });
   let release;
   const gate = new Promise((r) => { release = r; });
   const slowBus = { events: [], async publish(batch) { entered(); await gate; this.events.push(...batch); } };
   const fastBus = memoryBus();
-  const first = createPollingRelay({ pool, bus: slowBus, log: () => {} });
-  const second = createPollingRelay({ pool, bus: fastBus, log: () => {} });
+  // Batches of one: the first relay holds the first row, and the second row is free to take. Only
+  // the lock stops the second relay from publishing it before the first, out of order.
+  const first = createPollingRelay({ pool, bus: slowBus, batchSize: 1, log: () => {} });
+  const second = createPollingRelay({ pool, bus: fastBus, batchSize: 1, log: () => {} });
   const firstRun = first.runOnce();
   try {
     await inPublish; // the first relay has read its batch, and is publishing it
-    assert.equal(await within(2_000, second.runOnce(), 'the second relay'), 0, 'the second relay publishes nothing while the first is at work: it tries the lock, never waits for it');
+    assert.equal(await within(2_000, second.runOnce(), 'the second relay'), 0, 'the second relay publishes nothing while the first is at work: it tries the lock, never waits for it, and takes no other row');
   } finally {
     release(); // even when the check fails, so the first relay gives its connection back
   }
   assert.equal(await firstRun, 1);
   assert.equal(await idleInTransaction(), 0, 'a relay that finds the lock taken ends its transaction before it gives its connection back');
-  assert.equal(await second.runOnce(), 0, 'and nothing afterwards: the row is marked');
-  assert.equal(slowBus.events.length, 1);
-  assert.equal(fastBus.events.length, 0);
+  assert.equal(await second.runOnce(), 1, 'then the second row');
+  assert.equal(await second.runOnce(), 0, 'and nothing afterward: both rows are marked');
+  assert.deepEqual(slowBus.events.map((e) => e.note.title), ['First']);
+  assert.deepEqual(fastBus.events.map((e) => e.note.title), ['Second']);
 });
 
 test('applyEvent keeps every version, and tag counts for the live notes', async () => {
@@ -315,6 +326,18 @@ test('two copies of one event applied at the same moment apply once', { timeout:
 });
 
 test('two events for one note applied at the same moment leave the right tag counts', { timeout: 10_000 }, async () => {
+  await reset();
+  // A note the history hasn't seen yet: its row must exist, locked, before either event reads it.
+  const fresh = randomUUID();
+  const together = pairUp('read');
+  const both = await Promise.all([
+    applyEvent(historyPool, event(1, 'note.created', fresh, ['a']), { hook: together }),
+    applyEvent(historyPool, event(2, 'note.updated', fresh, ['a', 'c']), { hook: together }),
+  ]);
+  assert.ok(both.every((r) => r === 'applied' || r === 'stale'), `got ${both}`);
+  assert.deepEqual(await tagCounts(historyPool, ADA.id), [{ tag: 'a', count: 1 }, { tag: 'c', count: 1 }],
+    'a new note ends with event 2\'s tags, counted once each: insert its row first, then lock it');
+
   await reset();
   const n = randomUUID();
   await applyEvent(historyPool, event(1, 'note.created', n, ['a']));
