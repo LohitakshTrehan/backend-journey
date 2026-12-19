@@ -32,8 +32,10 @@ CREATE TABLE IF NOT EXISTS known_notes (
 
 -- One row per notification to send: an event, a user, a channel. The primary key is the
 -- deduplication: an event delivered twice, or one that matches two watched tags, makes one row.
--- A row whose status is 'dead' is in the dead-letter queue. Each redrive adds one to generation,
--- which is part of the idempotency key, so the provider sees a redrive as a new message.
+-- A row whose status is 'dead' is in the dead-letter queue; 'cancelled' means the user turned its
+-- channel off, or removed its address, before it was sent. Each redrive, and each change of
+-- address, adds one to generation, which is part of the idempotency key, so the provider sees a
+-- new message.
 CREATE TABLE IF NOT EXISTS deliveries (
   event_id        bigint      NOT NULL,
   user_id         uuid        NOT NULL,
@@ -41,7 +43,7 @@ CREATE TABLE IF NOT EXISTS deliveries (
   recipient       text        NOT NULL,
   title           text        NOT NULL,
   body            text        NOT NULL,
-  status          text        NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'sent', 'dead')),
+  status          text        NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'sent', 'dead', 'cancelled')),
   attempts        int         NOT NULL DEFAULT 0,
   next_attempt_at timestamptz NOT NULL,
   leased_until    timestamptz,

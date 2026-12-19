@@ -134,6 +134,28 @@ export function createNotificationStore(pool) {
       );
     },
 
+    // Cancels a leased delivery for good, with the reason: the user has turned its channel off, or
+    // removed its address, since it was made. Not a failure, so not a dead letter: nobody need fix it.
+    async cancel(d, reason) {
+      await pool.query(
+        `UPDATE deliveries SET status = 'cancelled', last_error = $4, leased_until = NULL
+         WHERE event_id = $1 AND user_id = $2 AND channel = $3`,
+        [d.eventId, d.userId, d.channel, reason],
+      );
+    },
+
+    // Points a leased delivery at the user's new address, as a new generation, and returns it. The
+    // idempotency key changes with the generation: under the old key, a provider would answer with
+    // the message it sent to the old address, and send nothing to the new one.
+    async readdress(d, recipient) {
+      const { rows } = await pool.query(
+        `UPDATE deliveries SET recipient = $4, generation = generation + 1
+         WHERE event_id = $1 AND user_id = $2 AND channel = $3 RETURNING *`,
+        [d.eventId, d.userId, d.channel, recipient],
+      );
+      return toDelivery(rows[0]);
+    },
+
     // Puts a leased delivery back, due at `at`, without spending an attempt: for quiet hours.
     async postpone(d, at) {
       await pool.query(

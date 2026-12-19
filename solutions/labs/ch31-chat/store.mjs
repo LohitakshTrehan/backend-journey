@@ -65,8 +65,9 @@ export function createStore(pool) {
     },
 
     // Stores a message with the conversation's next seq: 1, 2, 3, with no gaps and no repeats,
-    // however many servers append at once. A message whose sender already sent this clientMsgId is
-    // a retry: it's returned as it was stored, with duplicate: true, and nothing new is written.
+    // however many servers append at once. A message whose sender already sent this clientMsgId in
+    // this conversation is a retry: it's returned as it was stored, with duplicate: true, and
+    // nothing new is written.
     async append({ conversationId, senderId, clientMsgId, body }) {
       return inTransaction(pool, async (client) => {
         const conversation = await client.query('SELECT last_seq FROM conversations WHERE id = $1 FOR UPDATE', [

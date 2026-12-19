@@ -33,11 +33,16 @@ if (first === 'create') {
   }, 100).unref();
   const lines = readline.createInterface({ input: process.stdin });
   lines.on('line', async (line) => {
-    if (line.startsWith('/who ')) {
-      console.log(await client.presence(line.slice(5).split(/\s+/).filter(Boolean)));
-    } else if (line.trim()) {
-      const { seq } = await client.send(conversationId, line);
-      console.log(`(stored as #${seq})`);
+    try {
+      if (line.startsWith('/who ')) {
+        console.log(await client.presence(line.slice(5).split(/\s+/).filter(Boolean)));
+      } else if (line.trim()) {
+        const { seq } = await client.send(conversationId, line);
+        console.log(`(stored as #${seq})`);
+      }
+    } catch (err) {
+      // A refusal, such as not_a_member for a conversation id you aren't in (or a name, not an id).
+      console.log(`(${err.message})`);
     }
   });
   lines.on('close', () => client.close());

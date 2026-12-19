@@ -22,14 +22,24 @@ export function localTime(now, timeZone) {
 // Corrects a guess at when the local time in a time zone reaches `minutes` (after local midnight).
 // A guess made by counting minutes forward is an hour off when the clocks change in between: on the
 // night they go back, counting 8 hours from 23:00 reaches 06:00, not 07:00. This moves the guess by
-// the difference it finds. A time the clocks skip, such as 02:30 on the night they go forward, has
-// no moment of its own, so it returns the later of the two it tries.
+// the difference it finds. A time the clocks skip, such as 02:30 on the night they jump from 02:00
+// to 03:00, has no moment of its own: the local time passes it at the jump, so it returns the jump.
 export function atLocalMinutes(guess, minutes, timeZone) {
   const gap = (at) => ((minutes - localTime(new Date(at), timeZone).minutes + 720 + 1440) % 1440) - 720;
   const off = gap(guess.getTime());
   if (off === 0) return guess;
   const moved = guess.getTime() + off * 60_000;
-  return gap(moved) === 0 ? new Date(moved) : new Date(Math.max(guess.getTime(), moved));
+  if (gap(moved) === 0) return new Date(moved);
+  // Skipped: of the two tries, one is before the jump, with the time still ahead (gap above 0), and
+  // one after it, with the time already past. Halve the minutes between them down to the jump.
+  let before = Math.min(guess.getTime(), moved);
+  let after = Math.max(guess.getTime(), moved);
+  while (after - before > 60_000) {
+    const middle = before + Math.floor((after - before) / 120_000) * 60_000;
+    if (gap(middle) > 0) before = middle;
+    else after = middle;
+  }
+  return new Date(after);
 }
 
 // When the user's quiet hours end, if `now` is inside them; null otherwise. quiet is { start, end,
@@ -116,25 +126,41 @@ export function createDispatcher({
     }
   }
 
-  // Sends every delivery due now, up to limit, at once, and counts the outcomes. Quiet hours are
-  // checked again here, with the user's preferences as they are now: a retry, a backlog left by an
-  // outage, or a redrive can come due inside them. A delivery that comes due in quiet hours is put
-  // back until they end, without spending an attempt, and isn't counted.
+  // Sends every delivery due now, up to limit, at once, and counts the outcomes. Each user's
+  // preferences are read again here, as they are now: a delivery held through quiet hours, a retry,
+  // a backlog left by an outage, or a redrive can come due long after it was made. Then a delivery
+  // - whose channel the user has turned off, or has no address for, is cancelled, never to be sent;
+  // - that comes due in quiet hours is put back until they end, without spending an attempt;
+  // - whose address has changed goes to the new one, as a new generation (so a new key).
+  // Only the deliveries attempted are counted.
   async function runOnce({ limit = 50 } = {}) {
     const due = await store.claimDue(now(), { limit, leaseMs: timeoutMs * 2 });
-    const quietEnds = new Map();
+    const users = new Map(); // userId -> { prefs, quietEnd }
     for (const { userId } of due) {
-      if (!quietEnds.has(userId)) quietEnds.set(userId, quietUntil(now(), (await store.preferencesOf(userId))?.quiet));
+      if (users.has(userId)) continue;
+      const prefs = await store.preferencesOf(userId);
+      users.set(userId, { prefs, quietEnd: prefs && quietUntil(now(), prefs.quiet) });
     }
     const ready = [];
+    let cancelled = 0;
     for (const delivery of due) {
-      const until = quietEnds.get(delivery.userId);
-      if (until) await store.postpone(delivery, until);
-      else ready.push(delivery);
+      const { prefs, quietEnd } = users.get(delivery.userId);
+      const on = prefs?.channels.includes(delivery.channel) ?? false;
+      const recipient = on ? recipientFor(prefs, delivery.channel) : null;
+      if (!recipient) {
+        const why = on ? `the preferences have no address for ${delivery.channel}` : `${delivery.channel} is turned off in the preferences`;
+        await store.cancel(delivery, `cancelled: ${why}`);
+        cancelled += 1;
+      } else if (quietEnd) {
+        await store.postpone(delivery, quietEnd);
+      } else {
+        ready.push(recipient === delivery.recipient ? delivery : await store.readdress(delivery, recipient));
+      }
     }
     const outcomes = await Promise.all(ready.map(attempt));
     const count = { sent: 0, retry: 0, dead: 0 };
     for (const outcome of outcomes) count[outcome] += 1;
+    if (cancelled) log(`cancelled ${cancelled}: the channel is now off, or has no address`);
     if (ready.length) log(`dispatched ${ready.length}: ${JSON.stringify(count)}`);
     return count;
   }
