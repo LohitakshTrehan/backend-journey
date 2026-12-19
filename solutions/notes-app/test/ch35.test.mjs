@@ -638,19 +638,40 @@ test('one reindex at a time, and one that crashed is cleaned up by the next', T,
     const { rows } = await pool.query('SELECT generation, status FROM search_generations ORDER BY generation');
     assert.deepEqual(rows.map((g) => [g.generation, g.status]), [[2, 'retired'], [3, 'live']]);
     assert.equal((await searchNotes(pool, { ownerId: ADA.id, q: 'reindex', limit: 1, offset: 0 })).total, 30);
-    // A swap that fails gives its client back with the error too, as the lock's connection is.
+    // A swap that fails gives back the client it ran on with the error, and so does the lock's
+    // connection. The swap may run on a client of its own or on the lock's connection: both work.
+    const clients = []; // what the test saw of each client the reindex took from swapFails
     const swapFails = {
       query: (...args) => pool.query(...args),
       connect: async () => {
         const client = await pool.connect();
+        const seen = { locked: false, refused: false, released: false, error: undefined };
+        clients.push(seen);
         return {
-          query: (...args) => (/^\s*UPDATE\s+search_generations/i.test(args[0]?.text ?? args[0]) ? Promise.reject(new Error('swap refused')) : client.query(...args)),
-          release: (...args) => client.release(...args),
+          query: (...args) => {
+            const sql = String(args[0]?.text ?? args[0]);
+            if (/pg_(try_)?advisory_lock\b/i.test(sql)) seen.locked = true;
+            if (/^\s*UPDATE\s+search_generations/i.test(sql)) {
+              seen.refused = true;
+              return Promise.reject(new Error('swap refused'));
+            }
+            return client.query(...args);
+          },
+          release: (err) => {
+            Object.assign(seen, { released: true, error: err });
+            return client.release(err);
+          },
         };
       },
     };
-    const swapped = await releasedWithError(pool, () => assert.rejects(reindex({ pool: swapFails, notesPool, batchSize: 50 }), /swap refused/));
-    assert.equal(swapped.filter(Boolean).length, 2, 'a swap that fails gives its client back with the error, and so does the lock\'s connection');
+    await assert.rejects(reindex({ pool: swapFails, notesPool, batchSize: 50 }), /swap refused/);
+    assert.ok(clients.some((c) => c.locked), 'the reindex takes its lock on a connection from pool.connect()');
+    for (const c of clients.filter((c) => c.refused)) {
+      assert.ok(c.released && c.error, 'a swap that fails gives the client it ran on back with the error, client.release(err), so the pool closes it');
+    }
+    for (const c of clients.filter((c) => c.locked)) {
+      assert.ok(c.released && c.error, 'a reindex that fails gives its lock\'s connection back with the error too, lock.release(err)');
+    }
   } finally {
     await p.stop();
   }

@@ -17,7 +17,8 @@ export const URL_TTL = 3600; // presigned part URLs work for an hour
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const fail = (code, message, extra = {}) => Object.assign(new Error(message), { code, ...extra });
-// An upload the store no longer has, with no object to show for it: aborted by a lifecycle rule, say.
+// An upload the store no longer has, with no object to show for it: aborted by a lifecycle rule, say,
+// or by the hourly sweep, which marks its row expired.
 // The routes answer 410, which tells the client it's gone for good: start a new upload. A 500 would
 // tell it to try again later, which can never work.
 const gone = () => fail('upload_gone', 'the store no longer has this upload: start a new one');
@@ -115,10 +116,11 @@ export async function startUpload({ pool, s3, ownerId, noteId, filename, content
 // as missing, and its new upload replaces it. An upload that's finished has nothing missing, and
 // neither has one the store joined when the app's commit then failed: the store has no such upload,
 // but the object is there at its size, so the client goes on to complete it. One the store dropped,
-// with no object at its size, fails with upload_gone.
+// with no object at its size, fails with upload_gone, and so does one the sweep expired.
 export async function uploadStatus({ pool, s3, ownerId, attachmentId, expiresIn = URL_TTL }) {
   const a = await attachmentOf(pool, ownerId, attachmentId);
   if (!a) throw fail('not_found', 'attachment not found');
+  if (a.status === 'expired') throw gone(); // the sweep aborted it: there's nothing to resume
   const partCount = partCountOf(a);
   const whole = { status: a.status, partSize: a.part_size, partCount, uploaded: Array.from({ length: partCount }, (_, i) => ({ partNumber: i + 1, size: expectedSize(a, i + 1) })), missing: [] };
   if (a.status !== 'uploading') return whole;
@@ -147,7 +149,7 @@ export async function uploadStatus({ pool, s3, ownerId, attachmentId, expiresIn 
 // upload with the parts the store lists, then marks the attachment uploaded and adds an
 // attachment.uploaded event to the outbox, in one transaction. Safe to call again: a finished upload
 // returns as it is. Errors: not_found, incomplete (with missing: [part numbers]), or upload_gone (the
-// store dropped the upload, and there's no object at its size).
+// sweep expired the upload, or the store dropped it and there's no object at its size).
 export async function completeUpload({ pool, s3, ownerId, attachmentId }) {
   const client = await pool.connect();
   let failed;
@@ -155,6 +157,7 @@ export async function completeUpload({ pool, s3, ownerId, attachmentId }) {
     await client.query('BEGIN');
     const a = await attachmentOf(client, ownerId, attachmentId, { lock: true });
     if (!a) throw fail('not_found', 'attachment not found');
+    if (a.status === 'expired') throw gone(); // the sweep aborted it: there's nothing to finish
     if (a.status !== 'uploading') {
       await client.query('COMMIT');
       return { attachmentId: a.id, status: a.status };
@@ -199,14 +202,16 @@ export async function completeUpload({ pool, s3, ownerId, attachmentId }) {
   }
 }
 
-// Aborts uploads started more than olderThanMs ago and never finished, and deletes their rows, so the
-// store drops their parts. An upload the store already finished, because the app stopped between
-// completing it and committing, is completed instead, as a retried completeUpload would. Returns
-// { aborted, completed }. The thumbnail worker runs it every hour. A store's lifecycle rule
-// (AbortIncompleteMultipartUpload) does the same for uploads this table never heard of.
+// Aborts uploads started more than olderThanMs ago and never finished, so the store drops their
+// parts, and marks their rows expired. It keeps the rows, so a client that comes back to one is told
+// it's gone (410), not that it never existed (404). An upload the store already finished, because
+// the app stopped between completing it and committing, is completed instead, as a retried
+// completeUpload would. A store that fails to answer stops the sweep, and leaves the row for the
+// next one. Returns { aborted, completed }. The thumbnail worker runs it every hour. A store's
+// lifecycle rule (AbortIncompleteMultipartUpload) does the same for uploads this table never heard of.
 export async function abortStaleUploads({ pool, s3, olderThanMs = 24 * 3600 * 1000 }) {
   const { rows } = await pool.query(
-    "SELECT id, owner_id, object_key, upload_id FROM attachments WHERE status = 'uploading' AND created_at < now() - make_interval(secs => $1)",
+    "SELECT id, owner_id, object_key, upload_id, size FROM attachments WHERE status = 'uploading' AND created_at < now() - make_interval(secs => $1)",
     [olderThanMs / 1000]);
   let aborted = 0;
   let completed = 0;
@@ -215,15 +220,17 @@ export async function abortStaleUploads({ pool, s3, olderThanMs = 24 * 3600 * 10
       await s3.client.send(new AbortMultipartUploadCommand({ Bucket: s3.bucket, Key: a.object_key, UploadId: a.upload_id }));
     } catch (err) {
       if (err.name !== 'NoSuchUpload') throw err;
-      const head = await s3.client.send(new HeadObjectCommand({ Bucket: s3.bucket, Key: a.object_key })).catch(() => null);
-      if (head) {
+      // No such upload: the store finished it, or dropped it. Only an object at its size means finished.
+      if (await storedSize(s3, a.object_key) === Number(a.size)) {
         await completeUpload({ pool, s3, ownerId: a.owner_id, attachmentId: a.id });
         completed++;
         continue;
       }
     }
-    await pool.query("DELETE FROM attachments WHERE id = $1 AND status = 'uploading'", [a.id]);
-    aborted++;
+    const { rowCount } = await pool.query(
+      "UPDATE attachments SET status = 'expired', upload_id = NULL, reason = 'never finished: the sweep aborted it' WHERE id = $1 AND status = 'uploading'",
+      [a.id]);
+    aborted += rowCount;
   }
   return { aborted, completed };
 }

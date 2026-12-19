@@ -23,7 +23,7 @@ export async function migrate(databaseUrl, { log = console.log } = {}) {
         await client.query('COMMIT');
         log(`applied ${file}`);
       } catch (err) {
-        await client.query('ROLLBACK');
+        await client.query('ROLLBACK').catch(() => {}); // a failed ROLLBACK mustn't hide err
         throw err;
       }
     }

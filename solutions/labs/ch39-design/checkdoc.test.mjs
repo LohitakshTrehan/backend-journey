@@ -73,6 +73,9 @@ test('a placeholder or a TODO left from the template is reported', () => {
   assert.ok(placeholders.length >= 20, 'the template has its placeholders');
   for (const p of placeholders) has(checkStructure(edit('## Rollout\n', `## Rollout\n\n${p}\n`)), /placeholder/, `the template's ${p.slice(0, 40)}`);
   has(checkStructure(edit('## Rollout\n', '## Rollout\n\n<what you will do,\nover two lines>\n')), /placeholder/, 'a placeholder over two lines');
+  for (const p of ['<summary of the impact>', '<sub-cause>', '<details here>', '<br the line>']) {
+    has(checkStructure(edit('## Rollout\n', `## Rollout\n\n${p}\n`)), /placeholder/, `${p} starts like an HTML tag, but it's a placeholder`);
+  }
   has(checkStructure(edit('## Rollout\n', '## Rollout\n\nTODO: write this\n')), /TODO/, 'a TODO');
   has(checkStructure(edit('## Rollout\n', '## Rollout\n\nThe percentages are TODO.\n')), /TODO/, 'a TODO mid-line');
   assert.deepEqual(checkStructure(edit('## Rollout\n', '## Rollout\n\nIt uses `Map<string, number>` in code.\n')), [], '< > inside inline code is fine');
@@ -82,7 +85,9 @@ test('a placeholder or a TODO left from the template is reported', () => {
     ['a comparison, then an arrow', 'A token lives < 60 s.\n\nclient -> owner -> Postgres'],
     ['a two-way arrow', 'The client <-> owner socket carries edits.'],
     ['a comparison, then a quote', 'Batches are < 64 KB.\n\n> Decision: approved with changes.'],
+    ['a comparison with no space', 'Alert when p99 <250 ms fails, or errors >1% of requests.'],
     ['a toggle', '<details><summary>Earlier options</summary>\n\nNone.\n\n</details>'],
+    ['tags with attributes', '<details open><summary>The chart</summary>\n\n<img src="burn.png" alt="burn rate"><br/>\n\n</details>'],
   ]) {
     assert.deepEqual(checkStructure(edit('## Rollout\n', `## Rollout\n\n${text}\n`)), [], `${what} is not a placeholder`);
   }

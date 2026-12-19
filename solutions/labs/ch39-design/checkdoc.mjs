@@ -87,7 +87,9 @@ function prose(markdown) {
 // isn't empty), and no <placeholder>, even one that spans lines, or TODO left from the template. A
 // placeholder has a letter or a dot right after its <, so a comparison such as "p99 < 60 s", an
 // arrow such as <-> and a <!-- comment --> aren't one; neither are code (fenced blocks and inline
-// code), <https://...> links, or the HTML tags details, summary, br, kbd, sub, sup and img.
+// code), <https://...> links, or the HTML tags details, summary, br, kbd, sub, sup and img written
+// as tags: the name, any attributes (open, or name="value"), then > or />. So <summary> and
+// <img src="chart.png"> are tags, while <summary of the impact> and <sub-cause> are placeholders.
 export function checkStructure(markdown) {
   const problems = [];
   const list = sections(markdown);
@@ -108,7 +110,8 @@ export function checkStructure(markdown) {
     if (s && !s.body && under(list, title).every((x) => !x.body)) problems.push(`the ${title} section is empty`);
   }
   const text = prose(markdown);
-  if (/<(?!https?:\/\/)(?!\/?(?:details|summary|br|kbd|sub|sup|img)\b)[A-Za-z.][^<>]*>/.test(text)) problems.push('a <placeholder> from the template is still there');
+  // A tag is skipped only when written whole: its name, any attributes, then > or />.
+  if (/<(?!https?:\/\/)(?!(?:details|summary|br|kbd|sub|sup|img)(?:\s+(?:open|[\w-]+=(?:"[^"]*"|'[^']*')))*\s*\/?>)[A-Za-z.][^<>]*>/.test(text)) problems.push('a <placeholder> from the template is still there');
   if (/\bTODO\b/.test(text)) problems.push('a TODO is still there');
   return problems;
 }

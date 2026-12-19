@@ -96,7 +96,9 @@ const confirmedBeyond = async (lsn) => (await pool.query(
 const slotPid = async () => (await pool.query('SELECT active_pid FROM pg_replication_slots WHERE slot_name = $1', [slot])).rows[0]?.active_pid;
 
 // A stand-in for the network between a relay and Postgres. hold() keeps what Postgres sends, and
-// release() delivers it all at once, in one read, as a busy network often does.
+// release() delivers it in two reads: everything before the last transaction's commit, then, once the
+// relay has had time to handle that, the commit and whatever came after it at once, in one read, as a
+// busy network often does.
 async function heldNetwork(target) {
   const { host, port } = new pg.Client({ connectionString: target }); // where Postgres listens
   let held = null; // while holding: each relay connection's undelivered bytes
@@ -126,7 +128,15 @@ async function heldNetwork(target) {
     },
     hold() { held = new Map(); },
     heard: (check) => [...(held?.values() ?? [])].some(check),
-    release() {
+    async release() {
+      for (const [socket, chunk] of held) {
+        const at = lastCommitAt(chunk);
+        if (at > 0) {
+          socket.write(chunk.subarray(0, at));
+          held.set(socket, chunk.subarray(at)); // still holding: what arrives meanwhile goes after it
+        }
+      }
+      await sleep(200);
       const bytes = held;
       held = null;
       for (const [socket, chunk] of bytes) socket.write(chunk);
@@ -136,6 +146,17 @@ async function heldNetwork(target) {
       return new Promise((resolve) => server.close(resolve));
     },
   };
+}
+// Where the last commit starts in bytes from Postgres, or -1: the offset of the last CopyData message
+// ('d', then its length) whose XLogData ('w', then three 8-byte fields) holds a pgoutput commit ('C').
+// It walks the messages one by one, so it finds nothing if the bytes don't start at a message.
+function lastCommitAt(bytes) {
+  let last = -1;
+  for (let i = 0; i + 5 <= bytes.length; i += 1 + bytes.readInt32BE(i + 1)) {
+    if (bytes.readInt32BE(i + 1) < 4) return -1;
+    if (bytes[i] === 0x64 && bytes[i + 5] === 0x77 && bytes[i + 30] === 0x43) last = i;
+  }
+  return last;
 }
 // Whether bytes from Postgres hold a keepalive that asks for a reply: a CopyData message ('d', length
 // 22) holding 'k', the server's position (8 bytes), its clock (8 bytes), and 1 for "reply now".
@@ -282,9 +303,10 @@ test('the relay answers keepalives in time, and only with a position it has publ
     const beforeHeld = await currentLsn();
     await store.create({ title: 'Held', body: '', ownerId: ADA.id });
     await until(() => network.heard(asksForReply), 'Postgres to ask the relay for a reply (is wal_sender_timeout lowered on its connection?)', KEEPALIVE_TIMEOUT_MS);
-    // Both arrive in one read: the relay answers before it publishes the write, and the publish fails.
+    // The write's commit and the question arrive in one read: the relay answers before it publishes
+    // the write, and the publish fails.
     bus.failNext = 500;
-    network.release();
+    await network.release();
     await until(() => relay.failure() !== null, 'the relay to stop on the failed publish');
     await relay.stop();
     assert.equal(await confirmedBeyond(beforeHeld), false,

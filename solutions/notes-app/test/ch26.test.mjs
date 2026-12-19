@@ -91,6 +91,19 @@ async function releasedWithError(pool, fn) {
   return released;
 }
 
+// A pool like the one given, except that its clients' ROLLBACK fails without reaching Postgres, as when
+// the connection drops (Chapter 4's test has the same).
+const rollbackFails = (pool) => ({
+  query: (...args) => pool.query(...args),
+  async connect() {
+    const client = await pool.connect();
+    const query = client.query.bind(client);
+    const isRollback = (sql) => String(sql?.text ?? sql).trim().toUpperCase().startsWith('ROLLBACK');
+    client.query = (sql, ...rest) => (isRollback(sql) ? Promise.reject(new Error('connection lost')) : query(sql, ...rest));
+    return client;
+  },
+});
+
 // Lines up two concurrent calls at one stage of applyEvent: each waits there for the other, for up
 // to waitMs. Code that locks correctly never lets the second one reach the stage while the first
 // is there, so the first goes on alone once waitMs has passed.
@@ -244,6 +257,17 @@ test('a failed publish marks nothing, and the next run publishes the same events
   const worked = await releasedWithError(pool, async () => assert.equal(await relay.runOnce(), 2));
   assert.deepEqual(worked, [false], 'a run that worked gives its client back with no error, client.release(), so the pool can lend it out again');
   assert.deepEqual(bus.events.map((e) => e.note.title), ['One', 'Two']);
+
+  // When the ROLLBACK fails too, as when the connection drops, the run still throws the publish's error.
+  await store.create({ body: '', title: 'Three', ownerId: ADA.id });
+  bus.failNext = true;
+  const lost = createPollingRelay({ pool: rollbackFails(pool), bus, log: () => {} });
+  const lostReleased = await releasedWithError(pool, () => assert.rejects(lost.runOnce(), /bus is down/, "when ROLLBACK fails too, throw the error that made you roll back, not ROLLBACK's"));
+  assert.deepEqual(lostReleased, [true], 'when ROLLBACK fails too, still give the client back with the error: closing the connection ends its transaction');
+  for (let i = 0; i < 100 && !(await relayLockFree()); i++) await sleep(20);
+  assert.equal(await relayLockFree(), true, 'once the pool closed the connection, its transaction ended, and the relay lock with it');
+  assert.equal((await outboxRows()).filter((r) => r.published_at === null).length, 1, 'the failed run marked nothing');
+  assert.equal(await relay.runOnce(), 1, 'the next run publishes the event that failed');
 });
 
 test('one relay publishes at a time, so two relays never send the same rows', { timeout: 10_000 }, async () => {
@@ -308,6 +332,9 @@ test('applyEvent applies each event once, however often it arrives', async () =>
   const fails = async (stage) => { if (stage === 'read') throw new Error('crashed after the version'); };
   const failed = await releasedWithError(historyPool, () => assert.rejects(applyEvent(historyPool, event(20, 'note.created', m, ['c']), { hook: fails }), /crashed/));
   assert.deepEqual(failed, [true], 'a failed event gives its client back with the error, client.release(err), so the pool closes that connection instead of lending it out again');
+  const lostReleased = await releasedWithError(historyPool, () => assert.rejects(applyEvent(rollbackFails(historyPool), event(20, 'note.created', m, ['c']), { hook: fails }), /crashed/,
+    "when ROLLBACK fails too, as when the connection drops, throw the error that made you roll back, not ROLLBACK's"));
+  assert.deepEqual(lostReleased, [true], 'when ROLLBACK fails too, still give the client back with the error');
   assert.equal(await applyEvent(historyPool, event(20, 'note.created', m, ['c'])), 'applied', 'the retry is not taken for a duplicate');
   assert.deepEqual(await tagCounts(historyPool, ADA.id), [{ tag: 'a', count: 1 }, { tag: 'b', count: 1 }, { tag: 'c', count: 1 }]);
 });

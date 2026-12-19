@@ -2,9 +2,10 @@
 //   POST /notes/:id/attachments     { filename, contentType, size } -> 201, the upload's part URLs
 //   GET  /attachments/:id/upload     what the store has, and fresh URLs for the missing parts
 //   POST /attachments/:id/complete   finish the upload -> 200, or 409 with the missing parts
-//   Both answer 410 upload_gone when the store dropped the upload: the client starts a new one.
-//   GET  /notes/:id/attachments      the note's attachments, with signed URLs through the edge for those
-//                                    the worker has checked (ready)
+//   Both answer 410 upload_gone when the store dropped the upload, or the sweep expired it: the
+//   client starts a new one.
+//   GET  /notes/:id/attachments      the note's attachments, but not expired uploads, with signed URLs
+//                                    through the edge for those the worker has checked (ready)
 import express from 'express';
 import { startUpload, uploadStatus, completeUpload } from './uploads.mjs';
 import { signMediaUrl } from './signing.mjs';
@@ -49,7 +50,7 @@ export function attachmentsRouter({ pool, s3, edge = { secret: 'dev-edge-secret'
         `SELECT a.*, coalesce(json_agg(json_build_object('width', t.width, 'height', t.height, 'key', t.object_key) ORDER BY t.width)
                 FILTER (WHERE t.width IS NOT NULL), '[]') AS thumbs
          FROM attachments a LEFT JOIN thumbnails t ON t.attachment_id = a.id
-         WHERE a.note_id = $1 GROUP BY a.id ORDER BY a.created_at, a.id`, [req.params.id]);
+         WHERE a.note_id = $1 AND a.status <> 'expired' GROUP BY a.id ORDER BY a.created_at, a.id`, [req.params.id]);
       const sign = (key) => signMediaUrl(key, { secret: edge.secret, base: edge.base, now: now() });
       res.json({
         attachments: rows.map((a) => ({
