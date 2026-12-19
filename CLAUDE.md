@@ -334,8 +334,8 @@ The owner found these in a list of free resources for building agents, and asked
   1. Chapters 31 and 32: done on 2026-12-19 (code, tests, doc, `book/`, ERRATA, contract lines).
   2. Chapter 38's hangs: done on 2026-12-19 (code, test, game day, doc, `book/`, ERRATA, contract). Chapter 38 now takes about 14 to 18 hours; the plan's numbers change with the timeline (item 3).
   3. The timeline, shown to the owner first. Draft: Chapters 25 to 39 in weeks 26 to 45, a catch-up week 46, the ten drills in weeks 47 to 49 (about 2 to 2.5 hours each with their references); Part IV weeks 26 to 49 (144 to 192 hours, Dec 12, 2027), V 50 to 57 (Feb 6, 2028), VI 58 to 71 (May 14, 2028), VII 72 to 77 (Jun 25, 2028); the core plan 57 weeks; a week more if Chapter 38 needs three. Edits: Start here's intro, roadmap (title, labels, `aria-label`, screenshot), timeline paragraph and table, contents paragraph; the Part IV page's intro, table and note; Chapter 39's "Do ten over the coming weeks".
-  4. `solutions/README.md` on `reference-solutions`: 4 CDC tests and the new totals.
-  5. Final checks: the app suite with every opt-in, one file at a time and with `--test-concurrency=7`; every starter's count; Chapter 31's lab; each Part IV tab's export against `book/`; ERRATA's "Part IV, audited" section finished.
+  4. `solutions/README.md` on `reference-solutions`: done on 2026-12-19.
+  5. Final checks: done on 2026-12-19 (ERRATA's "Part IV, audited" section has the results).
   6. Tell the owner: Chapter 26's keepalive mutant (complete code; a test needs a lowered `wal_sender_timeout`), Chapter 30's strict check of a bounded prefetch, and Chapter 36's dropped upload answering 500 where 410 would say more.
 
 ## Progress
