@@ -24,5 +24,6 @@ export function ragFromEnv({ pool, store, model, env = process.env, ...options }
   const retrieve = createRetriever({ searchPool, vectorsPool, embedder: embedderFromEnv(env), store });
   const reranker = rerankerFromEnv({ model, env });
   const minScore = env.RAG_MIN_SCORE === undefined ? reranker.minScore : Number(env.RAG_MIN_SCORE);
+  if (!Number.isFinite(minScore)) throw new Error(`RAG_MIN_SCORE must be a number, not ${env.RAG_MIN_SCORE}`);
   return ragRouter({ pool, model, retrieve, reranker, minScore, ...options });
 }

@@ -7,6 +7,7 @@
 //   VECTORS_DATABASE_URL=postgres://postgres:dev@localhost:5442/notes_vectors OWNER_EMAIL=corpus@example.com \
 //   MODEL_PROVIDER=ollama MODEL_NAME=gemma4:e2b-it-q4_K_M ANSWER=1 node rag/compare.mjs
 import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { createPgStore } from '../store-pg.mjs';
 import { embedderFromEnv } from '../models/embeddings.mjs';
@@ -16,7 +17,7 @@ import { createCrossEncoder, createLlmReranker, noReranker } from './rerank.mjs'
 import { selectEvidence, buildRagPrompt, checkCitations } from './answer.mjs';
 import { collectText } from './collect.mjs';
 
-const file = process.argv[2] ?? new URL('./questions.txt', import.meta.url).pathname;
+const file = process.argv[2] ?? fileURLToPath(new URL('./questions.txt', import.meta.url));
 const questions = (await readFile(file, 'utf8')).split('\n').map((q) => q.trim()).filter(Boolean);
 const notesPool = new pg.Pool({ connectionString: process.env.DATABASE_URL ?? 'postgres://localhost/notes_dev' });
 const searchPool = new pg.Pool({ connectionString: process.env.SEARCH_DATABASE_URL ?? 'postgres://localhost/notes_search' });

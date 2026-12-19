@@ -16,7 +16,10 @@ export function createCrossEncoder({ model = 'mixedbread-ai/mxbai-rerank-xsmall-
       const tokenizer = await AutoTokenizer.from_pretrained(model);
       const scorer = await AutoModelForSequenceClassification.from_pretrained(model, { dtype });
       return { tokenizer, scorer };
-    })();
+    })().catch((err) => {
+      loading = null; // a failed download is tried again on the next question, not remembered forever
+      throw err;
+    });
     return loading;
   };
   return {
@@ -32,7 +35,8 @@ export function createCrossEncoder({ model = 'mixedbread-ai/mxbai-rerank-xsmall-
         const { logits } = await scorer(inputs);
         for (const [logit] of logits.tolist()) scores.push(1 / (1 + Math.exp(-logit)));
       }
-      return passages.map((p, i) => ({ ...p, score: scores[i] })).sort((a, b) => b.score - a.score || passages.indexOf(a) - passages.indexOf(b));
+      // Array.prototype.sort is stable, so passages with the same score keep the search's order.
+      return passages.map((p, i) => ({ ...p, score: scores[i] })).sort((a, b) => b.score - a.score);
     },
   };
 }
@@ -51,7 +55,8 @@ export function rerankPrompt(question, passages, { words = 80 } = {}) {
     const all = text.split(/\s+/).filter(Boolean);
     return all.length > words ? `${all.slice(0, words).join(' ')} ...` : all.join(' ');
   };
-  const list = passages.map((p, i) => `[${i + 1}] ${p.title}\n${excerpt(p.text).replace(/<\/(passages)/gi, '<\\/$1')}`).join('\n\n');
+  const safe = (s) => s.replace(/<\/(passages)/gi, '<\\/$1');
+  const list = passages.map((p, i) => `[${i + 1}] ${safe(p.title)}\n${safe(excerpt(p.text))}`).join('\n\n');
   return { system: RERANK_SYSTEM, messages: [{ role: 'user', content: `<passages>\n${list}\n</passages>\n\nQuestion: ${question}` }] };
 }
 

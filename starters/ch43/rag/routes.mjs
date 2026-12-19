@@ -6,7 +6,7 @@
 //                                            when nothing found is good enough to answer from
 import express from 'express';
 import { pause } from '../backoff.mjs';
-import { createCircuitBreaker } from '../resilience.mjs';
+import { createCircuitBreaker, withTimeout } from '../resilience.mjs';
 import { reserve, settle, BudgetError, DEFAULT_DAILY_MICROS } from '../ai/budget.mjs';
 import { costMicros, estimateTokens, promptTokens, worstCaseMicros } from '../ai/cost.mjs';
 import { openStream, pipeEvents, writeEvent, failureResponse } from '../ai/ask.mjs';
@@ -17,7 +17,7 @@ import { selectEvidence, buildRagPrompt, checkCitations } from './answer.mjs';
 export function ragRouter({
   pool, model, retrieve, reranker, minScore = reranker.minScore, top = 5, maxSourceTokens = 2000,
   breaker = createCircuitBreaker({ isFailure: (err) => err?.code !== 'bad_request' }),
-  dailyMicros = DEFAULT_DAILY_MICROS, maxTokens = 500, firstTokenMs = 30_000, idleMs = 15_000, retries = 2, maxWaitMs = 5_000,
+  dailyMicros = DEFAULT_DAILY_MICROS, maxTokens = 500, firstTokenMs = 30_000, idleMs = 15_000, retries = 2, maxWaitMs = 5_000, rerankMs = 30_000,
   baseMs = 200, capMs = 2_000, random = Math.random, sleep = pause, now = () => new Date(), log = console.log,
 }) {
   const router = express.Router();
@@ -33,7 +33,19 @@ export function ragRouter({
     if (question.length < 1 || question.length > 500) return res.status(400).json({ error: { code: 'invalid_request', message: 'question must be 1 to 500 characters' } });
 
     const passages = await retrieve({ ownerId: req.user.id, q: question });
-    const ranked = passages.length ? await reranker.rank(question, passages) : [];
+    let ranked = [];
+    if (passages.length) {
+      try {
+        // A model re-ranker is a model call too: it stops when the browser leaves, and has a deadline.
+        ranked = await withTimeout((signal) => reranker.rank(question, passages, { signal }), rerankMs, { signal: browser.signal });
+      } catch (err) {
+        if (browser.signal.aborted) return;
+        const failure = failureResponse(err);
+        if (failure.retryAfter) res.set('Retry-After', String(failure.retryAfter));
+        return res.status(failure.status).json({ error: { code: failure.code, message: err.message } });
+      }
+    }
+    if (browser.signal.aborted) return; // gone before anything was reserved: nothing to settle
     const sources = selectEvidence(ranked, { minScore, top, maxTokens: maxSourceTokens });
     if (sources.length === 0) {
       // Nothing good enough to answer from: say so, and don't pay a model to guess.
