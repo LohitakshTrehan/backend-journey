@@ -1,6 +1,6 @@
 # 38 · Reliability and operations: timeouts, breakers, SLOs and postmortems
 
-A reliable service still fails, but a slow or broken dependency costs it little, its own alerts find the problem before users report it, and every outage leaves it stronger. Over two weeks you'll build the patterns that contain a failure, write the notes app's SLO with burn-rate alerts, then break the app on purpose and write the postmortem.
+A reliable service still fails, but a slow or broken dependency costs it little, its own alerts find the problem before users report it, and every outage leaves it stronger. Over three weeks you'll build the patterns that contain a failure, write the notes app's SLO with burn-rate alerts, then break the app on purpose and write the postmortem.
 
 ## You already know this
 
@@ -282,7 +282,7 @@ The starter has these files:
 - `test/ch38.test.mjs`: 20 tests, on fake clocks and fakes, with no Postgres or Redis; the last one runs fake Postgres servers that never answer
 - `test/ch38-promtool.test.mjs`: 1 test, which runs only when `PROMTOOL` names a promtool command, and `test/ch38-postmortem.test.mjs`: 1 test of the complete `postmortems/check.mjs`, which passes from the start
 
-All 20 tests fail at the start. Week 1 is Steps 1 to 5; week 2 is Steps 6 to 10.
+All 20 tests fail at the start. Week 1 is Steps 1 to 5, week 2 Steps 6 to 9, and week 3 Step 10 and the Hard problems.
 
 ### Step 1: timeouts
 
