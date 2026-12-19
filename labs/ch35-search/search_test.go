@@ -163,6 +163,9 @@ func TestPhrase(t *testing.T) {
 	for _, q := range []string{"new york", "New York!", "york new", "la la", "la la la", "new", "new york bagel", "jersey york", "zebra"} {
 		checkHits(t, fmt.Sprintf("Phrase(%q, 10)", q), ix.Phrase(q, 10), m.phraseScores(q), 10)
 	}
+	if got := ix.Phrase("new york", 0); len(got) != 0 {
+		t.Fatalf("Phrase(\"new york\", 0) = %v, want no hits", got)
+	}
 	big := corpus(3, 2000)
 	bix := New(WithFlushEvery(150))
 	for _, d := range big {

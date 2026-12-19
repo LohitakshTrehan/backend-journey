@@ -118,7 +118,7 @@ Ships are split into watertight compartments, so one hole floods one compartment
 
 The lab's `resilient` puts the patterns together in an order that makes each one useful. The retry loop, with its budget, is outside. A refusal from a full bulkhead or an open breaker is never retried, since retrying would only add load. Inside it, the bulkhead comes before the breaker, so waiting for a slot doesn't count as a failure of the dependency. The timeout applies to each attempt, and the caller's signal goes to the breaker too. An attempt keeps its bulkhead slot until fn itself settles, so a fn that ignores its signal still counts against the limit.
 
-The game day measured the breaker on the notes app's cache. With Redis made 300 ms slow, every read waited out the cache's 50 ms timeout twice, once to get and once to set, and the median read went from 7 ms to 109 ms. With the breaker in front of Redis, the median stayed at 7 ms. In each 10-second report after the breaker opened, the 99th percentile was 57 to 60 ms: each copy sent one probe every 5 seconds, and each probe waited out its timeout.
+The game day measured the breaker on the notes app's cache. With Redis made 300 ms slow, every read waited out the cache's 50 ms timeout twice, once to get and once to set, and the median read went from 3 ms to 104 ms. With the breaker in front of Redis, the median stayed at 3 to 4 ms. In each 10-second report after the breaker opened, the 99th percentile was 53 to 54 ms: each copy sent one probe every 5 seconds, and each probe waited out its timeout. A run the day before, on a busier machine, gave 7 ms, 109 ms and 57 to 60 ms: the numbers move with the machine, and the shape doesn't.
 
 ## SLIs, SLOs and error budgets
 
@@ -195,7 +195,7 @@ A *game day* breaks part of the system on purpose, at a planned time, to learn h
 - Pros: costs an hour and no risk, and finds missing runbooks and access.
 - Cons: tests what people think happens, not what does.
 
-The lab's second game day cut the app off from Postgres for 90 seconds. Every API request failed, quickly, at about 5 ms each, so nothing piled up. Prometheus fired the page 32 seconds after the cut. That's sooner than the 52 seconds above, because `gameday.mjs` sends only a minute of steady traffic first: the hour held little else, and the errors soon passed 1.44% of it. With steady traffic all hour, delays would add to the 52 seconds: the app's metrics arrive every 10 seconds, the new error counter needs two samples to compute a rate from, and the rule is evaluated every 15 seconds. The page was still firing 12 minutes after recovery, held on by its 6-hour and 30-minute clause, as designed: that clause lets go once the outage leaves its 30-minute window, as the promtool tests check.
+The lab's second game day cut the app off from Postgres for 90 seconds. Every API request failed, quickly, at about 3 ms each, so nothing piled up. Prometheus fired the page 21 seconds after the cut, and 32 seconds in a run the day before. That's sooner than the 52 seconds above, because `gameday.mjs` sends only a minute of steady traffic first: the hour held little else, and the errors soon passed 1.44% of it. With steady traffic all hour, delays would add to the 52 seconds: the app's metrics arrive every 10 seconds, the new error counter needs two samples to compute a rate from, and the rule is evaluated every 15 seconds. The page went on firing for 30 minutes after recovery, held on by its 6-hour and 30-minute clause, as designed: it let go once the outage left its 30-minute window, as the promtool tests check.
 
 ## Postmortems
 
@@ -397,7 +397,7 @@ node gameday.mjs redis-slow
 docker compose -f compose.yaml -f compose.gameday.yaml logs app | grep 'cache breaker'
 ```
 
-The script signs up, makes 50 notes, then reads them at 40 a second for 4 minutes, adding 300 ms to every Redis reply for the middle two. Every 10 seconds it prints the reads, failures, p50 and p99. Here, without the breaker, the median read went from 7 ms to 109 ms while Redis was slow, and with it, the median stayed at 7 ms and the p99 at 57 to 60 ms in each 10-second report after the breaker opened. The logs show each copy's breaker opening, probing every 5 seconds, and closing once the delay was removed.
+The script signs up, makes 50 notes, then reads them at 40 a second for 4 minutes, adding 300 ms to every Redis reply for the middle two. Every 10 seconds it prints the reads, failures, p50 and p99. Here, without the breaker, the median read went from 2 to 3 ms to 103 to 104 ms while Redis was slow, and with it, the median stayed at 3 to 4 ms and the p99 at 53 to 54 ms in each 10-second report after the breaker opened. The logs show each copy's breaker opening, probing every 5 seconds, and closing once the delay was removed.
 
 ### Step 6: an error budget
 
@@ -485,7 +485,7 @@ node gameday.mjs postgres-down
 curl -s localhost:9090/api/v1/alerts
 ```
 
-Here, every read failed for 90 seconds, each in about 5 ms. The script's 10-second reports first showed the page firing 40 seconds after the cut, and Prometheus gave its `activeAt` as 32 seconds after it. The page went on firing for a while after recovery: say in your postmortem why.
+Here, every read failed for 90 seconds, each in about 3 ms. The script's 10-second reports first showed the page firing 20 seconds after the cut, and Prometheus gave its `activeAt` as 21 seconds after it. A run the day before showed 40 and 32 seconds: how long it takes depends on where the cut falls between the app's metric exports, Prometheus's scrapes and the rule's evaluations. The page went on firing for a while after recovery: say in your postmortem why.
 
 Copy `postmortems/TEMPLATE.md` to `postmortems/<date>-postgres-down.md`, fill it in from the script's output and Prometheus's times, and check it:
 

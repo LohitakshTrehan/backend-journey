@@ -48,7 +48,7 @@ The index can only find what analysis puts in it, and a query only matches terms
 
 - Example: a search for "sherlok" finds "sherlock" with a similarity of 0.55.
 - Pros: it tolerates typos, and also answers `LIKE '%lock%'` from an index.
-- Cons: it compares spelling, not meaning, and its index is bigger and slower to build: a trigram index on the lab's paragraphs, built once by hand outside `cmd/compare`, took 17 MB and 4.9 seconds, against 5.3 MB and about 0.6 seconds for the tsvector GIN index.
+- Cons: it compares spelling, not meaning, and its index is bigger and slower to build: a trigram index on the lab's paragraphs, built once by hand outside `cmd/compare`, took 17 MB and 4.9 seconds, against 5.3 MB and about 0.6 seconds for the tsvector's GIN index. GIN is Postgres's inverted index: a postings list for each lexeme.
 
 Languages without spaces between words, such as Chinese and Japanese, need a different tokenizer altogether, and accents need a choice: is "café" the same term as "cafe"? Postgres's `unaccent` extension folds them together; the Go lab keeps them apart.
 
@@ -84,9 +84,9 @@ Where can the index live? Three choices:
 
 |  | In the app's memory (week 1) | In Postgres, a GIN index (week 2) | A search engine: Elasticsearch, OpenSearch |
 | --- | --- | --- | --- |
-| Example | The Go `Index` | `tsvector` column, GIN index, `@@` | A Lucene index per shard, on disk |
+| Example | The Go `Index` | `tsvector` column, GIN index, `@@` (does this tsvector match this query?) | A Lucene index per shard, on disk |
 | Pros | Fastest; you control every detail | No new system; transactions, backups and joins as usual | Built for search: analyzers for many languages, relevance tuning, sharding and replicas |
-| Cons | Lost on restart unless saved; one machine's memory | built-in ranking (`ts_rank`) has no corpus statistics, so BM25 must be computed in SQL, as week 2 does; fewer analyzers; it shares the database's CPU | Another system to run, with its own copy of the data to keep in step |
+| Cons | Lost on restart unless saved; one machine's memory | Built-in ranking (`ts_rank`) has no corpus statistics, so BM25 must be computed in SQL, as week 2 does; fewer analyzers; it shares the database's CPU | Another system to run, with its own copy of the data to keep in step |
 
 ## Ranking with BM25
 
@@ -120,7 +120,7 @@ Three ways to rank, from the simplest:
 
 - **Count matches.** Postgres's `ts_rank` scores by how often the query's words appear, and `ts_rank_cd` also by how close together they are. Example: `ORDER BY ts_rank(tsv, query) DESC`. Pros: built in, nothing to keep. Cons: the Postgres documentation says it plainly: the ranking functions don't use any global information, so a common word counts as much as a rare one, and a score means nothing outside its own query.
 - **BM25,** the lab's choice in both weeks. Pros: the standard, well understood, and cheap given the statistics. Cons: it needs the statistics (N, the average length, each term's df), and knows nothing of meaning: "car" doesn't match "automobile".
-- **Learned and semantic ranking.** Embeddings find documents by meaning, and a learned model reorders the top results. Chapter 42 combines vector search with this chapter's BM25 as *hybrid search*, by merging the two ranked lists. Pros: it finds what keywords miss. Cons: models to run, and rankings that are harder to explain.
+- **Learned and semantic ranking.** Embeddings find documents by meaning, and a learned model reorders the top results. Example: a search for "car" finds a note about an "automobile", because their embeddings are close. Chapter 42 combines vector search with this chapter's BM25 as *hybrid search*, by merging the two ranked lists. Pros: it finds what keywords miss. Cons: models to run, and rankings that are harder to explain.
 
 ## The best k, with a heap
 
@@ -199,14 +199,14 @@ Sooner or later the index must be rebuilt: a new field, a different stemmer, a f
 The hard part of the swap is the writes during the build. A new index is a snapshot of the database plus every change after it, and the snapshot has to line up with the change log (Ref: DDIA: chapter 11 page 455). The lab's `reindex` keeps the order that makes this work:
 
 1. Create generation N + 1's table and mark it *building*, in a committed transaction. From then on, `applyEvent` writes every event to the live generation and to the building one.
-2. Then take a snapshot of the notes database, in a `REPEATABLE READ` transaction, and write every note into the new generation, each with its version: the id of its newest outbox event in that snapshot.
+2. Then take a snapshot of the notes database, in a `REPEATABLE READ` transaction, and write every note into the new generation, each with its version: the id of its newest note event in that snapshot.
 3. Swap: in one transaction, the live generation becomes *retired* and the new one *live*.
 
 Why nothing is lost: an event the consumer applied before the mark was for a write that had committed before the mark, so it's in the snapshot. An event applied after the mark reaches the new generation directly. A write the snapshot predates arrives as an event with a higher version, and wins whichever comes first; a write the snapshot includes arrives with the same version, and changes nothing. Take the snapshot before the mark, and a write that commits in between, and is applied before the mark, is in neither: the new index silently lacks it.
 
 ![A reindex builds the next generation beside the live one, then swaps](../images/ch35-reindex.png)
 
-The version comes from a fact Chapter 26 built in: a note and its outbox row commit in the same transaction, and two writes to one note take its row lock in turn. So in any snapshot, a note's state is exactly what its newest visible event says, and that event's id is its version. The usual recipe records one position in the change log for the whole snapshot (Ref: DDIA: chapter 11 page 455); per-note versions do the same job here, because the events carry ids that order the writes to each note.
+The version comes from a fact Chapter 26 built in: a note and its outbox row commit in the same transaction, and two writes to one note take its row lock in turn. So in any snapshot, a note's state is exactly what its newest visible note event says, and that event's id is its version. Only note events count: Chapter 36's attachment events name a note without taking its row lock, so one can take a newer id while an update to the note is still open. The usual recipe records one position in the change log for the whole snapshot (Ref: DDIA: chapter 11 page 455); per-note versions do the same job here, because the events carry ids that order the writes to each note.
 
 How searches find the live generation is a choice too:
 
@@ -221,7 +221,7 @@ Postgres has the index and the statistics, so the service ranks with BM25 in SQL
 The query is a chain of common table expressions:
 
 - `query`: the user's text through `websearch_to_tsquery`, which accepts what people type into search boxes: every word must appear, `"quoted words"` must appear together, `-word` must not, and `or` accepts either.
-- `terms`: the query's distinct terms, from `to_tsvector`.
+- `terms`: the query's distinct terms, read from its `querytree`, which leaves out the words excluded with `-`, so they never add to a score.
 - `stats`: the owner's number of live notes and their average length, from an index that holds `len`, so Postgres can answer from the index alone, an index-only scan, as long as vacuum keeps the table's pages marked all-visible.
 - `df`: for each term, how many of the owner's notes hold it, one GIN lookup each.
 - `matched`: the owner's notes that match the query.
@@ -248,7 +248,7 @@ Counting every match costs as much as finding them. Elasticsearch counts exactly
 An index fed by events is always a little behind, and a search service should say how far. Three measures:
 
 - **Per event:** when it was applied, minus when it happened. The lab records the newest event's time and when it was applied, and `GET /search/status` reports the difference. It means little when no writes come in, so pair it with the time of the last event.
-- **End to end:** write a probe note with a unique word, and time how long until a search finds it. `search/lag.mjs` does this. With the relay polling every 100 ms, the probes took 14 to 118 ms, with medians of 56 to 74 ms, in three runs of 30 to 40 probes, two of them while a reindex of 40,000 notes ran.
+- **End to end:** write a probe note with a unique word, and time how long until a search finds it. `search/lag.mjs` does this. With the relay polling every 100 ms, the probes took 14 to 152 ms, with medians of 56 to 74 ms, in four runs: three of 30 to 40 probes, and one of 200 spread over a whole reindex of 40,000 notes.
 - **Backlog:** how many events are waiting. After 40,000 notes were written at once, one consumer applied them in about 89 seconds, about 450 a second, so the last note waited about a minute and a half before it could be found.
 
 ## What the lab builds
@@ -261,7 +261,7 @@ Week 2 adds a `search/` service to the notes app, beside Chapter 26's `history/`
 
 **Core, this week:**
 
-- **DDIA** chapter 3, "Full-text search and fuzzy indexes", page 88, and "Making an LSM-tree out of SSTables", page 78-79. Chapter 11, "Keeping Systems in Sync", page 452-454, and "Initial snapshot", page 455.
+- **DDIA** chapter 3, "Full-text search and fuzzy indexes", page 88, and "Making an LSM-tree out of SSTables", page 78-79. Chapter 11, "Keeping Systems in Sync", page 452-453, and "Initial snapshot", page 455.
 - **AlgoMaster** System Design: [Full-Text Search Engines](https://algomaster.io/learn/system-design/full-text-search-engines). System Design Interviews: [Search and Typeahead](https://algomaster.io/learn/system-design-interviews/search-and-typeahead) and [Design Search Autocomplete System](https://algomaster.io/learn/system-design-interviews/design-search-autocomplete-system).
 - **Jordan has no life** (YouTube): [Search Indexes - Why do we need them?](https://www.youtube.com/watch?v=ty9DQhM32mM) and [Design Twitter Post Search](https://www.youtube.com/watch?v=D0g_zEsRPYw).
 - **Free:** Elastic's [Practical BM25, Part 2: The BM25 Algorithm and its Variables](https://www.elastic.co/blog/practical-bm25-part-2-the-bm25-algorithm-and-its-variables). The Postgres manual's [Full Text Search](https://www.postgresql.org/docs/16/textsearch.html) chapter, above all [Controlling Text Search](https://www.postgresql.org/docs/16/textsearch-controls.html), on ranking and `ts_headline`.
@@ -295,11 +295,13 @@ At the start, all 15 fail. Week 2 adds the search service to the notes app (Step
 
 ### Step 1: the inverted index
 
-Write `Add` and `Flush` in `index.go`, without deletes for now:
+Write `Add` and `Flush` in `index.go`, without deletes for now. The commands from here on give up after a minute (`-timeout 60s`) and print every goroutine's stack, so a method that waits for a lock it already holds fails fast instead of hanging for ten:
 
 ```go
 // Add indexes a document. A document with the same ID is replaced: the old one is deleted first.
-// Once the buffer holds flushEvery documents, Add seals it with Flush.
+// Once the buffer holds flushEvery documents, Add seals it, as Flush does. Add already holds ix.mu,
+// so it can't call Flush, which takes the lock again and would wait for itself forever: put the
+// sealing in an unexported method that both call.
 //
 // TODO (Step 1): under ix.mu, tokenize the text, give the document the buffer's next number, add
 // one posting per distinct term (with all its positions), and record its ID, length and deleted
@@ -321,7 +323,7 @@ func (ix *Index) Flush() {
 ```
 
 ```bash
-go test -run 'TestAddAndPostings|TestFlushSealsSegments' ./...
+go test -timeout 60s -run 'TestAddAndPostings|TestFlushSealsSegments' ./...
 ```
 
 <details><summary>Hint 1: building one document's postings</summary>
@@ -349,7 +351,7 @@ func (ix *Index) Search(query string, k int) []Hit {
 ```
 
 ```bash
-go test -run 'TestBM25Formula|TestSearch' ./...
+go test -timeout 60s -run 'TestBM25Formula|TestSearch' ./...
 ```
 
 The tests compute every score again from scratch, with a model in `helpers_test.go` that shares nothing with your code but `Tokenize`, and compare them to within a billionth.
@@ -378,7 +380,7 @@ func (ix *Index) Phrase(phrase string, k int) []Hit {
 ```
 
 ```bash
-go test -run TestPhrase ./...
+go test -timeout 60s -run TestPhrase ./...
 ```
 
 <details><summary>Hint 1: walking the lists together</summary>
@@ -437,7 +439,7 @@ Download the corpus, then run the comparison against a database it may fill:
 DATABASE_URL=postgres://localhost/search_compare go run ./cmd/compare
 ```
 
-`fetch.sh` takes about half a minute: it waits 2 seconds between books, as Project Gutenberg asks of scripts, and reads a mirror. `cmd/compare` splits the twelve books into 39,687 paragraphs, indexes them in your engine and in Postgres, and runs the same queries on both. In three runs on a 4-core machine, the reference engine indexed them in about 1.7 seconds, into about 86 MB of heap; Postgres copied them in 2.2 to 2.7 seconds, computing each tsvector on the way in, and built its GIN index in 0.5 to 0.7 seconds. Read the output for the differences this chapter explains:
+`fetch.sh` takes about half a minute: it waits 2 seconds between books, as Project Gutenberg asks of scripts, and reads a mirror. `cmd/compare` splits the twelve books into 39,687 paragraphs, indexes them in your engine and in Postgres, and runs the same queries on both. In four runs on a 4-core machine, the reference engine indexed them in about 1.7 seconds, into about 86 MB of heap; Postgres copied them in 2.2 to 2.7 seconds, computing each tsvector on the way in, and built its GIN index in 0.5 to 0.7 seconds. Read the output for the differences this chapter explains:
 
 - "whales": your engine finds only "whales", Postgres also "whale".
 - "the": your engine ranks every paragraph that has it, in 3 to 4 ms; Postgres drops it as a stop word and finds nothing.
@@ -554,7 +556,7 @@ matched AS (
   WHERE d.owner_id = $1 AND NOT d.deleted AND d.tsv @@ query.q)
 ```
 
-`lexeme_query`, from the schema, turns one term into a query that matches it exactly. `querytree` keeps the part of the query an index can use, which leaves out the excluded words, and writes each lexeme in single quotes.
+`lexeme_query`, from the schema, turns one term into a query that matches it exactly. `querytree` keeps the part of the query an index can use, which leaves out the excluded words, and writes each lexeme in single quotes. A query made only of excluded words has none left, so it ranks nothing, on any page.
 
 </details>
 
@@ -631,7 +633,7 @@ The reference reindexed 40,000 notes in 49 to 57 seconds; 200 probes, spread ove
 ## Break it
 
 1. **Count tombstones in the statistics.** In `df`, in `search.go`, add `len(s.postings[term])` for each segment, without skipping deleted documents. `TestAddReplacesSameID` fails with `"n2" scored 0.211109171025, want 0.802591472227`, `TestDeleteLeavesTombstones` with a message like `Search("tombstone", 500) after deletes: "d00095" scored 2.098081529811, want 2.127927100081`, and `TestMergeDropsTombstones` with `Merge changed hit 0`: the deleted documents still made the term look commoner, until a merge dropped them.
-2. **Take the snapshot first.** In `reindex`, insert the `building` row after the backfill instead of before it. The first reindex test fails with `mark the new generation building before the snapshot starts, or events in between are lost`, and the backfill test with `an update after the snapshot, to a note already backfilled`: the new generation never received the events that came during its build.
+2. **Take the snapshot first.** In `reindex`, insert the `building` row after the backfill instead of before it. The first reindex test fails with `mark the new generation building before the snapshot starts, or events in between are lost`, the backfill test with `an update after the snapshot, to a note already backfilled`, and the last reindex test with `the reindex that crashed left its half-built generation behind`. The new generation never received the events that came during its build, and one that crashed was never marked, so nothing would know to clean it up.
 3. **Let Postgres fold the CTEs.** In `searchNotes`, remove both `MATERIALIZED`. Every test still passes. On Step 10's data, a search for "said" takes 16 to 18 seconds instead of about 60 ms. Run `EXPLAIN ANALYZE` on the query with an owner's id and see the `df` subquery run once per term of every match.
 4. **Trust the highlighter.** In `toHighlight`, return `raw` with the marks replaced, without escaping it. The snippet test fails with `the note's own HTML must come back escaped, never as markup: <mark>search</mark> <img src=x onerror=alert(1)> & "quotes`: a page that renders it runs the note's script.
 

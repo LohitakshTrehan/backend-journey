@@ -110,7 +110,7 @@ cp -R starters/ch32/. notes-app/
 cp -R starters/ch35/. notes-app/
 ```
 
-**Chapter 36** adds the `attachments/` module with its starters, migration `006_attachments.sql`, a Compose file that runs SeaweedFS and an nginx edge, their configs in `deploy/`, and the tests. You add an optional `attachments` option to `createApp` in `app.mjs`, and the router to `server.mjs`, as the chapter shows. Nine of its tests need the media stack, and run only with `MEDIA_TESTS=1`:
+**Chapter 36** adds the `attachments/` module with its starters, migration `006_attachments.sql`, a Compose file that runs SeaweedFS and an nginx edge, their configs in `deploy/`, and the tests. You add an optional `attachments` option to `createApp` in `app.mjs`, and the router to `server.mjs`, as the chapter shows. Ten of its tests need the media stack, and run only with `MEDIA_TESTS=1`:
 
 ```bash
 cp -R starters/ch36/. notes-app/

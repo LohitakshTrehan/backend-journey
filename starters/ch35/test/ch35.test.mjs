@@ -246,6 +246,7 @@ async function library(p) {
     ['Same words', 'search ranking'],
     ['Same words', 'search ranking'],
     ['XSS test', 'search <img src=x onerror=alert(1)> & "quotes"'],
+    ['Jargon', 'A state-of-the-art search engine, at https://example.com/search.'],
   ];
   const created = [];
   for (const [title, body] of docs) created.push(await p.notes.create({ title, body, tags: ['lib'], ...owned(ADA) }));
@@ -260,7 +261,7 @@ test('search ranks an owner\'s notes by BM25, a title word counting twice', T, a
   const p = await pipeline();
   try {
     await library(p);
-    for (const q of ['search', 'index cards', 'whale', 'white whale', 'running', 'search ranking', 'search whale index', 'Ishmael']) {
+    for (const q of ['search', 'index cards', 'whale', 'white whale', 'running', 'search ranking', 'search whale index', 'Ishmael', 'state-of-the-art', 'example.com']) {
       const want = await expected(ADA.id, q);
       const got = await searchNotes(pool, { ownerId: ADA.id, q, limit: 50, offset: 0 });
       checkRanking(`q=${q}`, got, want);
@@ -287,6 +288,11 @@ test('web-search syntax: every word, "a phrase", -not and or; stems match; stop 
     assert.deepEqual(ids(await find('run')), [notes[3].id], '"run" finds "running" and "runs", which stem to "run" ("ran" doesn\'t)');
     assert.equal((await find('the and of')).total, 0, 'stop words alone match nothing');
     assert.equal((await find('zebra')).total, 0);
+    for (const q of ['-white', 'whale or -white']) {
+      for (const offset of [0, 20]) {
+        assert.equal((await searchNotes(pool, { ownerId: ADA.id, q, limit: 10, offset })).total, 0, `q=${q}, offset ${offset}: a query with no word to score ranks nothing, on every page`);
+      }
+    }
   } finally {
     await p.stop();
   }
@@ -306,13 +312,14 @@ test('results carry the title and a snippet, with matches marked and everything 
     const whale = (await searchNotes(pool, { ownerId: ADA.id, q: 'whale', limit: 10, offset: 0 })).results.find((x) => x.title.startsWith('Moby'));
     assert.match(whale.snippet, /<mark>whale<\/mark>/);
     await p.notes.create({ title: 'A rather long title of thirteen words, none of them the word we seek', body: 'Here is the needle.', ...owned(ADA) });
-    await p.notes.create({ title: 'Control', body: 'before \u0003 middle \u0002 haystack after', ...owned(ADA) });
+    await p.notes.create({ title: 'Control \u0002 haystack', body: 'before \u0003 middle \u0002 haystack after', ...owned(ADA) });
     await p.flush();
     const [long] = (await searchNotes(pool, { ownerId: ADA.id, q: 'needle', limit: 1, offset: 0 })).results;
     assert.equal(long.title, 'A rather long title of thirteen words, none of them the word we seek', 'the whole title, even a long one with no match in it');
     const [ctl] = (await searchNotes(pool, { ownerId: ADA.id, q: 'haystack', limit: 1, offset: 0 })).results;
     assert.equal(ctl.snippet.match(/<mark>/g)?.length, 1, `the note's own control characters must not become marks: ${ctl.snippet}`);
     assert.match(ctl.snippet, /<mark>haystack<\/mark>/);
+    assert.equal(ctl.title.match(/<mark>/g)?.length, 1, `the title's control characters must not become marks either: ${ctl.title}`);
   } finally {
     await p.stop();
   }
@@ -437,6 +444,11 @@ test('reindex rebuilds the index from the notes database, and swaps it in', T, a
     await p.notes.remove(made[1].id, owned(ADA));
     await notesPool.query("INSERT INTO notes (title, body) VALUES ('No owner', 'chapter')"); // only admins can see it
     assert.equal((await searchNotes(pool, { ownerId: ADA.id, q: 'chapter', limit: 50, offset: 0 })).total, 0, 'the live index is empty to start with');
+    // A later chapter adds event types that name a note without taking its row lock (Chapter 36's
+    // attachment.uploaded). Only note events may count as a note's version.
+    const { rows: [{ typeCheck }] } = await notesPool.query("SELECT pg_get_constraintdef(oid) AS \"typeCheck\" FROM pg_constraint WHERE conname = 'outbox_type_check'");
+    await notesPool.query('ALTER TABLE outbox DROP CONSTRAINT outbox_type_check');
+    await notesPool.query("INSERT INTO outbox (note_id, owner_id, type, payload) VALUES ($1, $2, 'other.event', '{}')", [made[0].id, BOB.id]);
     const watched = watchedNotesPool();
     let midway = 'not delivered';
     const deliver = async () => {
@@ -452,8 +464,10 @@ test('reindex rebuilds the index from the notes database, and swaps it in', T, a
     assert.equal((await searchNotes(pool, { ownerId: ADA.id, q: 'chapter', limit: 50, offset: 0 })).total, 29);
     checkRanking('after the reindex', await searchNotes(pool, { ownerId: BOB.id, q: 'even chapter revised', limit: 50, offset: 0 }), await expected(BOB.id, 'even chapter revised'));
     const row = await rowOf(2, made[0].id);
-    const { rows: [{ newest }] } = await notesPool.query('SELECT max(id)::text AS newest FROM outbox WHERE note_id = $1', [made[0].id]);
-    assert.equal(row.version, newest, 'each note carries the id of its newest event as its version');
+    const { rows: [{ newest }] } = await notesPool.query("SELECT max(id)::text AS newest FROM outbox WHERE note_id = $1 AND type LIKE 'note.%'", [made[0].id]);
+    assert.equal(row.version, newest, 'each note carries the id of its newest note event as its version, not that of a newer event of another type');
+    await notesPool.query("DELETE FROM outbox WHERE type = 'other.event'");
+    await notesPool.query(`ALTER TABLE outbox ADD CONSTRAINT outbox_type_check ${typeCheck}`);
     const gone = await rowOf(2, made[1].id);
     const { rows: [{ deletedAt }] } = await notesPool.query("SELECT max(id)::text AS \"deletedAt\" FROM outbox WHERE note_id = $1 AND type = 'note.deleted'", [made[1].id]);
     assert.ok(gone?.deleted && gone.version === deletedAt, 'a note deleted before the snapshot gets a tombstone, at its delete\'s event id');
