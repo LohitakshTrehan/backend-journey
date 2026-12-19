@@ -1,0 +1,454 @@
+import { test, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import express from 'express';
+import pg from 'pg';
+import { createApp } from '../app.mjs';
+import { createPgStore } from '../store-pg.mjs';
+import { migrate } from '../migrate.mjs';
+import { createCircuitBreaker } from '../resilience.mjs';
+import { readLines, readSse } from '../models/lines.mjs';
+import { createOllamaModel } from '../models/ollama.mjs';
+import { createGeminiModel } from '../models/gemini.mjs';
+import { ModelError } from '../models/errors.mjs';
+import { reserve, settle, usageToday, testHooks, BudgetError } from '../ai/budget.mjs';
+import { askRouter, openStream, buildPrompt, SYSTEM } from '../ai/ask.mjs';
+import { worstCaseMicros } from '../ai/cost.mjs';
+import { startFakeModelServer } from './fake-model-server.mjs';
+import { freshDatabase } from './db.mjs';
+import { TEST_USER } from './helpers.mjs';
+
+const T = { timeout: 15_000 };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const ADA = TEST_USER;
+const BOB = Object.freeze({ id: '00000000-0000-4000-8000-000000000002', email: 'bob@example.com', role: 'user' });
+const PRICE = { input: 1_000_000, output: 2_000_000 }; // 1 micro-dollar per input token, 2 per output token
+
+// A stream of bytes, cut into the given pieces: every byte alone, by default, the worst case.
+async function* bytes(text, cuts = null) {
+  const all = Buffer.from(text, 'utf8');
+  const sizes = cuts ?? Array(all.length).fill(1);
+  let at = 0;
+  for (const n of sizes) {
+    if (at >= all.length) break;
+    yield new Uint8Array(all.subarray(at, at + n));
+    at += n;
+  }
+  if (at < all.length) yield new Uint8Array(all.subarray(at));
+}
+const collect = async (iterable) => {
+  const out = [];
+  for await (const x of iterable) out.push(x);
+  return out;
+};
+// The events a route sent, parsed independently of models/lines.mjs.
+async function eventsOf(res) {
+  const text = await res.text();
+  return text.split('\n\n').filter((block) => block.trim()).map((block) => {
+    const event = /^event: (.*)$/m.exec(block)?.[1];
+    const data = /^data: (.*)$/m.exec(block)?.[1];
+    return { event, data: data === undefined ? undefined : JSON.parse(data) };
+  });
+}
+const eventually = async (check, message, ms = 3000) => {
+  const deadline = Date.now() + ms;
+  for (;;) {
+    const value = await check();
+    if (value) return value;
+    if (Date.now() > deadline) assert.fail(message);
+    await sleep(20);
+  }
+};
+
+let pool;
+let store;
+let fake;
+let noteA; // Ada's
+const servers = [];
+
+before(async () => {
+  const url = await freshDatabase('ch41');
+  await migrate(url, { log: () => {} });
+  pool = new pg.Pool({ connectionString: url, max: 12 });
+  for (const u of [ADA, BOB]) await pool.query('INSERT INTO users (id, email) VALUES ($1, $2)', [u.id, u.email]);
+  store = createPgStore(pool);
+  noteA = await store.create({ title: 'Trip to Lisbon', body: 'Flight TP 1351 leaves at 07:40 on 3 May. Hotel: Casa do Rio, 4 nights.', tags: ['travel'], ownerId: ADA.id });
+  fake = await startFakeModelServer();
+});
+
+after(async () => {
+  for (const server of servers) server.closeAllConnections?.();
+  await Promise.all(servers.map((server) => new Promise((resolve) => server.close(resolve))));
+  await fake?.close();
+  await pool?.end();
+});
+
+beforeEach(() => fake?.reset());
+
+async function newUser() {
+  const { rows: [row] } = await pool.query('INSERT INTO users (email) VALUES ($1) RETURNING id', [`${randomUUID()}@example.com`]);
+  return row.id;
+}
+const ollama = (options = {}) => createOllamaModel({ url: fake.url, model: 'fake-e2b', price: PRICE, ...options });
+const prompt = { system: 'Be brief.', messages: [{ role: 'user', content: 'Say hi.' }] };
+
+// The notes app with the ask route, signed in as Ada, or Bob with x-test-user: bob.
+async function startApp(aiOptions = {}, { withAi = true } = {}) {
+  const auth = { router: express.Router(), requireUser: (req, res, next) => { req.user = req.get('x-test-user') === 'bob' ? BOB : ADA; next(); } };
+  const ai = withAi ? askRouter({ pool, store, model: ollama(), log: () => {}, ...aiOptions }) : null;
+  const app = createApp({ store, auth, log: () => {}, ai });
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.once('listening', resolve));
+  servers.push(server);
+  return `http://127.0.0.1:${server.address().port}`;
+}
+const ask = (base, noteId, question, { user = 'ada', signal } = {}) => fetch(`${base}/notes/${noteId}/ask`, {
+  method: 'POST', headers: { 'content-type': 'application/json', 'x-test-user': user }, body: JSON.stringify({ question }), signal,
+});
+const lastUsage = async () => (await pool.query('SELECT * FROM ai_usage ORDER BY id DESC LIMIT 1')).rows[0];
+
+// --- Step 1: reading streams ---------------------------------------------------------------------
+
+test('readLines: lines and characters split across chunks, and every kind of line end', T, async () => {
+  const text = 'héllo wörld 🚀\r\nsecond line\rthird\n\nlast';
+  const want = ['héllo wörld 🚀', 'second line', 'third', '', 'last'];
+  assert.deepEqual(await collect(readLines(bytes(text))), want, 'one byte at a time: a 4-byte emoji arrives in four chunks');
+  assert.deepEqual(await collect(readLines(bytes(text, [7, 9, 1, 13]))), want, 'cut anywhere');
+  assert.deepEqual(await collect(readLines(bytes('a\r\nb', [2, 1]))), ['a', 'b'], 'a \\r\\n split across two chunks is one line end, not two');
+  assert.deepEqual(await collect(readLines(bytes('a\r\n\nb', [2, 1, 2]))), ['a', '', 'b'], 'after the split \\r\\n, the next \\n still ends a line');
+  assert.deepEqual(await collect(readLines(bytes('one\n'))), ['one'], 'a final line end adds no empty line');
+  assert.deepEqual(await collect(readLines(bytes(''))), [], 'an empty stream has no lines');
+});
+
+test('readSse: fields, joined data lines, comments, names and ids, CRLF, and an unfinished event dropped', T, async () => {
+  const text = ': a comment\r\ndata: one\r\n\r\nevent: token\ndata: {"a":1}\ndata:two\nid: 7\n\ndata\n\nretry: 100\n\ndata: x\n\ndata: trailing';
+  const want = [
+    { event: 'message', data: 'one', id: null },
+    { event: 'token', data: '{"a":1}\ntwo', id: '7' },
+    { event: 'message', data: '', id: '7' },
+    { event: 'message', data: 'x', id: '7' },
+  ];
+  assert.deepEqual(await collect(readSse(bytes(text))), want, 'one byte at a time');
+  assert.deepEqual(await collect(readSse(bytes(text, [5, 30, 2, 17]))), want, 'cut anywhere');
+});
+
+// --- Step 2: the Ollama adapter (and the Gemini one, complete) -------------------------------------
+
+test('the Ollama adapter streams the text, then the usage, from /api/chat', T, async () => {
+  fake.next({ kind: 'ok', tokens: ['Hello', ' there', '.'], usage: { input: 21, output: 3 } });
+  const events = await collect(ollama().stream({ ...prompt, maxTokens: 64 }));
+  assert.deepEqual(events, [
+    { type: 'text', text: 'Hello' },
+    { type: 'text', text: ' there' },
+    { type: 'text', text: '.' },
+    { type: 'done', usage: { inputTokens: 21, cachedInputTokens: 0, outputTokens: 3, thinkingTokens: 0 }, finishReason: 'stop' },
+  ]);
+  const { body, path } = fake.requests.at(-1);
+  assert.equal(path, '/api/chat');
+  assert.equal(body.model, 'fake-e2b');
+  assert.equal(body.stream, true);
+  assert.deepEqual(body.messages, [{ role: 'system', content: 'Be brief.' }, { role: 'user', content: 'Say hi.' }], 'the system message goes first');
+  assert.equal(body.options?.num_predict, 64, 'maxTokens is Ollama\'s num_predict');
+});
+
+test('the Ollama adapter turns errors into ModelErrors: a code, whether to retry, and the wait asked for', T, async () => {
+  const failure = async (...steps) => {
+    fake.next(...steps);
+    const seen = [];
+    try {
+      for await (const event of ollama().stream(prompt)) seen.push(event);
+    } catch (err) {
+      return { err, seen };
+    }
+    assert.fail('the stream should have thrown');
+  };
+  let { err } = await failure({ kind: 'status', status: 429, retryAfter: 2 });
+  assert.ok(err instanceof ModelError, `a ModelError, not ${err}`);
+  assert.deepEqual([err.code, err.status, err.retryable, err.retryAfterMs], ['rate_limited', 429, true, 2000]);
+  ({ err } = await failure({ kind: 'status', status: 503 }));
+  assert.deepEqual([err.code, err.retryable], ['unavailable', true]);
+  ({ err } = await failure({ kind: 'status', status: 404, body: { error: "model 'x' not found" } }));
+  assert.deepEqual([err.code, err.retryable], ['bad_request', false], 'a 4xx is our mistake: retrying sends the same mistake');
+  assert.match(err.message, /model 'x' not found/);
+  let seen;
+  ({ err, seen } = await failure({ kind: 'error-line', after: 1 }));
+  assert.deepEqual(seen, [{ type: 'text', text: 'Hello' }]);
+  assert.equal(err.code, 'model_error', 'a line with an "error" field');
+});
+
+test('the Ollama adapter: a stream cut short is incomplete, and an abort closes the connection', T, async () => {
+  fake.next({ kind: 'cut', after: 2 });
+  const seen = [];
+  await assert.rejects(async () => {
+    for await (const event of ollama().stream(prompt)) seen.push(event);
+  }, (err) => err instanceof ModelError && err.code === 'incomplete' && err.retryable === true);
+  assert.equal(seen.length, 2, 'the two pieces that arrived came first');
+
+  fake.next({ kind: 'ok', tokens: ['a', 'b'] });
+  const short = createOllamaModel({ url: fake.url, model: 'm', fetch: async (url, init) => {
+    const res = await fetch(url, init);
+    const text = (await res.text()).split('\n').filter((l) => !l.includes('"done":true')).join('\n'); // the done line never comes
+    return new Response(text, { status: 200 });
+  } });
+  await assert.rejects(collect(short.stream(prompt)), (err) => err.code === 'incomplete', 'a stream that ends without "done": true is incomplete');
+
+  fake.next({ kind: 'stall', after: 1 });
+  const controller = new AbortController();
+  const reason = new Error('the browser left');
+  await assert.rejects(async () => {
+    for await (const event of ollama().stream({ ...prompt, signal: controller.signal })) {
+      if (event.type === 'text') controller.abort(reason);
+    }
+  }, (err) => err === reason, 'an abort rejects with the signal\'s own reason, not a ModelError');
+  const aborted = fake.requests.at(-1);
+  await aborted.closed;
+  assert.equal(aborted.aborted, true, 'the model server saw the connection close mid-answer');
+
+  const nowhere = createOllamaModel({ url: 'http://127.0.0.1:9', model: 'm' });
+  await assert.rejects(collect(nowhere.stream(prompt)), (err) => err instanceof ModelError && err.code === 'unavailable' && err.retryable);
+});
+
+test('the Gemini adapter (complete) sends the key in a header, and reads the usage and finish from its events', T, async () => {
+  const gemini = (fetchFn) => createGeminiModel({ apiKey: 'test-key', model: 'gemini-test', url: fake.url, price: PRICE, ...(fetchFn && { fetch: fetchFn }) });
+  fake.next({ kind: 'ok', crlf: true, tokens: ['Hi', ' Ada'], usage: { input: 30, output: 2, thoughts: 7, cached: 10 } });
+  const events = await collect(gemini().stream({ system: 'Be brief.', messages: [{ role: 'user', content: 'Hi' }, { role: 'assistant', content: 'Hello' }, { role: 'user', content: 'Again?' }], maxTokens: 50 }));
+  assert.deepEqual(events, [
+    { type: 'text', text: 'Hi' },
+    { type: 'text', text: ' Ada' },
+    { type: 'done', usage: { inputTokens: 30, cachedInputTokens: 10, outputTokens: 2, thinkingTokens: 7 }, finishReason: 'STOP' },
+  ]);
+  const { headers, path, body } = fake.requests.at(-1);
+  assert.equal(headers['x-goog-api-key'], 'test-key');
+  assert.equal(path, '/v1beta/models/gemini-test:streamGenerateContent?alt=sse', 'the key is never in the URL');
+  assert.deepEqual(body.systemInstruction, { parts: [{ text: 'Be brief.' }] });
+  assert.deepEqual(body.contents.map((c) => c.role), ['user', 'model', 'user'], 'Gemini calls the assistant "model"');
+  assert.equal(body.generationConfig.maxOutputTokens, 50);
+  fake.next({ kind: 'status', status: 429, body: { error: { code: 429, message: 'quota', status: 'RESOURCE_EXHAUSTED', details: [{ '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '26s' }] } } });
+  await assert.rejects(collect(gemini().stream(prompt)), (err) => err.code === 'rate_limited' && err.retryAfterMs === 26_000, "Google's RetryInfo gives the wait when there's no Retry-After");
+  fake.next({ kind: 'cut', after: 1 });
+  await assert.rejects(collect(gemini().stream(prompt)), (err) => err.code === 'incomplete');
+});
+
+// --- Step 3: the budget -----------------------------------------------------------------------------
+
+test('reserve records a reservation, settle settles it once, and today counts both but not yesterday', T, async () => {
+  const user = await newUser();
+  const now = new Date('2027-03-10T12:00:00Z');
+  await pool.query("INSERT INTO ai_usage (user_id, model, status, reserved_micros, cost_micros, started_at) VALUES ($1, 'm', 'done', 900, 900, '2027-03-09T23:59:59Z')", [user]);
+  const id = await reserve(pool, { userId: user, noteId: noteA.id, model: 'fake-e2b', estimateMicros: 300, dailyMicros: 1000, now });
+  assert.equal(typeof id, 'string');
+  const { rows: [row] } = await pool.query('SELECT * FROM ai_usage WHERE id = $1', [id]);
+  assert.equal(row.status, 'reserved');
+  assert.equal(Number(row.reserved_micros), 300);
+  assert.equal(row.started_at.toISOString(), now.toISOString(), 'started_at is the now it was given');
+  assert.deepEqual(await usageToday(pool, user, { now }), { spentMicros: 300, dailyMicros: 1000, calls: 1, resetsInSeconds: 43_200 }, "a running call counts at its reservation; yesterday's 900 doesn't count");
+  assert.equal(await settle(pool, id, { status: 'done', usage: { inputTokens: 40, outputTokens: 20 }, costMicros: 80, now }), true);
+  assert.equal((await usageToday(pool, user, { now })).spentMicros, 80, 'a settled call counts at its cost');
+  assert.equal(await settle(pool, id, { status: 'failed', costMicros: 999, now }), false, 'a settled call stays settled');
+  const { rows: [settled] } = await pool.query('SELECT * FROM ai_usage WHERE id = $1', [id]);
+  assert.deepEqual([settled.status, settled.input_tokens, settled.output_tokens, Number(settled.cost_micros)], ['done', 40, 20, 80]);
+});
+
+test('reserve refuses past the budget until midnight UTC, and a budget row overrides the default', T, async () => {
+  const user = await newUser();
+  const now = new Date('2027-03-10T23:59:30Z');
+  await reserve(pool, { userId: user, model: 'm', estimateMicros: 700, dailyMicros: 1000, now });
+  await assert.rejects(reserve(pool, { userId: user, model: 'm', estimateMicros: 400, dailyMicros: 1000, now }),
+    (err) => err instanceof BudgetError && err.code === 'budget_exceeded' && err.retryAfterSeconds === 30, '700 + 400 > 1000, until midnight in 30 seconds');
+  await reserve(pool, { userId: user, model: 'm', estimateMicros: 300, dailyMicros: 1000, now }); // exactly 1000 fits
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM ai_usage WHERE user_id = $1', [user])).rows[0].n, 2, 'a refused call leaves no row');
+  await pool.query('UPDATE ai_budgets SET daily_micros = 5000 WHERE user_id = $1', [user]);
+  await reserve(pool, { userId: user, model: 'm', estimateMicros: 3000, dailyMicros: 1000, now }); // the row's 5000 counts, not the default
+  const nextDay = new Date('2027-03-11T00:00:01Z');
+  await reserve(pool, { userId: user, model: 'm', estimateMicros: 4999, dailyMicros: 1000, now: nextDay });
+});
+
+test('concurrent reservations never spend past the budget', T, async () => {
+  const user = await newUser();
+  const now = new Date('2027-03-10T12:00:00Z');
+  testHooks.afterSum = () => sleep(40); // widen the window between reading the total and deciding
+  try {
+    const results = await Promise.allSettled(Array.from({ length: 8 }, () => reserve(pool, { userId: user, model: 'm', estimateMicros: 300, dailyMicros: 1000, now })));
+    const ok = results.filter((r) => r.status === 'fulfilled').length;
+    const refused = results.filter((r) => r.status === 'rejected' && r.reason instanceof BudgetError).length;
+    assert.equal(ok, 3, `three reservations of 300 fit in 1000, but ${ok} were made: lock the budget row while you read and decide`);
+    assert.equal(refused, 5);
+  } finally {
+    testHooks.afterSum = async () => {};
+  }
+});
+
+// --- Step 4: opening the stream: retries, deadline, breaker -------------------------------------
+
+test('openStream retries a 429 after the wait it asked for, plus jitter, and returns the first event', T, async () => {
+  const sleeps = [];
+  const sleepFake = async (ms) => { sleeps.push(ms); };
+  const before = fake.requests.length;
+  fake.next({ kind: 'status', status: 429, retryAfter: 1 }, { kind: 'ok' });
+  const opened = await openStream({ model: ollama(), prompt, maxTokens: 50, signal: new AbortController().signal, baseMs: 100, capMs: 2000, random: () => 0.5, sleep: sleepFake });
+  assert.deepEqual(opened.first, { type: 'text', text: 'Hello' });
+  assert.deepEqual(sleeps, [1500], "1,000 ms asked for, plus jitter spread over at least as long: 0.5 × 1,000");
+  assert.equal(fake.requests.length - before, 2);
+  assert.deepEqual(await collect({ [Symbol.asyncIterator]: () => opened.iterator }), [{ type: 'text', text: ' there' }, { type: 'text', text: '.' }, { type: 'done', usage: { inputTokens: 21, cachedInputTokens: 0, outputTokens: 3, thinkingTokens: 0 }, finishReason: 'stop' }]);
+
+  fake.next({ kind: 'status', status: 429, retryAfter: 30 });
+  sleeps.length = 0;
+  await assert.rejects(openStream({ model: ollama(), prompt, maxTokens: 50, signal: new AbortController().signal, sleep: sleepFake }),
+    (err) => err.code === 'rate_limited', 'a wait longer than maxWaitMs is not worth holding the browser for');
+  assert.deepEqual(sleeps, [], 'so it gives up at once');
+});
+
+test('openStream gives up on a model that sends no first token, and closes every attempt', T, async () => {
+  const before = fake.requests.length;
+  fake.next({ kind: 'silent' }, { kind: 'silent' });
+  const started = Date.now();
+  await assert.rejects(openStream({ model: ollama(), prompt, maxTokens: 50, signal: new AbortController().signal, firstTokenMs: 100, retries: 1, sleep: async () => {} }),
+    (err) => err.code === 'timeout');
+  assert.ok(Date.now() - started < 2000, 'two attempts of 100 ms, not a hang');
+  const attempts = fake.requests.slice(before);
+  assert.equal(attempts.length, 2, 'a timeout is retried');
+  await Promise.all(attempts.map((r) => r.closed));
+  assert.ok(attempts.every((r) => r.aborted), 'each attempt that timed out closed its connection to the model');
+
+  fake.next({ kind: 'silent' });
+  const browser = new AbortController();
+  const reason = new Error('the browser left');
+  setTimeout(() => browser.abort(reason), 50);
+  await assert.rejects(openStream({ model: ollama(), prompt, maxTokens: 50, signal: browser.signal, firstTokenMs: 5000 }), (err) => err === reason, 'the browser leaving ends the wait at once');
+  await fake.requests.at(-1).closed;
+});
+
+test('openStream: a bad request is not retried, and an open breaker refuses without calling the model', T, async () => {
+  const newBreaker = () => createCircuitBreaker({ minimumCalls: 2, failureRate: 0.5, openMs: 60_000, isFailure: (err) => err?.code !== 'bad_request' });
+  let breaker = newBreaker();
+  const open = (retries = 0) => openStream({ model: ollama(), prompt, maxTokens: 50, signal: new AbortController().signal, breaker, retries, sleep: async () => {} });
+  let before = fake.requests.length;
+  fake.next({ kind: 'status', status: 400 });
+  await assert.rejects(open(2), (err) => err.code === 'bad_request');
+  assert.equal(fake.requests.length - before, 1, 'a 400 is sent once: a retry would send the same mistake');
+  assert.deepEqual(breaker.stats(), { state: 'closed', calls: 1, failures: 0 }, "the breaker saw the call, and didn't count our own mistake against the model");
+  breaker = newBreaker();
+  fake.next({ kind: 'status', status: 503 }, { kind: 'status', status: 503 });
+  await assert.rejects(open(), (err) => err.code === 'unavailable');
+  assert.equal(breaker.state(), 'closed', 'one failure is under minimumCalls');
+  await assert.rejects(open(), (err) => err.code === 'unavailable');
+  assert.equal(breaker.state(), 'open', 'two failures in two calls open it');
+  before = fake.requests.length;
+  await assert.rejects(open(), (err) => err.code === 'breaker_open');
+  assert.equal(fake.requests.length, before, 'an open breaker never calls the model');
+});
+
+// --- Step 5: the route ------------------------------------------------------------------------------
+
+test('POST /notes/:id/ask streams token events, then done with the usage and its cost, and records the call', T, async () => {
+  const base = await startApp();
+  fake.next({ kind: 'ok', tokens: ['Hello', ' there', '.'], usage: { input: 21, output: 3 } });
+  const res = await ask(base, noteA.id, 'When does the flight leave?');
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type'), /^text\/event-stream/);
+  assert.equal(res.headers.get('x-accel-buffering'), 'no', 'so nginx passes each event on at once');
+  assert.deepEqual(await eventsOf(res), [
+    { event: 'token', data: { text: 'Hello' } },
+    { event: 'token', data: { text: ' there' } },
+    { event: 'token', data: { text: '.' } },
+    { event: 'done', data: { usage: { inputTokens: 21, cachedInputTokens: 0, outputTokens: 3, thinkingTokens: 0 }, costMicros: 27, finishReason: 'stop' } },
+  ]);
+  const { body } = fake.requests.at(-1);
+  assert.equal(body.messages[0].content, SYSTEM);
+  assert.match(body.messages[1].content, /Trip to Lisbon[\s\S]*07:40[\s\S]*When does the flight leave\?/);
+  const row = await eventually(async () => (await lastUsage())?.status === 'done' && lastUsage(), 'the call should be settled as done');
+  assert.deepEqual([row.input_tokens, row.output_tokens, Number(row.cost_micros), row.estimated, row.note_id], [21, 3, 27, false, noteA.id]);
+  const usage = await (await fetch(`${base}/ai/usage`)).json();
+  assert.equal(usage.spentMicros, 27);
+});
+
+test('the browser leaving aborts the model\'s stream and settles the call as cancelled', T, async () => {
+  const base = await startApp();
+  fake.next({ kind: 'stall', after: 2 });
+  const browser = new AbortController();
+  const res = await ask(base, noteA.id, 'What hotel?', { signal: browser.signal });
+  assert.equal(res.status, 200);
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let received = '';
+  while ((received.match(/event: token/g) ?? []).length < 2) {
+    const { done, value } = await reader.read();
+    if (done) assert.fail(`the stream ended before two tokens arrived: ${received}`);
+    received += decoder.decode(value, { stream: true });
+  }
+  browser.abort();
+  const upstream = fake.requests.at(-1);
+  await upstream.closed;
+  assert.equal(upstream.aborted, true, 'the model stopped working for nobody');
+  const row = await eventually(async () => (await lastUsage())?.status === 'cancelled' && lastUsage(), 'the call should be settled as cancelled');
+  assert.equal(row.estimated, true, 'the model never reported its usage, so it is estimated');
+  assert.ok(Number(row.cost_micros) > 0, 'the prompt was read and two words written: that costs something');
+});
+
+test('failures before the first token are HTTP errors; after it, an error event, and no retry', T, async () => {
+  const base = await startApp({ firstTokenMs: 150, retries: 2, sleep: async () => {} });
+  fake.next({ kind: 'status', status: 429, retryAfter: 30 });
+  let res = await ask(base, noteA.id, 'Hotel?');
+  assert.equal(res.status, 503);
+  assert.equal(res.headers.get('retry-after'), '30');
+  assert.equal((await res.json()).error.code, 'model_unavailable');
+  let row = await eventually(async () => (await lastUsage())?.status === 'failed' && lastUsage(), 'settled as failed');
+  assert.equal(Number(row.cost_micros), 0, 'no answer, no cost');
+
+  fake.next({ kind: 'silent' }, { kind: 'silent' }, { kind: 'silent' });
+  res = await ask(base, noteA.id, 'Hotel?');
+  assert.equal(res.status, 504);
+  assert.equal((await res.json()).error.code, 'model_timeout');
+
+  const before = fake.requests.length;
+  fake.next({ kind: 'cut', after: 2 });
+  res = await ask(base, noteA.id, 'Hotel?');
+  assert.equal(res.status, 200, 'the first token decided the status');
+  const events = await eventsOf(res);
+  assert.deepEqual(events.map((e) => e.event), ['token', 'token', 'error']);
+  assert.equal(events[2].data.code, 'model_error');
+  assert.equal(fake.requests.length - before, 1, 'once words reached the browser, a retry would repeat them');
+  row = await eventually(async () => { const r = await lastUsage(); return r.status === 'failed' && r.estimated && r; }, 'settled as failed, estimated');
+});
+
+test('a model that stalls mid-answer is cut off at the idle deadline', T, async () => {
+  const base = await startApp({ idleMs: 200 });
+  fake.next({ kind: 'stall', after: 1 });
+  const started = Date.now();
+  const res = await ask(base, noteA.id, 'Hotel?');
+  const events = await eventsOf(res);
+  assert.ok(Date.now() - started < 3000, 'cut off, not left hanging');
+  assert.deepEqual(events.map((e) => e.event), ['token', 'error']);
+  assert.equal(events[1].data.code, 'model_stalled');
+  const upstream = fake.requests.at(-1);
+  await upstream.closed;
+  assert.equal(upstream.aborted, true, 'the stalled call to the model was closed');
+});
+
+test('questions are checked, notes are their owner\'s, and a spent budget is a 429 until midnight UTC', T, async () => {
+  const now = () => new Date('2027-03-10T23:00:00Z');
+  const daily = worstCaseMicros(buildPrompt(noteA, 'Hotel?'), 400, PRICE) + 10;
+  const base = await startApp({ now, dailyMicros: daily });
+  assert.equal((await ask(base, noteA.id, '   ')).status, 400);
+  assert.equal((await ask(base, noteA.id, 'x'.repeat(501))).status, 400);
+  const before = fake.requests.length;
+  assert.equal((await ask(base, noteA.id, 'Hotel?', { user: 'bob' })).status, 404, "Bob can't ask about Ada's note");
+  assert.equal(fake.requests.length, before, 'and the model was never called');
+  await pool.query('DELETE FROM ai_usage WHERE user_id = $1', [ADA.id]);
+  await pool.query('DELETE FROM ai_budgets WHERE user_id = $1', [ADA.id]);
+  fake.next({ kind: 'ok' });
+  const first = await ask(base, noteA.id, 'Hotel?');
+  assert.equal(first.status, 200);
+  await eventsOf(first);
+  await eventually(async () => (await lastUsage())?.status === 'done', 'the first call settles');
+  const second = await ask(base, noteA.id, 'Hotel?');
+  assert.equal(second.status, 429, 'what is spent plus the worst case of another call is over the budget');
+  assert.equal(second.headers.get('retry-after'), '3600', 'an hour to midnight UTC');
+  assert.equal((await second.json()).error.code, 'budget_exceeded');
+});
+
+test('an app without the ai option has no ask route', T, async () => {
+  const base = await startApp({}, { withAi: false });
+  const res = await ask(base, noteA.id, 'Hotel?');
+  assert.equal(res.status, 404);
+});

@@ -32,6 +32,7 @@ Working solutions for every lab, so Claude can check each new chapter. `main` st
 | `earlier-versions/ch07-*`, `ch08-*`, `ch09-*` | `app.mjs`, `config.mjs`, `server.mjs`, `store-pg.mjs` and `package.json` at the end of Chapters 7, 8 and 9, plus `ch09-auth.mjs` (before Chapter 10's `userForToken`). |
 | `earlier-versions/ch10-*` | `app.mjs`, `config.mjs`, `server.mjs`, `worker.mjs`, `queue.mjs` and `package.json` at the end of Chapter 10, before Chapter 11's telemetry. |
 | `earlier-versions/ch11-store-pg.mjs` | The Postgres store at the end of Chapter 11, before Chapter 12 rewrote `listPage`'s tag filter. Chapter 13 changes no existing file. |
+| `earlier-versions/ch40-*` | `app.mjs` and `server.mjs` at the end of Chapter 40 (the same as at the end of Chapter 38), before Chapter 41's `ai` option and `AI` lines. |
 | `earlier-versions/ch27-*` | `app.mjs` and `server.mjs` at the end of Chapter 27, before Chapter 28's `concurrency` option and `CONCURRENCY_LIMIT` lines. |
 | `earlier-versions/ch26-*` | `app.mjs` and `server.mjs` at the end of Chapter 26, before Chapter 27's `rateLimit` option and `RATE_LIMITS` and `TRUST_PROXY` lines. |
 | `earlier-versions/ch25-*` | `store-pg.mjs`, `server.mjs`, `worker.mjs` and `package.json` at the end of Chapter 25 (the same as at the end of Chapter 13), before Chapter 26's `outbox` option, `OUTBOX` lines and new dependencies. |
@@ -45,7 +46,7 @@ Postgres and Redis must be running (see "Sandbox notes" in `CLAUDE.md` on `main`
 ```bash
 cp -R solutions/notes-app /tmp/notes-check && cd /tmp/notes-check
 npm ci
-TEST_DATABASE_URL=postgres://postgres@127.0.0.1/notes_test npm test   # expect 204 passing, 24 skipped (media, Docker, Kafka, CDC, Redis bus and promtool tests)
+TEST_DATABASE_URL=postgres://postgres@127.0.0.1/notes_test npm test   # expect 222 passing, 24 skipped (media, Docker, Kafka, CDC, Redis bus and promtool tests)
 TEST_DATABASE_URL=postgres://postgres@127.0.0.1/notes_test node --test --test-concurrency=7 "test/*.test.mjs"   # must pass too: each Postgres test file makes its own notes_test_<name> database, each Redis test file its own key prefix
 ```
 
@@ -81,6 +82,8 @@ Chapter 34's is a complete Go module, and needs Postgres: `TEST_DATABASE_URL=pos
 Chapter 35's first week is a complete Go module that needs nothing for its tests: `go test -race ./...` (expect 15 passing, in about 4 seconds). `corpus/fetch.sh` downloads its twelve books, then `DATABASE_URL=postgres://postgres@127.0.0.1/search_compare go run ./cmd/compare` compares it with Postgres. Its second week is the app's `search/` service: `test/ch35.test.mjs` (13 tests, about 5 seconds) makes `notes_test_ch35` and `notes_test_ch35_search`, and needs the `btree_gin` extension. Chapter 36's media tests need SeaweedFS and the edge: `docker compose -f compose.media.yaml up -d --wait`, then `MEDIA_TESTS=1 TEST_DATABASE_URL=postgres://postgres@127.0.0.1/notes_test node --test test/ch36.test.mjs` (expect 12 passing, in about 6 seconds; it makes `notes_test_ch36`). In the sandbox, tag `mirror.gcr.io/chrislusf/seaweedfs:4.58` and `mirror.gcr.io/library/nginx:alpine` with their normal names first.
 
 Chapter 37's is a complete Go module that needs nothing for its tests: `go test -race ./...` (expect 16 passing, in about 10 seconds). With Chapter 35's books in `../ch35-search/corpus/`, `go run ./cmd/wordcount` and `go run ./cmd/clicks` print the chapter's numbers; the Spark and Flink runs need Docker, as the chapter shows.
+
+Chapter 41's tests need Postgres, and run every adapter against `test/fake-model-server.mjs`, never a real model: `node --test test/ch41.test.mjs` (expect 18 passing, in about 4 seconds; it makes `notes_test_ch41`). With Ollama running and `gemma4:e2b` pulled, `AI=true MODEL_PROVIDER=ollama node server.mjs` serves the route for real.
 
 Chapter 38's tests need nothing: `node --test test/ch38.test.mjs` (expect 20 passing, in a few seconds: the last starts `server.mjs` against fake Postgres servers), `node --test test/ch38-postmortem.test.mjs` checks the postmortem checker, and `PROMTOOL=promtool node --test test/ch38-promtool.test.mjs` runs promtool on the rules. Its game days (`redis-slow`, `postgres-down` and `postgres-hang`) need Chapter 13's stack with `compose.gameday.yaml`, and `ghcr.io/shopify/toxiproxy:2.12.0`; `postmortems/2026-12-18-postgres-down.md` is the postmortem of the run the chapter quotes.
 

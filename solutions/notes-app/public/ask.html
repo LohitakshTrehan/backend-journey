@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8"><title>Ask about a note</title></head>
+  <body>
+    <h1>Ask about a note</h1>
+    <p>Sign in first. Then paste a note's id, ask, and watch the answer arrive.</p>
+    <form id="ask">
+      <p><label>Note id <input id="note" size="40" required></label></p>
+      <p><label>Question <input id="question" size="60" maxlength="500" required></label></p>
+      <p><button type="submit">Ask</button> <button type="button" id="stop" disabled>Stop</button></p>
+    </form>
+    <p id="answer" aria-live="polite"></p>
+    <p id="status"></p>
+    <script type="module" src="ask.js"></script>
+  </body>
+</html>

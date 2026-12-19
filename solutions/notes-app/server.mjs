@@ -19,6 +19,8 @@ import { attachmentsRouter } from './attachments/routes.mjs';
 import { guardRedis } from './guard-redis.mjs';
 import { createCircuitBreaker } from './resilience.mjs';
 import { postgresTimeouts } from './guard-postgres.mjs';
+import { modelFromEnv } from './models/index.mjs';
+import { askRouter } from './ai/ask.mjs';
 
 const config = loadConfig(); // crashes now, with a clear message, if the environment is wrong
 const otel = startTelemetry({ serviceName: 'notes-app', otlpEndpoint: config.otlpEndpoint });
@@ -80,9 +82,13 @@ if (process.env.S3_ENDPOINT) {
   await s3.ensureBucket();
   attachments = attachmentsRouter({ pool, s3, edge: { secret: process.env.EDGE_SECRET ?? 'dev-edge-secret', base: process.env.EDGE_URL ?? 'http://localhost:8095' } });
 }
+// Chapter 41: questions about a note, answered by the model MODEL_PROVIDER names, within a daily budget.
+const ai = process.env.AI === 'true'
+  ? askRouter({ pool, store, model: modelFromEnv(), dailyMicros: Number(process.env.AI_DAILY_BUDGET_MICROS ?? 50_000), log: (message) => logger.warn(message) })
+  : null;
 const app = createApp({
   store, auth, allowedOrigins: [config.publicUrl], queue, idempotency: createIdempotency({ pool }),
-  log: (message) => logger.warn(message), telemetry: { tracer: otel.tracer, meter: otel.meter, logger }, rateLimit: limits, concurrency, attachments,
+  log: (message) => logger.warn(message), telemetry: { tracer: otel.tracer, meter: otel.meter, logger }, rateLimit: limits, concurrency, attachments, ai,
 });
 // Chapter 27: behind nginx (Chapter 13), TRUST_PROXY=1 makes req.ip the address nginx saw, from X-Forwarded-For.
 if (process.env.TRUST_PROXY) app.set('trust proxy', Number(process.env.TRUST_PROXY));

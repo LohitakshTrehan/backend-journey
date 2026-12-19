@@ -2,7 +2,7 @@ import express from 'express';
 import { fileURLToPath } from 'node:url';
 import { securityHeaders, csrfGuard, checkUrl } from './security.mjs';
 import { requestTelemetry, reportError } from './telemetry.mjs';
-export function createApp({ store, auth, log = console.log, allowedOrigins = [], queue = null, idempotency = null, telemetry = null, rateLimit = null, concurrency = null, attachments = null }) {
+export function createApp({ store, auth, log = console.log, allowedOrigins = [], queue = null, idempotency = null, telemetry = null, rateLimit = null, concurrency = null, attachments = null, ai = null }) {
   if (!auth) throw new Error('createApp needs auth: createAuth(...) in production, fakeAuth() in tests');
   const app = express();
   app.disable('x-powered-by');
@@ -88,6 +88,11 @@ export function createApp({ store, auth, log = console.log, allowedOrigins = [],
     app.use('/attachments', auth.requireUser);
     if (rateLimit?.requests) app.use('/attachments', rateLimit.requests);
     app.use(attachments);
+  }
+  if (ai) { // Chapter 41: /notes/:id/ask is behind sign-in already; /ai too
+    app.use('/ai', auth.requireUser);
+    if (rateLimit?.requests) app.use('/ai', rateLimit.requests);
+    app.use(ai);
   }
   app.use(express.static(fileURLToPath(new URL('./public/', import.meta.url))));
   app.use((req, res) => notFound(res));
