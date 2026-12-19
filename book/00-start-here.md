@@ -38,7 +38,7 @@ At 6 to 8 hours a week, the core plan takes 58 weeks, the optional ML part 14 mo
 | II · Backend toolkit | 6–14 | 5–13 | 54–72 | Apr 4, 2027 |
 | III · How systems scale | 15–24 | 14–25 | 72–96 | Jun 27, 2027 |
 | IV · System design | 25–39 | 26–49 | 149–193 | Dec 12, 2027 |
-| V · AI engineering | 40–47 | 50–58 | 54–70 | Feb 13, 2028 |
+| V · AI engineering | 40–47 | 50–58 | 56–72 | Feb 13, 2028 |
 | VI · ML foundations, optional | 48–54 | 59–72 | 84–112 | May 21, 2028 |
 | VII · Low-level design, optional | 55–60 | 73–78 | 36–48 | Jul 2, 2028 |
 
