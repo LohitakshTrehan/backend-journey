@@ -34,14 +34,14 @@ HTTP is request and response: the server speaks only when asked. A chat needs th
 **Server-sent events.** One HTTP response that never ends: the server writes events into it as text, `data:` lines with an `id:`. The browser's `EventSource` reconnects by itself and sends the last id it saw in a `Last-Event-ID` header, so the server can resume from there.
 
 - Example: `GET /events` answers `200` with `Content-Type: text/event-stream`, then writes `id: 42` and `data: {"body":"hi"}` whenever a message arrives.
-- Pros: plain HTTP, built-in reconnection and resume, and it suits one-way streams: notifications, live scores, an AI model's tokens.
+- Pros: plain HTTP, built-in reconnection and resume, and it suits one-way streams: notifications, live scores, an AI model's tokens. Chapter 30's "new posts" pill is one: the server can send an event when someone you follow posts, instead of the page polling for it.
 - Cons: one direction only, so sending still takes a separate request; text only; and over HTTP/1.1 a browser allows only six of them per domain, which a few open tabs use up (HTTP/2 lifts that limit).
 
 **WebSockets**, the lab's choice. The client sends an HTTP request asking to upgrade; the server answers `101 Switching Protocols`, and the same TCP connection then carries small frames both ways (RFC 6455). Ping and pong frames check that the other side is still there. A browser answers a server's ping by itself, but its `WebSocket` API can't send a ping or see a pong, so the lab's clients send `heartbeat` frames of their own.
 
 - Example: `new WebSocket('wss://chat.example.com/?user=ann')`, then `ws.send(JSON.stringify({ type: 'send', body: 'hi' }))` one way and `onmessage` the other.
 - Pros: both directions on one connection, a few bytes of overhead per frame, and text or binary.
-- Cons: the server must hold and track every connection, and a load balancer must allow connections that last hours. Reconnecting, resuming and keeping order are yours to build, which is most of this lab. A browser sends its cookies with the upgrade request, and WebSockets aren't covered by CORS. So a server that signs users in with cookies must check the `Origin` header and refuse other sites, or any page its users visit could open a socket as them (RFC 6455, section 10.2).
+- Cons: the server must hold and track every connection, and a load balancer must allow connections that last hours. Reconnecting, resuming and keeping order are yours to build, which is most of this lab. A browser sends its cookies with the upgrade request, and WebSockets aren't covered by CORS. So a server that signs users in with cookies must check the `Origin` header and refuse other sites (RFC 6455, section 10.2), or another page could open a socket as its visitor. Chapter 6's `SameSite=Lax` cookie keeps out pages on other sites, but not a page on another subdomain of the same site, such as `blog.example.com`, and a cookie marked `SameSite=None` lets any page in.
 
 |  | Direction | Latency | Connection | Reconnect and resume | Through proxies |
 | --- | --- | --- | --- | --- | --- |
@@ -50,7 +50,7 @@ HTTP is request and response: the server speaks only when asked. A chat needs th
 | Server-sent events | Server to client | Almost none | One response held | Built in, `Last-Event-ID` | Usually; buffering proxies delay it |
 | WebSockets | Both ways | Almost none | One socket held | Yours to build | Needs upgrade support |
 
-Pushing changes to the browser extends the write path all the way to the user's screen: the client reads its starting state once, then follows a stream of changes (Ref: DDIA: chapter 12 page 512). A device that was offline catches up the way a consumer of a log does, by asking for everything after the last position it saw. That position is the consumer's offset in Kafka, and the conversation's sequence number in this lab (Ref: DDIA: chapter 11 page 449).
+Pushing changes to the browser extends the write path all the way to the user's screen: the client reads its starting state once, then follows a stream of changes (Ref: DDIA: chapter 12 page 512). A device that was offline catches up the way a consumer of a log does, by asking for everything after the last position it saw. That position is the consumer's offset in Kafka, and the conversation's sequence number in this lab (Ref: DDIA: chapter 11 page 449). A phone with the app closed holds no socket at all: to tell its owner about a new message, the server sends a push notification through Apple's or Google's push service, as Chapter 32's notifications service does.
 
 ## The shape of a chat system
 
@@ -63,7 +63,7 @@ Each connection lives on one server, so the hard part is everything between serv
 
 ![A message is stored, then published to every server, then acked](../images/ch31-chat-path.png)
 
-The servers hold state: their sockets. WhatsApp reported more than 2 million TCP connections on one server in 2012, so a server can hold many, but a deploy or a crash drops them all at once. Every client then reconnects, so reconnections need Chapter 28's backoff with jitter, or the next server takes the whole crowd in one second.
+The servers hold state: their sockets. WhatsApp reported more than 2 million TCP connections on one server in 2012, so a server can hold many, but a deploy or a crash drops them all at once. Every client then reconnects at once, so reconnections need Chapter 28's backoff with jitter, over a window that fits the crowd. Two million clients whose first tries are spread over one second still arrive at 2 million a second; spread over 100 seconds, they arrive at 20,000 a second. The lab's client spreads its first try over one second, enough for a lab; a server with a million clients needs a wider window, or deploys that close its sockets a few at a time.
 
 ## Getting a message to the right server
 
@@ -94,7 +94,7 @@ Networks lose messages and acks. A sender whose ack never came doesn't know whet
 
 - **At most once.** Example: send once, never again. Pros: simple, never a duplicate. Cons: a lost message is gone. Redis pub/sub works this way.
 - **At least once.** Example: send until acked. Pros: nothing is lost while the sender lives. Cons: a lost ack makes a duplicate.
-- **At least once, then drop repeats**, the lab's choice: the effect of exactly once. Example: each message carries a `clientMsgId`, made once by the sender's client. The server stores one message per sender and id, as Chapter 10's idempotency keys did, and acks a retry with the seq it gave the first time. Each receiver drops any seq it has already seen. The sender's client sends a message again after any error but a refusal (not a member, or a bad message), because the server may have stored it before the error. Pros: no loss and no visible duplicate. Cons: state on both ends, the server's unique key and the client's last seq.
+- **At least once, then drop repeats**, the lab's choice: the effect of exactly once. Example: each message carries a `clientMsgId`, made once by the sender's client. The server stores one message per conversation, sender and id, as Chapter 10's idempotency keys did, and acks a retry with the seq it gave the first time. Each receiver drops any seq it has already seen. The sender's client sends a message again after any error but a refusal (not a member, or a bad message), because the server may have stored it before the error. Pros: no loss and no visible duplicate. Cons: state on both ends, the server's unique key and the client's last seq.
 
 A message broker works the same way. It redelivers a message whose ack never arrived, and redelivery can change the order of messages (Ref: DDIA: chapter 11 page 445-446). So the lab's client hands on a message only when its seq is the next one. On a gap it asks the server for everything after the last seq it has.
 
@@ -177,14 +177,16 @@ Write `append` in `store.mjs`:
 
 ```js
     // Stores a message with the conversation's next seq: 1, 2, 3, with no gaps and no repeats,
-    // however many servers append at once. A message whose sender already sent this clientMsgId is
-    // a retry: it's returned as it was stored, with duplicate: true, and nothing new is written.
+    // however many servers append at once. A message whose sender already sent this clientMsgId in
+    // this conversation is a retry: it's returned as it was stored, with duplicate: true, and
+    // nothing new is written.
     async append({ conversationId, senderId, clientMsgId, body }) {
       // TODO (Chapter 31): in one transaction (inTransaction(pool, async (client) => { ... })):
       // 1. Lock the conversation's row and read its last_seq: SELECT ... FOR UPDATE. Every append to
       //    this conversation now waits here for the one before it to commit. No row: throw.
-      // 2. Look for a message from this sender with this clientMsgId. If there is one, this is a
-      //    retry: return { message: toMessage(row), duplicate: true }, and write nothing.
+      // 2. Look for a message in this conversation from this sender with this clientMsgId. If there
+      //    is one, this is a retry: return { message: toMessage(row), duplicate: true }, and write
+      //    nothing.
       // 3. Otherwise seq = last_seq + 1: set the conversation's last_seq to it, insert the message
       //    with RETURNING ${COLUMNS}, and return { message: toMessage(row), duplicate: false }.
       // Inside the transaction, query with client only: pool.query would take a second connection,
@@ -251,7 +253,7 @@ Every server subscribes once, when it starts, to every conversation's channel, a
 node --test --test-name-pattern '^servers'
 ```
 
-The tests connect raw sockets to two servers. A member on the other server must get the message, once, and so must each of the sender's own tabs and devices, while someone outside the conversation must get nothing. The order test sends 30 messages back to back on one socket. The server handles one connection's frames one at a time (`ws.queue` in the complete code), so they're stored in the order sent. A third server's hook checks that the message has reached the other server before the ack goes out. A fourth server signs in to Redis as a user that may not `PUBLISH`, so its send must get an error instead of an ack. A fifth server's database fails once on cue, to check that each error frame names the request it answers, and that sending again then works.
+The tests connect raw sockets to two servers. A member on the other server must get the message, once, and so must each of the sender's own tabs and devices, while someone outside the conversation must get nothing. The stranger's test also sends frames that the complete code refuses: JSON that isn't an object, such as `null`, and a conversation named instead of numbered. Each must get an error, and the server must go on. The order test sends 30 messages back to back on one socket. The server handles one connection's frames one at a time (`ws.queue` in the complete code), so they're stored in the order sent. A third server's hook checks that the message has reached the other server before the ack goes out. A fourth server signs in to Redis as a user that may not `PUBLISH`, so its send must get an error instead of an ack. A fifth server's database fails once on cue, to check that each error frame names the request it answers, and that sending again then works.
 
 <details><summary>Hint 1: who gets the message</summary>
 
@@ -333,7 +335,7 @@ node --test --test-name-pattern '^client'
 node --test
 ```
 
-The client tests use a fake server, so they decide exactly what arrives: repeats, a gap, a gap during a sync, a connection that dies before its acks, a reconnect with two conversations joined, and errors, some to retry and some refusals. The last test starts two real server processes, kills one with `SIGKILL` while Ann's 20 messages are in flight, and checks that Bo gets each of them once, in order.
+The client tests use a fake server, so they decide exactly what arrives: repeats, a gap, a gap during a sync, a connection that dies before its acks, a reconnect with two conversations joined, and errors, some to retry and some refusals. They also check that a gap seen during a reconnect's sync waits for that sync, and that a client closed while it waits to reconnect stays closed. The last test starts two real server processes, kills one with `SIGKILL` while Ann's 20 messages are in flight, and checks that Bo gets each of them once, in order.
 
 <details><summary>Hint 1: drop the message after a gap</summary>
 
@@ -359,7 +361,7 @@ node cli.mjs alice 1 ws://127.0.0.1:8031 ws://127.0.0.1:8032
 node cli.mjs bob 1 ws://127.0.0.1:8032
 ```
 
-Type in each. In the reference's run, Alice's terminal showed both sides of the conversation. Each line she sent came back twice, in either order: as `(stored as #1)`, the ack, and as `#1 alice: hello bob`, her copy from Redis. `/who bob carol` printed `{ bob: true, carol: false }`. Then stop server one with `kill -9`, not Ctrl-C, so it can't close anything cleanly: `lsof -ti tcp:8031 -sTCP:LISTEN` prints its process id. Type another line as Alice. Her client printed `(connection lost: reconnecting to the next server)`, reconnected to server two, caught up, and stored the line as the next seq. Bob saw every message once, in order.
+Type in each. Give `cli.mjs` the id that `create` printed, not the name: a line sent to `general` comes back as `(server refused the message: not_a_member)`. In the reference's run, Alice's terminal showed both sides of the conversation. Each line she sent came back twice, in either order: as `(stored as #1)`, the ack, and as `#1 alice: hello bob`, her copy from Redis. `/who bob carol` printed `{ bob: true, carol: false }`. Then stop server one with `kill -9`, not Ctrl-C, so it can't close anything cleanly: `lsof -ti tcp:8031 -sTCP:LISTEN` prints its process id. Type another line as Alice. Her client printed `(connection lost: reconnecting to the next server)`, reconnected to server two, caught up, and stored the line as the next seq. Bob saw every message once, in order.
 
 ## Break it
 
@@ -416,7 +418,7 @@ Many disconnections never close anything. A laptop lid shuts, a phone loses sign
 
 <details><summary>Answer</summary>
 
-Shuffled delivery is the test that matters: concurrent operations must commute, so applying them in different orders gives one result. Operations that depend on each other don't commute, so the test needs a buffer: hold an insert until the character it follows exists, and a delete until its character arrives. Over the real chat nothing waits, because the conversation's seq is one order for everyone that keeps each operation after the ones its sender had seen. Two inserts after the same character need a rule that every replica applies the same way, such as the larger id first, or two replicas end with the same characters in different orders. The memory cost is the id per character plus every tombstone, which never goes away unless all replicas agree to discard it.
+Shuffled delivery is the test that matters: concurrent operations must commute, so applying them in different orders gives one result. Operations that depend on each other don't commute, so the test needs a buffer: hold an insert until the character it follows exists, and a delete until its character arrives. Over the real chat, the conversation's seq is one order for everyone, and it keeps each operation after the ones its sender had seen, if each replica sends its next operation only after the last one is acked. The lab's client doesn't wait: after an error it sends a message again after a backoff, while later ones go ahead, so a replica's delete can be stored before its own insert. Keep the buffer. Two inserts after the same character need a rule that every replica applies the same way, such as the larger id first, or two replicas end with the same characters in different orders. The memory cost is the id per character plus every tombstone, which never goes away unless all replicas agree to discard it.
 
 </details>
 
@@ -430,13 +432,13 @@ Store one number per member per conversation, the highest seq read, not a row pe
 
 **3. Never stay behind.** In the lab, a member whose server missed messages catches up only when the next message arrives or they reconnect. Make the server notice its own gap: when its Redis subscription reconnects, tell its clients to sync every conversation. Done when a test kills one server's Redis connection (`CLIENT KILL`) for a moment, sends three messages meanwhile, sends none after, and the member on that server still gets all three within a second of the reconnect.
 
-**4. Server-sent events as a second transport.** Add `GET /conversations/:id/events` with server-sent events for receiving, one stream per conversation with each event's `id:` set to its seq, and `POST /messages` for sending. Done when a client using `EventSource` reconnects after a dropped connection and resumes from `Last-Event-ID` without a sync frame, and your write-up compares the code with the WebSocket path. A browser sends only the last event's id, so one stream for many conversations couldn't resume them all; over HTTP/1.1 it also allows only six streams per domain, so say what you'd do for a user in ten conversations.
+**4. Server-sent events as a second transport.** Add `GET /conversations/:id/events` with server-sent events for receiving, one stream per conversation with each event's `id:` set to its seq, and `POST /messages` for sending. Done when a client using `EventSource` reconnects after a dropped connection and resumes from `Last-Event-ID` without a sync frame, and your write-up compares the code with the WebSocket path. A browser sends back only the last event's id, so one stream for many conversations must pack every conversation's position into each id, such as `7:41,9:12`, which grows with the number of conversations. Over HTTP/1.1 a browser also allows only six streams per domain, so say what you'd do for a user in ten conversations.
 
 **5. Design drill: a channel with 500,000 members.** Design one announcement channel with 500,000 members, 50,000 of them online, where an admin posts a few times a day and members react. Done when your design says where the seq comes from, how the post reaches 50,000 sockets on 100 servers within a second, how reactions are counted without a hot row (Chapter 30's like counts), and how members who were offline catch up. Compare it with AlgoMaster's Design Slack and Jordan has no life's Messenger video.
 
 <details><summary>Answer</summary>
 
-The seq is easy: a few posts a day hardly loads one counter row. The fan-out is the problem: it's Chapter 30's celebrity, so don't fan out per member. Publish the post once per server that has members online (subscribe per conversation, as the lesson's second routing option does), and let each server write it to its own sockets. Members who were offline read the channel's history when they return, as fan-out on read. Reactions are a hot key: count them in sharded counters and show an approximate total.
+The seq is easy: a few posts a day hardly loads one counter row. The fan-out is the problem: it's Chapter 30's celebrity, so don't fan out per member. Publish the post once per server that has members online (subscribe per conversation, as the lesson's second routing option does), and let each server write it to its own sockets. Members who were offline read the channel's history when they return, as fan-out on read. Drop the lab's `to` list from the event, too: 500,000 member ids are megabytes per post, sent to every server, so each server should look up which of its own sockets belong to the channel's members. Reactions are a hot key: count them in sharded counters and show an approximate total.
 
 </details>
 

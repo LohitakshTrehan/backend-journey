@@ -65,14 +65,16 @@ export function createStore(pool) {
     },
 
     // Stores a message with the conversation's next seq: 1, 2, 3, with no gaps and no repeats,
-    // however many servers append at once. A message whose sender already sent this clientMsgId is
-    // a retry: it's returned as it was stored, with duplicate: true, and nothing new is written.
+    // however many servers append at once. A message whose sender already sent this clientMsgId in
+    // this conversation is a retry: it's returned as it was stored, with duplicate: true, and
+    // nothing new is written.
     async append({ conversationId, senderId, clientMsgId, body }) {
       // TODO (Chapter 31): in one transaction (inTransaction(pool, async (client) => { ... })):
       // 1. Lock the conversation's row and read its last_seq: SELECT ... FOR UPDATE. Every append to
       //    this conversation now waits here for the one before it to commit. No row: throw.
-      // 2. Look for a message from this sender with this clientMsgId. If there is one, this is a
-      //    retry: return { message: toMessage(row), duplicate: true }, and write nothing.
+      // 2. Look for a message in this conversation from this sender with this clientMsgId. If there
+      //    is one, this is a retry: return { message: toMessage(row), duplicate: true }, and write
+      //    nothing.
       // 3. Otherwise seq = last_seq + 1: set the conversation's last_seq to it, insert the message
       //    with RETURNING ${COLUMNS}, and return { message: toMessage(row), duplicate: false }.
       // Inside the transaction, query with client only: pool.query would take a second connection,

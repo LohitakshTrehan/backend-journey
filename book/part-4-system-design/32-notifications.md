@@ -43,7 +43,7 @@ A message broker sits between the services, so the app never waits for the notif
 
 Three ways to decide who gets a notification:
 
-- **Subscriptions stored per user**, the lab's choice. Example: a row `(user, tag, channels)` saying "email me when a note tagged `urgent` changes", read when each event arrives. Pros: flexible: any rule, checked against the event as it is. Cons: a lookup per event, and an event that matches millions of subscribers is Chapter 30's fan-out problem again.
+- **Subscriptions stored per user**, the lab's choice. Example: a row `(user, tag, channels)` saying "email me when a note tagged `urgent` changes", read when each event arrives. The notes app has no sharing, so in the lab a watch covers only the watcher's own notes: changed from another device, by an import, or through the API. Telling people about notes others own would be Chapter 30's fan-out. Pros: flexible: any rule, checked against the event as it is. Cons: a lookup per event, and an event that matches millions of subscribers is Chapter 30's fan-out problem again.
 - **Topics at the provider.** Example: every phone subscribed to the topic `scores-india` gets the push the server sends to that topic once. Pros: one request reaches every subscriber, and the provider does the fan-out. Cons: the rules must fit topics, and the provider decides how fast and in what order the messages go.
 - **An audience computed at send time.** Example: "everyone who edited this document in the last week", queried when the event arrives. Pros: no subscription to keep up to date. Cons: the query runs on every event, and it can be expensive.
 
@@ -68,7 +68,7 @@ Each provider fails in the same few ways, and the lab's fakes copy them:
 
 The timeout is the hard case. The dispatcher asked the email provider to send, and heard nothing for five seconds. If it doesn't retry, the email may be lost. If it retries, the email may arrive twice.
 
-The way out is the same as Chapter 10's: an idempotency key. The lab's dispatcher sends every delivery with a key that names it, `eventId:userId:channel:generation`, the same on every attempt; the generation starts at 0, and only a redrive changes it. A provider that takes keys sends a message once per key, and answers a repeat with the first message's id: Resend's email API, for one, keeps each key for 24 hours. TCP drops duplicate packets only within one connection, so a retry over a new connection needs an id of its own that travels end to end (Ref: DDIA: chapter 12 page 517-519).
+The way out is the same as Chapter 10's: an idempotency key. The lab's dispatcher sends every delivery with a key that names it, `eventId:userId:channel:generation`, the same on every attempt; the generation starts at 0, and only a redrive or a new address changes it. A provider that takes keys sends a message once per key, and answers a repeat with the first message's id: Resend's email API, for one, keeps each key for 24 hours. TCP drops duplicate packets only within one connection, so a retry over a new connection needs an id of its own that travels end to end (Ref: DDIA: chapter 12 page 517-519).
 
 Many providers don't: neither Amazon SES's `SendEmail`, nor Twilio's Messages API, nor Firebase Cloud Messaging documents one. Four answers when yours doesn't:
 
@@ -106,11 +106,11 @@ A redrive in the lab sends to the address in the user's preferences now, which m
 
 ## Preferences, quiet hours and time zones
 
-Each user chooses their channels, addresses and quiet hours. Quiet hours depend on the user's local time, so store the user's time zone as a name such as `Asia/Kolkata` or `America/Los_Angeles`, not as an offset such as `+05:30`. A name knows when the clocks change; in Los Angeles, the offset `-07:00` is right from March to November, and an hour off all winter, so the lab's API refuses an offset where it wants a zone. The lab converts with `Intl.DateTimeFormat`, which knows every zone's rules. On the two nights a year the clocks change, a night is an hour longer or shorter, so counting minutes forward from 23:00 would end quiet hours at 06:00 or 08:00: the lab corrects its count by the local time it reaches.
+Each user chooses their channels, addresses and quiet hours. Quiet hours depend on the user's local time, so store the user's time zone as a name such as `Asia/Kolkata` or `America/Los_Angeles`, not as an offset such as `+05:30`. A name knows when the clocks change; in Los Angeles, the offset `-07:00` is right from March to November, and an hour off all winter, so the lab's API refuses an offset where it wants a zone. The lab converts with `Intl.DateTimeFormat`, which knows every zone's rules. On the two nights a year the clocks change, a night is an hour longer or shorter, so counting minutes forward from 23:00 would end quiet hours at 06:00 or 08:00: the lab corrects its count by the local time it reaches. An end the clocks skip, such as 02:30 on the night they jump from 02:00 to 03:00, comes at the jump.
 
 What to do with a notification that arrives at 23:00 in the user's quiet hours from 22:00 to 07:00:
 
-- **Hold it until they end**, the lab's choice. Example: the delivery is created due at 07:00 local time, and the dispatcher checks again when it sends, with the user's preferences as they are then, so a retry, a backlog left by an outage, or a redrive that comes due at night waits too, without spending an attempt. Pros: nothing is lost. Cons: a burst of held messages goes out at 07:00, and some are stale by then.
+- **Hold it until they end**, the lab's choice. Example: the delivery is created due at 07:00 local time, and the dispatcher checks again when it sends, with the user's preferences as they are then, so a retry, a backlog left by an outage, or a redrive that comes due at night waits too, without spending an attempt. The same check follows any other change made overnight: a channel turned off, or left with no address, cancels the delivery, and a new address gets it, as a new generation with a new idempotency key. Pros: nothing is lost. Cons: a burst of held messages goes out at 07:00, and some are stale by then.
 - **Drop it.** Example: skip notifications during quiet hours. Pros: simple. Cons: the user never hears about the change.
 - **Fold it into a digest.** Example: one email at 07:00 summing up everything held. Pros: one message instead of many. Cons: more to build (Hard problem 1).
 
@@ -201,14 +201,24 @@ export function localTime(now, timeZone) {
 // Corrects a guess at when the local time in a time zone reaches `minutes` (after local midnight).
 // A guess made by counting minutes forward is an hour off when the clocks change in between: on the
 // night they go back, counting 8 hours from 23:00 reaches 06:00, not 07:00. This moves the guess by
-// the difference it finds. A time the clocks skip, such as 02:30 on the night they go forward, has
-// no moment of its own, so it returns the later of the two it tries.
+// the difference it finds. A time the clocks skip, such as 02:30 on the night they jump from 02:00
+// to 03:00, has no moment of its own: the local time passes it at the jump, so it returns the jump.
 export function atLocalMinutes(guess, minutes, timeZone) {
   const gap = (at) => ((minutes - localTime(new Date(at), timeZone).minutes + 720 + 1440) % 1440) - 720;
   const off = gap(guess.getTime());
   if (off === 0) return guess;
   const moved = guess.getTime() + off * 60_000;
-  return gap(moved) === 0 ? new Date(moved) : new Date(Math.max(guess.getTime(), moved));
+  if (gap(moved) === 0) return new Date(moved);
+  // Skipped: of the two tries, one is before the jump, with the time still ahead (gap above 0), and
+  // one after it, with the time already past. Halve the minutes between them down to the jump.
+  let before = Math.min(guess.getTime(), moved);
+  let after = Math.max(guess.getTime(), moved);
+  while (after - before > 60_000) {
+    const middle = before + Math.floor((after - before) / 120_000) * 60_000;
+    if (gap(middle) > 0) before = middle;
+    else after = middle;
+  }
+  return new Date(after);
 }
 ```
 
@@ -216,7 +226,7 @@ export function atLocalMinutes(guess, minutes, timeZone) {
 node --test --test-name-pattern quietUntil test/ch32.test.mjs
 ```
 
-The first test checks both edges of each kind of window, a window that wraps past midnight, one longer than 12 hours, and three time zones: 17:00 UTC is 22:30 in India, so quiet hours from 22:00 to 07:00 there end at 01:30 UTC the next day. The second checks the two nights a year the clocks change in California: quiet hours from 22:00 still end at 07:00, though one night is 10 hours long and the other 8.
+The first test checks both edges of each kind of window, a window that wraps past midnight, one longer than 12 hours, and three time zones: 17:00 UTC is 22:30 in India, so quiet hours from 22:00 to 07:00 there end at 01:30 UTC the next day. The second checks the two nights a year the clocks change in California: quiet hours from 22:00 still end at 07:00, though one night is 10 hours long and the other 8. Quiet hours that end at 02:30 end at the jump, at 03:00, on the night that never reaches 02:30.
 
 <details><summary>Hint 1: the minutes left</summary>
 
@@ -253,7 +263,7 @@ Write `handleEvent`:
 node --test --test-name-pattern 'handleEvent|one notification|deleted note' test/ch32.test.mjs
 ```
 
-The tests send events straight to `handleEvent`: a watched tag, a tag nobody watches, another user's note, channels turned off, an event that arrives twice, a note with two watched tags on different channels, and a note whose watched tag was removed before it was deleted.
+The tests send events straight to `handleEvent`: a watched tag, a tag nobody watches, another user's note, channels turned off, an event that arrives twice, a note with two watched tags on different channels, and a note whose watched tag was removed before it was deleted. One more note is made while nobody watches its tag, and deleted after Ada begins to: its delete must still be matched.
 
 <details><summary>Hint 1: why a delete needs rememberNote</summary>
 
@@ -272,7 +282,8 @@ Write `attempt`:
     // 1. Send with providers[delivery.channel].send({ to: delivery.recipient, title, body,
     //    idempotencyKey, signal }). The key names the delivery and its generation,
     //    `${eventId}:${userId}:${channel}:${generation}`, and stays the same on every attempt; a
-    //    redrive adds one to the generation. The signal is AbortSignal.timeout(timeoutMs).
+    //    redrive, or a new address, adds one to the generation. The signal is
+    //    AbortSignal.timeout(timeoutMs).
     // 2. Sent: store.markSent(delivery, { attempts, providerId: the provider's id, at: now() }),
     //    and return 'sent'.
     // 3. It threw: if err.retryable === false, or this was attempt maxAttempts, store.markDead(
@@ -286,7 +297,7 @@ Write `attempt`:
   }
 ```
 
-`runOnce`, complete, leases the due deliveries, puts back any that came due in the user's quiet hours, and attempts the rest all at once. The lease is one query, complete in `store.mjs`. `FOR UPDATE` locks the rows its inner `SELECT` picks, and `SKIP LOCKED` passes over rows another transaction has locked instead of waiting for them, so two dispatchers leasing at the same moment take different rows. The lease then keeps a delivery being sent from being picked again until it ends, much as Chapter 9's consumer group gave each entry to one worker:
+`runOnce`, complete, leases the due deliveries and reads each user's preferences again. It cancels any whose channel is now off or has no address, puts back any that came due in quiet hours, moves any whose address changed to the new one, as a new generation, and attempts the rest all at once. The lease is one query, complete in `store.mjs`. `FOR UPDATE` locks the rows its inner `SELECT` picks, and `SKIP LOCKED` passes over rows another transaction has locked instead of waiting for them, so two dispatchers leasing at the same moment take different rows. The lease then keeps a delivery being sent from being picked again until it ends, much as Chapter 9's consumer group gave each entry to one worker:
 
 ```js
     // Leases up to limit pending deliveries that are due at `now`: each is skipped by every other
@@ -310,11 +321,11 @@ Write `attempt`:
 node --test test/ch32.test.mjs
 ```
 
-The tests script the fake providers: two failures then success, a 429 asking for 30 seconds and another asking for 90, a send that never answers, a number that's rejected and then fixed, a retry that comes due at night, and two dispatchers running at once.
+The tests script the fake providers: two failures then success, a 429 asking for 30 seconds and another asking for 90, a send that never answers, a number that's rejected and then fixed, a retry that comes due at night, and two dispatchers running at once. The 90-second wait comes on an attempt made 10 minutes late, so it must count from now. And a delivery held overnight must go out with the preferences the user has in the morning.
 
 <details><summary>Hint 1: the timeout</summary>
 
-`AbortSignal.timeout(timeoutMs)` makes a signal that aborts by itself. Pass it to `send`: the fake provider's `timeout` outcome waits until the signal aborts, then throws its reason. Without the signal, the send never returns, and the test fails after 1.5 seconds with `runOnce was still waiting after 1.5 s`. Make a new signal for every attempt: one made once would abort every send after the first few seconds.
+`AbortSignal.timeout(timeoutMs)` makes a signal that aborts by itself. Pass it to `send`: the fake provider's `timeout` outcome waits until the signal aborts, then throws its reason. Without the signal, the send never returns, and the test fails after 1.5 seconds with `runOnce was still waiting after 1.5 s`. Make a new signal for every attempt: one made once would abort every send after the first few seconds. The test also times the abort: about 150 ms after the send began, well before the delivery's lease, twice the timeout, ends and another dispatcher may send it too.
 
 </details>
 
@@ -352,7 +363,7 @@ curl -s -X PUT -H "x-user-id: <your user id>" -H 'content-type: application/json
   -d '{"channels":["email","sms"]}' localhost:8082/watches/urgent
 ```
 
-Create a note tagged `urgent`, then change its title:
+The service stores a watched tag the way the notes app stores tags, trimmed and lowercased, so a watch on `Urgent` would match too. Create a note tagged `urgent`, then change its title:
 
 ```bash
 curl -s -b jar -H 'content-type: application/json' -d '{"title":"Launch checklist","body":"x","tags":["urgent"]}' localhost:8080/notes
@@ -369,9 +380,9 @@ REDIS_BUS_TESTS=1 node --test test/ch32-redis.test.mjs
 
 ## Break it
 
-1. **A new key on every attempt.** In `attempt`, add the attempt number to the idempotency key. `a send that times out is tried again with the same key` fails with `with one idempotency key` and `2 !== 1`: the provider delivered the first attempt, which timed out, and the second, so the user got two messages. Two other tests fail on the keys they see.
+1. **A new key on every attempt.** In `attempt`, add the attempt number to the idempotency key. `a send that times out is tried again with the same key` fails with `with one idempotency key` and `2 !== 1`: the provider delivered the first attempt, which timed out, and the second, so the user got two messages. Three other tests fail on the keys they see.
 2. **Ignore the provider's wait.** In `attempt`, set `asked` to 0. `a rate-limited send waits at least as long as the provider asked` fails with `30 s asked, plus jitter spread over 30 s more (fixed at half)` and `500 !== 45000`: the retry came back after half a second, into a provider that asked for thirty.
-3. **Quiet hours in UTC.** In `quietUntil`, call `localTime(now, 'UTC')`. The quiet-hours test fails with `17:00 UTC is 22:30 there: quiet until 07:00 IST, 01:30 UTC` and `null`: by UTC it was 17:00, not quiet, so a user in India would be woken at 22:30.
+3. **Quiet hours in UTC.** In `quietUntil`, call `localTime(now, 'UTC')`. Both `quietUntil` tests fail, and so does the test of a delivery held through quiet hours. The first fails with `17:00 UTC is 22:30 there: quiet until 07:00 IST, 01:30 UTC` and `null`: by UTC it was 17:00, not quiet, so a user in India would be woken at 22:30.
 4. **Let duplicates in.** In `store.mjs`, remove `ON CONFLICT DO NOTHING` from `addDelivery`. `one notification per event and channel` fails with `duplicate key value violates unique constraint "deliveries_pkey"`: the second copy of the event crashed the handler, and on a real bus it would stay pending, failing again on every redelivery. Without the primary key, it would have been a second email.
 
 ## Check
