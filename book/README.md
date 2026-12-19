@@ -50,7 +50,9 @@ This folder is a Markdown snapshot of the living book at https://claude.ai/artif
   37. [Batch and stream processing: MapReduce, windows and watermarks](part-4-system-design/37-batch-and-stream-processing.md)
   38. [Reliability and operations: timeouts, breakers, SLOs and postmortems](part-4-system-design/38-reliability-and-operations.md)
   39. [Leading a design at Google: design docs, reviews and drills](part-4-system-design/39-leading-a-design-at-google.md)
+- [Part V · AI engineering](part-5-ai-engineering/README.md)
+  40. [How LLMs work, for engineers: tokens, context windows and sampling](part-5-ai-engineering/40-how-llms-work.md)
 
-Parts V to VII (Chapters 40 to 60) are not written yet. [Start here](00-start-here.md) lists them all.
+Chapters 41 to 60 are not written yet. [Start here](00-start-here.md) lists them all.
 
 Known gaps and corrections: [ERRATA.md](ERRATA.md).

@@ -1,0 +1,56 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { train, encode, decode, vocabulary, splitWords } from './bpe.mjs';
+
+const a = 97, b = 98, c = 99, space = 32;
+
+test('train merges the most frequent pair first, counts each word as often as it appears, and breaks ties by the smaller ids', () => {
+  // Words: "aaab" once and " aaab" twice. Round 1: a+a appears 6 times. Round 2: a+b and aa+a tie at
+  // 3, and a+b has the smaller left id. Then aa+ab (3), then space+aaab (2), then nothing appears twice.
+  const merges = train('aaab aaab aaab', { vocabSize: 300 });
+  assert.deepEqual(merges, [[a, a], [a, b], [256, 257], [space, 258]], 'expected aa, ab, aaab, " aaab", then a stop: no pair appears twice');
+  assert.deepEqual(train('aaab aaab aaab', { vocabSize: 258 }), [[a, a], [a, b]], 'vocabSize 258 leaves room for two merges');
+  assert.throws(() => train('x', { vocabSize: 100 }), RangeError, 'a vocabulary must hold the 256 bytes');
+});
+
+test('train never merges across the pieces splitWords makes', () => {
+  // Pieces: "ab", ".", " ab", ".", " ab", ".". Across pieces, b+. would appear 3 times too.
+  assert.deepEqual(splitWords('ab. ab. ab.'), ['ab', '.', ' ab', '.', ' ab', '.']);
+  assert.deepEqual(train('ab. ab. ab.', { vocabSize: 300 }), [[a, b], [space, 256]], 'b and . sit in different pieces, so they never merge');
+});
+
+test('encode applies merges in the order they were learned, not left to right', () => {
+  // b+c was learned first (token 256), a+b second (257). In "abc", b+c wins: a, then bc.
+  const merges = [[b, c], [a, b]];
+  assert.deepEqual(encode('abc', merges), [a, 256], 'merge the pair learned first, wherever it is in the piece');
+  assert.deepEqual(encode('abab', merges), [257, 257], 'merge every occurrence of a pair');
+  assert.deepEqual(encode('', merges), []);
+});
+
+test('encode gives the training text the tokens training ended with', () => {
+  const merges = train('aaab aaab aaab', { vocabSize: 300 });
+  assert.deepEqual(encode('aaab aaab aaab', merges), [258, 259, 259]);
+  assert.deepEqual(encode('aaab aaab', merges), [258, 259]);
+  assert.deepEqual(encode('aab', merges), [256, b], 'aa is learned before ab, so aab is aa then b');
+});
+
+test('any text survives encode then decode, and a trained tokenizer uses fewer tokens than bytes', () => {
+  const english = 'The cache keeps a copy of the data close to where it is used. The cache is fast. '.repeat(20);
+  const merges = train(english, { vocabSize: 400 });
+  const vocab = vocabulary(merges);
+  const texts = [
+    english,
+    'नमस्ते दुनिया, आज मौसम कैसा है?',
+    '数据库 is a database 🚀🔥',
+    'tabs\tand\n\nnew lines   and  spaces ',
+    'Order 1234567 cost $89.50',
+    '',
+  ];
+  for (const text of texts) {
+    const ids = encode(text, merges);
+    assert.ok(ids.every((id) => Number.isInteger(id) && id >= 0 && id < 256 + merges.length), `every id is a byte or a merge, for ${JSON.stringify(text.slice(0, 20))}`);
+    assert.equal(decode(ids, merges, vocab), text, `round trip of ${JSON.stringify(text.slice(0, 20))}`);
+  }
+  const bytes = new TextEncoder().encode(english).length;
+  assert.ok(encode(english, merges).length < bytes / 3, 'on the text it learned from, the tokenizer needs far fewer tokens than bytes');
+});

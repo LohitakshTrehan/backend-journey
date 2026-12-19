@@ -52,6 +52,7 @@ DIAGRAMS = {
     'Each reduce task reads one file from every map task': 'ch37-mapreduce.png',
     'A circuit breaker has three states': 'ch38-breaker.png',
     'Every editor of a note talks to its one owner': 'ch39-shared-notes.png',
+    'Each new token runs the model again': 'ch40-loop.png',
 }
 
 
@@ -156,6 +157,11 @@ LINKS = {
             ('37 \u00b7 Batch and stream processing', '37-batch-and-stream-processing.md'),
             ('38 \u00b7 Reliability and operations', '38-reliability-and-operations.md'),
             ('39 \u00b7 Leading a design at Google', '39-leading-a-design-at-google.md'),
+        ]
+    ],
+    'part-5-ai-engineering/README.md': [
+        (f'| {name} |', f'| [{name}]({file}) |') for name, file in [
+            ('40 \u00b7 How LLMs work', '40-how-llms-work.md'),
         ]
     ],
 }

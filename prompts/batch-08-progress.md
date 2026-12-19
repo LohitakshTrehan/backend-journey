@@ -18,7 +18,7 @@ The session writing batch 8 (`prompts/batch-08.md`) keeps this file current, so 
 ## Steps
 
 - [x] Sandbox set up, unknowns tried
-- [ ] Chapter 40
+- [x] Chapter 40 (doc, lab, reference, export, ERRATA, CLAUDE.md; Start here waits for the end of the batch)
 - [ ] Chapter 41
 - [ ] Chapter 42
 - [ ] Chapter 43
@@ -26,3 +26,10 @@ The session writing batch 8 (`prompts/batch-08.md`) keeps this file current, so 
 - [ ] Part V page and every index
 - [ ] Reviews (one technical reviewer per chapter, one reading reviewer), fixes, ERRATA
 - [ ] Final report to the owner
+
+## Ids and facts for the rest of the batch
+
+- Doc tabs: Part V `c299ceb3-62ab` (body `114b7cfd-23ed`, order `b5`), Chapter 40 `6fbb8937-cf1b` (body `5fdafe26-1235`, order `b40`); its loop widget `2331b596-3ba2`. Chapters 41 to 44 get orders `b41` to `b44` under Part V.
+- AlgoMaster's AI Engineering course (`https://algomaster.io/learn/ai-engineering/<slug>`) replaced its Generative AI and RAG courses; every lesson loaded on 2026-12-19. Start here's rows 40 to 44 still name the old courses: fix them at the end of the batch.
+- Ollama's log shows the sampler chain and prompt truncation (`truncating input prompt`): Qwen3's overlong prompt is cut silently, Gemma's refused with a 400.
+- Gemini's docs: 3.5 Flash and later ignore temperature, top-p and top-k. Prices on 2026-12-19: 2.5 Flash-Lite $0.10/$0.40, 3.8 Flash $0.75/$3.75 (to $1.50/$7.50 on January 1, 2027), Gemini Embedding 001 $0.15 per million.
