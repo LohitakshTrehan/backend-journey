@@ -51,7 +51,7 @@ The book has 60 chapters in seven parts. Part V, AI engineering, comes after Par
 **Tabs, in order:**
 
 1. Start here: this tab
-2. One tab per part, with its chapters nested under it. Written so far: [Part I · Behind the API](part-1-behind-the-api/README.md) (Chapters 1 to 5), [Part II · Backend toolkit](part-2-backend-toolkit/README.md) (Chapters 6 to 14), [Part III · How systems scale](part-3-how-systems-scale/README.md) (Chapters 15 to 24) and [Part IV · System design](part-4-system-design/README.md) (Chapters 25 to 39).
+2. One tab per part, with its chapters nested under it. Written so far: [Part I · Behind the API](part-1-behind-the-api/README.md) (Chapters 1 to 5), [Part II · Backend toolkit](part-2-backend-toolkit/README.md) (Chapters 6 to 14), [Part III · How systems scale](part-3-how-systems-scale/README.md) (Chapters 15 to 24) and [Part IV · System design](part-4-system-design/README.md) (Chapters 25 to 39), with Part V · AI engineering (Chapters 40 to 44) in progress.
 
 | # | Part | Chapter | Lab | Read alongside | Status |
 | --- | --- | --- | --- | --- | --- |
@@ -94,11 +94,11 @@ The book has 60 chapters in seven parts. Part V, AI engineering, comes after Par
 | 37 | IV | Batch and stream processing | A MapReduce and a stream processor built in Go, then the same jobs in Spark and Flink | DDIA ch. 10, page 399-403 and 414-423, ch. 11, page 465-472 and 476-479, and ch. 12, page 494-498; AlgoMaster System Design: Batch vs Stream Processing, MapReduce, Streaming Engines | Not started |
 | 38 | IV | Reliability and operations | Timeouts, retry budgets, a circuit breaker and bulkheads; an SLO with burn-rate alerts; an outage and its postmortem | DDIA ch. 1, page 6-17, and ch. 8, page 277-287; SRE book: Service Level Objectives, Postmortem Culture; SRE workbook: Alerting on SLOs; AlgoMaster System Design: Circuit Breaker Pattern, Bulkhead Pattern | Not started |
 | 39 | IV | Leading a design at Google | A design-doc kit, a reviewed practice design and timed design drills; then your real cross-stack design doc | DDIA ch. 12, page 490-494 and 516-520; Malte Ubl: Design Docs at Google; AlgoMaster System Design Interviews: Answering Framework, Expectations by Experience Level | Not started |
-| 40 | V | How LLMs work, for engineers | Experiments with tokens, context windows, sampling and images as input | AlgoMaster Generative AI: Foundations | Not started |
-| 41 | V | Calling models from a backend | A streaming endpoint with server-side keys and cost tracking | AlgoMaster Generative AI: Tooling & Frameworks | Not started |
-| 42 | V | Embeddings and vector search | Semantic search over your notes with pgvector, then hybrid search with BM25 | AlgoMaster RAG: Embeddings, Vector Databases | Not started |
-| 43 | V | RAG pipelines | Chunking, retrieval, re-ranking and citations over your own write-ups | AlgoMaster RAG: Retrieval Techniques, Optimization | Not started |
-| 44 | V | Evals | An eval set that scores retrieval recall and answer faithfulness | AlgoMaster RAG: Deployment & Scaling (evaluation) | Not started |
+| 40 | V | How LLMs work, for engineers | A byte-level BPE tokenizer, sampling, a token budget and cost, in Node; then tokens, speed, memory and thinking measured on three local models | AlgoMaster AI Engineering: LLM Tokenization, LLM Decoding, LLM Temperature, Top-p and Top-k | Not started |
+| 41 | V | Calling models from a backend | A route that streams answers about a note: the key on the server, retries, a breaker, cancellation, and a daily budget in Postgres | DDIA ch. 4, page 131-136, and ch. 8, page 281-284; AlgoMaster AI Engineering: Streaming LLM Responses, Rate Limiting and API Management | Not started |
+| 42 | V | Embeddings and vector search | A vectors service on pgvector, fed by events: exact search against HNSW, then hybrid search with BM25 | DDIA ch. 3, page 87-88; AlgoMaster AI Engineering: Embeddings Explained, Vector Databases: ANN Indexes and HNSW | Not started |
+| 43 | V | RAG pipelines | This book and your write-ups as chunks, a cross-encoder re-ranker, no answer without evidence, and answers whose citations are checked | DDIA ch. 11, page 452-454, and ch. 12, page 490-494; AlgoMaster AI Engineering: What Is RAG?, RAG Citations, Grounding and Abstention | Not started |
+| 44 | V | Evals | 53 questions with gold passages: recall, MRR and nDCG, a judge model checked against your labels with Cohen's kappa, a regression gate, and three models compared | DDIA ch. 1, page 13-17; AlgoMaster AI Engineering: RAG Evaluation: Metrics and RAGAS | Not started |
 | 45 | V | Prompting, RAG or fine-tuning? | Compare a prompt, RAG and a small LoRA fine-tune on one task | AlgoMaster Generative AI: Generative Models (fine-tuning) | Not started |
 | 46 | V | Tool use and agents | An agent that calls your notes API | AlgoMaster Generative AI: Tooling & Frameworks | Not started |
 | 47 | V | Shipping AI features | Streaming UX, fallbacks, guardrails and grounding; pitch one for your product | AlgoMaster Generative AI: Ethics & Safety | Not started |
@@ -135,7 +135,7 @@ Labs run on a personal laptop under a personal GitHub account, not on a corp mac
 
 On Linux, use your package manager's packages of the same names.
 
-**The labs repo** is [LohitakshTrehan/backend-journey](https://github.com/LohitakshTrehan/backend-journey). Every starter file and test in the labs is already there: `labs/` for the standalone labs (Chapters 1, 2, 14, 16 to 25, 29 to 31, 33 to 35, 37 and 39), `notes-app/` from Chapter 3 on, and `starters/` for the files each later chapter adds. The book itself is in `book/` as Markdown. Work each chapter on its own branch, write `notes/chNN.md`, then push and open a pull request. Claude pulls it, runs the tests and reviews your code.
+**The labs repo** is [LohitakshTrehan/backend-journey](https://github.com/LohitakshTrehan/backend-journey). Every starter file and test in the labs is already there: `labs/` for the standalone labs (Chapters 1, 2, 14, 16 to 25, 29 to 31, 33 to 35, 37, 39 and 40), `notes-app/` from Chapter 3 on, and `starters/` for the files each later chapter adds. The book itself is in `book/` as Markdown. Work each chapter on its own branch, write `notes/chNN.md`, then push and open a pull request. Claude pulls it, runs the tests and reviews your code.
 
 ## Companions
 

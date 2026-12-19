@@ -22,9 +22,9 @@ The session writing batch 8 (`prompts/batch-08.md`) keeps this file current, so 
 - [x] Chapter 41 (doc, starter, reference, export, ERRATA, CLAUDE.md)
 - [x] Chapter 42 (doc, starter, reference, export, ERRATA, CLAUDE.md)
 - [x] Chapter 43 (doc, starter, reference, export, ERRATA, CLAUDE.md)
-- [ ] Chapter 44
-- [ ] Part V page and every index
-- [ ] Reviews (one technical reviewer per chapter, one reading reviewer), fixes, ERRATA
+- [ ] Chapter 44 (in progress: tab `cf28fc8d-4d23`, body `e05d59b4-9aec`, widget `60b8a42c-029c`; every section filled except the gate and models one, which waits for the sandbox's runs; starter in `starters/ch44/`; reference in the scratchpad's `w44app/`, copied to the reference worktree but not committed)
+- [ ] Part V page and every index (done: Start here's rows 40 to 44, its "Written so far" and labs paragraph, in the doc; not yet exported to `book/` and committed)
+- [ ] Reviews (one technical reviewer per chapter, one reading reviewer), fixes, ERRATA (Chapters 40 and 41's reviewers started; their scratch folders are `review40` and `review41`)
 - [ ] Final report to the owner
 
 ## Ids and facts for the rest of the batch
