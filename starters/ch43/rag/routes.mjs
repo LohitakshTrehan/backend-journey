@@ -12,10 +12,12 @@ import { costMicros, estimateTokens, promptTokens, worstCaseMicros } from '../ai
 import { openStream, pipeEvents, writeEvent, failureResponse } from '../ai/ask.mjs';
 import { selectEvidence, buildRagPrompt, checkCitations } from './answer.mjs';
 
+// The first token may take a while: firstTokenMs is 30 s, not Chapter 41's 10, because a prompt of about
+// 2,000 tokens of sources can take 20 seconds to read on a laptop, and each retry starts reading again.
 export function ragRouter({
   pool, model, retrieve, reranker, minScore = reranker.minScore, top = 5, maxSourceTokens = 2000,
   breaker = createCircuitBreaker({ isFailure: (err) => err?.code !== 'bad_request' }),
-  dailyMicros = DEFAULT_DAILY_MICROS, maxTokens = 500, firstTokenMs = 10_000, idleMs = 15_000, retries = 2, maxWaitMs = 5_000,
+  dailyMicros = DEFAULT_DAILY_MICROS, maxTokens = 500, firstTokenMs = 30_000, idleMs = 15_000, retries = 2, maxWaitMs = 5_000,
   baseMs = 200, capMs = 2_000, random = Math.random, sleep = pause, now = () => new Date(), log = console.log,
 }) {
   const router = express.Router();

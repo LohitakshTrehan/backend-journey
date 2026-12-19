@@ -33,7 +33,7 @@ Two models, one for each side of the lab:
 | Size of a vector | 768, or fewer by Matryoshka | 3,072 by default; 768 is one of the sizes Google recommends |
 | Cost | Nothing per call; your laptop's time | $0.15 per million tokens for `gemini-embedding-001` on 2026-12-19, with a free tier |
 | Pros | Private, free, and nothing leaves the machine | No local compute, and a larger model |
-| Cons | Slower on a laptop: about 4 to 20 texts a second on this book's cloud machine's CPU | Text leaves your machine; on the free tier, Google may use it |
+| Cons | Slower on a laptop: about 4 to 20 texts a second on this book's cloud machine's CPU, fewer the longer they are | Text leaves your machine; on the free tier, Google may use it |
 
 Whichever you choose, every vector in one index must come from the same model and the same prompts. Vectors from two models live in different spaces, and comparing them means nothing. Changing the model means embedding everything again.
 
@@ -81,9 +81,9 @@ The exact answer compares the query with every vector and sorts them. In SQL, th
 
 ## Approximate search: HNSW
 
-Indexes over several dimensions at once aren't new: a map search wants the restaurants inside a box of latitude and longitude, and a spatial index such as an R-tree serves it (Ref: DDIA: chapter 3 page 87-88). Those work for two or three dimensions. With 768, almost every vector is about equally far from any box, so vector indexes give up on exact answers instead. An *approximate nearest neighbor* (ANN) index trades a little accuracy for a lot of speed: it finds most of the true nearest, quickly, by looking at a small fraction of the vectors.
+Indexes over several dimensions at once aren't new: a map search wants the restaurants inside a box of latitude and longitude, and a spatial index such as an R-tree serves it (Ref: DDIA: chapter 3 page 87-88). Those work for two or three dimensions. With 768, they stop helping: in so many dimensions, distances are all much alike, so a search can rule out few parts of the index and ends up reading nearly every vector. Vector indexes give up on exact answers instead. An *approximate nearest neighbor* (ANN) index trades a little accuracy for a lot of speed: it finds most of the true nearest, quickly, by looking at a small fraction of the vectors.
 
-HNSW, for Hierarchical Navigable Small World, is a graph of the vectors in layers. Every vector is in the bottom layer, linked to `m` of its near neighbors; each layer above holds a random, ever smaller share of the vectors, with longer links between them. A search enters at the top, walks greedily toward the query on each layer, and drops to the layer below where it can get no closer, like zooming in on a map. In the bottom layer it keeps a list of `ef_search` candidates, the best it has seen, and stops when none of their neighbors is closer.
+HNSW, for Hierarchical Navigable Small World, is a graph of the vectors in layers. Every vector is in the bottom layer, linked to up to twice `m` of its near neighbors (up to `m` on the layers above); each layer above holds a random, ever smaller share of the vectors, with longer links between them. A search enters at the top, walks greedily toward the query on each layer, and drops to the layer below where it can get no closer, like zooming in on a map. In the bottom layer it keeps a list of `ef_search` candidates, the best it has seen, and stops when none of their neighbors is closer.
 
 ![A search drops through the layers, getting closer at each](../images/ch42-hnsw.png)
 
@@ -113,7 +113,7 @@ Four ways to search, compared:
 
 ### Filtering
 
-The notes app searches one owner's notes, so every query filters on `owner_id`. An index walks the whole graph, though, and the filter throws away other owners' vectors after the index has found them. If the index stops after `ef_search` candidates and most belonged to others, fewer than ten survive. pgvector 1.0 keeps going by default: with *iterative scans*, it fetches more candidates until enough pass the filter, up to 20,000 tuples. On the cloud machine, with the index forced on 20,000 vectors and a filter that kept 1% of them, a search with iterative scans off returned 3 of the 10 rows asked for; with pgvector 1.0's default, all 10. When a filter keeps very few rows, the planner usually skips the vector index altogether and sorts those few exactly.
+The notes app searches one owner's notes, so every query filters on `owner_id`. The HNSW index holds every owner's vectors, though, and the filter throws away other owners' after the index has found them. If the index stops after `ef_search` candidates and most belonged to others, fewer than ten survive. pgvector 1.0 keeps going by default: with *iterative scans*, it fetches more candidates until enough pass the filter, up to 20,000 tuples. On the cloud machine, with the index forced on 20,000 vectors and a filter that kept 1% of them, a search with iterative scans off returned 3 of the 10 rows asked for; with pgvector 1.0's default, all 10. When a filter keeps very few rows, the planner usually skips the vector index altogether and sorts those few exactly.
 
 ## Hybrid search
 
@@ -268,7 +268,7 @@ export async function annSearch(pool, { ownerId, vector, k = 10, efSearch = 40 }
 ```
 
 ```bash
-VECTOR_TESTS=1 node --test --test-name-pattern='Search|ef_search' test/ch42.test.mjs
+VECTOR_TESTS=1 node --test --test-name-pattern='exactSearch|annSearch|ef_search' test/ch42.test.mjs
 ```
 
 The tests load 3,000 vectors, compare `exactSearch` with a brute force in JavaScript, replay each search's transaction with `EXPLAIN` to check which index it used, and measure recall at two settings of `ef_search`.
@@ -295,7 +295,7 @@ DATABASE_URL=postgres://localhost/notes_dev VECTORS_DATABASE_URL=postgres://post
 VECTORS_DATABASE_URL=postgres://postgres:dev@localhost:5442/notes_vectors SEARCH_DATABASE_URL=postgres://localhost/notes_search node vectors/server.mjs
 ```
 
-Then measure exact search against HNSW, first on 50,000 synthetic vectors, then on this book's 1,993 paragraphs, embedded by EmbeddingGemma:
+Then measure exact search against HNSW, first on 50,000 synthetic vectors, then on this book's 1,993 paragraphs, embedded by EmbeddingGemma (100 held out as queries, so 1,893 are stored):
 
 ```bash
 CORPUS=synthetic VECTORS_DATABASE_URL=postgres://postgres:dev@localhost:5442/postgres node vectors/bench.mjs

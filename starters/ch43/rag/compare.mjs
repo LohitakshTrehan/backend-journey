@@ -4,7 +4,7 @@
 // each took; with ANSWER=1, the answer from the cross-encoder's evidence, with its citations checked.
 //
 //   DATABASE_URL=postgres://localhost/notes_dev SEARCH_DATABASE_URL=postgres://localhost/notes_search \
-//   VECTORS_DATABASE_URL=postgres://postgres:dev@localhost:5442/notes_vectors OWNER_EMAIL=ada@example.com \
+//   VECTORS_DATABASE_URL=postgres://postgres:dev@localhost:5442/notes_vectors OWNER_EMAIL=corpus@example.com \
 //   MODEL_PROVIDER=ollama MODEL_NAME=gemma4:e2b-it-q4_K_M ANSWER=1 node rag/compare.mjs
 import { readFile } from 'node:fs/promises';
 import pg from 'pg';
@@ -32,7 +32,7 @@ const short = (title) => {
 };
 
 try {
-  const { rows: [owner] } = await notesPool.query('SELECT id FROM users WHERE email = $1', [process.env.OWNER_EMAIL ?? 'ada@example.com']);
+  const { rows: [owner] } = await notesPool.query('SELECT id FROM users WHERE email = $1', [process.env.OWNER_EMAIL ?? 'corpus@example.com']);
   if (!owner) throw new Error('no such user: set OWNER_EMAIL');
   const retrieve = createRetriever({ searchPool, vectorsPool, embedder: embedderFromEnv(), store: createPgStore(notesPool) });
   let started = performance.now();

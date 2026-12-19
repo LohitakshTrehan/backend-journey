@@ -1,6 +1,6 @@
 # 41 · Calling models from a backend: streaming, retries, cancellation and budgets
 
-A model call is a slow, expensive and sometimes failing request to someone else's server, so it belongs behind your backend: the key stays there, the answer streams through, and every call is retried, cancelled and paid for on purpose. You'll add a route to the notes app that answers a question about a note, streamed to the browser as it's written, through adapters for Ollama and Gemini, within a daily budget for each user.
+A model call is a slow, expensive and sometimes failing request to someone else's server, so it belongs behind your backend: the key stays there, the answer streams through, and every call is retried, canceled and paid for on purpose. You'll add a route to the notes app that answers a question about a note, streamed to the browser as it's written, through adapters for Ollama and Gemini, within a daily budget for each user.
 
 ## You already know the other end
 
@@ -103,11 +103,11 @@ Around every try sits Chapter 38's circuit breaker, with its defaults. When at l
 
 ![No retry once a token has reached the browser](../images/ch41-ask.png)
 
-## Cancelling
+## Canceling
 
 A user who closes the tab, or clicks Stop, doesn't need the rest of the answer. If the server keeps the model running anyway, it spends compute, and with a hosted model money, on words nobody reads. So the route listens for the response closing before it's finished, aborts an `AbortController`, and that controller's signal goes to `fetch`, which closes the connection to the model. Ollama stops when its client goes away. On the cloud machine, a client that left 4 seconds into a long answer made Ollama log `stop: cancel task` and stop at 67 tokens, and one that left while the model was loading made it abort the load. The lab's tests check that the model's side of the connection closed.
 
-A hosted provider may bill for what it generated before it noticed. The lab can't know how much that is, so it charges a cancelled call its prompt and the words that reached the browser, marked `estimated`.
+A hosted provider may bill for what it generated before it noticed. The lab can't know how much that is, so it charges a canceled call its prompt and the words that reached the browser, marked `estimated`.
 
 ## Keeping the key
 
@@ -131,7 +131,7 @@ A budget needs a limit, and a place to enforce it. Four options:
 | Per organization per month | A team's monthly allowance | Matches how companies pay | One heavy user can spend everyone's month |
 | At the provider | A spending cap on the billing account | The last line of defense | Stops every user at once, and only after the money is spent |
 
-The lab's budget works like a card payment's hold in Chapter 34. Before a call starts, `reserve` checks that what the user spent today, plus the most this call can cost, fits under their budget, and records a reservation for that much. The most it can cost is the prompt at one token per byte, since no token stands for less than a byte, plus 8 tokens a message for the chat template, and the whole `maxTokens` answer. When the call ends, `settle` replaces the reservation with the real cost. Each user's budget is a row in `ai_budgets`, made at their first call from `AI_DAILY_BUDGET_MICROS`: changing the variable later changes nothing for a user who has a row, so update the row to try a smaller budget.
+The lab's budget works like a hotel's hold on your card, or Chapter 33's seat holds: the most it can cost is set aside first, and settled when the stay is over. Before a call starts, `reserve` checks that what the user spent today, plus the most this call can cost, fits under their budget, and records a reservation for that much. The most it can cost is the prompt at one token per byte, since no token stands for less than a byte, plus 8 tokens a message for the chat template, and the whole `maxTokens` answer. When the call ends, `settle` replaces the reservation with the real cost. Each user's budget is a row in `ai_budgets`, made at their first call from `AI_DAILY_BUDGET_MICROS`: changing the variable later changes nothing for a user who has a row, so update the row to try a smaller budget.
 
 Two requests from one user at once are Chapter 33's oversell again: both read "spent 0" and both reserve. So `reserve` locks the user's row in `ai_budgets` with `FOR UPDATE` before it reads, and the second request waits until the first has reserved. Budgets reset at midnight UTC, and a refusal is a 429 whose `Retry-After` counts the seconds until then.
 
@@ -447,14 +447,21 @@ await fetch('/auth/login', { method: 'POST', headers: { 'content-type': 'applica
 
 Paste the note's id, ask, and click Stop partway through a second question: `SELECT status, estimated, cost_micros FROM ai_usage` shows it `cancelled`.
 
-To try Gemini instead, make a key in AI Studio, keep it out of your shell history, and start the app with `MODEL_PROVIDER=gemini GEMINI_API_KEY=XXXX`. Ask only about notes with public text: on the free tier, Google may use them.
+To try Gemini instead, make a key in AI Studio. Read it into the shell rather than typing it on a command line, so it stays out of your shell history (`read -rs` shows nothing as you paste), then start the app:
+
+```bash
+read -rs GEMINI_API_KEY && export GEMINI_API_KEY
+AI=true MODEL_PROVIDER=gemini SECURE_COOKIES=false DATABASE_URL=postgres://localhost/notes_dev node server.mjs
+```
+
+Ask only about notes with public text: on the free tier, Google may use them.
 
 ## Break it
 
 1. **Decode each chunk alone.** In `readLines`, call `decoder.decode(chunk)` without `{ stream: true }`. The first test fails: `'h��llo w��rld ����'` instead of `'héllo wörld 🚀'`. Each character split across chunks became two or four replacement characters.
 2. **Read the budget without the lock.** In `reserve`, drop `FOR UPDATE`. The concurrency test fails with `three reservations of 300 fit in 1000, but 8 were made: lock the budget row while you read and decide`.
 3. **Retry without waiting.** In `openStream`, wait only `backoffDelay(attempt, { baseMs, capMs, random })`, without the provider's `Retry-After`. The retry test fails with `1,000 ms asked for, plus jitter spread over at least as long: 0.5 × 1,000`: it waited `[50]`, not `[1500]`.
-4. **Give a cold model too little time.** In `server.mjs`, pass `firstTokenMs: 500` to `askRouter`, run `ollama stop gemma4:e2b-it-q4_K_M` to unload the model, restart the app and ask again with `curl -i -N`. After three tries of half a second each, curl shows `HTTP/1.1 504 Gateway Timeout` and `{"error":{"code":"model_timeout","message":"timed out after 500 ms"}}`, and the call is settled `failed`, at no cost. Put the line back.
+4. **Give a cold model too little time.** In `server.mjs`, pass `firstTokenMs: 500` to `askRouter`, run `ollama stop gemma4:e2b-it-q4_K_M` to unload the model, restart the app and ask again with `curl -i -N`. After three tries of half a second each, curl shows `HTTP/1.1 504 Gateway Timeout` and a body such as `{"error":{"code":"model_timeout","message":"timed out after 500 ms"}}` (the message is your Chapter 38 `withTimeout`'s), and the call is settled `failed`, at no cost. Put the line back.
 
 ## Check
 

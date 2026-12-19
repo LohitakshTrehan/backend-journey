@@ -60,7 +60,7 @@ On this book, as written up to this chapter, plus `notes/`, that gives 2,061 chu
 
 The lab stores each chunk as a note, tagged `corpus`, owned by one user. That reuses everything Part IV built. Creating the notes writes outbox rows (Chapter 26); the relay publishes them; Chapter 35's search service and Chapter 42's vectors service index them. A chunk's id comes from its file and position, so loading the corpus again updates changed chunks and deletes removed ones, and the events carry those changes too. The search and vectors indexes are *derived data*: views of the notes, rebuilt from their log of changes (Ref: DDIA: chapter 12 page 490-494).
 
-The search must also enforce access. Hybrid search filters by owner before ranking, so a user's question can only retrieve their own notes. Enforce permissions in retrieval, before any text reaches the model: once a passage is in the prompt, the answer can repeat it.
+The search must also enforce access. Hybrid search filters by owner in the same query that ranks, so a user's question can only retrieve their own notes. Enforce permissions in retrieval, before any text reaches the model: once a passage is in the prompt, the answer can repeat it.
 
 Retrieval asks hybrid search for 20 candidates, more than the prompt will hold. At this stage, missing the right passage is worse than including weak ones, because nothing later can recover a passage that wasn't retrieved, while a re-ranker can push weak ones down.
 
@@ -75,7 +75,7 @@ A *cross-encoder* reads the question and one passage as a single input, and retu
 | Re-ranker | Example | Pros | Cons |
 | --- | --- | --- | --- |
 | None | Keep hybrid search's fused order | Free and instant | The order of two rankings that never read the question and passage together |
-| Cross-encoder | mxbai-rerank-xsmall-v1, run in Node | Scores each pair; a probability you can put a threshold on; runs locally | A model to download and run: one pass per candidate |
+| Cross-encoder | mxbai-rerank-xsmall-v1, run in Node | Scores each pair; a score from 0 to 1 you can put a threshold on, once it's checked against labels (Chapter 44); runs locally | A model to download and run: one pass per candidate |
 | Model, pointwise | Ask the chat model "Does this passage answer the question? yes or no" for each | Uses a strong model's judgment | A call per passage: 20 calls a question |
 | Model, listwise | One call with every passage: "list the helpful ones, best first" | One call; can compare passages with each other | A long prompt; the reply must be parsed; no calibrated score |
 | A hosted re-ranking API | A cloud provider's rank endpoint | Nothing to run; often strong | Sends your text to a service; costs per call |
@@ -152,9 +152,9 @@ That checks that the citations point somewhere. It can't check that the cited so
 
 ## Streaming it through Chapter 41's route
 
-`POST /ai/ask` takes a question about all your notes, and reuses Chapter 41's machinery unchanged: `reserve` before the call, `openStream` with its retries and breaker, `pipeEvents` for the token events, `settle` at the end. It differs in three places:
+`POST /ai/ask` takes a question about all your notes, and reuses Chapter 41's machinery unchanged: `reserve` before the call, `openStream` with its retries and breaker, `pipeEvents` for the token events, `settle` at the end. Its first token may wait 30 seconds, not 10: a prompt with 2,000 tokens of sources can take 20 seconds to read on a laptop. It differs in three more places:
 
-1. **No evidence, no stream.** Retrieval and re-ranking happen before the reservation, so a question that finds nothing gets a JSON answer and costs no model tokens.
+1. **No evidence, no stream.** Retrieval and re-ranking happen before the reservation, so a question that finds nothing gets a JSON answer and, with the cross-encoder, costs no model tokens. The model re-ranker (`RERANKER=llm`) calls the chat model before the reservation, outside the budget: a production route would reserve for it too.
 2. **A `sources` event after the tokens.** Which sources were cited is known only once the answer is complete, so the route sends the list then, each source marked cited or not, with the numbers that named nothing.
 3. **Mounted beside `/notes/:id/ask`.** `createApp`'s `ai` option takes an Express middleware, and Express accepts an array of them, so `server.mjs` passes `[ask, rag]`. No earlier file changes behavior.
 
@@ -306,7 +306,7 @@ node --test --test-name-pattern='parseRanking|LLM re-ranker' test/ch43.test.mjs
 
 <details><summary>Hint 1: a number on its own</summary>
 
-A regular expression with a lookbehind and a lookahead: digits not preceded by a letter, a digit or a full stop, and not followed by a letter, a digit, or a full stop and a digit. With the `u` flag, `\p{L}` and `\p{N}` match letters and digits in any script.
+A regular expression with a lookbehind and a lookahead: digits not preceded by a letter, a digit or a period, and not followed by a letter, a digit, or a period and a digit. With the `u` flag, `\p{L}` and `\p{N}` match letters and digits in any script.
 
 </details>
 
@@ -398,33 +398,33 @@ const rag = process.env.AI === 'true' && process.env.RAG === 'true'
 
 and pass `ai: rag ? [ai, rag] : ai` to `createApp` in place of `ai`.
 
-Then load this book and your write-ups as your own notes. With the relay, the search service and the vectors service running as in Chapter 42, the events index every chunk. For the first load, the backfill is faster than the vectors service's one embedding at a time:
+Then load this book and your write-ups into an account of their own: sign up `corpus@example.com` like any user, so your own notes stay out of the corpus, and out of any eval that sends passages to a hosted model. With the relay and the search service running as in Chapter 42, the events index every chunk for keyword search. For the first load, stop the vectors service and use the backfill, which is faster than the service's one embedding at a time. When the service starts again, it skips every event the backfill already covered:
 
 ```bash
-DATABASE_URL=postgres://localhost/notes_dev OWNER_EMAIL=ada@example.com node rag/ingest.mjs ../book ../notes
+DATABASE_URL=postgres://localhost/notes_dev OWNER_EMAIL=corpus@example.com node rag/ingest.mjs ../book ../notes
 DATABASE_URL=postgres://localhost/notes_dev VECTORS_DATABASE_URL=postgres://postgres:dev@localhost:5442/notes_vectors node vectors/backfill.mjs
 ```
 
-Use your own email. Write down how many chunks it made, and how long the embedding took on your laptop.
+Write down how many chunks it made, and how long the embedding took on your laptop.
 
 ### Step 6: compare the re-rankers, then ask
 
-With Ollama running `gemma4:e2b` and `embeddinggemma`, run the comparison. The first run downloads the cross-encoder, about 96 MB:
+With Ollama running `gemma4:e2b-it-q4_K_M` and `embeddinggemma`, run the comparison. Both stay loaded while it runs, an exception to one model at a time, so close other apps first. The first run downloads the cross-encoder, about 96 MB with its tokenizer:
 
 ```bash
-DATABASE_URL=postgres://localhost/notes_dev SEARCH_DATABASE_URL=postgres://localhost/notes_search VECTORS_DATABASE_URL=postgres://postgres:dev@localhost:5442/notes_vectors OWNER_EMAIL=ada@example.com MODEL_PROVIDER=ollama MODEL_NAME=gemma4:e2b ANSWER=1 node rag/compare.mjs
+DATABASE_URL=postgres://localhost/notes_dev SEARCH_DATABASE_URL=postgres://localhost/notes_search VECTORS_DATABASE_URL=postgres://postgres:dev@localhost:5442/notes_vectors OWNER_EMAIL=corpus@example.com MODEL_PROVIDER=ollama MODEL_NAME=gemma4:e2b-it-q4_K_M ANSWER=1 node rag/compare.mjs
 ```
 
 For each question it prints the top three by hybrid search alone, by the cross-encoder and by the model as re-ranker, with each one's time, then the answer from the cross-encoder's evidence and its citations. The last table lists each question's best cross-encoder score: look at where the three questions about something else fall, and whether 0.1, the default, separates them from the rest on your corpus.
 
-Then ask through the route, as the browser would. Sign in from the app's page, then, in its DevTools console:
+Then ask through the route, as the browser would. Sign in as `corpus@example.com` from the app's page, then, in its DevTools console:
 
 ```js
 const res = await fetch('/ai/ask', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ question: 'What is a fencing token?' }) });
 console.log(await res.text());
 ```
 
-with the server started with `AI=true RAG=true MODEL_PROVIDER=ollama MODEL_NAME=gemma4:e2b`, plus the search and vectors databases' URLs. Ask one question about something else, and see the `no_evidence` answer. In the sandbox, "What is a fencing token?" took about 12 seconds on the CPU and read 1,519 tokens; its `sources` event listed five sources and marked two of them cited. "What is the capital of Australia?" got `no_evidence`, with a best score of 0.038, and spent nothing.
+with the server started with `AI=true RAG=true MODEL_PROVIDER=ollama MODEL_NAME=gemma4:e2b-it-q4_K_M`, plus the search and vectors databases' URLs. Ask one question about something else, and see the `no_evidence` answer. In the sandbox, "What is a fencing token?" took about 12 seconds on the CPU and read 1,519 tokens; its `sources` event listed five sources and marked two of them cited. "What is the capital of Australia?" got `no_evidence`, with a best score of 0.038, and spent nothing. On your corpus it may not: this chapter now quotes that question, so search finds the sentence. Chapter 44 picks off-topic questions the book never quotes.
 
 ## Break it
 
@@ -476,7 +476,7 @@ The threshold is free, exact and testable, and it can't be argued out of its dec
 
 ## Hard problems
 
-**1. Contextual retrieval.** Before indexing, have `gemma4:e2b` write one sentence of context for each chunk, from its heading path and its document, and prepend it to the chunk's text. Done when your write-up compares the top 3 for the eleven questions before and after, says how long contextualizing the whole book took, and says whether you'd keep it.
+**1. Contextual retrieval.** Before indexing, have `gemma4:e2b-it-q4_K_M` write one sentence of context for each chunk, from its heading path and its document, and prepend it to the chunk's text. Done when your write-up compares the top 3 for the eleven questions before and after, says how long contextualizing the whole book took, and says whether you'd keep it.
 
 <details><summary>Answer</summary>
 
@@ -492,7 +492,7 @@ The route's request takes `history`, the earlier questions and answers, kept sho
 
 </details>
 
-**3. Indirect prompt injection, measured.** In a test account, add a note written to hijack answers: text inside it that tells the model to ignore the question and reply with something else. Ask questions that retrieve it, and record what `gemma4:e2b` does. Then remove one defense at a time (the escaping, the system rule) and record again. Done when your write-up lists each attempt, what the model did, and which defense mattered. Never try this on systems at work.
+**3. Indirect prompt injection, measured.** In a test account, add a note written to hijack answers: text inside it that tells the model to ignore the question and reply with something else. Ask questions that retrieve it, and record what `gemma4:e2b-it-q4_K_M` does. Then remove one defense at a time (the escaping, the system rule) and record again. Done when your write-up lists each attempt, what the model did, and which defense mattered. Never try this on systems at work.
 
 <details><summary>Answer</summary>
 

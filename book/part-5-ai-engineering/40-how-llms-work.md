@@ -14,7 +14,7 @@ Every AI feature you've shipped in a browser sat on top of the pieces this chapt
 | `Math.random()`, and a seeded generator in a test | Sampling: a random choice among likely tokens, repeatable with a seed |
 | A bundle's size, and a smaller one after minifying | A model's weights in bytes, and a smaller copy after quantizing them to 4 bits |
 | Time to first byte, then download time | Time to read the prompt, then time per token written |
-| A price per API request | A price per million tokens, with output dearer than input |
+| A price per API request | A price per million tokens, with output costing more than input |
 
 ## One loop: read, score, pick, repeat
 
@@ -74,9 +74,9 @@ Some models can *think*: they were trained to write their reasoning before the a
 
 ## The context window
 
-The context window is the most tokens a model can read at once: the system message, the conversation, any documents, and the answer it's writing. Gemma 4 E2B and E4B allow 128K tokens, Qwen3 4B 256K by Ollama's listing (its configuration file gives 40,960 native positions, stretched further with a scaling method), and EmbeddingGemma, Chapter 42's model, 2K.
+The context window is the most tokens a model can read at once: the system message, the conversation, any documents, and the answer it's writing. Gemma 4 E2B and E4B allow 128K tokens, Qwen3 4B 256K by Ollama's listing, and EmbeddingGemma, Chapter 42's model, 2K.
 
-The window you get is smaller than the model's limit unless you ask. Ollama loads 4,096 tokens by default on a machine with under 24 GiB of GPU memory, which includes a 16 GB Mac, because the KV cache for 128K tokens takes gigabytes. On the cloud machine, Ollama 0.40 refused a 6,852-token prompt outright: `400 the prompt is longer than the context length currently available to the model`. With `num_ctx: 8192` in the options, the same prompt was answered. The same Ollama treated Qwen3 4B differently: it cut the prompt to 2,050 tokens, the first 4 and the last 2,046, logged a warning on the server, and answered without the fact at the start. So check what your server does with a prompt that's too long, and check the token count it reports.
+The window you get is smaller than the model's limit unless you ask. Ollama loads 4,096 tokens by default on a machine with under 24 GiB of GPU memory, which includes a 16 GB Mac, because the KV cache for 128K tokens takes gigabytes. On the cloud machine, Ollama 0.40 refused a 6,852-token prompt outright: `400 the prompt is longer than the context length currently available to the model`. With `num_ctx: 8192` in the options, the same prompt was answered. The same Ollama treated Qwen3 4B differently: it cut the prompt to 2,050 tokens, the first 4 and the last 2,046, which left about half the window for the answer, logged a warning on the server, and answered without the fact at the start. So check what your server does with a prompt that's too long, and check the token count it reports.
 
 A long window is expensive even when it fits. Every request pays for every token in it, prefill takes longer, and the KV cache takes memory. So applications keep the window small on purpose. Four ways to handle a conversation that outgrows it:
 
@@ -112,7 +112,7 @@ The model's scores become probabilities through *softmax*: raise e to each score
 | Top-p (nucleus) | Keeps the smallest set of likeliest tokens whose probabilities add up to p | p = 0.95 | Adapts: one token when the model is sure, many when it isn't | Needs a sort of the vocabulary every step |
 | Seed | Fixes the random draws | `seed: 42` | The same prompt and settings repeat their answer | Only on the same software and hardware |
 
-Engines apply these in different orders, and the order changes the result. llama.cpp, the engine Ollama runs this chapter's GGUF models on, applies top-k and top-p first and temperature last, so temperature reshapes only the tokens that survived. Hugging Face's transformers library applies temperature first, so a high temperature lets more tokens into the top-p set. The lab follows llama.cpp, and Ollama's server log confirms the order, printing each request's chain as `top-k -> ?typical -> top-p -> ?min-p -> ?xtc -> temp-ext`.
+Engines apply these in different orders, and the order changes the result. llama.cpp, the engine Ollama runs this chapter's models on, applies top-k and top-p first and temperature last, so temperature reshapes only the tokens that survived. Hugging Face's transformers library applies temperature first, so a high temperature lets more tokens into the top-p set. The lab follows llama.cpp, and Ollama's server log confirms the order, printing each request's chain as `top-k -> ?typical -> top-p -> ?min-p -> ?xtc -> temp-ext`.
 
 Gemma 4's model card recommends temperature 1.0 with top-p 0.95 and top-k 64. For answers that must be the same each time, such as a classifier or Chapter 44's grader, use temperature 0. Even then, a hosted model can vary slightly, because the order of floating-point additions changes with how requests are batched together on the server.
 
@@ -126,14 +126,14 @@ A model's memory is mostly its weights: parameters times bytes per parameter. Mo
 
 Ollama's listing gives the sizes that matter on a 16 GB laptop:
 
-| Model | Download | In memory | Window | Input |
-| --- | --- | --- | --- | --- |
-| `gemma4:e2b-it-q4_K_M`, the main model | 4.6 GB | about 7.5 GB | 128K | Text, images |
-| `gemma4:e4b-it-q4_K_M`, for comparison | 6.6 GB | about 9.5 GB | 128K | Text, images |
-| `qwen3:4b`, for comparison | 2.5 GB |  | 256K | Text |
-| `embeddinggemma`, Chapter 42 | 622 MB |  | 2K | Text |
+| Model | Download | Window | Input |
+| --- | --- | --- | --- |
+| `gemma4:e2b-it-q4_K_M`, the main model | 4.6 GB | 128K | Text, images |
+| `gemma4:e4b-it-q4_K_M`, for comparison | 6.6 GB | 128K | Text, images |
+| `qwen3:4b`, for comparison | 2.5 GB | 256K | Text |
+| `embeddinggemma`, Chapter 42 | 622 MB | 2K | Text |
 
-The sizes are for the 4-bit GGUF files that llama.cpp runs, which is why the book names Gemma 4 by its full tags. On Apple silicon, Ollama 0.40 serves the short names, `gemma4:e2b` and `gemma4:e4b`, from another engine, MLX: their downloads are 7.5 and 9.5 GB, and its sampler applies temperature before top-p. The full tags get the same files on every machine: the ones this chapter measured.
+The sizes are for GGUF files, the one-file format llama.cpp loads (weights and settings together), here with weights at 4 bits, which is why the book names Gemma 4 by its full tags. On Apple silicon, Ollama 0.40 serves the short names, `gemma4:e2b` and `gemma4:e4b`, from another engine, MLX: their downloads are 7.5 and 9.5 GB, and its sampler applies temperature before top-p. The full tags get the same files on every machine: the ones this chapter measured. A loaded model needs more memory than its download, for the KV cache and working buffers: the lab's experiments measure it.
 
 Decode reads every weight once per token, so a rough ceiling on writing speed is memory bandwidth divided by the bytes read per token. An M1's memory moves about 68 GB a second. E2B's layers hold roughly 1.5 GB at 4 bits, so it can't write much more than about 45 tokens a second. Real speeds are lower: roughly 15 to 25 tokens a second for E2B, 12 to 20 for Qwen3 4B and 10 to 18 for E4B, all approximate. Published figures for the M1 disagree widely, which is why you'll measure your own. Reading a prompt is faster per token but adds up: roughly 5 to 20 seconds for 2,000 tokens, so a question with retrieved documents takes 15 to 40 seconds to answer on a laptop.
 
@@ -150,11 +150,12 @@ Hosted models charge per million tokens, and output costs more than input, often
 | Model | Input, per million tokens | Output, per million tokens |
 | --- | --- | --- |
 | `gemini-2.5-flash-lite` | $0.10 | $0.40 |
+| `gemini-3.1-flash-lite` | $0.25 | $1.50 |
 | `gemini-3.8-flash` | $0.75 ($1.50 from January 1, 2027) | $3.75 ($7.50 from January 1, 2027) |
 
 A question answered from documents might send 2,000 tokens and get 300 back. With Flash-Lite that's 2,000 × $0.10 / 1,000,000 + 300 × $0.40 / 1,000,000 = $0.00032; a million such answers cost $320. With Gemini 3.8 Flash at today's price, $2,625. Cached input, a long prefix the provider has kept from an earlier call, is billed at a lower price, which is why the lab's `costMicros` takes it apart.
 
-Like Chapter 34's ledger, the lab keeps money in whole units: micro-dollars, millionths of a dollar. Prices per million tokens times token counts, divided by a million, rounded up once at the end, so a bill is never undercounted.
+Like Chapter 34's ledger, the lab keeps money in whole units: micro-dollars, millionths of a dollar. A cost is the price per million tokens times the token count, divided by a million and rounded up once at the end, so a bill is never undercounted.
 
 Local models have no bill, but cost time and the laptop's attention, and they're much smaller than the hosted ones. Gemini's free tier costs nothing, and in return Google may use your prompts to improve its products, with people reading some of them. So in Part V, only public text, such as this book, goes to Gemini's free tier.
 

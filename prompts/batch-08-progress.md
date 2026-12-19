@@ -12,7 +12,7 @@ The session writing batch 8 (`prompts/batch-08.md`) keeps this file current, so 
 ## Checked in the sandbox on 2026-12-19
 
 - Ollama 0.40.24 serves `gemma4:e2b` (Q4_K_M, about 6.5 tokens a second on the sandbox's 4 CPU cores) and `embeddinggemma` (768 dimensions, vectors already of length 1). `/api/generate` returns `prompt_eval_count`, `eval_count`, `eval_duration` and, with `logprobs: true` and `top_logprobs`, each token's log probability and alternatives; `/api/ps` lists loaded models.
-- pgvector: `mirror.gcr.io/pgvector/pgvector:pg16`, tagged `pgvector/pgvector:pg16`, runs extension version 1.0.0 on port 5442.
+- pgvector: `mirror.gcr.io/pgvector/pgvector:pg16`, tagged `pgvector/pgvector:pg16`, runs extension version 1.0.0 on port 5442. The book now pins `pgvector/pgvector:1.0.0-pg16`.
 - transformers.js 4.3.2 runs cross-encoders in Node: `mixedbread-ai/mxbai-rerank-xsmall-v1` (8-bit, about 96 MB, ranked a 3-document check correctly) and `Xenova/ms-marco-MiniLM-L-6-v2` (8-bit, about 24 MB, put the right document second). Downloads from huggingface.co need `NODE_USE_ENV_PROXY=1` in the sandbox.
 
 ## Steps
@@ -22,9 +22,9 @@ The session writing batch 8 (`prompts/batch-08.md`) keeps this file current, so 
 - [x] Chapter 41 (doc, starter, reference, export, ERRATA, CLAUDE.md)
 - [x] Chapter 42 (doc, starter, reference, export, ERRATA, CLAUDE.md)
 - [x] Chapter 43 (doc, starter, reference, export, ERRATA, CLAUDE.md)
-- [ ] Chapter 44 (in progress: tab `cf28fc8d-4d23`, body `e05d59b4-9aec`, widget `60b8a42c-029c`; every section filled except the gate and models one, which waits for the sandbox's runs; starter in `starters/ch44/`; reference in the scratchpad's `w44app/`, copied to the reference worktree but not committed)
+- [ ] Chapter 44 (in progress: tab `cf28fc8d-4d23`, body `e05d59b4-9aec`, widget `60b8a42c-029c`; every section filled except the gate and models one (pending block `m7ag7wnht1n.516`), which waits for the Qwen3 comparison run; retrieval now scored per gold passage (`goldIndex` maps chunk to passage), and the sandbox's earlier runs were rescored from their records; starter in `starters/ch44/`; reference in the scratchpad's `w44app/`, copied to the reference worktree but not committed)
 - [ ] Part V page and every index (done: Start here's rows 40 to 44, its "Written so far" and labs paragraph, in the doc; not yet exported to `book/` and committed)
-- [ ] Reviews (one technical reviewer per chapter, one reading reviewer), fixes, ERRATA (Chapters 40 and 41's reviewers started; their scratch folders are `review40` and `review41`)
+- [ ] Reviews (one technical reviewer per chapter, one reading reviewer), fixes, ERRATA: Chapters 40 and 41 reviewed and fixed (committed); the reading review's findings fixed in the doc for the Part V page and Chapters 40 to 44, and exported, not yet committed (ERRATA row written); Chapter 44's technical reviewer started (`review44`); Chapters 42 and 43's reviewers still to start
 - [ ] Final report to the owner
 
 ## Ids and facts for the rest of the batch

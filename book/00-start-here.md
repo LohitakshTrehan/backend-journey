@@ -129,7 +129,7 @@ Labs run on a personal laptop under a personal GitHub account, not on a corp mac
 | k6 | Chapter 12 | `brew install k6` |
 | Go 1.25 or later | Chapter 15 | `brew install go` |
 | Java 21, Graphviz, gnuplot (for Gossip Glomers) | Chapter 19 (Hard problems; labs from Chapter 22) | `brew install openjdk@21 graphviz gnuplot && brew link --force openjdk@21` |
-| Postgres with pgvector | Chapter 42 | `docker run -d -p 5442:5432 -e POSTGRES_PASSWORD=dev pgvector/pgvector:pg16` |
+| Postgres with pgvector | Chapter 42 | `docker run -d -p 5442:5432 -e POSTGRES_PASSWORD=dev pgvector/pgvector:1.0.0-pg16` |
 | Python 3.12 and uv | Chapter 45 and Part VI | `brew install python@3.12 uv` |
 | A free GPU (Google Colab) | Chapters 45, 52 and 53 | Nothing to install; open [colab.research.google.com](https://colab.research.google.com) |
 

@@ -2,7 +2,10 @@
 // 26's events carry every chunk to the search and vectors services. Run it again after the files
 // change: it creates new chunks, updates changed ones and deletes those that are gone.
 //
-//   DATABASE_URL=postgres://localhost/notes_dev OWNER_EMAIL=ada@example.com node rag/ingest.mjs ../book ../notes
+//   DATABASE_URL=postgres://localhost/notes_dev OWNER_EMAIL=corpus@example.com node rag/ingest.mjs ../book ../notes
+//
+// Give the corpus an account of its own (sign up corpus@example.com like any user): it keeps your own
+// notes out of the corpus, and out of any eval that sends passages to a hosted model.
 //
 // The chunks are notes tagged `corpus`; a chunk's id comes from its file and position, so the same chunk
 // keeps its id from one run to the next, and its title is its heading path, as a citation shows it.
@@ -86,8 +89,8 @@ if (import.meta.filename === process.argv[1]) {
   const { createPgStore } = await import('../store-pg.mjs');
   const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL ?? 'postgres://localhost/notes_dev' });
   try {
-    const { rows: [owner] } = await pool.query('SELECT id FROM users WHERE email = $1', [process.env.OWNER_EMAIL ?? 'ada@example.com']);
-    if (!owner) throw new Error(`no user with the email ${process.env.OWNER_EMAIL ?? 'ada@example.com'}: sign up first`);
+    const { rows: [owner] } = await pool.query('SELECT id FROM users WHERE email = $1', [process.env.OWNER_EMAIL ?? 'corpus@example.com']);
+    if (!owner) throw new Error(`no user with the email ${process.env.OWNER_EMAIL ?? 'corpus@example.com'}: sign up first`);
     const folders = process.argv.slice(2);
     if (folders.length === 0) throw new Error('name the folders to load, such as ../book ../notes');
     const store = createPgStore(pool, { outbox: true });
