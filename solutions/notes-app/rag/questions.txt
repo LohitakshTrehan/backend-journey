@@ -1,0 +1,11 @@
+How does the outbox make sure an event is published even if the app crashes right after saving a note?
+Why does the sign-in limit use a sliding window while requests use a token bucket?
+What does ef_search change in an HNSW index?
+How do I make a POST request safe to retry?
+What happens to the model's stream when the browser goes away?
+Which anomaly lets two doctors both go off call at once?
+What is a fencing token, and why does a lease need one?
+Why are prices kept in whole cents rather than as decimals?
+What is the capital of Australia?
+How do I bake sourdough bread?
+Who won the 2022 football World Cup?
