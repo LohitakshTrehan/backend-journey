@@ -3,6 +3,22 @@
 // and the words its title must name. They're public and made up, so they can go to any model.
 export const TAGS = ['work', 'health', 'family', 'finance', 'travel', 'home', 'errands', 'learning', 'ideas', 'urgent'];
 
+// What each tag is for, as the user would describe it: the generator's own rules (TOPICS, below), in
+// words a model can follow. Without them, which tags "fit" is a guess: a teacher that guessed tagged a
+// note urgent whenever it had a deadline.
+export const TAG_ABOUT = {
+  work: 'your job, such as reviews, design docs and on-call',
+  health: "doctors, the dentist, the gym, and a pet's visits to the vet",
+  family: "family members, birthdays, children's school, and pets, the vet included",
+  finance: 'money, such as bills, rent, tax and insurance',
+  travel: 'trips, such as trains, flights and hotels, and passports, renewals included',
+  home: 'the home, such as rent and repairs',
+  errands: 'chores and shopping, such as groceries, car service, dry cleaning and passport renewal or photos',
+  learning: 'courses, reading and book club',
+  ideas: 'ideas for later',
+  urgent: "only when the note itself says it's urgent or ASAP",
+};
+
 // mulberry32, as Chapter 40's seededRandom: the same seed gives the same notes on every machine.
 export function seededRandom(seed) {
   let a = seed >>> 0;
