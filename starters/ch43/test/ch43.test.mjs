@@ -202,6 +202,12 @@ after(async () => {
 beforeEach(() => fake?.reset());
 
 const ollama = () => createOllamaModel({ url: fake.url, model: 'fake-e2b', price: PRICE });
+// A model that counts the streams closed: a stream read to its done event is still open (its generator
+// waits at that event, holding the response body) until the route closes it.
+function counting(model) {
+  const closed = { count: 0 };
+  return { closed, model: { ...model, async *stream(args) { try { yield* model.stream(args); } finally { closed.count++; } } } };
+}
 const passage = (title, text, extra = {}) => ({ noteId: uuidFrom(title), title, text, ...extra });
 
 test('the LLM re-ranker keeps the passages the model listed, in its order, and the prompt escapes them', T, async () => {
@@ -308,7 +314,8 @@ async function settledRow(columns = 'user_id, status, cost_micros, estimated') {
 test('POST /ai/ask streams an answer from the evidence, then the sources it cited and the numbers it made up', T, async () => {
   const asked = [];
   const passages = [passage('Groceries', 'Milk and bread.'), passage('Trip to Lisbon', 'Flight TP 1351 leaves at 07:40 on 3 May.'), passage('Hotel', 'Casa do Rio, 4 nights.')];
-  const base = await startApp({ retrieve: async (q) => { asked.push(q); return passages; }, reranker: fixedReranker({ 'Trip to Lisbon': 0.9, Hotel: 0.6, Groceries: 0.05 }) });
+  const { model, closed } = counting(ollama());
+  const base = await startApp({ model, retrieve: async (q) => { asked.push(q); return passages; }, reranker: fixedReranker({ 'Trip to Lisbon': 0.9, Hotel: 0.6, Groceries: 0.05 }) });
   assert.equal((await askAll(base, '  ')).status, 400);
 
   fake.next({ kind: 'ok', tokens: ['It leaves at 07:40 [1].', ' You stay at Casa do Rio [2, 4].'], usage: { input: 120, output: 20 } });
@@ -333,6 +340,8 @@ test('POST /ai/ask streams an answer from the evidence, then the sources it cite
   assert.match(sent[1].content, /^<sources>\n\[1\] Trip to Lisbon\nFlight TP 1351/);
   const usage = await settledRow('status, cost_micros, input_tokens, output_tokens');
   assert.deepEqual(usage, { status: 'done', cost_micros: '160', input_tokens: 120, output_tokens: 20 }, 'settled as Chapter 41 settles a call');
+  for (let i = 0; i < 100 && closed.count === 0; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(closed.count, 1, "the route closes the model's stream after its done event, so the model's response body is released");
 
   const ask = await fetch(`${base}/notes/${uuidFrom('nothing')}/ask`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ question: 'hi' }) });
   assert.equal(ask.status, 404, "Chapter 41's route is still there, beside this one");
@@ -464,7 +473,7 @@ test('ingested chunks reach hybrid search through the events, under their headin
     await migrateVectors(vectorsPool);
     const bus = createMemoryBus({ log: () => {} });
     const relay = createPollingRelay({ pool, bus, log: () => {} });
-    const embedder = createFakeEmbedder({ synonyms: { nightly: 'backup', snapshot: 'backup' } });
+    const embedder = createFakeEmbedder({ synonyms: { nightly: 'backup', snapshot: 'backup', stripy: 'zebra', marsupial: 'quokka' } });
     const sync = async () => {
       while ((await relay.runOnce()) > 0);
       const a = await bus.subscribe({ group: 'search', handler: (e) => applySearchEvent(searchPool, e) });
@@ -501,6 +510,20 @@ test('ingested chunks reach hybrid search through the events, under their headin
     await sync();
     const [longNote] = await retrieve({ ownerId: ADA.id, q: 'longword needle' });
     assert.ok(longNote.title === 'Long note' && Buffer.byteLength(longNote.text) <= 3004 && longNote.text.endsWith('longword ...'), 'a long note is cut to its first 3,000 bytes');
+    for (let i = 0; i < 21; i++) await store.create({ title: `Filler ${i}`, body: `filler note number ${i}`, tags: [], ownerId: ADA.id });
+    await sync();
+    assert.equal((await createRetriever({ searchPool, vectorsPool, embedder, store })({ ownerId: ADA.id, q: 'filler note' })).length, 20, 'twenty candidates by default');
+    assert.equal((await retrieve({ ownerId: ADA.id, q: 'filler note' })).length, 5, 'or as many as asked for');
+    // Fusion needs each list deeper than the cut: a note second in both lists beats a note first in one.
+    const both = await store.create({ title: 'Trip notes', body: 'zebra quokka walk park river hill', tags: [], ownerId: BOB.id });
+    await store.create({ title: 'Animals', body: 'zebras quokkas zebras quokkas', tags: [], ownerId: BOB.id }); // first by keyword only
+    await store.create({ title: 'Stripy', body: 'stripy marsupial', tags: [], ownerId: BOB.id }); // first by meaning only
+    await store.create({ title: 'Pebble', body: 'stripy pebble', tags: [], ownerId: BOB.id });
+    await sync();
+    const [best] = await createRetriever({ searchPool, vectorsPool, embedder, store, candidates: 1 })({ ownerId: BOB.id, q: 'zebra quokka' });
+    assert.equal(best?.title, 'Trip notes', 'each search looks at 50 candidates or more, so fusion sees past the cut');
+    assert.deepEqual([best.keywordRank, best.semanticRank], [2, 2]);
+    assert.equal(best.noteId, both.id);
   } finally {
     await searchPool.end();
     await vectorsPool.end();
