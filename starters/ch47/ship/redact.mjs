@@ -31,12 +31,14 @@ export const KINDS = [
   // stays out of the match, so the Luhn check sees the card alone.
   { type: 'CARD', pattern: /\b(?:\d{4}[ -]){3}\d{4}\b|\b\d{4}[ -]\d{6}[ -]\d{5}\b|\b\d{13,19}\b/g, check: (m) => luhnValid(m.replace(/[ -]/g, '')) },
   { type: 'SSN', pattern: /\b\d{3}([- ])\d{2}\1\d{4}\b/g },
-  // IPv4, and IPv6 in full (eight groups) or shortened with "::".
-  { type: 'IP', pattern: /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b|(?<![\w:])(?:(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}:){1,7}:(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?|::(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?)(?![\w:])/gi },
+  // IPv4; IPv6 with an IPv4 address at its end (::ffff:203.0.113.7, whose IPv6 part alone would leave
+  // .0.113.7 behind); and IPv6 in full (eight groups) or shortened with "::".
+  { type: 'IP', pattern: /(?<![\w:])(?:[0-9a-f]{0,4}:){2,6}(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b|\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b|(?<![\w:])(?:(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}:){1,7}:(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?|::(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?)(?![\w:]|\.\d)/gi },
   // A phone number in a shape people write one: with a + and a country code, as (415) 555-0132, as
   // 415-555-0132, 415.555.0132 or 415 555 0132, or a national number starting with 0, as 020 7946
-  // 0958. A bare run of digits is too often an id, a timestamp or a count to call a phone number.
-  { type: 'PHONE', pattern: /(?<![\w+])(?:\+\d{1,3}(?:[ .-]?\(?\d{1,4}\)?){2,5}|\(\d{3}\)\s?\d{3}[-.]\d{4}|\d{3}[-. ]\d{3}[-. ]\d{4}|0\d{2,4}[ -]\d{3,4}[ -]?\d{3,4})(?!\w|\.\d)/g, check: (m) => { const n = m.replace(/\D/g, '').length; return n >= 9 && n <= 15 && !/\d{4}-\d{2}-\d{2}/.test(m); } },
+  // 0958. A bare run of digits is too often an id, a timestamp or a count to call a phone number, and
+  // so is a match inside a list of numbers (200 400 600 800 1000 1100).
+  { type: 'PHONE', pattern: /(?<![\w+]|\d[ .-])(?:\+\d{1,3}(?:[ .-]?\(?\d{1,4}\)?){2,5}|\(\d{3}\)\s?\d{3}[-.]\d{4}|\d{3}[-. ]\d{3}[-. ]\d{4}|0\d{2,4}[ -]\d{3,4}[ -]?\d{3,4})(?!\w|[ .-]\d)/g, check: (m) => { const n = m.replace(/\D/g, '').length; return n >= 9 && n <= 15 && !/\d{4}-\d{2}-\d{2}/.test(m); } },
 ];
 
 // Replaces each piece of personal data in text with a placeholder, [TYPE_n], numbered per type in
