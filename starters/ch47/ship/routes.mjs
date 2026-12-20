@@ -75,7 +75,7 @@ export function shipRouter({
   pool, store, retrieve, keywordRetrieve = null, reranker, chain, flags, suggestModel = null, suggestBreaker = null, suggestMs = 60_000,
   answerFlag = 'ask-notes', suggestFlag = 'suggest-fields',
   minScore = reranker?.minScore ?? 0.1, top = 5, maxSourceTokens = 2000, dailyMicros = DEFAULT_DAILY_MICROS, maxTokens = 500,
-  firstTokenMs = 30_000, idleMs = 15_000, rerankMs = 30_000, allowedHosts = [], baseMs = 200, capMs = 2_000, random = Math.random, sleep = pause,
+  retrieveMs = 10_000, firstTokenMs = 30_000, idleMs = 15_000, rerankMs = 30_000, allowedHosts = [], baseMs = 200, capMs = 2_000, random = Math.random, sleep = pause,
   now = () => new Date(), log = console.log,
 }) {
   const router = express.Router();
@@ -89,8 +89,8 @@ export function shipRouter({
   };
 
   // The question, checked, and the evidence for it: retrieved (by keywords alone if the hybrid search
-  // fails), re-ranked, screened, then chosen. Resolves to null when it has already answered (a bad
-  // question, a failed re-rank, a browser gone).
+  // fails or takes longer than retrieveMs), re-ranked, screened, then chosen. Resolves to null when it
+  // has already answered (a bad question, a failed re-rank, a browser gone).
   async function evidence(req, res, signal) {
     const question = typeof req.body?.question === 'string' ? req.body.question.trim() : '';
     if (question.length < 1 || question.length > 500) {
@@ -99,8 +99,10 @@ export function shipRouter({
     }
     let passages;
     try {
-      passages = await retrieve({ ownerId: req.user.id, q: question });
+      // A deadline: an embedding model that hangs, rather than refusing, would hold the question here.
+      passages = await withTimeout((s) => retrieve({ ownerId: req.user.id, q: question, signal: s }), retrieveMs, { signal });
     } catch (err) {
+      if (signal.aborted) return null;
       if (!keywordRetrieve) throw err;
       log(`hybrid search failed, searching by keywords alone: ${err.message}`);
       passages = await keywordRetrieve({ ownerId: req.user.id, q: question });
