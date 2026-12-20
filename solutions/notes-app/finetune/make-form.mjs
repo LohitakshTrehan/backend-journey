@@ -71,7 +71,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
   }
   const model = modelFor();
   const todo = [...sets.train, ...sets.valid].filter((n) => !labeled.has(n.id));
-  console.log(`${todo.length} notes for ${model.name} to label`);
+  console.log(todo.length ? `${todo.length} notes for ${model.name} to label` : `every note is labeled already, in ${path.relative(process.cwd(), labelsFile)}`);
   let next = 0;
   let finished = 0;
   const worker = async () => {
