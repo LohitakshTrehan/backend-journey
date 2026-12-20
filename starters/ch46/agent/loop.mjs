@@ -27,6 +27,17 @@ export function agentPrompt(messages, tools) {
   return { system: `${AGENT_SYSTEM}\n${JSON.stringify(tools.map(({ name, description, parameters }) => ({ name, description, parameters })))}`, messages: messages.map((m) => ({ role: m.role, content: text(m) })) };
 }
 
+// Whether a call waits for the user: a call to a write tool whose arguments pass checkArgs. A call that
+// fails its schema, or names no tool, needs no approval: it runs, fails, and the model hears why.
+export function needsApproval(call, tools) {
+  const tool = toolNamed(call.name, tools);
+  return Boolean(tool?.write) && checkArgs(tool.parameters, call.arguments).length === 0;
+}
+
+// The key that makes an approved call safe to run twice (create_note's id comes from it): the run, the
+// step the reply came from, and the call's id, which a model may repeat from one reply to the next.
+export const approvalKey = (run, call) => `${run.id}:${run.steps}:${call.id}`;
+
 const failed = (run, reason, error) => Object.assign(run, { status: 'stopped', stopReason: reason, pending: null, error: error?.message ?? null });
 
 // Runs the agent from where `run` stands, changing it in place, until the model answers ('done', with
@@ -39,17 +50,18 @@ const failed = (run, reason, error) => Object.assign(run, { status: 'stopped', s
 //  3. Call model.chat({ system: AGENT_SYSTEM, messages: run.messages, tools, maxTokens, signal })
 //     through withTimeout(..., callMs, { signal }) (tools are toolbox.tools). Add 1 to run.steps, and
 //     settle the reservation: budget.settle(id, { status: 'done', usage, costMicros }) with the call's
-//     cost, or { status: 'failed', usage: {}, costMicros: 0, error } if it failed. trace({ kind: 'model',
+//     cost, or { status: 'failed', usage: {}, costMicros: 0, error } if it failed ('cancelled' if signal
+//     aborted: the browser left). trace({ kind: 'model',
 //     name: model.name, input: { messages: <how many> }, output: { text, toolCalls } (or { error: its
 //     message }), usage, costMicros, ms }). A failed call stops the run: 'cancelled' if signal aborted,
 //     else 'model_error'.
 //  4. Append { role: 'assistant', content: text, toolCalls } to run.messages.
 //  5. No tool calls: the run is done; its answer is the text, trimmed.
-//  6. Otherwise take the calls in order. A call to a write tool whose arguments pass checkArgs is held:
-//     add it to a pending list, untouched. Any other call (a read, an unknown tool, a write with bad
-//     arguments) runs now: outcome = await toolbox.run(name, arguments), trace({ kind: 'tool', name,
-//     input: arguments, output: outcome, ms }), and append toolMessage(call, outcome). If any call was
-//     held, the run waits: status 'waiting', pending the held calls, and return. Otherwise loop.
+//  6. If any call needs the user's approval (needsApproval below), the whole reply waits, so that its
+//     results can go back in the order the model asked for them: status 'waiting', pending every call
+//     of the reply, in order and untouched, and return. Otherwise run each call in order: outcome =
+//     await toolbox.run(name, arguments), trace({ kind: 'tool', name, input: arguments, output:
+//     outcome, ms }), and append toolMessage(call, outcome). Then loop.
 // trace(step) may return a promise: wait for it.
 //
 // TODO (Step 3).
@@ -57,12 +69,14 @@ export async function advance(run, { model, toolbox, budget, trace = async () =>
   throw new Error('advance: not written yet (Step 3)');
 }
 
-// Carries a waiting run on after the user's decision, then advances it. With 'approve', each pending
-// call runs through toolbox.run(name, arguments, { key: `${run.id}:${call.id}` }), traced as
-// { kind: 'approved', name, input: arguments, output: outcome, ms }, and its toolMessage appended; with
-// 'reject', each gets toolMessage(call, { ok: false, error: DECLINED }), traced as { kind: 'rejected',
-// name, input: arguments }. Then pending is cleared, the status is 'running', and advance(run, deps)
-// takes over. The key makes a retried approval create the same note, not a second one.
+// Carries a waiting run on after the user's decision, then advances it. Each pending call, in order:
+// one that needs no approval (a read, or a call that will fail) runs as in advance, traced as
+// { kind: 'tool', ... }; one that needs approval, with 'approve', runs through toolbox.run(name,
+// arguments, { key: approvalKey(run, call) }), traced as { kind: 'approved', name, input: arguments,
+// output: outcome, ms }; with 'reject', it gets toolMessage(call, { ok: false, error: DECLINED }),
+// traced as { kind: 'rejected', name, input: arguments }. Each call's toolMessage is appended in turn.
+// Then pending is cleared, the status is 'running', and advance(run, deps) takes over. The key makes a
+// retried approval create the same note, not a second one.
 //
 // TODO (Step 4).
 export async function resume(run, decision, deps) {

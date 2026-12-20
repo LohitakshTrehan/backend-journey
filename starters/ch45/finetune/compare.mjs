@@ -194,8 +194,9 @@ if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
     };
     if (way === 'rag') {
       const reranker = rerankerFromEnv({ model, env });
-      const rag = await answerAll({ items, goldFor: (id) => gold.get(id), retrieve, reranker, model, ownerId: owner.id, maxTokens: 300, onRecord: () => {} , log: () => {} });
-      for (const r of rag) await onRecord({ ...emptyRecord(r, 'rag'), answer: r.answer, noEvidence: r.noEvidence, sources: r.sources, usage: r.usage, costMicros: r.costMicros, ms: r.ms, error: r.error });
+      // Each answer is saved as it comes, so a run that stops keeps what it had.
+      const ragRecord = (r) => ({ ...emptyRecord(r, 'rag'), answer: r.answer, noEvidence: r.noEvidence, sources: r.sources, usage: r.usage, costMicros: r.costMicros, ms: r.ms, error: r.error });
+      await answerAll({ items, goldFor: (id) => gold.get(id), retrieve, reranker, model, ownerId: owner.id, maxTokens: 300, onRecord: (r) => onRecord(ragRecord(r)), log: () => {} });
     } else {
       const bestSourceOf = async (item) => {
         const [best] = await retrieve({ ownerId: owner.id, q: item.question });

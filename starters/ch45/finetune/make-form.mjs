@@ -29,11 +29,28 @@ export function readLabel(reply) {
   }
 }
 
-export const formSets = ({ train = 500 } = {}) => ({
-  train: makeNotes({ seed: 4501, count: train, prefix: 't' }),
-  valid: makeNotes({ seed: 4502, count: 50, prefix: 'v' }),
-  test: makeNotes({ seed: 4503, count: 100, prefix: 'x' }),
-});
+// Notes from a seed whose text no earlier set has: a test note the model was trained on would score
+// what it remembers, not what it learned. seen collects every text taken so far.
+function distinctNotes({ seed, count, prefix, seen }) {
+  const notes = [];
+  for (const note of makeNotes({ seed, count: count * 4, prefix })) {
+    if (seen.has(note.text)) continue;
+    seen.add(note.text);
+    notes.push(note);
+    if (notes.length === count) return notes;
+  }
+  throw new Error(`seed ${seed} gave fewer than ${count} new notes`);
+}
+
+// The three sets: no note's text is in two of them, or twice in one.
+export function formSets({ train = 500 } = {}) {
+  const seen = new Set();
+  return {
+    train: distinctNotes({ seed: 4501, count: train, prefix: 't', seen }),
+    valid: distinctNotes({ seed: 4502, count: 50, prefix: 'v', seen }),
+    test: distinctNotes({ seed: 4503, count: 100, prefix: 'x', seen }),
+  };
+}
 
 if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
   const { modelFor } = await import('./model.mjs');

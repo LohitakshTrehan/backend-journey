@@ -59,8 +59,9 @@ function reset() {
   $('thanks').hidden = true;
 }
 
+// After the check: the cleaned answer (links and images to other sites removed), or the refusal.
 function showGrounding(g, text) {
-  if (g.grounded) return render(text);
+  if (g.grounded) return render(g.text ?? text);
   render(g.refusal);
   $('notice').textContent = "The answer wasn't supported by your notes, so it's hidden.";
 }
@@ -87,6 +88,7 @@ async function askServer(question) {
       } else {
         status("Your notes don't seem to cover that.");
         showSources([], body.withheld ?? []);
+        $('feedback').hidden = false; // a thumbs down here says it should have answered
       }
       return;
     }
@@ -108,20 +110,20 @@ async function askServer(question) {
         showGrounding(grounding ?? { grounded: true }, text);
         $('feedback').hidden = false;
       } else if (event === 'error') {
-        status(`The answer stopped: ${data.message}. What arrived is kept.`);
+        status(`The answer stopped: ${data.message}. What arrived is kept, but it wasn't checked against your notes.`);
         $('retry').hidden = false;
       }
     }
     if (!finished && $('retry').hidden) { // the stream ended with no done event and no error event
-      status('The connection closed before the answer was finished. What arrived is kept.');
+      status("The connection closed before the answer was finished. What arrived is kept, but it wasn't checked against your notes.");
       $('retry').hidden = false;
     }
   } catch (err) {
     if (controller.signal.aborted) {
-      status(text ? 'Stopped. The answer so far is kept.' : 'Stopped.');
-      render(text ? `${text} …` : '');
+      status(text ? "Stopped. The answer so far is kept, but it wasn't checked against your notes." : 'Stopped.');
+      render(text ? `${text.trimEnd()} …` : '');
     } else {
-      status('The connection was lost. What arrived is kept.');
+      status("The connection was lost. What arrived is kept, but it wasn't checked against your notes.");
     }
     $('retry').hidden = false;
   }

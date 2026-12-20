@@ -2,6 +2,8 @@
 // fetch. Many servers speak this format besides OpenAI's own: mlx_lm.server, llama.cpp's llama-server,
 // vLLM, LM Studio and Ollama's /v1 routes. So one adapter reaches a fine-tuned model on your laptop
 // and a hosted one, and the rest of the app (Chapter 41's route, Chapter 44's evals) doesn't change.
+// (OpenAI's own reasoning models refuse max_tokens and want max_completion_tokens instead; the servers
+// above all take max_tokens.)
 import { readSse } from './lines.mjs';
 import { ModelError, errorFromResponse, networkError } from './errors.mjs';
 
@@ -9,8 +11,9 @@ import { ModelError, errorFromResponse, networkError } from './errors.mjs';
 // /v1/chat/completions. model is the name the server knows the model by, and goes in every request;
 // label, if given, is the name the app records instead (mlx_lm.server needs the name "default_model"
 // to use the adapter it was started with, which says nothing in a report). apiKey, if given, goes in
-// the Authorization header as a bearer token.
-export function createOpenAiModel({ url, model, label, apiKey = null, price = { input: 0, output: 0 }, fetch: send = fetch }) {
+// the Authorization header as a bearer token. temperature, if given, is sent with every request that
+// doesn't name its own.
+export function createOpenAiModel({ url, model, label, apiKey = null, temperature: defaultTemperature = null, price = { input: 0, output: 0 }, fetch: send = fetch }) {
   if (!url) throw new Error('createOpenAiModel needs the server\'s url, such as http://localhost:8080');
   if (!model) throw new Error('createOpenAiModel needs a model name');
   return {
@@ -18,8 +21,9 @@ export function createOpenAiModel({ url, model, label, apiKey = null, price = { 
     name: label ?? model,
     price,
     // POSTs to /v1/chat/completions with stream: true, stream_options.include_usage true, max_tokens set
-    // to maxTokens, the system message first, and response_format if one is given (a JSON schema the
-    // server must hold the reply to, where it supports one). Yields { type: 'text', text } for each
+    // to maxTokens, the system message first, temperature if there is one (the call's, else the
+    // adapter's), and response_format if one is given (a JSON schema the server must hold the reply
+    // to, where it supports one). Yields { type: 'text', text } for each
     // non-empty delta.content (never a delta's reasoning: that's thinking, not the answer), then one
     // { type: 'done', usage, finishReason } when the "data: [DONE]" event arrives. usage comes from the
     // chunk that has one (its choices are empty): inputTokens is prompt_tokens, cachedInputTokens
@@ -32,7 +36,7 @@ export function createOpenAiModel({ url, model, label, apiKey = null, price = { 
     // retryable; an abort rethrows the signal's own reason.
     //
     // TODO (Step 1).
-    async *stream({ system, messages, maxTokens = 512, signal, responseFormat }) {
+    async *stream({ system, messages, maxTokens = 512, signal, responseFormat, temperature = defaultTemperature }) {
       throw new Error('stream: not written yet (Step 1)');
     },
   };

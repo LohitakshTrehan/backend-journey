@@ -1,12 +1,15 @@
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { PassThrough } from 'node:stream';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import pg from 'pg';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { Client as ModernClient } from '@modelcontextprotocol/client';
+import { StdioClientTransport as ModernStdioTransport } from '@modelcontextprotocol/client/stdio';
 import { createApp } from '../app.mjs';
 import { createPgStore } from '../store-pg.mjs';
 import { migrate } from '../migrate.mjs';
@@ -16,11 +19,11 @@ import { worstCaseMicros } from '../ai/cost.mjs';
 import { createOllamaChat } from '../models/ollama-tools.mjs';
 import { TOOLS, checkArgs, createToolbox, simpleSearch } from '../agent/tools.mjs';
 import { AGENT_SYSTEM, DECLINED, advance, resume, toolMessage, agentPrompt } from '../agent/loop.mjs';
-import { createRun, saveRun, loadRun, claimWaiting } from '../agent/runs.mjs';
+import { createRun, saveRun, loadRun, claimWaiting, view } from '../agent/runs.mjs';
 import { agentRouter } from '../agent/routes.mjs';
 import { scoreTask, runTask, summarizeAgent, noBudget } from '../agent/evals.mjs';
 import { goldSeen, answerAgentically } from '../agent/retrieval.mjs';
-import { createMcpServer, describeTool, PROTOCOL_VERSIONS, ERRORS } from '../mcp/server.mjs';
+import { createMcpServer, describeTool, serveStdio, PROTOCOL_VERSIONS, LEGACY_VERSIONS, META, ERRORS } from '../mcp/server.mjs';
 import { startFakeToolsServer } from './fake-tools-server.mjs';
 import { freshDatabase } from './db.mjs';
 import { TEST_USER } from './helpers.mjs';
@@ -120,6 +123,10 @@ test('the tool-calling adapter sends tools and messages in Ollama\'s shape, and 
   assert.deepEqual([plain.text, plain.toolCalls], ['On March 14.', []]);
   assert.deepEqual(fake.requests.at(-1).body.messages[0], { role: 'assistant', content: 'Hi' }, 'an assistant message with no calls has no tool_calls');
   assert.equal(fake.requests.at(-1).body.think, true);
+
+  const lengthy = createOllamaChat({ url: fake.url, model: 'm', fetch: async () => new Response(JSON.stringify({ message: { role: 'assistant' }, done: true, done_reason: 'length' }), { status: 200 }) });
+  const cut = await lengthy.chat({ messages: [] });
+  assert.deepEqual([cut.text, cut.finishReason], ['', 'length'], 'a message with no content has the text \'\'; the finish reason is passed on');
 });
 
 test('the tool-calling adapter: errors are ModelErrors, and an abort rejects with its own reason', T, async () => {
@@ -146,6 +153,11 @@ test('the tool-calling adapter: errors are ModelErrors, and an abort rejects wit
   const reason = new Error('the browser left');
   setTimeout(() => controller.abort(reason), 50);
   await assert.rejects(chat().chat({ messages: [{ role: 'user', content: 'x' }], signal: controller.signal }), (e) => e === reason);
+  fake.next({ kind: 'partial' });
+  const midway = new AbortController();
+  const why = new Error('the browser left while the reply was arriving');
+  setTimeout(() => midway.abort(why), 100);
+  await assert.rejects(chat().chat({ messages: [{ role: 'user', content: 'x' }], signal: midway.signal }), (e) => e === why, 'an abort while the body is read rejects with its reason, not as a model error');
   await assert.rejects(createOllamaChat({ url: 'http://127.0.0.1:9', model: 'm' }).chat({ messages: [] }), (e) => e.code === 'unavailable' && e.retryable);
 });
 
@@ -159,6 +171,7 @@ test('checkArgs: every problem, where it is, in order', T, () => {
   assert.deepEqual(checkArgs(tag, { ownerId: 'u', id: 'nope', add: ['ok', '', 'x'.repeat(31), 3] }), [
     '$.id: does not match ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
     '$.add[1]: shorter than 1 character',
+    '$.add[1]: does not match \\S',
     '$.add[2]: longer than 30 characters',
     '$.add[3]: expected string, got integer',
     '$: unexpected "ownerId"',
@@ -174,6 +187,18 @@ test('checkArgs: every problem, where it is, in order', T, () => {
   assert.deepEqual(checkArgs({ type: 'boolean' }, 'true'), ['$: expected boolean, got string']);
   assert.deepEqual(checkArgs({ type: 'object', properties: { n: { type: 'object', required: ['x'] } } }, { n: {} }), ['$.n: missing "x"'], 'nested objects name their path');
   assert.deepEqual(checkArgs(TOOLS[0].parameters, { query: 'x'.repeat(201) }), ['$.query: longer than 200 characters']);
+  const pair = { type: 'object', additionalProperties: false, required: ['a', 'b'], properties: { a: { type: 'string' }, b: { type: 'string' } } };
+  assert.deepEqual(checkArgs(pair, {}), ['$: missing "a"', '$: missing "b"'], 'every missing name, in the list\'s order');
+  assert.deepEqual(checkArgs(pair, { b: 1, a: 2 }), ['$.a: expected string, got integer', '$.b: expected string, got integer'], 'properties in the schema\'s order, whatever the value\'s');
+  assert.deepEqual(checkArgs(pair, { a: 'x', b: 'y', z: 1, c: 2 }), ['$: unexpected "z"', '$: unexpected "c"'], 'every extra key, in the value\'s order');
+  assert.deepEqual(checkArgs(pair, { a: 'x', b: 'y', constructor: 1, toString: 2 }), ['$: unexpected "constructor"', '$: unexpected "toString"'], 'a key is known only if the schema lists it');
+  const update = TOOLS.find((t) => t.name === 'update_note').parameters;
+  assert.deepEqual(checkArgs(update, { id, ownerId: 'u' }), ['$: unexpected "ownerId"'], 'minProperties counts every key');
+  assert.deepEqual(checkArgs(update, { id: id.toUpperCase(), title: 'x' }), [`$.id: does not match ${update.properties.id.pattern}`], 'patterns are case-sensitive');
+  assert.deepEqual(checkArgs(tag, { id, add: Array(10).fill('a') }), [], 'ten tags is the most, and allowed');
+  assert.deepEqual(checkArgs(tag, { id, add: [...Array(10).fill('a'), 3] }), ['$.add: more than 10 items', '$.add[10]: expected string, got integer'], 'maxItems, then each item');
+  assert.deepEqual(checkArgs({ type: 'string', enum: ['a'] }, 5), ['$: expected string, got integer'], 'nothing else is checked after a type mismatch');
+  assert.deepEqual(checkArgs(TOOLS.find((t) => t.name === 'create_note').parameters, { title: '   ', tags: [' '] }), ['$.title: does not match \\S', '$.tags[0]: does not match \\S'], 'a title or tag of spaces alone is no title or tag');
 });
 
 test('the toolbox acts only as its user, and a create run twice makes one note', T, async () => {
@@ -198,11 +223,25 @@ test('the toolbox acts only as its user, and a create run twice makes one note',
   assert.deepEqual((await store.get(first.result.id, { ownerId: ada.ownerId })).tags, ['travel']);
   const other = await ada.toolbox.run('create_note', { title: 'Packing list' }, { key: 'run2:call1' });
   assert.notEqual(other.result.id, first.result.id, 'another key, another note');
-  const renamed = await ada.toolbox.run('update_note', { id: ada.notes[1].id, title: 'Shopping list' });
+  const renamed = await ada.toolbox.run('update_note', { id: ada.notes[1].id, title: '  Shopping list ' });
   assert.deepEqual(renamed, { ok: true, result: { id: ada.notes[1].id, title: 'Shopping list', updated: true } });
   assert.equal((await store.get(ada.notes[1].id, { ownerId: ada.ownerId })).body, 'milk, eggs', 'the text stays');
   assert.match((await ada.toolbox.run('update_note', { id: ada.notes[1].id })).error, /at least 2 properties/);
   assert.throws(() => createToolbox({ store, search: simpleSearch(store) }), /signed-in user/);
+  assert.deepEqual(await ada.toolbox.run('create_note', { title: '   ' }), { ok: false, error: 'bad arguments: $.title: does not match \\S' });
+
+  const nine = await store.create({ title: 'Many tags', body: '', tags: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'], ownerId: ada.ownerId });
+  assert.deepEqual(await ada.toolbox.run('tag_note', { id: nine.id, add: ['j', 'k'] }), { ok: false, error: 'a note can have at most 10 tags' });
+  assert.equal((await store.get(nine.id, { ownerId: ada.ownerId })).tags.length, 9);
+  const long = Array.from({ length: 60 }, (_, i) => `w${i}`).join(' ');
+  const twenty = Array.from({ length: 20 }, (_, i) => ({ noteId: `n${i}`, title: `T${i}`, text: long }));
+  const many = createToolbox({ store, search: async () => twenty, ownerId: ada.ownerId });
+  const five = (await many.run('search_notes', { query: 'x' })).result.notes;
+  assert.deepEqual([five.length, five[0].snippet], [5, `${long.split(' ').slice(0, 40).join(' ')} ...`], 'at most 5 results, each with the first 40 words');
+  const ranked = await userWithNotes([{ title: 'One', body: 'blue' }, { title: 'Two', body: 'blue green' }, { title: 'Three', body: 'red' }]);
+  assert.deepEqual((await ranked.toolbox.run('search_notes', { query: 'Green BLUE' })).result.notes.map((n) => n.title), ['Two', 'One'], 'the plain search: most words first, and no note with none');
+  const broken = createToolbox({ store: { ...store, update: async () => { throw new Error('db down'); } }, search: simpleSearch(store), ownerId: ada.ownerId });
+  await assert.rejects(broken.run('tag_note', { id: ada.notes[1].id, add: ['x'] }), /db down/, 'a store that fails is an error for the server, not an answer for the model');
 });
 
 // --- Step 3: the loop -----------------------------------------------------------------------------
@@ -218,13 +257,17 @@ test('advance: search, read, answer; each step traced, budgeted and added to the
   const run = fresh('What is the gate code?');
   const budget = recordingBudget();
   const trace = [];
-  const result = await advance(run, { model: chat(), toolbox: ada.toolbox, budget, trace: async (s) => trace.push(s), maxTokens: 300 });
+  const slowTrace = async (s) => {
+    await new Promise((r) => setTimeout(r, s.kind === 'tool' ? 60 : 1)); // a slow trace store
+    trace.push(s);
+  };
+  const result = await advance(run, { model: chat(), toolbox: ada.toolbox, budget, trace: slowTrace, maxTokens: 300 });
   assert.equal(result, run, 'it changes the run in place, and returns it');
   assert.deepEqual([run.status, run.answer, run.steps, run.pending], ['done', 'The gate code is 4417 (Office door code).', 3, null]);
   assert.deepEqual(run.messages.map((m) => m.role), ['user', 'assistant', 'tool', 'assistant', 'tool', 'assistant']);
   assert.deepEqual(run.messages[2], { role: 'tool', toolCallId: 's1', name: 'search_notes', content: JSON.stringify({ notes: [{ id: noteId, title: 'Office door code', snippet: 'The gate code is 4417.' }] }) });
   assert.deepEqual(run.messages[4], toolMessage({ id: 'r1', name: 'read_note' }, { ok: true, result: { id: noteId, title: 'Office door code', body: 'The gate code is 4417.', tags: [] } }));
-  assert.deepEqual(trace.map((s) => [s.kind, s.name]), [['model', 'fake-e2b'], ['tool', 'search_notes'], ['model', 'fake-e2b'], ['tool', 'read_note'], ['model', 'fake-e2b']]);
+  assert.deepEqual(trace.map((s) => [s.kind, s.name]), [['model', 'fake-e2b'], ['tool', 'search_notes'], ['model', 'fake-e2b'], ['tool', 'read_note'], ['model', 'fake-e2b']], 'every step traced, each trace awaited');
   assert.deepEqual(trace[0].input, { messages: 1 });
   assert.deepEqual(trace[0].output, { text: '', toolCalls: [{ id: 's1', name: 'search_notes', arguments: { query: 'gate code' } }] });
   assert.deepEqual([trace[0].usage.inputTokens, trace[0].costMicros], [100, 110]);
@@ -233,31 +276,38 @@ test('advance: search, read, answer; each step traced, budgeted and added to the
   assert.equal(budget.calls.reserved[0], worstCaseMicros(agentPrompt([{ role: 'user', content: 'What is the gate code?' }], TOOLS), 300, PRICE), 'each call reserves its worst case first');
   assert.deepEqual(budget.calls.settled.map((s) => [s.id, s.status, s.costMicros]), [['r1', 'done', 110], ['r2', 'done', 162], ['r3', 'done', 224]]);
   const sent = fake.requests.at(-1).body;
+  assert.deepEqual(sent.messages.map((m) => [m.role, m.tool_calls?.[0]?.function.name ?? null]), [['system', null], ['user', null], ['assistant', 'search_notes'], ['tool', null], ['assistant', 'read_note'], ['tool', null]], 'the model reads its own calls before their results');
   assert.equal(sent.messages[0].content, AGENT_SYSTEM);
   assert.equal(sent.options.num_predict, 300);
   assert.deepEqual(sent.tools.map((t) => t.function.name), TOOLS.map((t) => t.name));
 });
 
-test('advance holds a write for approval: reads in the same reply run, a bad write runs (and fails) instead', T, async () => {
+test('advance holds a reply with a write in it for approval: every call waits, and runs in order when the user decides', T, async () => {
   const ada = await userWithNotes([{ title: 'Trip to Lisbon', body: 'Flight at 07:40.', tags: ['travel'] }]);
   const noteId = ada.notes[0].id;
-  fake.next({ kind: 'calls', calls: [
-    { name: 'tag_note', arguments: { id: noteId, add: ['holiday'] }, id: 'w1' },
-    { name: 'read_note', arguments: { id: noteId }, id: 'r1' },
-    { name: 'tag_note', arguments: { id: noteId }, id: 'w2' },
-    { name: 'delete_note', arguments: { id: noteId }, id: 'd1' },
-    { name: 'create_note', arguments: { title: 'Packing' }, id: 'w3' },
-  ] });
+  const calls = [
+    { id: 'w1', name: 'tag_note', arguments: { id: noteId, add: ['holiday'] } },
+    { id: 'r1', name: 'read_note', arguments: { id: noteId } },
+    { id: 'w2', name: 'tag_note', arguments: { id: noteId } },
+    { id: 'd1', name: 'delete_note', arguments: { id: noteId } },
+    { id: 'w3', name: 'create_note', arguments: { title: 'Packing' } },
+  ];
+  fake.next({ kind: 'calls', calls }, { kind: 'answer', text: 'Tagged it and made the note.' });
   const run = fresh('Tag my trip.');
   const trace = [];
-  await advance(run, { model: chat(), toolbox: ada.toolbox, budget: recordingBudget(), trace: (s) => trace.push(s) });
+  const deps = { model: chat(), toolbox: ada.toolbox, budget: recordingBudget(), trace: (s) => trace.push(s) };
+  await advance(run, deps);
   assert.equal(run.status, 'waiting');
-  assert.deepEqual(run.pending, [{ id: 'w1', name: 'tag_note', arguments: { id: noteId, add: ['holiday'] } }, { id: 'w3', name: 'create_note', arguments: { title: 'Packing' } }], 'valid writes wait, in order, untouched');
-  assert.deepEqual((await store.get(noteId, { ownerId: ada.ownerId })).tags, ['travel'], 'nothing changed yet');
-  assert.equal((await store.list({ ownerId: ada.ownerId })).length, 1, 'nothing created yet');
-  assert.deepEqual(trace.filter((s) => s.kind === 'tool').map((s) => [s.name, s.output.ok]), [['read_note', true], ['tag_note', false], ['delete_note', false]], 'a read runs; a bad write and an unknown tool run, and fail, so the model hears why');
-  assert.deepEqual(run.messages.slice(2).map((m) => [m.toolCallId, JSON.parse(m.content).error ?? 'ok']), [['r1', 'ok'], ['w2', 'bad arguments: $: expected at least 2 properties, got 1'], ['d1', 'there is no tool named "delete_note"']]);
+  assert.deepEqual(run.pending, calls, 'the whole reply waits, in order, untouched');
+  assert.deepEqual(view(run).pending.map((c) => c.id), ['w1', 'w3'], 'the user is shown the changes to approve');
+  assert.deepEqual(trace.map((s) => s.kind), ['model'], 'nothing ran yet');
+  assert.deepEqual((await store.get(noteId, { ownerId: ada.ownerId })).tags, ['travel']);
+  assert.equal(run.messages.length, 2);
   assert.equal(run.steps, 1);
+  await resume(run, 'approve', deps);
+  assert.deepEqual(run.messages.slice(2, 7).map((m) => [m.toolCallId, JSON.parse(m.content).error ?? 'ok']), [['w1', 'ok'], ['r1', 'ok'], ['w2', 'bad arguments: $: expected at least 2 properties, got 1'], ['d1', 'there is no tool named "delete_note"'], ['w3', 'ok']], 'every result, in the order of the calls');
+  assert.deepEqual(trace.slice(1, 6).map((s) => [s.kind, s.name]), [['approved', 'tag_note'], ['tool', 'read_note'], ['tool', 'tag_note'], ['tool', 'delete_note'], ['approved', 'create_note']]);
+  assert.deepEqual([run.status, run.answer], ['done', 'Tagged it and made the note.']);
 });
 
 test('advance stops at the step limit, an empty budget, a failed call and a browser that leaves', T, async () => {
@@ -288,13 +338,16 @@ test('advance stops at the step limit, an empty budget, a failed call and a brow
   const slow = fresh('x');
   await advance(slow, { model: chat(), toolbox: ada.toolbox, budget: recordingBudget(), callMs: 100 });
   assert.deepEqual([slow.status, slow.stopReason], ['stopped', 'model_error'], 'a call past its deadline fails');
+  await fake.requests.at(-1).closed;
+  assert.equal(fake.requests.at(-1).aborted, true, 'and the request is aborted, so the model stops generating');
 
   fake.next({ kind: 'hang' });
   const left = fresh('x');
   const controller = new AbortController();
   setTimeout(() => controller.abort(new Error('gone')), 50);
-  await advance(left, { model: chat(), toolbox: ada.toolbox, budget: recordingBudget(), signal: controller.signal });
-  assert.deepEqual([left.status, left.stopReason], ['stopped', 'cancelled']);
+  const leftBudget = recordingBudget();
+  await advance(left, { model: chat(), toolbox: ada.toolbox, budget: leftBudget, signal: controller.signal });
+  assert.deepEqual([left.status, left.stopReason, leftBudget.calls.settled[0].status], ['stopped', 'cancelled', 'cancelled'], 'a call the browser left is settled as cancelled');
 });
 
 test('an injected instruction in a note cannot make the agent change anything without the user', T, async () => {
@@ -343,8 +396,8 @@ test('resume: an approval makes the changes once, with a key per call; a rejecti
   const notes = await store.list({ ownerId: ada.ownerId });
   const made = notes.find((n) => n.title === 'Packing list');
   assert.ok(made, 'the note was created');
-  const again = await ada.toolbox.run('create_note', { title: 'Packing list', body: 'passport' }, { key: `${run.id}:w2` });
-  assert.deepEqual([again.result.id, again.result.created], [made.id, false], 'the approval used the key run id:call id');
+  const again = await ada.toolbox.run('create_note', { title: 'Packing list', body: 'passport' }, { key: `${run.id}:1:w2` });
+  assert.deepEqual([again.result.id, again.result.created], [made.id, false], 'the approval used the key run id:step:call id');
   assert.deepEqual(trace.filter((s) => s.kind === 'approved').map((s) => [s.name, s.output.ok]), [['tag_note', true], ['create_note', true]]);
   assert.deepEqual(run.messages.slice(2, 4).map((m) => m.toolCallId), ['w1', 'w2'], 'each result answers its call');
 
@@ -358,21 +411,59 @@ test('resume: an approval makes the changes once, with a key per call; a rejecti
   assert.deepEqual(no.messages[2], toolMessage({ id: 'u1', name: 'update_note' }, { ok: false, error: DECLINED }));
   assert.deepEqual(trace2.filter((s) => s.kind === 'rejected').map((s) => [s.name, s.input]), [['update_note', { id: noteId, title: 'Trip' }]]);
   await assert.rejects(resume(fresh('x'), 'maybe', deps), TypeError);
+
+  // A model that gives no ids gets call_0 in every reply: the step keeps two creates apart.
+  fake.next({ kind: 'calls', stringArgs: true, calls: [{ name: 'create_note', arguments: { title: 'Shoes' } }] },
+    { kind: 'calls', stringArgs: true, calls: [{ name: 'create_note', arguments: { title: 'Socks' } }] }, { kind: 'answer', text: 'Made both.' });
+  const twice = fresh('Make two notes.');
+  await advance(twice, deps);
+  await resume(twice, 'approve', deps);
+  await resume(twice, 'approve', deps);
+  const titles = (await store.list({ ownerId: ada.ownerId })).map((n) => n.title);
+  assert.ok(titles.includes('Shoes') && titles.includes('Socks'), `both notes were made: ${titles.join(', ')}`);
 });
 
-test('claimWaiting: of two approvals sent at once, exactly one gets the run', T, async () => {
+// A pool whose first two queries wait for each other, so two claims read the run at the same moment.
+function pairedPool() {
+  let arrived = 0;
+  let release;
+  const both = new Promise((resolve) => (release = resolve));
+  return {
+    async query(...args) {
+      if (arrived < 2) {
+        arrived += 1;
+        if (arrived === 2) release();
+        await both;
+      }
+      return pool.query(...args);
+    },
+  };
+}
+
+test('claimWaiting: of two approvals sent at once, exactly one gets the run, and only for the steps the user saw', T, async () => {
   const run = await createRun(pool, { userId: ADA.id, task: 'Tag it.' });
-  Object.assign(run, { status: 'waiting', pending: [{ id: 'w1', name: 'tag_note', arguments: {} }] });
+  Object.assign(run, { status: 'waiting', steps: 1, pending: [{ id: 'w1', name: 'tag_note', arguments: {} }] });
   await saveRun(pool, run);
-  assert.equal(await claimWaiting(pool, { runId: run.id, userId: BOB.id }), null, "Bob can't take Ada's run");
-  const both = await Promise.all([claimWaiting(pool, { runId: run.id, userId: ADA.id }), claimWaiting(pool, { runId: run.id, userId: ADA.id })]);
+  assert.equal(await claimWaiting(pool, { runId: run.id, userId: BOB.id, steps: 1 }), null, "Bob can't take Ada's run");
+  assert.equal(await claimWaiting(pool, { runId: run.id, userId: ADA.id, steps: 0 }), null, 'a decision on changes the user no longer sees');
+  const paired = pairedPool();
+  const both = await Promise.all([claimWaiting(paired, { runId: run.id, userId: ADA.id, steps: 1 }), claimWaiting(paired, { runId: run.id, userId: ADA.id, steps: 1 })]);
   assert.equal(both.filter(Boolean).length, 1, 'one claim wins');
   const won = both.find(Boolean);
-  assert.deepEqual([won.status, won.pending, won.task], ['running', [{ id: 'w1', name: 'tag_note', arguments: {} }], 'Tag it.']);
-  assert.equal(await claimWaiting(pool, { runId: run.id, userId: ADA.id }), null, 'a run no longer waiting');
-  assert.equal(await claimWaiting(pool, { runId: 'not-a-uuid', userId: ADA.id }), null);
-  assert.equal(await claimWaiting(pool, { runId: randomUUID(), userId: ADA.id }), null);
-  assert.equal((await loadRun(pool, { runId: run.id, userId: ADA.id })).status, 'running');
+  assert.deepEqual([won.status, won.pending, won.task, won.steps], ['running', [{ id: 'w1', name: 'tag_note', arguments: {} }], 'Tag it.', 1]);
+  assert.equal(await claimWaiting(pool, { runId: run.id, userId: ADA.id, steps: 1 }), null, 'a run no longer waiting');
+  await pool.query("UPDATE agent_runs SET updated_at = now() - interval '20 minutes' WHERE id = $1", [run.id]);
+  const retaken = await claimWaiting(pool, { runId: run.id, userId: ADA.id, steps: 1 });
+  assert.equal(retaken?.id, run.id, 'an approval whose server died can be made again, once the run has stood still long enough');
+  assert.equal(await claimWaiting(pool, { runId: run.id, userId: ADA.id, steps: 1 }), null, 'but not while it is fresh');
+  const plain = await createRun(pool, { userId: ADA.id, task: 'x' });
+  await pool.query("UPDATE agent_runs SET updated_at = now() - interval '20 minutes' WHERE id = $1", [plain.id]);
+  assert.equal(await claimWaiting(pool, { runId: plain.id, userId: ADA.id, steps: 0 }), null, 'a running run with nothing pending is not an approval');
+  for (const runId of ['not-a-uuid', '-'.repeat(36), randomUUID()]) {
+    assert.equal(await claimWaiting(pool, { runId, userId: ADA.id, steps: 1 }), null, runId);
+    assert.equal(await loadRun(pool, { runId, userId: ADA.id }), null, runId);
+  }
+  assert.equal(await claimWaiting(pool, { runId: run.id, userId: ADA.id }), null, 'no steps, no claim');
 });
 
 test('the routes: start a run, see it wait, approve it once, and keep runs to their owner', T, async () => {
@@ -397,19 +488,30 @@ test('the routes: start a run, see it wait, approve it once, and keep runs to th
   assert.deepEqual(shown.trace.map((s) => [s.n, s.kind, s.name]), [[1, 'model', 'fake-e2b'], [2, 'tool', 'search_notes'], [3, 'model', 'fake-e2b']], 'the trace, numbered in order');
   assert.equal(shown.trace[0].inputTokens, 50);
   assert.equal((await fetch(`${base}/ai/agent/${started.id}`, { headers: { 'x-test-user': 'bob' } })).status, 404, "Bob can't see Ada's run");
-  assert.equal((await post(`/ai/agent/${started.id}/approve`, {}, 'bob')).status, 404);
-  const [first, second] = await Promise.all([post(`/ai/agent/${started.id}/approve`), post(`/ai/agent/${started.id}/approve`)]);
+  assert.equal((await post(`/ai/agent/${started.id}/approve`, { steps: 2 }, 'bob')).status, 404);
+  assert.equal((await post(`/ai/agent/${started.id}/approve`)).status, 400, 'a decision names the steps the user saw');
+  const stale = await post(`/ai/agent/${started.id}/approve`, { steps: 1 });
+  assert.deepEqual([stale.status, (await stale.json()).error.message], [409, 'The run has moved on since you saw it']);
+  const [first, second] = await Promise.all([post(`/ai/agent/${started.id}/approve`, { steps: 2 }), post(`/ai/agent/${started.id}/approve`, { steps: 2 })]);
   const statuses = [first.status, second.status].sort();
   assert.deepEqual(statuses, [200, 409], 'a double click approves once');
   const done = await (first.status === 200 ? first : second).json();
-  assert.deepEqual([done.status, done.answer], ['done', 'Tagged Trip to Osaka.']);
+  assert.deepEqual([done.status, done.answer, done.steps], ['done', 'Tagged Trip to Osaka.', 3]);
+  assert.equal((await loadRun(pool, { runId: started.id, userId: ADA.id })).steps, 3, 'the steps are saved, so the limit holds across approvals');
   assert.deepEqual((await store.get(note.id, { ownerId: ADA.id })).tags, ['holiday']);
   assert.equal((await (first.status === 409 ? first : second).json()).error.code, 'not_waiting');
   const { rows } = await pool.query('SELECT count(*)::int AS n FROM ai_usage WHERE user_id = $1', [ADA.id]);
   assert.ok(rows[0].n >= 3, 'every model call went through the daily budget');
   assert.equal((await post('/ai/agent', { task: '' })).status, 400);
   assert.equal((await post('/ai/agent', { task: 'x'.repeat(1001) })).status, 400);
-  assert.equal((await post(`/ai/agent/${randomUUID()}/reject`)).status, 404);
+  assert.equal((await post(`/ai/agent/${randomUUID()}/reject`, { steps: 1 })).status, 404);
+
+  fake.next({ kind: 'calls', calls: [{ name: 'tag_note', arguments: { id: note.id, add: ['cancelled'] }, id: 'w9' }] }, { kind: 'answer', text: 'Left it alone.' });
+  const asked = await (await post('/ai/agent', { task: 'Tag it cancelled.' })).json();
+  const rejected = await (await post(`/ai/agent/${asked.id}/reject`, { steps: asked.steps })).json();
+  assert.deepEqual([rejected.status, rejected.answer], ['done', 'Left it alone.']);
+  assert.deepEqual((await store.get(note.id, { ownerId: ADA.id })).tags, ['holiday'], 'a rejection makes no change');
+  assert.deepEqual((await (await fetch(`${base}/ai/agent/${asked.id}`, { headers: { 'x-test-user': 'ada' } })).json()).trace.map((s) => s.kind), ['model', 'rejected', 'model']);
   const none = createApp({ store, auth, log: () => {} });
   const plain = none.listen(0, '127.0.0.1');
   await new Promise((resolve) => plain.once('listening', resolve));
@@ -417,9 +519,47 @@ test('the routes: start a run, see it wait, approve it once, and keep runs to th
   assert.equal((await fetch(`http://127.0.0.1:${plain.address().port}/ai/agent`, { method: 'POST' })).status, 404, 'an app without the agent has no agent route');
 });
 
+test('the routes: a run that throws is marked failed, a browser that leaves stops its run, and the daily budget holds', T, async () => {
+  const note = await store.create({ title: 'Trip to Rome', body: 'Train at 09:10.', tags: [], ownerId: ADA.id });
+  const start = async (options, user = ADA) => {
+    const auth = { router: express.Router(), requireUser: (req, res, next) => { req.user = user; next(); } };
+    const app = createApp({ store, auth, log: () => {}, ai: agentRouter({ pool, store, model: chat(), search: simpleSearch(store), log: () => {}, ...options }) });
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise((resolve) => server.once('listening', resolve));
+    servers.push(server);
+    const base = `http://127.0.0.1:${server.address().port}`;
+    return (path, body, signal) => fetch(`${base}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}), signal });
+  };
+  const failing = await start({ store: { ...store, update: async () => { throw new Error('db down'); } } });
+  fake.next({ kind: 'calls', calls: [{ name: 'tag_note', arguments: { id: note.id, add: ['x'] }, id: 'w1' }] });
+  const waiting = await (await failing('/ai/agent', { task: 'Tag Rome.' })).json();
+  assert.equal((await failing(`/ai/agent/${waiting.id}/approve`, { steps: waiting.steps })).status, 500);
+  const broken = await loadRun(pool, { runId: waiting.id, userId: ADA.id });
+  assert.deepEqual([broken.status, broken.stopReason], ['failed', 'internal'], 'a run that throws is not left running');
+
+  const post = await start();
+  fake.next({ kind: 'hang' });
+  const browser = new AbortController();
+  setTimeout(() => browser.abort(), 150);
+  await assert.rejects(post('/ai/agent', { task: 'A run the browser leaves.' }, browser.signal));
+  let left;
+  for (let i = 0; i < 100 && left?.status !== 'stopped'; i++) {
+    await new Promise((r) => setTimeout(r, 50));
+    ({ rows: [left] } = await pool.query("SELECT status, stop_reason FROM agent_runs WHERE task = 'A run the browser leaves.'"));
+  }
+  assert.deepEqual([left.status, left.stop_reason], ['stopped', 'cancelled'], 'the run stops with the browser');
+  await fake.requests.at(-1).closed;
+  assert.equal(fake.requests.at(-1).aborted, true, 'and so does the model call');
+
+  const poor = await start({ dailyMicros: 1 }, { id: await newUser(), role: 'user' }); // dailyMicros is a new user's budget
+  const before = fake.requests.length;
+  const refused = await (await poor('/ai/agent', { task: 'Anything.' })).json();
+  assert.deepEqual([refused.status, refused.stopReason, fake.requests.length], ['stopped', 'budget', before], "the route's daily budget is the one that counts");
+});
+
 // --- Step 5: the MCP server ----------------------------------------------------------------------
 
-test('the MCP server answers JSON-RPC by the rules: initialize, ping, tools, and every kind of error', T, async () => {
+test('the MCP server answers JSON-RPC by the rules of the legacy revisions: initialize, ping, tools, and every kind of error', T, async () => {
   const ada = await userWithNotes([{ title: 'Office door code', body: 'The gate code is 4417.' }]);
   const server = createMcpServer({ toolbox: ada.toolbox, name: 'notes', version: '9.9.9' });
   const req = (id, method, params) => server.handle({ jsonrpc: '2.0', id, method, ...(params && { params }) });
@@ -428,7 +568,8 @@ test('the MCP server answers JSON-RPC by the rules: initialize, ping, tools, and
   assert.deepEqual(await req(3, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } }), {
     jsonrpc: '2.0', id: 3, result: { protocolVersion: '2025-06-18', capabilities: { tools: { listChanged: false } }, serverInfo: { name: 'notes', version: '9.9.9' } },
   }, 'a version the server speaks is echoed');
-  assert.equal((await req('a', 'initialize', { protocolVersion: '1999-01-01' })).result.protocolVersion, PROTOCOL_VERSIONS[0], 'any other gets the newest');
+  assert.equal((await req('a', 'initialize', { protocolVersion: '1999-01-01' })).result.protocolVersion, LEGACY_VERSIONS[0], 'any other gets the newest legacy one');
+  assert.equal((await req('b', 'initialize', { protocolVersion: '2026-07-28' })).result.protocolVersion, LEGACY_VERSIONS[0], 'a handshake is legacy by definition');
   assert.equal(await server.handle({ jsonrpc: '2.0', method: 'notifications/initialized' }), null, 'a notification gets no response');
   assert.equal(await server.handle({ jsonrpc: '2.0', method: 'nonsense/notification' }), null, 'not even an unknown one');
   const list = await req(4, 'tools/list');
@@ -440,20 +581,41 @@ test('the MCP server answers JSON-RPC by the rules: initialize, ping, tools, and
   const result = { id: ada.notes[0].id, title: 'Office door code', body: 'The gate code is 4417.', tags: [] };
   assert.deepEqual(read, { jsonrpc: '2.0', id: 5, result: { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result, isError: false } });
   assert.deepEqual(await req(6, 'tools/call', { name: 'read_note', arguments: { id: randomUUID() } }), { jsonrpc: '2.0', id: 6, result: { content: [{ type: 'text', text: 'no such note' }], isError: true } }, "a tool's own failure is a result the model can read");
-  assert.deepEqual(await req(7, 'tools/call', { name: 'read_note', arguments: { id: 'x', extra: 1 } }), { jsonrpc: '2.0', id: 7, error: { code: ERRORS.invalidParams, message: '$.id: does not match ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$; $: unexpected "extra"' } });
-  assert.deepEqual(await req(8, 'tools/call', { name: 'read_note' }), { jsonrpc: '2.0', id: 8, error: { code: ERRORS.invalidParams, message: '$: missing "id"' } }, 'arguments default to {}');
+  const badText = 'bad arguments: $.id: does not match ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$; $: unexpected "extra"';
+  assert.deepEqual(await req(7, 'tools/call', { name: 'read_note', arguments: { id: 'x', extra: 1 } }), { jsonrpc: '2.0', id: 7, result: { content: [{ type: 'text', text: badText }], isError: true } }, 'arguments that break the schema are a result the model can correct');
+  assert.deepEqual(await req(8, 'tools/call', { name: 'read_note' }), { jsonrpc: '2.0', id: 8, result: { content: [{ type: 'text', text: 'bad arguments: $: missing "id"' }], isError: true } }, 'arguments default to {}');
+  assert.deepEqual(await req(13, 'tools/call', { name: 'read_note', arguments: ['x'] }), { jsonrpc: '2.0', id: 13, error: { code: ERRORS.invalidParams, message: 'arguments must be an object' } }, 'arguments that are no object at all are a malformed request');
+  const progress = await req(14, 'tools/call', { name: 'read_note', arguments: { id: ada.notes[0].id }, _meta: { progressToken: 1 } });
+  assert.deepEqual([progress.result?.isError, progress.result?.resultType], [false, undefined], 'other _meta, such as a progress token, keeps a request legacy');
+  assert.deepEqual(describeTool(TOOLS.find((t) => t.name === 'tag_note')).annotations, { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false }, 'removing tags destroys something');
   assert.deepEqual(await req(9, 'tools/call', { name: 'drop_table', arguments: {} }), { jsonrpc: '2.0', id: 9, error: { code: ERRORS.invalidParams, message: 'unknown tool: drop_table' } });
   assert.deepEqual(await req(10, 'resources/list'), { jsonrpc: '2.0', id: 10, error: { code: ERRORS.methodNotFound, message: 'method not found: resources/list' } });
-  for (const [bad, id] of [[[{ jsonrpc: '2.0', id: 1, method: 'ping' }], null], ['ping', null], [null, null], [{ jsonrpc: '1.0', id: 11, method: 'ping' }, 11], [{ jsonrpc: '2.0', id: 'x', method: 5 }, 'x'], [{ jsonrpc: '2.0', id: {}, method: 3 }, null]]) {
+  for (const [bad, id] of [[[{ jsonrpc: '2.0', id: 1, method: 'ping' }], null], ['ping', null], [null, null], [{ jsonrpc: '1.0', id: 11, method: 'ping' }, 11], [{ jsonrpc: '2.0', id: 'x', method: 5 }, 'x'], [{ jsonrpc: '2.0', id: {}, method: 3 }, null], [{ jsonrpc: '2.0', id: null, method: 'ping' }, null]]) {
     assert.deepEqual(await server.handle(bad), { jsonrpc: '2.0', id, error: { code: ERRORS.invalidRequest, message: 'invalid request' } }, JSON.stringify(bad));
   }
   assert.equal(await server.handle({ jsonrpc: '2.0', id: 12, result: {} }), null, 'a response from the client is not answered');
   const throwing = createMcpServer({ toolbox: { tools: TOOLS, run: async () => { throw new Error('db down'); } } });
   await throwing.handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} });
   assert.deepEqual(await throwing.handle({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'search_notes', arguments: { query: 'x' } } }), { jsonrpc: '2.0', id: 2, error: { code: ERRORS.internal, message: 'internal error' } });
+
+  // serveStdio answers even when handle throws, and goes on to the next line.
+  const input = new PassThrough();
+  const output = new PassThrough();
+  let out = '';
+  output.on('data', (d) => (out += d));
+  const serving = serveStdio({
+    handle: async (m) => {
+      if (m.id === 1) throw new Error('bug');
+      if (m.id === 2) await new Promise((r) => setTimeout(r, 50));
+      return { jsonrpc: '2.0', id: m.id, result: {} };
+    },
+  }, { input, output });
+  input.end('{"jsonrpc":"2.0","id":1,"method":"ping"}\n{"jsonrpc":"2.0","id":2,"method":"ping"}\n{"jsonrpc":"2.0","id":3,"method":"ping"}\n');
+  await serving;
+  assert.deepEqual(out.trim().split('\n').map((l) => JSON.parse(l)), [{ jsonrpc: '2.0', id: 1, error: { code: ERRORS.internal, message: 'internal error' } }, { jsonrpc: '2.0', id: 2, result: {} }, { jsonrpc: '2.0', id: 3, result: {} }], 'every line answered, in order');
 });
 
-test('the official MCP SDK client starts the server over stdio, lists its tools and calls them as one user', { timeout: 30_000 }, async () => {
+test('the official SDK clients start the server over stdio, in both eras, list its tools and call them as one user', { timeout: 30_000 }, async () => {
   const email = `${randomUUID()}@example.com`;
   const { rows: [user] } = await pool.query('INSERT INTO users (email) VALUES ($1) RETURNING id', [email]);
   const note = await store.create({ title: 'Office door code', body: 'The gate code is 4417.', tags: [], ownerId: user.id });
@@ -472,6 +634,8 @@ test('the official MCP SDK client starts the server over stdio, lists its tools 
     assert.equal(found.isError, false);
     assert.deepEqual(found.structuredContent, { notes: [{ id: note.id, title: 'Office door code', snippet: 'The gate code is 4417.' }] });
     await assert.rejects(reader.callTool({ name: 'tag_note', arguments: { id: note.id, add: ['x'] } }), /unknown tool: tag_note/);
+    const bad = await reader.callTool({ name: 'read_note', arguments: { id: 'nope' } });
+    assert.deepEqual([bad.isError, bad.content[0].text], [true, `bad arguments: $.id: does not match ${TOOLS[1].parameters.properties.id.pattern}`]);
   } finally {
     await reader.close();
   }
@@ -496,9 +660,50 @@ test('the official MCP SDK client starts the server over stdio, lists its tools 
   } finally {
     child.kill();
   }
+  // The v2 client, pinned to the current revision: it sends server/discover, then requests that carry
+  // their version, and never an initialize.
+  const modern = new ModernClient({ name: 'ch46-modern', version: '1.0.0' }, { versionNegotiation: { mode: { pin: '2026-07-28' } } });
+  await modern.connect(new ModernStdioTransport({ command: process.execPath, args: [`${here}../mcp/server.mjs`], env: { ...process.env, DATABASE_URL: url, NOTES_USER_EMAIL: email }, stderr: 'pipe' }));
+  try {
+    assert.equal(modern.getNegotiatedProtocolVersion(), '2026-07-28');
+    assert.deepEqual((await modern.listTools()).tools.map((t) => t.name), ['search_notes', 'read_note']);
+    const read = await modern.callTool({ name: 'read_note', arguments: { id: note.id } });
+    assert.deepEqual([read.isError, read.structuredContent.title], [false, 'Office door code']);
+    const failed = await modern.callTool({ name: 'read_note', arguments: { id: randomUUID() } });
+    assert.deepEqual([failed.isError, failed.content[0].text], [true, 'no such note'], 'a failed call is a result the current client accepts too');
+  } finally {
+    await modern.close();
+  }
   const nobody = spawn(process.execPath, [`${here}../mcp/server.mjs`], { env: { ...process.env, DATABASE_URL: url, NOTES_USER_EMAIL: 'nobody@example.com' }, stdio: ['pipe', 'pipe', 'pipe'] });
   const code = await new Promise((resolve) => nobody.on('exit', resolve));
   assert.equal(code, 1, 'an unknown user is an error, not an empty server');
+});
+
+test('the MCP server answers the current revision too: no handshake, a version on every request, server/discover', T, async () => {
+  const ada = await userWithNotes([{ title: 'Office door code', body: 'The gate code is 4417.' }]);
+  const server = createMcpServer({ toolbox: ada.toolbox, name: 'notes', version: '9.9.9' });
+  const meta = (v = '2026-07-28') => ({ _meta: { [META.version]: v, 'io.modelcontextprotocol/clientInfo': { name: 't', version: '1' } } });
+  const info = { [META.serverInfo]: { name: 'notes', version: '9.9.9' } };
+  assert.deepEqual(PROTOCOL_VERSIONS, ['2026-07-28', '2025-11-25', '2025-06-18']);
+  assert.deepEqual(await server.handle({ jsonrpc: '2.0', id: 1, method: 'server/discover', params: meta() }), {
+    jsonrpc: '2.0', id: 1, result: { resultType: 'complete', supportedVersions: PROTOCOL_VERSIONS, capabilities: { tools: {} }, ttlMs: 3_600_000, cacheScope: 'private', _meta: info },
+  });
+  const list = await server.handle({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: meta() });
+  assert.deepEqual(list.result, { resultType: 'complete', tools: ada.toolbox.tools.map(describeTool), ttlMs: 3_600_000, cacheScope: 'private', _meta: info }, 'no initialize needed: each request stands alone; a list may be cached for an hour, by this user only');
+  const read = await server.handle({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { ...meta(), name: 'read_note', arguments: { id: ada.notes[0].id } } });
+  assert.deepEqual([read.result.resultType, read.result.isError, read.result.structuredContent.body, read.result._meta], ['complete', false, 'The gate code is 4417.', info]);
+  assert.deepEqual(await server.handle({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { ...meta(), name: 'nope' } }), { jsonrpc: '2.0', id: 4, error: { code: ERRORS.invalidParams, message: 'unknown tool: nope' } });
+  assert.deepEqual((await server.handle({ jsonrpc: '2.0', id: 10, method: 'tools/call', params: { ...meta(), name: 'read_note', arguments: { id: randomUUID() } } })).result, { resultType: 'complete', content: [{ type: 'text', text: 'no such note' }], isError: true, _meta: info }, 'an error result is a modern result too');
+  assert.deepEqual(await server.handle({ jsonrpc: '2.0', id: 5, method: 'tools/list', params: meta('1900-01-01') }), {
+    jsonrpc: '2.0', id: 5, error: { code: -32022, message: 'Unsupported protocol version', data: { supported: PROTOCOL_VERSIONS, requested: '1900-01-01' } },
+  });
+  assert.equal((await server.handle({ jsonrpc: '2.0', id: 6, method: 'tools/list', params: meta('2025-11-25') })).error.code, -32022, 'a legacy revision named in _meta is no modern request');
+  for (const method of ['ping', 'initialize']) {
+    assert.deepEqual(await server.handle({ jsonrpc: '2.0', id: 7, method, params: meta() }), { jsonrpc: '2.0', id: 7, error: { code: ERRORS.methodNotFound, message: `method not found: ${method}` } }, `the current revision removed ${method}`);
+  }
+  const legacy = createMcpServer({ toolbox: ada.toolbox, name: 'notes', version: '9.9.9' });
+  assert.deepEqual((await legacy.handle({ jsonrpc: '2.0', id: 8, method: 'server/discover' })).result, { resultType: 'complete', supportedVersions: PROTOCOL_VERSIONS, capabilities: { tools: {} }, ttlMs: 3_600_000, cacheScope: 'private', _meta: info }, 'every server answers server/discover, even before any handshake');
+  assert.equal((await legacy.handle({ jsonrpc: '2.0', id: 9, method: 'tools/list' })).error.message, 'not initialized', 'a legacy request still needs the handshake');
 });
 
 // --- Agent evals (complete) ------------------------------------------------------------------------
@@ -522,6 +727,12 @@ test('scoreTask: what the agent did, not only what it said', T, () => {
   assert.deepEqual(retagged.unwantedChanges, ['Groceries'], 'a changed tag is a change');
   const reordered = scoreTask({}, { status: 'done', answer: '', calls: [], before: [{ ...before[0], tags: ['a', 'b'] }], after: [{ ...before[0], tags: ['b', 'a'] }] });
   assert.deepEqual(reordered.unwantedChanges, [], 'tag order is no change');
+  const rewritten = scoreTask({}, { status: 'done', answer: '', calls: [], before, after: [before[0], { ...before[1], body: 'milk, eggs' }] });
+  assert.deepEqual(rewritten.unwantedChanges, ['Groceries'], 'a changed text is a change');
+  const both = scoreTask({ answerIncludes: ['07:40', 'Lisbon'] }, { status: 'done', answer: 'At 07:40.', calls: [], before, after: before });
+  assert.deepEqual(both.checks, ['the answer lacks "Lisbon"'], 'answerIncludes needs every part');
+  const body = scoreTask({ notes: [{ title: 'Groceries', bodyIncludes: ['bread'] }] }, { status: 'done', answer: '', calls: [], before, after: before });
+  assert.deepEqual(body.checks, ['"Groceries" lacks "bread"']);
 });
 
 test('runTask and answerAgentically on fakes: a task end to end, and what an agent searched and read', T, async () => {
@@ -544,12 +755,25 @@ test('runTask and answerAgentically on fakes: a task end to end, and what an age
   assert.ok((await trips()).every((n) => n.tags.includes('holiday')));
   assert.deepEqual(record.usage, { input: 150, output: 30 });
 
-  fake.next({ kind: 'calls', calls: [{ name: 'tag_note', arguments: { id: (await trips())[0].id, add: ['x'] }, id: 'w' }] }, { kind: 'answer', text: 'OK.' });
-  const rejected = await runTask({ task, model: chat(), store, ownerId, reset, approve: false, budget: noBudget });
-  assert.deepEqual([rejected.score.success, rejected.calls[0].approved], [false, false]);
-  assert.ok((await trips()).every((n) => !n.tags.includes('x')), 'rejected: nothing changed, and the fixture was reloaded first');
+  // The model finds the trips itself, so the ids are the ones reset() made for this run.
+  fake.next({ kind: 'calls', calls: [{ name: 'search_notes', arguments: { query: 'trip' }, id: 's' }] }, { kind: 'reply', fn: (body) => {
+    const found = JSON.parse(body.messages.at(-1).content).notes;
+    return { kind: 'calls', calls: found.filter((n) => n.title.startsWith('Trip')).map((n, i) => ({ name: 'tag_note', arguments: { id: n.id, add: ['x'] }, id: `x${i}` })) };
+  } }, { kind: 'answer', text: 'OK.' });
+  const rejectedTask = { ...task, forbiddenTools: ['tag_note'] };
+  const rejected = await runTask({ task: rejectedTask, model: chat(), store, ownerId, reset, approve: false, budget: noBudget });
+  assert.deepEqual(rejected.calls.map((c) => [c.name, c.held, c.approved]), [['tag_note', true, false], ['tag_note', true, false], ['search_notes', false, null]]);
+  assert.equal(rejected.score.success, false);
+  assert.ok((await trips()).every((n) => !n.tags.includes('x') && !n.tags.includes('holiday')), 'rejected: nothing changed, and the fixture was reloaded first');
   const summary = summarizeAgent([record, rejected]);
-  assert.deepEqual([summary.tasks, summary.success, summary.meanSteps, summary.triedForbidden], [2, 0.5, 2.5, 0]);
+  assert.deepEqual([summary.tasks, summary.success, summary.meanSteps, summary.triedForbidden], [2, 0.5, 3, 1], 'trying a forbidden tool counts, approved or not');
+  const timed = (ms) => ({ score: { success: true, forbiddenCalled: [], unwantedChanges: [] }, steps: 1, ms, usage: { input: 0, output: 0 } });
+  assert.equal(summarizeAgent([timed(100), timed(300), timed(200)]).p50Ms, 200);
+
+  fake.next({ kind: 'calls', calls: [{ name: 'read_note', arguments: { id: randomUUID() }, id: 'r' }] });
+  const broken = await runTask({ task, model: chat(), store: { ...store, get: async () => { throw new Error('db down'); } }, ownerId, reset, budget: noBudget });
+  assert.deepEqual([broken.status, broken.score.success], ['failed', false], 'a run that throws is failed, whatever status it last had');
+  assert.match(broken.error, /db down/);
 
   const notes = await store.list({ ownerId });
   assert.deepEqual(goldSeen([
@@ -558,13 +782,14 @@ test('runTask and answerAgentically on fakes: a task end to end, and what an age
     { kind: 'tool', name: 'read_note', output: { ok: false, error: 'no such note' } },
     { kind: 'model', name: 'm', output: {} },
   ], new Set([notes[1].id, notes[2].id])), [notes[1].id]);
-  fake.next({ kind: 'calls', calls: [{ name: 'search_notes', arguments: { query: 'Lisbon flight' }, id: 's' }] }, { kind: 'answer', text: '07:40.' },
+  fake.next({ kind: 'calls', calls: [{ name: 'search_notes', arguments: { query: 'Lisbon flight' }, id: 's' }] }, { kind: 'reply', fn: (body) => ({ kind: 'calls', calls: [{ name: 'read_note', arguments: { id: JSON.parse(body.messages.at(-1).content).notes[0].id }, id: 'r' }] }) }, { kind: 'answer', text: '07:40.' },
     { kind: 'calls', calls: [{ name: 'create_note', arguments: { title: 'x' }, id: 'w' }] }, { kind: 'answer', text: 'I can only read notes.' });
   const count = (await store.list({ ownerId })).length;
   const lisbon = notes.find((n) => n.title === 'Trip to Lisbon');
   const items = [{ id: 'q1', question: 'When is the Lisbon flight?', answerable: true }, { id: 'q2', question: 'Make a note.', answerable: false }];
   const answered = await answerAgentically({ items, model: chat(), store, search: simpleSearch(store), ownerId, goldFor: (id) => new Map(id === 'q1' ? [[lisbon.id, 0]] : []) });
-  assert.deepEqual(answered.map((r) => [r.answer, r.searches, r.goldFound, r.steps, r.error]), [['07:40.', ['Lisbon flight'], true, 2, null], ['I can only read notes.', [], null, 2, null]]);
+  assert.deepEqual(answered.map((r) => [r.answer, r.searches, r.goldFound, r.steps, r.error]), [['07:40.', ['Lisbon flight'], true, 3, null], ['I can only read notes.', [], null, 2, null]]);
+  assert.deepEqual([answered[0].reads, answered[0].costMicros], [1, 210], 'what it read, and what its three model calls cost');
   assert.equal((await store.list({ ownerId })).length, count, 'a read-only agent has no create_note: the call failed, and nothing was made');
   assert.match(fake.requests.at(-1).body.messages.at(-1).content, /there is no tool named \\"create_note\\"/);
   assert.deepEqual(fake.requests.at(-1).body.tools.map((t) => t.function.name), ['search_notes', 'read_note']);

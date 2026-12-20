@@ -57,6 +57,8 @@ DIAGRAMS = {
     'A search drops through the layers': 'ch42-hnsw.png',
     'A question becomes an answer with checked sources': 'ch43-rag.png',
     'An eval run, from questions to a gate': 'ch44-evals.png',
+    'LoRA learns the change to W': 'ch45-lora.png',
+    'The agent asks until the model answers': 'ch46-agent-loop.png',
 }
 
 
@@ -170,6 +172,9 @@ LINKS = {
             ('42 \u00b7 Embeddings and vector search', '42-embeddings-and-vector-search.md'),
             ('43 \u00b7 RAG pipelines', '43-rag-pipelines.md'),
             ('44 \u00b7 Evals', '44-evals.md'),
+            ('45 \u00b7 Prompting, RAG or fine-tuning?', '45-prompting-rag-or-fine-tuning.md'),
+            ('46 \u00b7 Tool use and agents', '46-tool-use-and-agents.md'),
+            ('47 \u00b7 Shipping AI features', '47-shipping-ai-features.md'),
         ]
     ],
 }

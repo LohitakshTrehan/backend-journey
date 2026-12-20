@@ -18,6 +18,17 @@ The session writing batch 9 (`prompts/batch-09.md`) keeps this file current, so 
 - Ollama 0.40 can't import Gemma 3 1B safetensors (`unsupported MLX architecture: Gemma3ForCausalLM`; its `--quantize` takes int4, int8, nvfp4, mxfp4, mxfp8). Running llama.cpp's converter from a clone was refused by the sandbox's permission check, so the sandbox serves Gemma 3 1B (base and LoRA) through a small transformers server in the scratchpad (`serve/serve.py`, OpenAI format), never in the book.
 - Semantic conventions 1.45.0 name the GenAI attributes and metrics the chapter uses.
 
+## Since 2026-12-20, 12:30 (after a container restart)
+
+- **Owner's decision (2026-12-20):** Chapter 46's MCP server is dual-era: the 2025-11-25 handshake (`initialize`, `ping`) for legacy clients, and the 2026-07-28 revision (no handshake; `_meta['io.modelcontextprotocol/protocolVersion']` on every request; `server/discover`; -32022 for an unsupported version; `resultType: 'complete'` and `_meta` server info on results; `ttlMs` and `cacheScope` on list results) for current ones. Tests use `@modelcontextprotocol/sdk` 1.32.3 (legacy) and `@modelcontextprotocol/client` 2.6.0 (Apache-2.0) pinned with `versionNegotiation: { mode: { pin: '2026-07-28' } }`. Done in the code (16 tests).
+- **OpenTelemetry's GenAI conventions moved** to `github.com/open-telemetry/semantic-conventions-genai` and renamed their metrics: `tracedModel` now records `gen_ai.client.inference.duration` and `time_to_first_chunk` (histograms, s) and `gen_ai.client.inference.usage.input_tokens` and `output_tokens` (counters), and the span sets `gen_ai.request.stream`. The npm package 1.45.0 still has the old names.
+- **Readings:** `readings-batch9.md` in the scratchpad (a subagent's verified list); AlgoMaster has no fine-tuning, LoRA, MCP-server or guardrails lesson; Start here's rows 45 to 47 name AlgoMaster Generative AI courses that no longer exist: fix them with the indexes. Chrome's Prompt API shipped for the web in Chrome 148. Gemma 4 is Apache 2.0; Gemma's terms count a model trained on Gemma's outputs as a Model Derivative.
+- **Found in the browser (Playwright):** Chapter 7's CSP (`style-src 'self'`) blocks inline `<style>`: the new pages use `agent.css` and `ask-notes.css`. Both pages pass every state checked (scratch scripts `zz-pagecheck.mjs` and `zz-agentcheck.mjs` in `w47app`, not for the repo).
+- **Redaction's first phone pattern** matched 50 "phone numbers" in the book (IPs, arXiv ids, timestamps, table rows); IP now checked first and phones only in phone shapes: 3 left, all real examples. Screening flagged 10 of 2,187 chunks (Chapter 43 and ERRATA); re-measure on the final book.
+- **The generator lost Ollama** partway (538 chunks failed with connection refused, then the restart): it resumed at 12:40 with about 1,065 chunks left, about 15 s each.
+- **Long prompts** are 5,961 to 17,438 tokens (median 8,956); every eval question's gold is in one chapter.
+- `w47app` is the source of truth for all three chapters' code; the starters in the repo were regenerated from it at 12:40.
+
 ## Steps
 
 - [x] Unknowns tried (above)
@@ -29,3 +40,10 @@ The session writing batch 9 (`prompts/batch-09.md`) keeps this file current, so 
 - [ ] Chapter 46: real runs (agent evals on E2B and Qwen3, injection, agentic retrieval), starter, doc, export, commit
 - [ ] Chapter 47: real runs (screening false positives on the book, grounding on real answers, fallbacks, suggest), Playwright check of the page, design doc, starter, doc, export, commit
 - [ ] Indexes, reviews, final report
+
+## Doc tabs (created 2026-12-20, 13:40)
+
+- Ch 45 tab `641c1c13-083a`, body `2a16fd29-75eb`; pending blocks (session m7ag7wnht1n) `.343` sections 1-2, `.344` 3-4, `.345` 5, `.346` 6-7, `.347` 8, `.348` 9, `.349` 10 (Lab), `.350` 11-12, `.351` 13, `.352` 14-15.
+- Ch 46 tab `6a7ee185-424c`, body `f6d6290c-598a`; `.381` 1-2, `.382` 3-4, `.383` 5-6, `.384` 7-8, `.385` 9, `.386` 10, `.387` 11 (Lab), `.388` 12-13, `.389` 14, `.390` 15-16.
+- Ch 47 tab `df683d98-434f`, body `5bd59b02-e01b`; `.456` 1-2, `.457` 3-4, `.458` 5-6, `.459` 7-8, `.460` 9-10, `.461` 11-13, `.462` 14, `.463` 15 (Lab), `.464` 16-17, `.465` 18, `.466` 19-20.
+- Fill with `python3 tools/fill_payload.py RENDERED GROUP m7ag7wnht1n.NNN` after rendering the draft with `tools/render_draft.py`.

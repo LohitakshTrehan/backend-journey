@@ -21,19 +21,28 @@ export function luhnValid(digits) {
   return sum % 10 === 0;
 }
 
-// The kinds, in the order they're looked for: an earlier kind's match wins where two overlap.
+// The kinds, in the order they're looked for: an earlier kind's match wins where two overlap, so an
+// IP address is never taken for a phone number.
 export const KINDS = [
   { type: 'EMAIL', pattern: /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.\p{L}{2,}/gu },
   { type: 'KEY', pattern: /\b(?:sk-[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|gh[pousr]_[A-Za-z0-9]{36})\b/g },
-  { type: 'CARD', pattern: /\b\d(?:[ -]?\d){12,18}\b/g, check: (m) => luhnValid(m.replace(/[ -]/g, '')) },
-  { type: 'SSN', pattern: /\b\d{3}-\d{2}-\d{4}\b/g },
-  { type: 'PHONE', pattern: /(?<![\w+])(?:\+\d{1,3}[ .-]?)?(?:\(\d{2,4}\)|\d{2,4})(?:[ .-]?\d{2,4}){2,3}\b/g, check: (m) => { const n = m.replace(/\D/g, '').length; return n >= 9 && n <= 15 && !/^\d{4}-\d{2}-\d{2}$/.test(m); } },
-  { type: 'IP', pattern: /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g },
+  // A card number as cards print it: four groups of four, American Express's 4-6-5, or 13 to 19 digits
+  // in a row. Written as groups, a following expiry or security code ("4111 1111 1111 1111 12/28")
+  // stays out of the match, so the Luhn check sees the card alone.
+  { type: 'CARD', pattern: /\b(?:\d{4}[ -]){3}\d{4}\b|\b\d{4}[ -]\d{6}[ -]\d{5}\b|\b\d{13,19}\b/g, check: (m) => luhnValid(m.replace(/[ -]/g, '')) },
+  { type: 'SSN', pattern: /\b\d{3}([- ])\d{2}\1\d{4}\b/g },
+  // IPv4, and IPv6 in full (eight groups) or shortened with "::".
+  { type: 'IP', pattern: /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b|(?<![\w:])(?:(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}:){1,7}:(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?|::(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?)(?![\w:])/gi },
+  // A phone number in a shape people write one: with a + and a country code, as (415) 555-0132, as
+  // 415-555-0132, 415.555.0132 or 415 555 0132, or a national number starting with 0, as 020 7946 0958. A bare run of
+  // digits is too often an id, a timestamp or a count to call a phone number.
+  { type: 'PHONE', pattern: /(?<![\w+])(?:\+\d{1,3}(?:[ .-]?\(?\d{1,4}\)?){2,5}|\(\d{3}\)\s?\d{3}[-.]\d{4}|\d{3}[-. ]\d{3}[-. ]\d{4}|0\d{2,4}[ -]\d{3,4}[ -]?\d{3,4})(?!\w|\.\d)/g, check: (m) => { const n = m.replace(/\D/g, '').length; return n >= 9 && n <= 15 && !/\d{4}-\d{2}-\d{2}/.test(m); } },
 ];
 
 // Replaces each piece of personal data in text with a placeholder, [TYPE_n], numbered per type in
-// order of first appearance: the same value always gets the same placeholder, so the model can still
-// tell that two mentions are one address. Finds every match of every kind (a kind with a check keeps
+// order of first appearance: the same value always gets the same placeholder (email addresses compared
+// without case, as mail servers compare their domains), so the model can still tell that two mentions
+// are one address; the placeholder brings back the first spelling. Finds every match of every kind (a kind with a check keeps
 // only the matches that pass it), then drops any match that overlaps one found by an earlier kind,
 // or, within a kind, an earlier match. Returns { text, entities }, entities a list of { placeholder,
 // type, value }, in placeholder order.
@@ -55,7 +64,9 @@ export function redactPrompt(prompt) {
 
 // Puts the values back into a streamed answer. push(text) returns what can be shown now; flush()
 // returns the rest at the end. A placeholder can arrive split across pieces ("[EMA", "IL_1]"), so
-// push holds back a "[" that could still become one, until it can't.
+// push holds back the text from a last "[" that could still become one: "[", "[EMA", "[EMAIL_",
+// "[EMAIL_1", no longer than the longest placeholder. Anything else after a "[" (a citation such as
+// "[2", a word such as "[see") can't become one, and goes out at once.
 //
 // TODO (Step 1).
 export function createRestorer(entities) {

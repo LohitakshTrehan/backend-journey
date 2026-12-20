@@ -2,15 +2,17 @@
 // /v1/chat/completions, streamed as server-sent events, the format mlx_lm.server, llama.cpp's server,
 // vLLM and Ollama's /v1 speak. Like Chapter 41's fake model server, it follows a script: next(...steps)
 // queues one step per request, and a request with no step left gets { kind: 'ok' }. Steps:
-//   { kind: 'ok', tokens, usage, finishReason, reasoning, noUsage, delayMs, crlf, reply }
+//   { kind: 'ok', tokens, usage, finishReason, reasoning, noUsage, delayMs, crlf, reply, finishWithLast, usageTwice }
 //       streams a role chunk, then each token as a delta (a reasoning step first sends each of its
 //       pieces as delta.reasoning), then a chunk with finish_reason (unless finishReason is null), then
 //       a usage chunk with empty choices (only when the request asked for it and noUsage isn't set), then
 //       data: [DONE]. usage is { input, output, cached, reasoning }; reply(body) may return the tokens
-//       from the request body instead
+//       from the request body instead. finishWithLast sends the last token in the chunk that carries
+//       finish_reason, as vLLM does; usageTwice sends an early usage chunk (1 and 1) before the real one
 //   { kind: 'status', status, retryAfter, body }   answers with that status and an error body
 //   { kind: 'error-chunk', after }                 `after` tokens, then a chunk with an "error" field
-//   { kind: 'eof', after }                         `after` tokens, then ends the response, with no [DONE]
+//   { kind: 'eof', after, finish }                 `after` tokens (then a finish_reason chunk, with finish),
+//                                                  then ends the response, with no usage and no [DONE]
 //   { kind: 'cut', after }                         `after` tokens, then drops the connection
 //   { kind: 'stall', after }                       `after` tokens, then sends nothing more
 //   { kind: 'hang' }                               sends nothing, not even the headers
@@ -59,11 +61,13 @@ export async function startFakeOpenAiServer() {
     const count = step.kind === 'ok' ? tokens.length : (step.after ?? 0);
     send(chunk({ role: 'assistant', content: '' }));
     for (const piece of step.reasoning ?? []) send(chunk({ reasoning: piece }));
-    for (let i = 0; i < count; i++) {
+    const together = step.kind === 'ok' && step.finishWithLast && step.finishReason !== null && count > 0;
+    for (let i = 0; i < (together ? count - 1 : count); i++) {
       if (step.delayMs) await sleep(step.delayMs);
       if (res.destroyed) return;
       send(chunk({ content: tokens[i % tokens.length] }));
     }
+    if (together) send(chunk({ content: tokens[(count - 1) % tokens.length] }, step.finishReason ?? 'stop'));
     if (step.kind === 'stall') return;
     if (step.kind === 'cut') {
       await sleep(10);
@@ -75,10 +79,14 @@ export async function startFakeOpenAiServer() {
       return res.end();
     }
     if (step.kind === 'eof') {
+      if (step.finish) send(chunk({}, 'stop'));
       record.finished = true;
       return res.end();
     }
-    if (step.finishReason !== null) send(chunk({}, step.finishReason ?? 'stop'));
+    if (step.finishReason !== null && !together) send(chunk({}, step.finishReason ?? 'stop'));
+    if (body?.stream_options?.include_usage && !step.noUsage && step.usageTwice) {
+      send({ id: 'chatcmpl-fake', object: 'chat.completion.chunk', created: 0, model: body?.model, choices: [], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } });
+    }
     if (body?.stream_options?.include_usage && !step.noUsage) {
       const u = { input: 21, output: tokens.length, cached: 0, reasoning: 0, ...step.usage };
       send({ id: 'chatcmpl-fake', object: 'chat.completion.chunk', created: 0, model: body?.model, choices: [], usage: {

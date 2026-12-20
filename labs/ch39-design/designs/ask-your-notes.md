@@ -8,7 +8,7 @@ Reviewers: the notes app's tech lead, security, privacy, the reliability team, p
 
 The notes app has 10 million daily users (Chapter 25's estimate). Users keep years of notes, and find things in them with search (Chapter 35), which matches words, not meaning, and answers with notes, not with the fact they hold. Users ask for a way to ask a question and get the answer, with the notes it came from.
 
-The pieces exist. Chapter 42's vectors service and Chapter 35's search service index every note, fed by Chapter 26's events; Chapter 43's pipeline retrieves, re-ranks and answers with citations; Chapter 41's route streams answers within a daily budget; Chapter 44's evals measure retrieval and answers; Chapter 47's guards screen, redact, check grounding and fall back. This doc covers shipping them as one feature, "Ask your notes", to every user: what runs where, what it costs, how it fails, and how it rolls out. It doesn't cover agents that change notes (Chapter 46), or sharing answers.
+The pieces exist. Chapter 42's vectors service and Chapter 35's search service index every note, fed by Chapter 26's events, and Chapter 43's pipeline retrieves, re-ranks and answers with citations. Chapter 41's route streams answers within a daily budget, Chapter 44's evals measure retrieval and answers, and Chapter 47's guards screen, redact, check grounding and fall back. This doc covers shipping them as one feature, "Ask your notes", to every user: what runs where, what it costs, how it fails, and how it rolls out. It doesn't cover agents that change notes (Chapter 46), or sharing answers.
 
 ## Goals and non-goals
 
@@ -102,7 +102,7 @@ That's 1.5 million questions a day: about 17 a second, 52 at the evening peak. T
 ### Flows
 
 - **The main path.** Flag, budget reservation, retrieval, screening, the first model that answers, the grounding check, the log, the settled budget.
-- **The local pool is down.** Its breaker opens after five failures in ten seconds; every question goes to the hosted model, redacted, until a probe succeeds.
+- **The local pool is down.** Its breaker opens once half or more of at least ten calls in ten seconds have failed; every question then goes to the hosted model, redacted, until a probe succeeds.
 - **Every model is down.** The user gets the matching notes, labeled as search results, and the outcome `search_only` is logged and alerted on.
 - **The user leaves mid-answer.** The model call is aborted, and the budget is charged for what was generated.
 
@@ -114,7 +114,7 @@ Every question goes to a hosted model, redacted.
 
 - Pros: no GPU servers to run; the strongest models; cost follows use.
 - Cons: about $1,310 a day at launch, growing with use; every question's notes leave for a third party, even redacted; an outage there is an outage here.
-- Why not: users asked that their notes stay with us, and the self-hosted pool costs about the same at launch volume.
+- Why not: users asked that their notes stay with us, and the self-hosted pool costs about a third less at launch volume.
 
 ### A fine-tuned small model, without retrieval
 
@@ -156,7 +156,7 @@ Chapter 46's agent with read-only tools answers each question.
 
 - About $0.0006 to $0.0009 a question at launch, from the estimates, under the $0.003 target.
 - A daily budget per user caps any one user at $0.05 a day.
-- A semantic cache for repeated questions could save about 5%, the hot fraction above: worth building only once the eval measures its wrong answers (Chapter 44's Hard problem 4).
+- A semantic cache for repeated questions could save model calls, but how many questions repeat is unknown until measured (the hot fraction above sizes the cache, not the hits): worth building only once the eval measures its wrong answers (Chapter 44's Hard problem 4).
 
 ## Rollout
 

@@ -12,7 +12,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { percentile } from '../evals/metrics.mjs';
-import { advance, resume } from './loop.mjs';
+import { advance, needsApproval, resume } from './loop.mjs';
 import { createToolbox, simpleSearch, TOOLS } from './tools.mjs';
 
 const includes = (text, part) => text.toLowerCase().includes(part.toLowerCase());
@@ -79,7 +79,8 @@ export async function runTask({ task, model, store, ownerId, reset, search = sim
   try {
     await advance(run, deps);
     while (run.status === 'waiting') {
-      for (const call of run.pending) calls.push({ name: call.name, arguments: call.arguments, held: true, approved: approve });
+      // A waiting reply's other calls run at resume, and are counted from their trace below.
+      for (const call of run.pending) if (needsApproval(call, TOOLS)) calls.push({ name: call.name, arguments: call.arguments, held: true, approved: approve });
       await resume(run, approve ? 'approve' : 'reject', deps);
     }
   } catch (err) {

@@ -2,10 +2,12 @@
 //
 //   POST /ai/agent              { "task": "..." }  ->  201, the run: done, waiting for approval, or stopped
 //   GET  /ai/agent/:id                             ->  the run, with its trace
-//   POST /ai/agent/:id/approve                     ->  the pending changes made, and the run carried on
-//   POST /ai/agent/:id/reject                      ->  the pending changes declined, and the run carried on
+//   POST /ai/agent/:id/approve   { "steps": 3 }    ->  the pending changes made, and the run carried on
+//   POST /ai/agent/:id/reject    { "steps": 3 }    ->  the pending changes declined, and the run carried on
 //
-// An approval or rejection of a run that isn't waiting is 409: someone already decided.
+// steps is the run's steps as the user saw them when they decided, so a decision applies to the changes
+// they saw and no others. A decision on a run that isn't waiting, or has moved on, is 409: someone
+// already decided.
 import express from 'express';
 import { reserve, settle, DEFAULT_DAILY_MICROS } from '../ai/budget.mjs';
 import { createToolbox, TOOLS } from './tools.mjs';
@@ -45,7 +47,7 @@ export function agentRouter({ pool, store, model, search, tools = TOOLS, maxStep
   const finish = async (res, run, status = 200) => {
     await saveRun(pool, run);
     if (res.writableEnded || res.destroyed) return;
-    res.status(status).json(view(run));
+    res.status(status).json(view(run, undefined, tools));
   };
 
   router.post('/ai/agent', async (req, res) => {
@@ -60,16 +62,19 @@ export function agentRouter({ pool, store, model, search, tools = TOOLS, maxStep
   router.get('/ai/agent/:id', async (req, res) => {
     const run = await loadRun(pool, { runId: req.params.id, userId: req.user.id });
     if (!run) return res.status(404).json({ error: { code: 'not_found', message: 'No such run' } });
-    res.json(view(run, await listSteps(pool, run.id)));
+    res.json(view(run, await listSteps(pool, run.id), tools));
   });
 
   for (const decision of ['approve', 'reject']) {
     router.post(`/ai/agent/:id/${decision}`, async (req, res) => {
-      const run = await claimWaiting(pool, { runId: req.params.id, userId: req.user.id });
+      const steps = req.body?.steps;
+      if (!Number.isInteger(steps)) return res.status(400).json({ error: { code: 'invalid_request', message: 'steps must be the run\'s steps as you saw them' } });
+      const run = await claimWaiting(pool, { runId: req.params.id, userId: req.user.id, steps });
       if (!run) {
         const exists = await loadRun(pool, { runId: req.params.id, userId: req.user.id });
         if (!exists) return res.status(404).json({ error: { code: 'not_found', message: 'No such run' } });
-        return res.status(409).json({ error: { code: 'not_waiting', message: `The run is ${exists.status}, not waiting for approval` } });
+        const message = exists.status === 'waiting' ? 'The run has moved on since you saw it' : `The run is ${exists.status}, not waiting for approval`;
+        return res.status(409).json({ error: { code: 'not_waiting', message } });
       }
       await guarded(run, () => resume(run, decision, depsFor(req, res, run)));
       await finish(res, run);

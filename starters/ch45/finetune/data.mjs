@@ -25,9 +25,11 @@ export function ngrams(text, n) {
   throw new Error('ngrams: not written yet (Step 2)');
 }
 
-// Whether text shares any word n-gram with one of the texts in `against` (the eval's questions): if it
-// does, it's a near copy, and training on it would teach the model the eval's own question. Returns
-// the first text it shares one with, or null.
+// Whether text shares a run of n words with one of the texts in `against` (the eval's questions): if
+// it does, it's a near copy, and training on it would teach the model the eval's own question. When
+// either text of a pair has fewer than n words, the pair is compared with n-grams as long as the
+// shorter text, so "What is an SSTable?" (4 words) still catches "What is an SSTable in an
+// LSM-tree?". A text with no words matches nothing. Returns the first text it matches, or null.
 //
 // TODO (Step 2).
 export function contaminated(text, against, { n = 6 } = {}) {
