@@ -25,13 +25,18 @@ import { createFallbackChain } from './fallback.mjs';
 import { createFlags } from './flags.mjs';
 import { shipRouter, keywordRetriever } from './routes.mjs';
 
-const breaker = () => createCircuitBreaker({ isFailure: (err) => err?.code !== 'bad_request' });
+// Chapter 38's breaker defaults (ten calls in ten seconds, a probe after five) suit an API whose calls
+// take milliseconds. A model call can wait 30 seconds for its first token, so a ten-second window
+// rarely holds ten failures, and each probe costs the user who sends it the whole deadline: so look
+// back a minute, open after five calls, and probe every 30 seconds.
+export const SLOW_CALLS = { minimumCalls: 5, windowMs: 60_000, openMs: 30_000 };
+export const linkBreaker = ({ now } = {}) => createCircuitBreaker({ ...SLOW_CALLS, now, isFailure: (err) => err?.code !== 'bad_request' });
 
 // The embedding model gets what each chat model gets: a deadline, which closes a request to a model
 // that hangs (the route stops waiting at its own retrieveMs, but the request would stay open until
 // Node's fetch gives up waiting for the headers, after 5 minutes), and a breaker of its own, so once
 // it's down, retrieval goes straight to keywords instead of waiting out the deadline every time.
-export function guardEmbedder(embedder, { ms = 10_000, breaker = createCircuitBreaker() } = {}) {
+export function guardEmbedder(embedder, { ms = 10_000, breaker = createCircuitBreaker(SLOW_CALLS) } = {}) {
   return {
     ...embedder,
     embed: (items, options = {}) => {
@@ -43,11 +48,11 @@ export function guardEmbedder(embedder, { ms = 10_000, breaker = createCircuitBr
 
 export function shipFromEnv({ pool, store, tracer, meter, env = process.env, ...options }) {
   const local = tracedModel(createOllamaModel({ url: env.OLLAMA_URL ?? 'http://localhost:11434', model: env.MODEL_NAME ?? 'gemma4:e2b-it-q4_K_M', price: SHADOW_PRICE }), { tracer, meter });
-  const links = [{ name: 'local', model: local, breaker: breaker(), hosted: false }];
+  const links = [{ name: 'local', model: local, breaker: linkBreaker(), hosted: false }];
   if (env.HOSTED_FALLBACK === 'true' && env.GEMINI_API_KEY) {
     const name = env.GEMINI_MODEL ?? 'gemini-3.1-flash-lite';
     if (!PRICES[name]) throw new Error(`no price for ${name}: add it to PRICES in models/index.mjs`);
-    links.push({ name: 'hosted', model: tracedModel(createGeminiModel({ apiKey: env.GEMINI_API_KEY, model: name, price: PRICES[name] }), { tracer, meter }), breaker: breaker(), hosted: true });
+    links.push({ name: 'hosted', model: tracedModel(createGeminiModel({ apiKey: env.GEMINI_API_KEY, model: name, price: PRICES[name] }), { tracer, meter }), breaker: linkBreaker(), hosted: true });
   }
   const searchPool = new pg.Pool({ connectionString: env.SEARCH_DATABASE_URL ?? 'postgres://localhost/notes_search' });
   const vectorsPool = new pg.Pool({ connectionString: env.VECTORS_DATABASE_URL ?? 'postgres://postgres:dev@localhost:5442/notes_vectors' });
@@ -57,7 +62,7 @@ export function shipFromEnv({ pool, store, tracer, meter, env = process.env, ...
   const minScore = env.RAG_MIN_SCORE === undefined ? reranker.minScore : Number(env.RAG_MIN_SCORE);
   return shipRouter({
     pool, store, retrieve, keywordRetrieve, reranker, minScore, chain: createFallbackChain(links), flags: createFlags({ pool }), suggestModel: local,
-    suggestBreaker: createCircuitBreaker({ isFailure: (err) => !['bad_request', 'invalid_output'].includes(err?.code) }),
+    suggestBreaker: createCircuitBreaker({ ...SLOW_CALLS, isFailure: (err) => !['bad_request', 'invalid_output'].includes(err?.code) }),
     allowedHosts: (env.ALLOWED_HOSTS ?? '').split(',').map((h) => h.trim()).filter(Boolean), ...options,
   });
 }
