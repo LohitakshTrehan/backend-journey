@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Ask your notes</title>
+  <script type="module" src="/ask-notes.js"></script>
+  <style>
+    body { font: 16px/1.5 system-ui, sans-serif; max-width: 42rem; margin: 2rem auto; padding: 0 1rem; }
+    input[type=text] { width: 70%; }
+    #answer { white-space: pre-wrap; min-height: 3rem; }
+    #answer a { text-decoration: none; font-size: 0.8em; vertical-align: super; }
+    .note { color: #666; font-size: 0.9em; }
+  </style>
+</head>
+<body>
+  <h1>Ask your notes</h1>
+  <form id="ask">
+    <input type="text" name="question" maxlength="500" required placeholder="When does my car insurance renew?" aria-label="Question">
+    <button id="send">Ask</button>
+    <button id="stop" type="button" hidden>Stop</button>
+  </form>
+  <p id="status" class="note" role="status"></p>
+  <div id="answer" aria-live="polite"></div>
+  <p id="notice" class="note"></p>
+  <button id="retry" type="button" hidden>Try again</button>
+  <ol id="sources"></ol>
+  <div id="feedback" hidden>
+    Was this helpful? <button data-rating="up" aria-label="Yes">👍</button> <button data-rating="down" aria-label="No">👎</button>
+    <span id="why" hidden>
+      <button data-reason="wrong">It's wrong</button> <button data-reason="off_topic">Not what I asked</button> <button data-reason="refused">It should have answered</button>
+    </span>
+    <span id="thanks" hidden>Thanks.</span>
+  </div>
+</body>
+</html>

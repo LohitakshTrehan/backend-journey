@@ -22,6 +22,8 @@ import { postgresTimeouts } from './guard-postgres.mjs';
 import { modelFromEnv } from './models/index.mjs';
 import { askRouter } from './ai/ask.mjs';
 import { ragFromEnv } from './rag/env.mjs';
+import { agentFromEnv } from './agent/env.mjs';
+import { shipFromEnv } from './ship/env.mjs';
 
 const config = loadConfig(); // crashes now, with a clear message, if the environment is wrong
 const otel = startTelemetry({ serviceName: 'notes-app', otlpEndpoint: config.otlpEndpoint });
@@ -91,9 +93,18 @@ const ai = process.env.AI === 'true'
 const rag = process.env.AI === 'true' && process.env.RAG === 'true'
   ? ragFromEnv({ pool, store, model: modelFromEnv(), dailyMicros: Number(process.env.AI_DAILY_BUDGET_MICROS ?? 50_000), log: (message) => logger.warn(message) })
   : null;
+// Chapter 46: an agent that uses the notes tools (AGENT=true); every change it wants waits for your approval.
+const agent = process.env.AI === 'true' && process.env.AGENT === 'true'
+  ? await agentFromEnv({ pool, store, dailyMicros: Number(process.env.AI_DAILY_BUDGET_MICROS ?? 50_000), log: (message) => logger.warn(message) })
+  : null;
+// Chapter 47: "Ask your notes" (SHIP=true), behind its feature flag, with guardrails, fallbacks and a span per model call.
+const ship = process.env.AI === 'true' && process.env.SHIP === 'true'
+  ? shipFromEnv({ pool, store, tracer: otel.tracer, meter: otel.meter, dailyMicros: Number(process.env.AI_DAILY_BUDGET_MICROS ?? 50_000), log: (message) => logger.warn(message) })
+  : null;
+const aiRouters = [ai, rag, agent, ship].filter(Boolean);
 const app = createApp({
   store, auth, allowedOrigins: [config.publicUrl], queue, idempotency: createIdempotency({ pool }),
-  log: (message) => logger.warn(message), telemetry: { tracer: otel.tracer, meter: otel.meter, logger }, rateLimit: limits, concurrency, attachments, ai: rag ? [ai, rag] : ai,
+  log: (message) => logger.warn(message), telemetry: { tracer: otel.tracer, meter: otel.meter, logger }, rateLimit: limits, concurrency, attachments, ai: aiRouters.length ? aiRouters : null,
 });
 // Chapter 27: behind nginx (Chapter 13), TRUST_PROXY=1 makes req.ip the address nginx saw, from X-Forwarded-For.
 if (process.env.TRUST_PROXY) app.set('trust proxy', Number(process.env.TRUST_PROXY));

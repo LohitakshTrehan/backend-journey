@@ -1,0 +1,167 @@
+// The agent's tools (Chapter 46): what each does, the arguments it takes as a JSON schema, and the code
+// that runs it. Every tool acts as the signed-in user: the user's id comes from the session, never
+// from the model, and no schema has a field for it.
+import { uuidFrom } from '../rag/ingest.mjs';
+
+const UUID = '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
+const id = { type: 'string', pattern: UUID, description: "The note's id, as search_notes returns it." };
+const tagList = { type: 'array', maxItems: 10, items: { type: 'string', minLength: 1, maxLength: 30 } };
+
+// write: true marks a tool that changes notes. The agent holds such a call for the user's approval.
+export const TOOLS = [
+  {
+    name: 'search_notes', write: false,
+    description: "Search the user's notes by meaning and by keywords. Returns up to 5 notes, best first, each with its id, title and the start of its text. Search again with other words if the results don't help.",
+    parameters: { type: 'object', additionalProperties: false, required: ['query'], properties: { query: { type: 'string', minLength: 1, maxLength: 200, description: 'What to look for, in a few words.' } } },
+  },
+  {
+    name: 'read_note', write: false,
+    description: 'Read one note in full: its title, text and tags.',
+    parameters: { type: 'object', additionalProperties: false, required: ['id'], properties: { id } },
+  },
+  {
+    name: 'create_note', write: true,
+    description: 'Create a new note. The user must approve it first.',
+    parameters: { type: 'object', additionalProperties: false, required: ['title'], properties: { title: { type: 'string', minLength: 1, maxLength: 200 }, body: { type: 'string', maxLength: 10_000 }, tags: tagList } },
+  },
+  {
+    name: 'update_note', write: true,
+    description: "Replace a note's title, its text, or both. Read the note first. The user must approve it first.",
+    parameters: { type: 'object', additionalProperties: false, required: ['id'], minProperties: 2, properties: { id, title: { type: 'string', minLength: 1, maxLength: 200 }, body: { type: 'string', maxLength: 10_000 } } },
+  },
+  {
+    name: 'tag_note', write: true,
+    description: 'Add tags to a note, remove tags from it, or both. Tags are lowercase words. The user must approve it first.',
+    parameters: { type: 'object', additionalProperties: false, required: ['id'], minProperties: 2, properties: { id, add: tagList, remove: tagList } },
+  },
+];
+
+export const toolNamed = (name, tools = TOOLS) => tools.find((t) => t.name === name) ?? null;
+
+const typeOf = (v) => (v === null ? 'null' : Array.isArray(v) ? 'array' : Number.isInteger(v) ? 'integer' : typeof v);
+
+// Checks a value against the small part of JSON Schema the tools use, and returns every problem as a
+// message naming where it is ('$' for the value itself, '$.tags[1]' inside it); an empty list means it
+// passes. Keywords:
+//   type: 'object', 'string', 'array', 'integer', 'number' or 'boolean' (an integer is a number too);
+//     a mismatch is '$.title: expected string, got number', and the other keywords aren't checked then
+//   required: '$: missing "id"' for each absent name, in the list's order
+//   properties: each present property checked against its schema, in the schema's order
+//   additionalProperties: false: '$: unexpected "ownerId"' for each other key, in the value's order
+//   minProperties: '$: expected at least 2 properties, got 1'
+//   minLength, maxLength (strings, counted in characters): '$.query: longer than 200 characters', or
+//     'shorter than 1 character' ('characters' for any other minimum)
+//   pattern: '$.id: does not match ^[0-9a-f]{8}-...' (the pattern itself)
+//   maxItems: '$.tags: more than 10 items'; items: each item checked, as '$.tags[0]'
+//   enum: '$.mode: must be one of "a", "b"'
+// The order: type, then required, properties, additionalProperties and minProperties for an object;
+// minLength, maxLength, pattern and enum for a string; maxItems, then items, for an array.
+//
+// TODO (Step 2).
+export function checkArgs(schema, value, where = '$') {
+  const errors = [];
+  const type = typeOf(value);
+  const fits = schema.type === undefined || schema.type === type || (schema.type === 'number' && type === 'integer');
+  if (!fits) return [`${where}: expected ${schema.type}, got ${type}`];
+  if (type === 'object') {
+    for (const name of schema.required ?? []) if (!Object.hasOwn(value, name)) errors.push(`${where}: missing "${name}"`);
+    for (const [name, sub] of Object.entries(schema.properties ?? {})) {
+      if (Object.hasOwn(value, name)) errors.push(...checkArgs(sub, value[name], `${where}.${name}`));
+    }
+    if (schema.additionalProperties === false) {
+      for (const name of Object.keys(value)) if (!Object.hasOwn(schema.properties ?? {}, name)) errors.push(`${where}: unexpected "${name}"`);
+    }
+    const count = Object.keys(value).length;
+    if (schema.minProperties !== undefined && count < schema.minProperties) errors.push(`${where}: expected at least ${schema.minProperties} properties, got ${count}`);
+  }
+  if (type === 'string') {
+    const length = [...value].length;
+    if (schema.minLength !== undefined && length < schema.minLength) errors.push(`${where}: shorter than ${schema.minLength} character${schema.minLength === 1 ? '' : 's'}`);
+    if (schema.maxLength !== undefined && length > schema.maxLength) errors.push(`${where}: longer than ${schema.maxLength} characters`);
+    if (schema.pattern !== undefined && !new RegExp(schema.pattern).test(value)) errors.push(`${where}: does not match ${schema.pattern}`);
+  }
+  if (schema.enum !== undefined && !schema.enum.includes(value)) errors.push(`${where}: must be one of ${schema.enum.map((v) => JSON.stringify(v)).join(', ')}`);
+  if (type === 'array') {
+    if (schema.maxItems !== undefined && value.length > schema.maxItems) errors.push(`${where}: more than ${schema.maxItems} items`);
+    if (schema.items) value.forEach((item, i) => errors.push(...checkArgs(schema.items, item, `${where}[${i}]`)));
+  }
+  return errors;
+}
+
+const snippet = (text, words = 40) => {
+  const all = text.split(/\s+/).filter(Boolean);
+  return all.length > words ? `${all.slice(0, words).join(' ')} ...` : all.join(' ');
+};
+const normalizeTags = (tags) => [...new Set(tags.map((t) => t.trim().toLowerCase()))];
+
+// A search that needs no search service: the user's notes ranked by how many of the query's words
+// their title and text hold. For tests, and for a laptop without Chapter 35's and 42's services; the
+// server passes Chapter 43's hybrid retriever instead.
+export function simpleSearch(store) {
+  const wordsOf = (s) => new Set(s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
+  return async ({ ownerId, q, limit = 5 }) => {
+    const query = [...wordsOf(q)];
+    const notes = await store.list({ ownerId });
+    return notes
+      .map((n) => ({ note: n, hits: query.filter((w) => wordsOf(`${n.title} ${n.body}`).has(w)).length }))
+      .filter((x) => x.hits > 0)
+      .sort((a, b) => b.hits - a.hits)
+      .slice(0, limit)
+      .map(({ note }) => ({ noteId: note.id, title: note.title, text: note.body }));
+  };
+}
+
+// The tools bound to one user. run(name, args, { key }) checks the arguments, runs the tool as ownerId,
+// and resolves to { ok: true, result } or { ok: false, error }: a bad argument or a missing note is an
+// answer the model can read and act on, not an exception. key, for create_note, makes the new note's
+// id, so running the same call twice (a retry after a crash) can't make two notes.
+export function createToolbox({ store, search, ownerId, tools = TOOLS }) {
+  if (!ownerId) throw new TypeError('createToolbox needs the signed-in user\'s id');
+  const handlers = {
+    async search_notes({ query }) {
+      const found = await search({ ownerId, q: query, limit: 5 });
+      return { notes: found.slice(0, 5).map((n) => ({ id: n.noteId, title: n.title, snippet: snippet(n.text) })) };
+    },
+    async read_note({ id: noteId }) {
+      const note = await store.get(noteId, { ownerId });
+      return note ? { id: note.id, title: note.title, body: note.body, tags: note.tags } : null;
+    },
+    async create_note({ title, body = '', tags = [] }, { key }) {
+      const noteId = key ? uuidFrom(`agent:${ownerId}:${key}`) : undefined;
+      try {
+        const note = await store.create({ id: noteId, title: title.trim(), body, tags: normalizeTags(tags), ownerId });
+        return { id: note.id, title: note.title, created: true };
+      } catch (err) {
+        if (err.code !== 'already_exists') throw err;
+        const note = await store.get(noteId, { ownerId });
+        return { id: noteId, title: note?.title ?? title, created: false };
+      }
+    },
+    async update_note({ id: noteId, title, body }) {
+      const note = await store.update(noteId, { title: title?.trim(), body }, { ownerId });
+      return note ? { id: note.id, title: note.title, updated: true } : null;
+    },
+    async tag_note({ id: noteId, add = [], remove = [] }) {
+      const note = await store.get(noteId, { ownerId });
+      if (!note) return null;
+      const drop = new Set(normalizeTags(remove));
+      const tags = normalizeTags([...note.tags.filter((t) => !drop.has(t)), ...normalizeTags(add).filter((t) => !drop.has(t))]);
+      if (tags.length > 10) return { error: 'a note can have at most 10 tags' };
+      const updated = await store.update(noteId, { tags }, { ownerId });
+      return updated ? { id: updated.id, tags: updated.tags } : null;
+    },
+  };
+  return {
+    tools,
+    async run(name, args, { key } = {}) {
+      const tool = toolNamed(name, tools);
+      if (!tool || !handlers[name]) return { ok: false, error: `there is no tool named ${JSON.stringify(name)}` };
+      const problems = checkArgs(tool.parameters, args);
+      if (problems.length) return { ok: false, error: `bad arguments: ${problems.join('; ')}` };
+      const result = await handlers[name](args, { key });
+      if (result === null) return { ok: false, error: 'no such note' };
+      if (result.error) return { ok: false, error: result.error };
+      return { ok: true, result };
+    },
+  };
+}

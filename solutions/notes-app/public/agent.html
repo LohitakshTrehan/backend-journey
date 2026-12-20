@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Agent</title>
+  <script type="module" src="/agent.js"></script>
+  <style>
+    body { font: 16px/1.5 system-ui, sans-serif; max-width: 42rem; margin: 2rem auto; padding: 0 1rem; }
+    textarea { width: 100%; }
+    .pending { border: 1px solid #c90; border-radius: 6px; padding: 0.5rem 1rem; margin: 1rem 0; background: #fffbea; }
+    pre { white-space: pre-wrap; background: #f5f5f5; padding: 0.5rem; }
+  </style>
+</head>
+<body>
+  <h1>Ask the agent</h1>
+  <form id="task">
+    <textarea name="task" rows="3" maxlength="1000" required placeholder="Tag my trip notes as holiday"></textarea>
+    <button>Run</button>
+  </form>
+  <p id="status" role="status"></p>
+  <div id="pending" class="pending" hidden>
+    <p>The agent wants to make these changes:</p>
+    <pre id="calls"></pre>
+    <button id="approve">Approve</button> <button id="reject">Reject</button>
+  </div>
+  <p id="answer"></p>
+</body>
+</html>
