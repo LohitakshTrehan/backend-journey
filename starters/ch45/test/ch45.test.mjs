@@ -10,7 +10,7 @@ import { makeNotes, TAGS, weekdayOf } from '../finetune/synth.mjs';
 import { FORM_SYSTEM, formPrompt, formUser, formSchema, validateNote, scoreNote, isIsoDate, EXAMPLES, TAG_ABOUT } from '../finetune/form.mjs';
 import { readLabel, formSets } from '../finetune/make-form.mjs';
 import { modelFor } from '../finetune/model.mjs';
-import { runForm, summarizeForm } from '../finetune/eval-form.mjs';
+import { runForm, summarizeForm, unfence } from '../finetune/eval-form.mjs';
 import { LONG_SYSTEM, plainPrompt, longPrompt, chaptersFor, answerPrompted, judgeAll, summarizeKnowledge } from '../finetune/compare.mjs';
 import { createCorrectnessJudge, parseCorrectness, CORRECT_SYSTEM } from '../finetune/correct.mjs';
 import { formTable } from '../finetune/report.mjs';
@@ -437,6 +437,8 @@ test('the form run (complete) scores each reply, and a failure counts as wrong',
   assert.deepEqual(fake.requests.at(-1).body.response_format, formSchema(), 'schema sends the JSON schema as response_format');
   const s = summarizeForm(records);
   assert.deepEqual([s.notes, s.failed, s.json, s.exact], [3, 1, 1 / 3, 1 / 3]);
+  assert.deepEqual([records[1].fenced, records[1].unfenced.exact, s.fenced, s.exactUnfenced], [true, true, 1 / 3, 2 / 3], 'the second score reads past the fence');
+  assert.deepEqual(['```json\n{"a":1}\n```', '``` \n{}\n```\n', '{"a":1}', 'Here: ```json\n{}\n```'].map(unfence), ['{"a":1}', '{}', '{"a":1}', 'Here: ```json\n{}\n```'], 'only a reply that is all fence is unfenced');
   fake.next({ kind: 'ok', tokens: [answer(notes[0])] });
   await runForm({ notes: notes.slice(0, 1), model: model(), fewShot: true });
   const sent = fake.requests.at(-1).body;
@@ -444,7 +446,7 @@ test('the form run (complete) scores each reply, and a failure counts as wrong',
   const scored = (score) => ({ score, usage: { inputTokens: 1, outputTokens: 1 }, ms: 1, costMicros: 0 });
   const shares = summarizeForm([scored({ json: true, valid: true, title: true, tags: true, dates: false, exact: false }), scored({ json: true, valid: false, title: false, tags: true, dates: false, exact: false })]);
   assert.deepEqual([shares.valid, shares.title, shares.tags, shares.dates], [0.5, 0.5, 1, 0]);
-  assert.match(formTable([{ model: 'm', summary: { ...shares, json: 0.335 } }]), /\| m \| 34% \| 50% \|/, 'shares round to the nearest percent');
+  assert.match(formTable([{ model: 'm', summary: { ...shares, json: 0.335, fenced: 0.25, exactUnfenced: 0.5 } }]), /\| m \| 34% \| 50% \| 50% \| 100% \| 0% \| 0% \| 25% \| 50% \|/, 'shares round to the nearest percent');
 });
 
 test('modelFor (complete): the model, and the judge, from the environment', T, async () => {

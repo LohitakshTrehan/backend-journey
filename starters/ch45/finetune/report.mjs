@@ -9,9 +9,9 @@ const secs = (ms) => (ms === null || ms === undefined ? '' : (ms / 1000).toFixed
 
 export function formTable(runs) {
   return [
-    '| Model | Valid JSON | Valid object | Title | Tags | Dates | All right | p50 (s) | Tokens in | Tokens out |',
-    '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
-    ...runs.map(({ model, summary: s }) => `| ${model} | ${pct(s.json)} | ${pct(s.valid)} | ${pct(s.title)} | ${pct(s.tags)} | ${pct(s.dates)} | ${pct(s.exact)} | ${secs(s.p50Ms)} | ${s.inputTokens} | ${s.outputTokens} |`),
+    '| Model | Valid JSON | Valid object | Title | Tags | Dates | All right | In a fence | All right past the fence | p50 (s) | Tokens in | Tokens out |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+    ...runs.map(({ model, summary: s }) => `| ${model} | ${pct(s.json)} | ${pct(s.valid)} | ${pct(s.title)} | ${pct(s.tags)} | ${pct(s.dates)} | ${pct(s.exact)} | ${pct(s.fenced)} | ${pct(s.exactUnfenced)} | ${secs(s.p50Ms)} | ${s.inputTokens} | ${s.outputTokens} |`),
   ].join('\n');
 }
 
