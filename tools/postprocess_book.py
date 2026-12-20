@@ -59,6 +59,7 @@ DIAGRAMS = {
     'An eval run, from questions to a gate': 'ch44-evals.png',
     'LoRA learns the change to W': 'ch45-lora.png',
     'The agent asks until the model answers': 'ch46-agent-loop.png',
+    'Each guard sits where its risk enters': 'ch47-answer-path.png',
 }
 
 

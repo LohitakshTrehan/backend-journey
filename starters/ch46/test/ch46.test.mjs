@@ -104,6 +104,7 @@ test('the tool-calling adapter sends tools and messages in Ollama\'s shape, and 
   const { path, body } = fake.requests.at(-1);
   assert.equal(path, '/api/chat');
   assert.deepEqual([body.model, body.stream, body.think, body.options?.num_predict], ['fake-e2b', false, false, 99]);
+  assert.equal(body.options.temperature, undefined, "no temperature unless one is given: the model's own default");
   assert.deepEqual(body.messages, [
     { role: 'system', content: 'Be brief.' },
     { role: 'user', content: 'When is the dentist?' },
@@ -123,6 +124,9 @@ test('the tool-calling adapter sends tools and messages in Ollama\'s shape, and 
   assert.deepEqual([plain.text, plain.toolCalls], ['On March 14.', []]);
   assert.deepEqual(fake.requests.at(-1).body.messages[0], { role: 'assistant', content: 'Hi' }, 'an assistant message with no calls has no tool_calls');
   assert.equal(fake.requests.at(-1).body.think, true);
+  fake.next({ kind: 'answer', text: 'x' });
+  await chat({ temperature: 0 }).chat({ messages: [{ role: 'user', content: 'x' }] });
+  assert.equal(fake.requests.at(-1).body.options.temperature, 0, 'temperature goes in options');
 
   const lengthy = createOllamaChat({ url: fake.url, model: 'm', fetch: async () => new Response(JSON.stringify({ message: { role: 'assistant' }, done: true, done_reason: 'length' }), { status: 200 }) });
   const cut = await lengthy.chat({ messages: [] });

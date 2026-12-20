@@ -54,6 +54,7 @@ test('the OpenAI adapter streams the text, then the usage, from /v1/chat/complet
   assert.deepEqual(body.messages, [{ role: 'system', content: 'Be brief.' }, { role: 'user', content: 'Say hi.' }], 'the system message goes first');
   assert.equal(body.response_format, undefined, 'no response_format unless asked');
   assert.equal(body.temperature, undefined, 'no temperature unless one is given');
+  assert.equal(body.reasoning_effort, undefined, 'no reasoning_effort unless one is given');
   assert.equal(headers.authorization, 'Bearer sk-test');
   assert.equal(headers['content-type'], 'application/json');
 
@@ -83,6 +84,9 @@ test('the OpenAI adapter streams the text, then the usage, from /v1/chat/complet
   fake.next({ kind: 'ok', tokens: ['x'] });
   await collect(model({ temperature: 0 }).stream({ ...prompt, temperature: 0.7 }));
   assert.equal(fake.requests.at(-1).body.temperature, 0.7, 'a call may name its own');
+  fake.next({ kind: 'ok', tokens: ['x'] });
+  await collect(model({ reasoningEffort: 'none' }).stream(prompt));
+  assert.equal(fake.requests.at(-1).body.reasoning_effort, 'none', 'reasoningEffort none turns thinking off where the server reads it');
 });
 
 test('the OpenAI adapter turns errors into ModelErrors, as the other adapters do', T, async () => {
@@ -331,6 +335,7 @@ test('the synthetic notes, the prompt and the teacher\'s labels (complete)', T, 
     }
   }
   assert.ok(relative > 5, 'some notes say "tomorrow"');
+  assert.deepEqual(notes.find((n) => n.id === 'n0013').truth.keywords, ['tax'], "a note of two topics: the title names the first topic, the note's own opening");
   for (const n of notes) assert.deepEqual(datesIn(n.text, n.today), n.truth.dates, `${n.id}: every date the note names, read from its words: ${n.text}`);
   assert.equal(weekdayOf('2027-01-04'), 'Monday');
   const note = { today: '2027-01-04', text: 'Gym tomorrow.' };
@@ -446,10 +451,10 @@ test('modelFor (complete): the model, and the judge, from the environment', T, a
   fake.next({ kind: 'ok', tokens: ['x'] });
   await collect(judge.stream(prompt));
   assert.deepEqual([judge.name, fake.requests.at(-1).body.model, fake.requests.at(-1).body.temperature], ['e4b judge', 'judge-e4b', 0], 'JUDGE_MODEL, as in Chapter 44; temperature 0 unless set');
-  const main = modelFor({ MODEL_PROVIDER: 'openai', OPENAI_URL: fake.url, MODEL_NAME: 'fine-1b', MODEL_TEMPERATURE: '0.5' });
+  const main = modelFor({ MODEL_PROVIDER: 'openai', OPENAI_URL: fake.url, MODEL_NAME: 'fine-1b', MODEL_TEMPERATURE: '0.5', MODEL_REASONING_EFFORT: 'none' });
   fake.next({ kind: 'ok', tokens: ['x'] });
   await collect(main.stream(prompt));
-  assert.deepEqual([main.name, fake.requests.at(-1).body.model, fake.requests.at(-1).body.temperature], ['fine-1b', 'fine-1b', 0.5]);
+  assert.deepEqual([main.name, fake.requests.at(-1).body.model, fake.requests.at(-1).body.temperature, fake.requests.at(-1).body.reasoning_effort], ['fine-1b', 'fine-1b', 0.5, 'none']);
   assert.equal(modelFor({ JUDGE_PROVIDER: 'ollama', JUDGE_MODEL: 'gemma4:e4b-it-q4_K_M' }, 'JUDGE').name, 'gemma4:e4b-it-q4_K_M');
   assert.equal(modelFor({ MODEL_NAME: 'gemma4:e2b-it-q4_K_M' }).name, 'gemma4:e2b-it-q4_K_M', 'Ollama by default');
 });

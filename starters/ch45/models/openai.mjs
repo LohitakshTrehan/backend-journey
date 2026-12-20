@@ -11,9 +11,11 @@ import { ModelError, errorFromResponse, networkError } from './errors.mjs';
 // /v1/chat/completions. model is the name the server knows the model by, and goes in every request;
 // label, if given, is the name the app records instead (mlx_lm.server needs the name "default_model"
 // to use the adapter it was started with, which says nothing in a report). apiKey, if given, goes in
-// the Authorization header as a bearer token. temperature, if given, is sent with every request that
-// doesn't name its own.
-export function createOpenAiModel({ url, model, label, apiKey = null, temperature: defaultTemperature = null, price = { input: 0, output: 0 }, fetch: send = fetch }) {
+// the Authorization header as a bearer token. temperature and reasoningEffort, if given, are sent with
+// every request that doesn't name its own. reasoningEffort 'none' turns thinking off where a server
+// reads it: Ollama's /v1 routes let Gemma 4 think by default, and a model that thinks can spend its
+// whole max_tokens before it writes a word of the answer.
+export function createOpenAiModel({ url, model, label, apiKey = null, temperature: defaultTemperature = null, reasoningEffort: defaultEffort = null, price = { input: 0, output: 0 }, fetch: send = fetch }) {
   if (!url) throw new Error('createOpenAiModel needs the server\'s url, such as http://localhost:8080');
   if (!model) throw new Error('createOpenAiModel needs a model name');
   return {
@@ -21,9 +23,9 @@ export function createOpenAiModel({ url, model, label, apiKey = null, temperatur
     name: label ?? model,
     price,
     // POSTs to /v1/chat/completions with stream: true, stream_options.include_usage true, max_tokens set
-    // to maxTokens, the system message first, temperature if there is one (the call's, else the
-    // adapter's), and response_format if one is given (a JSON schema the server must hold the reply
-    // to, where it supports one). Yields { type: 'text', text } for each
+    // to maxTokens, the system message first, temperature and reasoning_effort if there are any (the
+    // call's, else the adapter's), and response_format if one is given (a JSON schema the server must
+    // hold the reply to, where it supports one). Yields { type: 'text', text } for each
     // non-empty delta.content (never a delta's reasoning: that's thinking, not the answer), then one
     // { type: 'done', usage, finishReason } when the "data: [DONE]" event arrives. usage comes from the
     // chunk that has one (its choices are empty): inputTokens is prompt_tokens, cachedInputTokens
@@ -36,7 +38,7 @@ export function createOpenAiModel({ url, model, label, apiKey = null, temperatur
     // retryable; an abort rethrows the signal's own reason.
     //
     // TODO (Step 1).
-    async *stream({ system, messages, maxTokens = 512, signal, responseFormat, temperature = defaultTemperature }) {
+    async *stream({ system, messages, maxTokens = 512, signal, responseFormat, temperature = defaultTemperature, reasoningEffort = defaultEffort }) {
       throw new Error('stream: not written yet (Step 1)');
     },
   };

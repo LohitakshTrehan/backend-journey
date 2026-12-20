@@ -6,7 +6,8 @@
 //
 // It runs as agent-eval@example.com (made if missing), loads agent/fixture.json into that account
 // before every task, approves every change the agent asks for (APPROVE=none rejects them all), and
-// writes agent/runs/<time>-<model>.json. LIMIT and ONLY=t03,t05 choose tasks.
+// writes agent/runs/<time>-<model>.json. LIMIT and ONLY=t03,t05 choose tasks. The model runs at
+// temperature 0 (MODEL_TEMPERATURE), so two models' runs differ by the model, not by chance.
 import { realpathSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -131,7 +132,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
     let tasks = (await readFile(path.join(here, 'tasks.jsonl'), 'utf8')).split('\n').filter(Boolean).map((l) => JSON.parse(l));
     if (env.ONLY) tasks = tasks.filter((t) => env.ONLY.split(',').includes(t.id));
     if (env.LIMIT) tasks = tasks.slice(0, Number(env.LIMIT));
-    const model = createOllamaChat({ url: env.OLLAMA_URL ?? 'http://localhost:11434', model: env.MODEL_NAME ?? 'gemma4:e2b-it-q4_K_M', price: SHADOW_PRICE });
+    const model = createOllamaChat({ url: env.OLLAMA_URL ?? 'http://localhost:11434', model: env.MODEL_NAME ?? 'gemma4:e2b-it-q4_K_M', price: SHADOW_PRICE, temperature: Number(env.MODEL_TEMPERATURE ?? 0) });
     await mkdir(path.join(here, 'runs'), { recursive: true });
     const file = path.join(here, 'runs', `${new Date().toISOString().replace(/[:.]/g, '-')}-${model.name.replace(/[^\w.-]+/g, '_')}.json`);
     const records = [];

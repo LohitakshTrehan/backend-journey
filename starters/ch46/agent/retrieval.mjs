@@ -3,10 +3,12 @@
 //
 //   DATABASE_URL=postgres://localhost/notes_dev SEARCH_DATABASE_URL=postgres://localhost/notes_search \
 //   VECTORS_DATABASE_URL=postgres://postgres:dev@localhost:5442/notes_vectors OWNER_EMAIL=corpus@example.com \
-//   MODEL_NAME=gemma4:e2b-it-q4_K_M JUDGE_PROVIDER=ollama JUDGE_MODEL=gemma4:e4b-it-q4_K_M node agent/retrieval.mjs
+//   MODEL_NAME=gemma4:e2b-it-q4_K_M JUDGE_PROVIDER=openai JUDGE_URL=http://localhost:11434 \
+//   JUDGE_REASONING_EFFORT=none JUDGE_MODEL=gemma4:e4b-it-q4_K_M node agent/retrieval.mjs
 //
-// Compare its file in agent/runs/ with Chapter 45's rag run for the same model (finetune/report.mjs
-// prints both). EVERY and LIMIT choose questions.
+// Compare its file in agent/runs/ with Chapter 45's rag run for the same model, graded by the same
+// judge (finetune/report.mjs prints both). The agent runs at temperature 0 (MODEL_TEMPERATURE), as
+// Chapter 45's runs do. EVERY and LIMIT choose questions.
 import { realpathSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -87,7 +89,8 @@ if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
     const gold = goldIndex(items, chunks);
     const embedder = embedderFromEnv(env);
     const search = createRetriever({ searchPool, vectorsPool, embedder, store });
-    const model = createOllamaChat({ url: env.OLLAMA_URL ?? 'http://localhost:11434', model: env.MODEL_NAME ?? 'gemma4:e2b-it-q4_K_M', price: SHADOW_PRICE });
+    // Temperature 0 (MODEL_TEMPERATURE), as Chapter 45's runs it's compared with.
+    const model = createOllamaChat({ url: env.OLLAMA_URL ?? 'http://localhost:11434', model: env.MODEL_NAME ?? 'gemma4:e2b-it-q4_K_M', price: SHADOW_PRICE, temperature: Number(env.MODEL_TEMPERATURE ?? 0) });
     await mkdir(path.join(here, 'runs'), { recursive: true });
     const file = path.join(here, 'runs', `retrieval-${new Date().toISOString().replace(/[:.]/g, '-')}-${model.name.replace(/[^\w.-]+/g, '_')}.json`);
     let judgeName = null;

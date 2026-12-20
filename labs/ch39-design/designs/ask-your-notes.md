@@ -16,7 +16,7 @@ The pieces exist. Chapter 42's vectors service and Chapter 35's search service i
 
 - A user asks a question in their own words and gets an answer from their own notes, with every claim cited, or "I couldn't find an answer your notes support".
 - At least 85% of answerable questions in the eval set answered correctly and faithfully, and at least 90% of off-topic ones refused, before each step of the rollout.
-- No user's note text reaches a hosted model unredacted, and none reaches any model the user didn't agree to.
+- No email address, phone number, card number, IP address, Social Security number or key reaches a hosted model, and no note text reaches one without the user's consent.
 - The feature can be turned off for everyone within 10 seconds, without a deploy.
 
 ### Non-goals
@@ -31,14 +31,14 @@ The pieces exist. Chapter 42's vectors service and Chapter 35's search service i
 
 - `POST /ai/answer` takes a question of 1 to 500 characters and streams an answer with numbered citations, then the sources, then whether the answer was supported.
 - Every answer can be rated up or down, with a reason for a thumbs down.
-- A user can turn the feature off for their account, and see that their notes are then never sent to a model.
+- A user can turn the feature off for their account, and see that their notes then never reach a language model (search, Chapter 35's and Chapter 42's, still indexes them).
 
 ### Non-functional
 
 - Latency: the first token within 3 s at p95, and the whole answer within 20 s at p95, measured at the server.
 - Availability: 99.5% of questions over 30 days get an answer or an honest "unavailable, here are the notes that matched", never an error page.
 - Scale: 500,000 users asking a day at launch, 3 questions each, and twice that within a year.
-- Cost: under $0.003 per question, all in, at launch volume.
+- Cost: under $0.003 per question in model calls, at launch volume.
 
 ## Estimates
 
@@ -70,9 +70,9 @@ The numbers below model the serving tier: each question is one model call, a rea
 }
 ```
 
-That's 1.5 million questions a day: about 17 a second, 52 at the evening peak. Three numbers change the design:
+Half a million users is 5% of the 10 million daily users, asking 3 questions each: 1.5 million questions a day, about 17 a second, 52 at the evening peak. Each returns about 6 KB of answer and sources (`bytesPerRead`). Three numbers change the design:
 
-- **Model servers.** One GPU server answering with Gemma 4 E2B, batching requests, handles about 1.5 answers a second at a 10-second answer (an assumption: measure it with a load test before buying anything). That's 52 servers at the peak, with two spares.
+- **Model servers.** One GPU server answering with Gemma 4 E2B, batching requests, handles about 1.5 answers a second at a 10-second answer (an assumption: measure it with a load test before buying anything). At the peak that's 35 servers' worth; run at 70%, 50, and with two spares, 52.
 - **Tokens.** Each question sends about 2,300 tokens (five sources of about 400 tokens, the instructions and the question) and gets about 200 back: 3.5 billion input tokens and 300 million output tokens a day.
 - **Cost.** On a hosted model at Gemini 3.1 Flash-Lite's prices, $0.25 per million input tokens and $1.50 per million output, that's about $860 and $450 a day: $1,310 a day, about $0.0009 a question. Fifty-two GPU servers at an assumed $0.70 an hour each cost about $870 a day, $0.0006 a question, but run whether or not anyone asks. Logging every answer adds 1.5 million rows of about 3 KB a day: 4.5 GB a day, 1.2 TB over 90 days with three copies.
 
@@ -91,6 +91,7 @@ That's 1.5 million questions a day: about 17 a second, 52 at the evening peak. T
 - `POST /ai/answer` `{ question }`: `text/event-stream` with `token` events, then `sources`, `grounding` and `done` (with the answer's id); or JSON `{ answer: null, reason }` when there's nothing to stream.
 - `POST /ai/answers/:id/feedback` `{ rating, reason?, comment? }`: 204.
 - `POST /ai/sources` and `POST /ai/answers/:id/device`: the same feature for a browser that answers on the device with Gemini Nano.
+- `POST /ai/notes/:id/suggest`: a title, tags and dates suggested for a note, behind a flag of its own (`suggest-fields`).
 
 ### Data model
 
@@ -136,9 +137,9 @@ Chapter 46's agent with read-only tools answers each question.
 
 ### Security and privacy
 
-- Prompts to a hosted model are redacted first: email addresses, phone numbers, card numbers, IP addresses and keys become placeholders, restored in the answer. Names and addresses aren't caught by patterns, so the hosted link also needs the user's consent, asked once.
-- Retrieved text is screened and fenced; answers are rendered as text, with every image and every link to another site removed, so an injected instruction has no way to send data out.
-- Logs keep questions and answers for 90 days; deleting an account deletes them. Spans never hold prompt or answer text.
+- Prompts to a hosted model are redacted first: email addresses, phone numbers, card numbers, IP addresses, Social Security numbers and keys become placeholders, restored in the answer. Names and addresses aren't caught by patterns, so the hosted link also needs the user's consent, asked once.
+- Retrieved text is screened and fenced; answers are rendered as text, with every image and every link to another site removed, so an injected instruction has no channel the design offers to send data out.
+- Logs keep questions and answers for 90 days; deleting an account deletes them. Files exported to calibrate the judge are deleted once it's calibrated; the labels kept hold only ids, hashes and grades. Spans never hold prompt or answer text.
 
 ### Reliability
 
