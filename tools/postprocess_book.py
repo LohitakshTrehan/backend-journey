@@ -105,11 +105,13 @@ def diagrams(text, dest):
 LINKS = {
     '00-start-here.md': [
         ('Written so far: Part I \u00b7 Behind the API (Chapters 1 to 5), Part II \u00b7 Backend toolkit (Chapters 6 to 14), '
-         'Part III \u00b7 How systems scale (Chapters 15 to 24) and Part IV \u00b7 System design',
+         'Part III \u00b7 How systems scale (Chapters 15 to 24), Part IV \u00b7 System design (Chapters 25 to 39) '
+         'and Part V \u00b7 AI engineering',
          'Written so far: [Part I \u00b7 Behind the API](part-1-behind-the-api/README.md) (Chapters 1 to 5), '
          '[Part II \u00b7 Backend toolkit](part-2-backend-toolkit/README.md) (Chapters 6 to 14), '
-         '[Part III \u00b7 How systems scale](part-3-how-systems-scale/README.md) (Chapters 15 to 24) and '
-         '[Part IV \u00b7 System design](part-4-system-design/README.md)'),
+         '[Part III \u00b7 How systems scale](part-3-how-systems-scale/README.md) (Chapters 15 to 24), '
+         '[Part IV \u00b7 System design](part-4-system-design/README.md) (Chapters 25 to 39) and '
+         '[Part V \u00b7 AI engineering](part-5-ai-engineering/README.md)'),
     ],
     'part-1-behind-the-api/README.md': [
         (f'| {name} |', f'| [{name}]({file}) |') for name, file in [

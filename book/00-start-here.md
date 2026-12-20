@@ -51,7 +51,7 @@ The book has 60 chapters in seven parts. Part V, AI engineering, comes after Par
 **Tabs, in order:**
 
 1. Start here: this tab
-2. One tab per part, with its chapters nested under it. Written so far: [Part I · Behind the API](part-1-behind-the-api/README.md) (Chapters 1 to 5), [Part II · Backend toolkit](part-2-backend-toolkit/README.md) (Chapters 6 to 14), [Part III · How systems scale](part-3-how-systems-scale/README.md) (Chapters 15 to 24) and [Part IV · System design](part-4-system-design/README.md) (Chapters 25 to 39). Part V · AI engineering has Chapters 40 to 44 so far.
+2. One tab per part, with its chapters nested under it. Written so far: [Part I · Behind the API](part-1-behind-the-api/README.md) (Chapters 1 to 5), [Part II · Backend toolkit](part-2-backend-toolkit/README.md) (Chapters 6 to 14), [Part III · How systems scale](part-3-how-systems-scale/README.md) (Chapters 15 to 24), [Part IV · System design](part-4-system-design/README.md) (Chapters 25 to 39) and [Part V · AI engineering](part-5-ai-engineering/README.md) (Chapters 40 to 47).
 
 | # | Part | Chapter | Lab | Read alongside | Status |
 | --- | --- | --- | --- | --- | --- |
@@ -99,9 +99,9 @@ The book has 60 chapters in seven parts. Part V, AI engineering, comes after Par
 | 42 | V | Embeddings and vector search | A vectors service on pgvector, fed by events: exact search against HNSW, then hybrid search with BM25 | DDIA ch. 3, page 87-88; AlgoMaster AI Engineering: Embeddings Explained, Vector Databases: ANN Indexes and HNSW | Not started |
 | 43 | V | RAG pipelines | This book and your write-ups as chunks, a cross-encoder re-ranker, no answer without evidence, and answers whose citations are checked | DDIA ch. 11, page 452-454, and ch. 12, page 490-494; AlgoMaster AI Engineering: What Is RAG?, RAG Citations, Grounding and Abstention | Not started |
 | 44 | V | Evals | 53 questions with gold passages: recall, MRR and nDCG, a judge model checked against your labels with Cohen's kappa, a regression gate, and three models compared | DDIA ch. 1, page 13-17; AlgoMaster AI Engineering: RAG Evaluation: Metrics and RAGAS | Not started |
-| 45 | V | Prompting, RAG or fine-tuning? | Compare a prompt, a long prompt, RAG and a LoRA fine-tune on two tasks: answering from the book, and turning a note into JSON | AlgoMaster Generative AI: Generative Models (fine-tuning) | Not started |
-| 46 | V | Tool use and agents | An agent that calls your notes API, and an MCP server for the same tools | AlgoMaster Generative AI: Tooling & Frameworks | Not started |
-| 47 | V | Shipping AI features | Guardrails, grounding, fallbacks, a staged rollout and streaming UX; pitch one for your product | AlgoMaster Generative AI: Ethics & Safety | Not started |
+| 45 | V | Prompting, RAG or fine-tuning? | Compare a prompt, a long prompt, RAG and a LoRA fine-tune on two tasks: answering from the book, and turning a note into JSON | AlgoMaster AI Engineering: What Is RAG?, Anatomy of an Effective Prompt | Not started |
+| 46 | V | Tool use and agents | An agent that calls your notes API, and an MCP server for the same tools | DDIA ch. 7, page 242-246, ch. 12, page 516-520; AlgoMaster AI Engineering: What are AI Agents?, What is MCP? | Not started |
+| 47 | V | Shipping AI features | Guardrails, grounding, fallbacks, a staged rollout and streaming UX; pitch one for your product | DDIA ch. 12, page 536-543; AlgoMaster AI Engineering: Structured Output from LLMs, Defending Against Prompt Injection | Not started |
 | 48 | VI, optional | Just enough math for ML | Gradient descent fitting a line, in NumPy | 3Blue1Brown, Essence of Linear Algebra; AlgoMaster ML: Mathematical Foundations | Not started |
 | 49 | VI, optional | The ML workflow: data, features and evaluation | A spam classifier in scikit-learn, judged by precision and recall | [Google ML Crash Course](https://developers.google.com/machine-learning/crash-course); AlgoMaster ML: Core ML Concepts | Not started |
 | 50 | VI, optional | Classic models: regression, trees and boosting | House prices with gradient boosting; clustering with k-means | AlgoMaster ML: Supervised Learning, Unsupervised Learning | Not started |
