@@ -1,21 +1,23 @@
 // The form task (Chapter 45): a free-text note turned into strict JSON, scored exactly, with no judge.
-import { TAGS, weekdayOf } from './synth.mjs';
+import { TAGS, TAG_ABOUT, weekdayOf } from './synth.mjs';
 import { words } from './data.mjs';
 
-export { TAGS };
+export { TAGS, TAG_ABOUT };
 
 export const FORM_SYSTEM = [
   "Turn the user's note into JSON. Reply with one JSON object and nothing else, with exactly these keys:",
   '"title": a title of at most 8 words that says what the note is about;',
-  '"tags": the tags from the user\'s list that fit the note, and no others;',
+  '"tags": the tags from the user\'s list that fit the note, as each tag\'s description says, and no others;',
   '"dates": every calendar date the note mentions, as YYYY-MM-DD, sorted, without repeats.',
   'Work out a relative date, such as "tomorrow" or "in 3 days", from today\'s date, and a date with no year as the next one on or after today.',
   'Times, prices and counts are not dates.',
 ].join(' ');
 
-// The user message for one note: today's date and weekday, the user's tags, then the note.
-export function formUser(note, tags = TAGS) {
-  return `Today: ${note.today} (${weekdayOf(note.today)})\nTags: ${tags.join(', ')}\n\nNote:\n${note.text}`;
+// The user message for one note: today's date and weekday, the user's tags, one a line, each with
+// what it's for where the user said (about: a tag's description by its name), then the note.
+export function formUser(note, tags = TAGS, about = TAG_ABOUT) {
+  const list = tags.map((t) => (about[t] ? `- ${t}: ${about[t]}` : `- ${t}`)).join('\n');
+  return `Today: ${note.today} (${weekdayOf(note.today)})\nTags:\n${list}\n\nNote:\n${note.text}`;
 }
 
 // Three worked examples, for a few-shot prompt: each a note and the answer a person wrote for it.
@@ -27,10 +29,11 @@ export const EXAMPLES = [
 
 // The prompt for one note: FORM_SYSTEM, then, with fewShot, each example as a user turn and its answer
 // as an assistant turn, then the note. The examples keep the tag list their answers were written for
-// (TAGS), so each one is right by its own list, whatever list the note gets.
-export function formPrompt(note, { tags = TAGS, fewShot = false } = {}) {
-  const shots = fewShot ? EXAMPLES.flatMap((e) => [{ role: 'user', content: formUser(e.note, TAGS) }, { role: 'assistant', content: JSON.stringify(e.answer) }]) : [];
-  return { system: FORM_SYSTEM, messages: [...shots, { role: 'user', content: formUser(note, tags) }] };
+// (TAGS, with TAG_ABOUT), so each one is right by its own list, whatever list the note gets. A user's
+// own list comes with their own descriptions, or none.
+export function formPrompt(note, { tags = TAGS, about = tags === TAGS ? TAG_ABOUT : {}, fewShot = false } = {}) {
+  const shots = fewShot ? EXAMPLES.flatMap((e) => [{ role: 'user', content: formUser(e.note, TAGS, TAG_ABOUT) }, { role: 'assistant', content: JSON.stringify(e.answer) }]) : [];
+  return { system: FORM_SYSTEM, messages: [...shots, { role: 'user', content: formUser(note, tags, about) }] };
 }
 
 // The same rules as a JSON schema, for a server that can hold its reply to one (OpenAI's
