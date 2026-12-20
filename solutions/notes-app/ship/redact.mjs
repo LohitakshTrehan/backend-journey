@@ -34,16 +34,17 @@ export const KINDS = [
   // IPv4, and IPv6 in full (eight groups) or shortened with "::".
   { type: 'IP', pattern: /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b|(?<![\w:])(?:(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}:){1,7}:(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?|::(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?)(?![\w:])/gi },
   // A phone number in a shape people write one: with a + and a country code, as (415) 555-0132, as
-  // 415-555-0132, 415.555.0132 or 415 555 0132, or a national number starting with 0, as 020 7946 0958. A bare run of
-  // digits is too often an id, a timestamp or a count to call a phone number.
+  // 415-555-0132, 415.555.0132 or 415 555 0132, or a national number starting with 0, as 020 7946
+  // 0958. A bare run of digits is too often an id, a timestamp or a count to call a phone number.
   { type: 'PHONE', pattern: /(?<![\w+])(?:\+\d{1,3}(?:[ .-]?\(?\d{1,4}\)?){2,5}|\(\d{3}\)\s?\d{3}[-.]\d{4}|\d{3}[-. ]\d{3}[-. ]\d{4}|0\d{2,4}[ -]\d{3,4}[ -]?\d{3,4})(?!\w|\.\d)/g, check: (m) => { const n = m.replace(/\D/g, '').length; return n >= 9 && n <= 15 && !/\d{4}-\d{2}-\d{2}/.test(m); } },
 ];
 
 // Replaces each piece of personal data in text with a placeholder, [TYPE_n], numbered per type in
 // order of first appearance: the same value always gets the same placeholder (email addresses compared
 // without case, as mail servers compare their domains), so the model can still tell that two mentions
-// are one address; the placeholder brings back the first spelling. Finds every match of every kind (a kind with a check keeps
-// only the matches that pass it), then drops any match that overlaps one found by an earlier kind,
+// are one address; the placeholder brings back the first spelling. Finds every match of every kind (a
+// kind with a check keeps only the matches that pass it), then drops any match that overlaps one found
+// by an earlier kind,
 // or, within a kind, an earlier match. Returns { text, entities }, entities a list of { placeholder,
 // type, value }, in placeholder order.
 //

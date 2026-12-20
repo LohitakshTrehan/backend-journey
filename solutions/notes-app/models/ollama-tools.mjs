@@ -7,7 +7,9 @@ import { ModelError, errorFromResponse, networkError } from './errors.mjs';
 //   { role: 'assistant', content, toolCalls: [{ id, name, arguments }] }   toolCalls may be empty
 //   { role: 'tool', toolCallId, name, content }                          a tool's result, as text
 // tools are [{ name, description, parameters }], parameters a JSON schema.
-export function createOllamaChat({ url = 'http://localhost:11434', model, price = { input: 0, output: 0 }, think = false, fetch: send = fetch }) {
+// temperature, if given, goes in options.temperature; without it, Ollama uses the model's own default
+// (1 for Gemma 4), as Chapter 41's adapter leaves it.
+export function createOllamaChat({ url = 'http://localhost:11434', model, price = { input: 0, output: 0 }, think = false, temperature = null, fetch: send = fetch }) {
   if (!model) throw new Error('createOllamaChat needs a model name, such as gemma4:e2b-it-q4_K_M');
   return {
     provider: 'ollama',
@@ -32,7 +34,7 @@ export function createOllamaChat({ url = 'http://localhost:11434', model, price 
         model,
         stream: false,
         think,
-        options: { num_predict: maxTokens },
+        options: { num_predict: maxTokens, ...(temperature !== null && { temperature }) },
         messages: [
           ...(system ? [{ role: 'system', content: system }] : []),
           ...messages.map((m) => {

@@ -52,8 +52,8 @@ const typeOf = (v) => (v === null ? 'null' : Array.isArray(v) ? 'array' : Number
 //   properties: each present property checked against its schema, in the schema's order
 //   additionalProperties: false: '$: unexpected "ownerId"' for each other key, in the value's order
 //   minProperties: '$: expected at least 2 properties, got 1'
-//   minLength, maxLength (strings, counted in code points, as JSON Schema counts them): '$.query: longer than 200 characters', or
-//     'shorter than 1 character' ('characters' for any other minimum)
+//   minLength, maxLength (strings, counted in code points, as JSON Schema counts them): '$.query:
+//     longer than 200 characters', or 'shorter than 1 character' ('characters' for any other minimum)
 //   pattern: '$.id: does not match ^[0-9a-f]{8}-...' (the pattern itself)
 //   maxItems: '$.tags: more than 10 items'; items: each item checked, as '$.tags[0]'
 //   enum: '$.mode: must be one of "a", "b"'

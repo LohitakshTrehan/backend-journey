@@ -7,9 +7,10 @@
 //   MODEL_LABEL        the name to record it under in runs, such as gemma-3-1b-form-lora
 //   MODEL_TEMPERATURE  the sampling temperature, sent with every request (default 0: the same input
 //                      gives the same answer, so two rows of a comparison differ only by the model)
+//   MODEL_REASONING_EFFORT  none turns a thinking model's thinking off (Gemma 4 on Ollama's /v1)
 //   OPENAI_API_KEY     for a hosted server; a local one needs none
 // With another prefix, such as JUDGE, the same settings are read as JUDGE_PROVIDER, JUDGE_MODEL (as in
-// Chapter 44), JUDGE_URL, JUDGE_LABEL and JUDGE_TEMPERATURE.
+// Chapter 44), JUDGE_URL, JUDGE_LABEL, JUDGE_TEMPERATURE and JUDGE_REASONING_EFFORT.
 import { modelFromEnv, SHADOW_PRICE } from '../models/index.mjs';
 import { createOpenAiModel } from '../models/openai.mjs';
 
@@ -23,6 +24,7 @@ export function modelFor(env = process.env, prefix = 'MODEL') {
       label: env[`${prefix}_LABEL`],
       apiKey: env.OPENAI_API_KEY ?? null,
       temperature: Number(env[`${prefix}_TEMPERATURE`] ?? 0),
+      reasoningEffort: env[`${prefix}_REASONING_EFFORT`] ?? null,
       price: SHADOW_PRICE,
     });
   }
