@@ -90,6 +90,12 @@ async function newUser() {
   return row.id;
 }
 const ollama = (options = {}) => createOllamaModel({ url: fake.url, model: 'fake-e2b', price: PRICE, ...options });
+// A model that counts the streams closed: a stream read to its done event is still open (its generator
+// waits at that event, holding the response body) until the route closes it.
+function counting(model) {
+  const closed = { count: 0 };
+  return { closed, model: { ...model, async *stream(args) { try { yield* model.stream(args); } finally { closed.count++; } } } };
+}
 const prompt = { system: 'Be brief.', messages: [{ role: 'user', content: 'Say hi.' }] };
 
 // The notes app with the ask route, signed in as Ada, or Bob with x-test-user: bob.
@@ -442,7 +448,8 @@ test('openStream: the breaker counts each attempt, a browser that leaves is no f
 });
 
 test('POST /notes/:id/ask streams token events, then done with the usage and its cost, and records the call', T, async () => {
-  const base = await startApp();
+  const { model, closed } = counting(ollama());
+  const base = await startApp({ model });
   fake.next({ kind: 'ok', tokens: ['Hello', ' there', '.'], usage: { input: 21, output: 3 } });
   const res = await ask(base, noteA.id, 'When does the flight leave?');
   assert.equal(res.status, 200);
@@ -461,6 +468,7 @@ test('POST /notes/:id/ask streams token events, then done with the usage and its
   assert.deepEqual([row.input_tokens, row.output_tokens, Number(row.cost_micros), row.estimated, row.note_id], [21, 3, 27, false, noteA.id]);
   const usage = await (await fetch(`${base}/ai/usage`)).json();
   assert.equal(usage.spentMicros, 27);
+  await eventually(() => closed.count === 1, "the route closes the model's stream after its done event, so the model's response body is released");
 });
 
 test('the browser leaving aborts the model\'s stream and settles the call as cancelled', T, async () => {
