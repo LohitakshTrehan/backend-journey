@@ -13,9 +13,9 @@ export const PROVIDERS = { ollama: 'ollama', gemini: 'gcp.gemini', openai: 'open
 // (PROVIDERS[provider], or the provider itself), gen_ai.request.model, gen_ai.request.stream true and
 // gen_ai.request.max_tokens (maxTokens, 512 if not given), from the start. When the first text
 // arrives: gen_ai.response.time_to_first_chunk, in seconds. At the done event:
-// gen_ai.usage.input_tokens, gen_ai.usage.output_tokens, gen_ai.response.finish_reasons ([finishReason]), and app.cost_micros
-// (Chapter 40's costMicros at the model's price); a call that succeeds leaves the status unset, as the
-// conventions ask.
+// gen_ai.usage.input_tokens, gen_ai.usage.output_tokens, gen_ai.response.finish_reasons
+// ([finishReason]), and app.cost_micros (Chapter 40's costMicros at the model's price); a call that
+// succeeds leaves the status unset, as the conventions ask.
 // An error: error.type (its code, or else its name), recordException, status ERROR, and it's rethrown.
 // A call the caller stopped (options.signal aborted, or the consumer stopped reading early, as when the
 // browser leaves) is no error: app.cancelled true, the status unset, and an abort's error rethrown.

@@ -5,7 +5,8 @@
 //
 // It writes, in finetune/data/form/: labels.jsonl (the teacher's replies, as it goes, so a run that
 // stops picks up where it left off), train.jsonl and valid.jsonl (the chat format mlx_lm.lora reads),
-// test.jsonl (notes and their truth), and check.jsonl (20 of the teacher's labels to check by hand).
+// test-notes.jsonl (notes and their truth: not test.jsonl, which mlx_lm.lora would read too, and
+// refuse with --mask-prompt), and check.jsonl (20 of the teacher's labels to check by hand).
 // TRAIN sets how many training notes (default 500), CONCURRENCY how many to label at once.
 import { existsSync, realpathSync } from 'node:fs';
 import { appendFile, mkdir, readFile } from 'node:fs/promises';
@@ -107,7 +108,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
   const valid = examples(sets.valid);
   await writeJsonl(path.join(out, 'train.jsonl'), train.map((e) => e.example));
   await writeJsonl(path.join(out, 'valid.jsonl'), valid.map((e) => e.example));
-  await writeJsonl(path.join(out, 'test.jsonl'), sets.test);
+  await writeJsonl(path.join(out, 'test-notes.jsonl'), sets.test);
   await writeJsonl(path.join(out, 'check.jsonl'), train.slice(0, 20).map((e) => ({ id: e.note.id, today: e.note.today, text: e.note.text, label: e.label })));
   console.log(`${counts.kept} labels kept (${train.length} to train, ${valid.length} to validate), ${counts.invalid} invalid or missing; ${counts.exact} of the kept match the notes' truth exactly`);
 }

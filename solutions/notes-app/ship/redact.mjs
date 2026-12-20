@@ -44,9 +44,8 @@ export const KINDS = [
 // without case, as mail servers compare their domains), so the model can still tell that two mentions
 // are one address; the placeholder brings back the first spelling. Finds every match of every kind (a
 // kind with a check keeps only the matches that pass it), then drops any match that overlaps one found
-// by an earlier kind,
-// or, within a kind, an earlier match. Returns { text, entities }, entities a list of { placeholder,
-// type, value }, in placeholder order.
+// by an earlier kind, or, within a kind, an earlier match. Returns { text, entities }, entities a list
+// of { placeholder, type, value }, in placeholder order.
 //
 // TODO (Step 1).
 export function redact(text) {
