@@ -150,4 +150,23 @@ npm install @huggingface/transformers@4.3.2
 cp -R starters/ch44/. notes-app/
 ```
 
+**Chapter 45** adds `models/openai.mjs` (OpenAI's chat format, streamed) and `finetune/`: the knowledge and form tasks' data (with the pairs and labels Gemma 4 E4B wrote in the sandbox), the contamination check, the form task's scoring, and the comparison of prompting, long prompts, RAG and fine-tuning. It changes no earlier file and needs no new package; its 15 tests need no database or model:
+
+```bash
+cp -R starters/ch45/. notes-app/
+```
+
+**Chapter 46** adds `models/ollama-tools.mjs`, `agent/` (the tools, the loop with approval, the runs, the routes and the evals), `mcp/server.mjs` (an MCP server over stdio, written by hand), migration `008_agent_runs.sql` and `public/agent.html`. It changes no earlier file; you add its lines to `server.mjs`. Its 17 tests need Postgres, and the MCP test the two official TypeScript clients:
+
+```bash
+cp -R starters/ch46/. notes-app/
+cd notes-app && npm install --save-dev @modelcontextprotocol/sdk@1.32.3 @modelcontextprotocol/client@2.6.0
+```
+
+**Chapter 47** adds `ship/` (redaction, screening, grounding, structured output, the fallback chain, flags, spans and feedback), migration `009_shipping_ai.sql` and `public/ask-notes.html`. It changes no earlier file and needs no new package; you add its lines to `server.mjs`. Its 17 tests need Postgres:
+
+```bash
+cp -R starters/ch47/. notes-app/
+```
+
 Each chapter in the book says which of these files are complete and which you finish.

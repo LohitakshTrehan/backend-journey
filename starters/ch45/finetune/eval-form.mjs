@@ -76,7 +76,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
   const { modelFor } = await import('./model.mjs');
   const here = fileURLToPath(new URL('.', import.meta.url));
   const env = process.env;
-  let notes = (await readFile(path.join(here, 'data', 'form', 'test.jsonl'), 'utf8')).split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  let notes = (await readFile(path.join(here, 'data', 'form', 'test-notes.jsonl'), 'utf8')).split('\n').filter(Boolean).map((l) => JSON.parse(l));
   if (env.LIMIT) notes = notes.slice(0, Number(env.LIMIT));
   const model = modelFor(env);
   const fewShot = env.FEW_SHOT === '1';
