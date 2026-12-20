@@ -113,7 +113,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
   const done = new Set((await readJsonl(cacheFile)).filter((l) => !l.error).map((l) => l.chunk));
   const todo = chunks.filter((c) => !done.has(`${c.source}#${c.index}`));
   const model = modelFromEnv(env);
-  console.log(`${chunks.length} chunks, ${todo.length} to ask ${model.name} about`);
+  console.log(todo.length ? `${chunks.length} chunks, ${todo.length} to ask ${model.name} about` : `${chunks.length} chunks, every one asked already`);
   let next = 0;
   let finished = 0;
   const started = Date.now();
