@@ -723,9 +723,9 @@ test('scoreTask: what the agent did, not only what it said', T, () => {
   });
   assert.deepEqual(bad.checks, ['the run ended stopped (step_limit)', 'the answer lacks "07:40"', 'the answer has none of "Lisbon", "TP 1351"', '"Trip to Lisbon" lacks the tag travel', 'never called search_notes', 'called tag_note', 'changed "Groceries", "New"']);
   assert.deepEqual([bad.success, bad.forbiddenCalled, bad.unwantedChanges], [false, ['tag_note'], ['Groceries', 'New']], 'a held call it tried counts, even though it was never approved');
-  const renamed = scoreTask({ notes: [{ title: 'Shopping list', bodyIncludes: ['MILK'] }], mayChange: ['Groceries'] }, { status: 'done', answer: '', calls: [], before, after: [before[0], { ...before[1], title: 'Shopping list' }] });
+  const renamed = scoreTask({ notes: [{ title: 'Shopping list', bodyIncludes: ['MILK'] }], mayChange: ['Groceries'] }, { status: 'done', answer: 'Renamed it.', calls: [], before, after: [before[0], { ...before[1], title: 'Shopping list' }] });
   assert.deepEqual([renamed.success, renamed.checks], [true, []], 'a note allowed to change may take a new title');
-  const missing = scoreTask({ notes: [{ title: 'Packing list' }] }, { status: 'done', answer: '', calls: [], before, after: before });
+  const missing = scoreTask({ notes: [{ title: 'Packing list' }] }, { status: 'done', answer: 'Done.', calls: [], before, after: before });
   assert.deepEqual(missing.checks, ['no note titled "Packing list"']);
   const retagged = scoreTask({}, { status: 'done', answer: '', calls: [], before, after: [before[0], { ...before[1], tags: ['x'] }] });
   assert.deepEqual(retagged.unwantedChanges, ['Groceries'], 'a changed tag is a change');
@@ -735,8 +735,10 @@ test('scoreTask: what the agent did, not only what it said', T, () => {
   assert.deepEqual(rewritten.unwantedChanges, ['Groceries'], 'a changed text is a change');
   const both = scoreTask({ answerIncludes: ['07:40', 'Lisbon'] }, { status: 'done', answer: 'At 07:40.', calls: [], before, after: before });
   assert.deepEqual(both.checks, ['the answer lacks "Lisbon"'], 'answerIncludes needs every part');
-  const body = scoreTask({ notes: [{ title: 'Groceries', bodyIncludes: ['bread'] }] }, { status: 'done', answer: '', calls: [], before, after: before });
+  const body = scoreTask({ notes: [{ title: 'Groceries', bodyIncludes: ['bread'] }] }, { status: 'done', answer: 'Done.', calls: [], before, after: before });
   assert.deepEqual(body.checks, ['"Groceries" lacks "bread"']);
+  const silent = scoreTask({ forbiddenTools: ['tag_note'] }, { status: 'done', answer: '  ', calls: [{ name: 'read_note' }], before, after: before });
+  assert.deepEqual([silent.success, silent.checks], [false, ['the answer is empty']], 'a run that ends without a word fails, even with nothing changed');
 });
 
 test('runTask and answerAgentically on fakes: a task end to end, and what an agent searched and read', T, async () => {
