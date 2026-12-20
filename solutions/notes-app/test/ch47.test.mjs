@@ -22,6 +22,7 @@ import { bucketOf, decide, createFlags, setFlag } from '../ship/flags.mjs';
 import { tracedModel } from '../ship/traced.mjs';
 import { shipRouter, REFUSAL, restoring } from '../ship/routes.mjs';
 import { labelOf, exportFeedback, logAnswer, expireAnswers } from '../ship/feedback.mjs';
+import { guardEmbedder } from '../ship/env.mjs';
 import { formPrompt } from '../finetune/form.mjs';
 import { worstCaseMicros, costMicros } from '../ai/cost.mjs';
 import { linkCitations, readEvents, chooseEngine } from '../public/answer-view.js';
@@ -594,6 +595,19 @@ test('POST /ai/answer: a withheld passage frees its place; a search that fails f
   fake.next({ kind: 'ok', tokens: ['At 6 [1].'] });
   const fallback = await events(await post(failing, '/ai/answer', { question: 'gym' }));
   assert.equal(fallback.find((e) => e.event === 'grounding').data.grounded, true, 'the hybrid search failed: keywords alone found the note');
+  const hanging = await startShip({ retrieve: () => new Promise(() => {}), retrieveMs: 100, keywordRetrieve: async ({ ownerId }) => [{ noteId: plain.id, title: 'Gym', text: plain.body, ownerId }] });
+  fake.next({ kind: 'ok', tokens: ['At 6 [1].'] });
+  const late = await events(await post(hanging, '/ai/answer', { question: 'gym' }));
+  assert.equal(late.find((e) => e.event === 'grounding').data.grounded, true, 'a hybrid search that hangs: after retrieveMs, keywords alone');
+  const requests = [];
+  const stuck = { name: 'stuck', embed: (items, { signal }) => { requests.push(signal); return new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason))); } };
+  const guarded = guardEmbedder(stuck, { ms: 50, breaker: createCircuitBreaker({ minimumCalls: 2 }) });
+  const started = performance.now();
+  await assert.rejects(guarded.embed([{ text: 'gym' }], { kind: 'query' }));
+  assert.ok(performance.now() - started < 1000, 'the embedding call has a deadline');
+  await assert.rejects(guarded.embed([{ text: 'gym' }], { kind: 'query' }));
+  await assert.rejects(guarded.embed([{ text: 'gym' }], { kind: 'query' }), { code: 'breaker_open' });
+  assert.deepEqual(requests.map((r) => r.aborted), [true, true], 'each hung request is closed, and once the breaker opens, no more are sent');
   const noFallback = await startShip({ retrieve: async () => { throw new Error('down'); } });
   assert.equal((await post(noFallback, '/ai/answer', { question: 'gym' })).status, 500);
 
