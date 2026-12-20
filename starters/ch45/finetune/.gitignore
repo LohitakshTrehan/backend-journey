@@ -1,0 +1,7 @@
+data/*/train.jsonl
+data/*/valid.jsonl
+data/*/test.jsonl
+data/*/check.jsonl
+data/*/dropped.jsonl
+runs/
+adapters/
