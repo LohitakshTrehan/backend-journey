@@ -84,7 +84,7 @@ test('the OpenAI adapter turns errors into ModelErrors, as the other adapters do
     } catch (err) {
       return { err, seen };
     }
-    assert.fail('the stream should have thrown');
+    assert.fail(`${steps[0].kind}${steps[0].status ? ` ${steps[0].status}` : ''}: the stream should have thrown`);
   };
   let { err, seen } = await failure({ kind: 'status', status: 429, retryAfter: 3 });
   assert.ok(err instanceof ModelError, `a ModelError, not ${err}`);
@@ -160,13 +160,10 @@ test('splitByGroup: a group never straddles train and valid, and the same key al
   for (let g = 0; g < 400; g++) for (let i = 0; i < 3; i++) items.push({ group: `book/ch${g}.md#${g % 7}`, i });
   const { train, valid } = splitByGroup(items, { key: (x) => x.group, validShare: 0.1 });
   assert.equal(train.length + valid.length, items.length);
-  const sideOf = new Map();
+  const trainGroups = new Set(train.map((x) => x.group));
+  for (const x of valid) assert.ok(!trainGroups.has(x.group), `group ${x.group} is on both sides`);
   for (const [side, list] of [['train', train], ['valid', valid]]) {
-    for (const x of list) {
-      assert.equal(sideOf.get(x.group) ?? side, side, `group ${x.group} is on both sides`);
-      sideOf.set(x.group, side);
-      assert.equal(side === 'valid', expectValid(x.group, 0.1), `${x.group}: decided by the first 4 bytes of its SHA-256`);
-    }
+    for (const x of list) assert.equal(side === 'valid', expectValid(x.group, 0.1), `${x.group}: decided by the first 4 bytes of its SHA-256`);
   }
   const validGroups = new Set(valid.map((x) => x.group)).size;
   assert.ok(validGroups >= 25 && validGroups <= 55, `about 10% of 400 groups, not ${validGroups}`);

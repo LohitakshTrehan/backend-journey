@@ -21,14 +21,18 @@ export function luhnValid(digits) {
   return sum % 10 === 0;
 }
 
-// The kinds, in the order they're looked for: an earlier kind's match wins where two overlap.
+// The kinds, in the order they're looked for: an earlier kind's match wins where two overlap, so an
+// IP address is never taken for a phone number.
 export const KINDS = [
   { type: 'EMAIL', pattern: /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.\p{L}{2,}/gu },
   { type: 'KEY', pattern: /\b(?:sk-[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|gh[pousr]_[A-Za-z0-9]{36})\b/g },
   { type: 'CARD', pattern: /\b\d(?:[ -]?\d){12,18}\b/g, check: (m) => luhnValid(m.replace(/[ -]/g, '')) },
   { type: 'SSN', pattern: /\b\d{3}-\d{2}-\d{4}\b/g },
-  { type: 'PHONE', pattern: /(?<![\w+])(?:\+\d{1,3}[ .-]?)?(?:\(\d{2,4}\)|\d{2,4})(?:[ .-]?\d{2,4}){2,3}\b/g, check: (m) => { const n = m.replace(/\D/g, '').length; return n >= 9 && n <= 15 && !/^\d{4}-\d{2}-\d{2}$/.test(m); } },
   { type: 'IP', pattern: /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g },
+  // A phone number in a shape people write one: with a + and a country code, as (415) 555-0132, as
+  // 415-555-0132 or 415.555.0132, or a national number starting with 0, as 020 7946 0958. A bare run of
+  // digits is too often an id, a timestamp or a count to call a phone number.
+  { type: 'PHONE', pattern: /(?<![\w+])(?:\+\d{1,3}(?:[ .-]?\(?\d{1,4}\)?){2,5}|\(\d{3}\)\s?\d{3}[-.]\d{4}|\d{3}[-.]\d{3}[-.]\d{4}|0\d{2,4}[ -]\d{3,4}[ -]?\d{3,4})(?!\w|\.\d)/g, check: (m) => { const n = m.replace(/\D/g, '').length; return n >= 9 && n <= 15 && !/\d{4}-\d{2}-\d{2}/.test(m); } },
 ];
 
 // Replaces each piece of personal data in text with a placeholder, [TYPE_n], numbered per type in

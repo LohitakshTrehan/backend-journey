@@ -78,6 +78,9 @@ test('redact: each kind of personal data becomes a numbered placeholder, the sam
   assert.deepEqual(entities.map((e) => [e.placeholder, e.value]), [['[EMAIL_1]', 'ada@example.com'], ['[PHONE_1]', '+1 (415) 555-0132'], ['[CARD_1]', '4111 1111 1111 1111'], ['[EMAIL_2]', 'ADA@example.com'], ['[IP_1]', '10.0.0.12'], ['[SSN_1]', '123-45-6789'], ['[KEY_1]', 'sk-abcdefghijklmnop1234'], ['[PHONE_2]', '020 7946 0958']]);
   assert.deepEqual(redact('Call 4111111111111111 now.').entities.map((e) => e.type), ['CARD'], 'a card number is a card, not a phone: the earlier kind wins');
   assert.deepEqual(redact('nothing here, 42 times').entities, []);
+  assert.deepEqual(redact('id 1234567890, at 1797488435875, arXiv 1603.09320, rows 200 400 600 800, metadata 169.254.169.254.').entities.map((e) => [e.type, e.value]), [['IP', '169.254.169.254']],
+    "ids, timestamps, paper numbers and rows of numbers aren't phone numbers, and an IP address is an IP address");
+  assert.deepEqual(['(415) 555-0132', '415.555.0132', '+15555550100'].map((t) => redact(`call ${t}.`).text), ['call [PHONE_1].', 'call [PHONE_1].', 'call [PHONE_1].']);
   const { prompt, entities: shared } = redactPrompt({ system: 'Reply to bob@example.com.', messages: [{ role: 'user', content: 'From bob@example.com and eve@example.com' }, { role: 'assistant', content: 'eve@example.com' }] });
   assert.deepEqual(prompt, { system: 'Reply to [EMAIL_1].', messages: [{ role: 'user', content: 'From [EMAIL_1] and [EMAIL_2]' }, { role: 'assistant', content: '[EMAIL_2]' }] }, 'one numbering across the whole prompt');
   assert.equal(shared.length, 2);
@@ -87,7 +90,7 @@ test('redact: each kind of personal data becomes a numbered placeholder, the sam
 test('createRestorer puts values back into a stream, even when a placeholder arrives in pieces', T, () => {
   const { entities } = redact('ada@example.com and +1 (415) 555-0132');
   const r = createRestorer(entities);
-  assert.deepEqual([r.push('Write to [EMA'), r.push('IL_1] or [PH'), r.push('ONE_1'), r.push('] today [1].'), r.flush()], ['Write to ', 'ada@example.com or ', '', '+1 (415) 555-0132 today [1].', '']);
+  assert.deepEqual([r.push('Write to [EMA'), r.push('IL_1] or [PH'), r.push('ONE_1'), r.push('] today [1].'), r.flush()], ['Write to ', 'ada@example.com or ', '', '+1 (415) 555-0132 today [1].', ''], 'a placeholder split across pieces is held back until it is whole');
   const s = createRestorer(entities);
   assert.deepEqual([s.push('See [2'), s.push('] and [EMAIL_9].'), s.flush()], ['See ', '[2] and [EMAIL_9].', ''], 'a citation passes through; an unknown placeholder stays as it is');
   const t = createRestorer(entities);
@@ -199,7 +202,7 @@ test('the fallback chain: the local model first, a hosted one with the data reda
   const chain = createFallbackChain(links());
   fake.next({ kind: 'ok', tokens: ['Local.'] });
   let got = await chain.open({ prompt, maxTokens: 50, signal: new AbortController().signal });
-  assert.deepEqual([got.link.name, got.entities, got.tried, got.opened.first], ['local', [], [], { type: 'text', text: 'Local.' }]);
+  assert.deepEqual([got.link.name, got.entities, got.tried, got.opened.first], ['local', [], [], { type: 'text', text: 'Local.' }], 'the local model answers, with nothing redacted: nothing leaves the machine');
   assert.match(fake.requests.at(-1).body.messages[1].content, /ada@example\.com/, 'a local model gets the prompt as it is');
   await got.opened.iterator.return();
 
@@ -295,22 +298,32 @@ test('tracedModel: one span per call, with the GenAI attributes, tokens, cost, e
   assert.equal(span.name, 'chat fake-gemini');
   assert.equal(span.kind, 2, 'CLIENT');
   assert.deepEqual(span.attributes, {
-    'gen_ai.operation.name': 'chat', 'gen_ai.provider.name': 'gcp.gemini', 'gen_ai.request.model': 'fake-gemini', 'gen_ai.request.max_tokens': 64,
+    'gen_ai.operation.name': 'chat', 'gen_ai.provider.name': 'gcp.gemini', 'gen_ai.request.model': 'fake-gemini', 'gen_ai.request.stream': true, 'gen_ai.request.max_tokens': 64,
     'gen_ai.response.time_to_first_chunk': 0, 'gen_ai.usage.input_tokens': 30, 'gen_ai.usage.output_tokens': 2, 'gen_ai.response.finish_reasons': ['STOP'], 'app.cost_micros': 34,
   });
   assert.equal(span.status.code, 0, 'unset on success');
-  const usage = await telemetry.metric('gen_ai.client.token.usage');
-  assert.deepEqual(usage.dataPoints.map((p) => [p.attributes['gen_ai.token.type'], p.value.sum]).sort(), [['input', 30], ['output', 2]]);
-  const duration = await telemetry.metric('gen_ai.client.operation.duration');
-  assert.equal(duration.dataPoints[0].value.sum, 0.75, 'seconds, from the start to the end of the stream');
+  const base = { 'gen_ai.operation.name': 'chat', 'gen_ai.provider.name': 'gcp.gemini', 'gen_ai.request.model': 'fake-gemini' };
+  for (const [name, value] of [['gen_ai.client.inference.usage.input_tokens', 30], ['gen_ai.client.inference.usage.output_tokens', 2]]) {
+    const counter = await telemetry.metric(name);
+    assert.deepEqual(counter.dataPoints.map((p) => [p.attributes, p.value]), [[base, value]], `${name}: a counter, added once at the end`);
+  }
+  const duration = await telemetry.metric('gen_ai.client.inference.duration');
+  assert.deepEqual([duration.descriptor.unit, duration.dataPoints[0].value.sum, duration.dataPoints[0].attributes], ['s', 0.75, base], 'seconds, from the start to the end of the stream');
+  const first = await telemetry.metric('gen_ai.client.inference.time_to_first_chunk');
+  assert.equal(first.dataPoints[0].value.sum, 0, 'the first chunk came before the clock moved');
 
   fake.next({ kind: 'status', status: 503 });
   await assert.rejects(collect(model.stream({ messages: [{ role: 'user', content: 'x' }] })));
+  assert.equal(telemetry.spans().length, 2, 'a call that fails still ends its span');
   const failed = telemetry.spans()[1];
+  const failedDuration = (await telemetry.metric('gen_ai.client.inference.duration')).dataPoints.find((p) => p.attributes['error.type']);
+  assert.equal(failedDuration?.attributes['error.type'], 'unavailable', 'a failed call is timed too, with its error.type');
+  assert.equal((await telemetry.metric('gen_ai.client.inference.time_to_first_chunk')).dataPoints[0].value.count, 1, 'no first chunk, no time to it');
   assert.deepEqual([failed.attributes['error.type'], failed.status.code, failed.attributes['gen_ai.request.max_tokens'], failed.events[0]?.name], ['unavailable', 2, 512, 'exception']);
 
   fake.next({ kind: 'ok', tokens: ['a', 'b', 'c'] });
   for await (const e of tracedModel(ollama(), { tracer: telemetry.tracer }).stream({ messages: [{ role: 'user', content: 'x' }] })) if (e.type === 'text') break;
+  assert.equal(telemetry.spans().length, 3, 'a consumer that stops early still ends the span');
   const stopped = telemetry.spans()[2];
   assert.deepEqual([stopped.attributes['app.cancelled'], stopped.attributes['gen_ai.provider.name'], stopped.attributes['gen_ai.usage.input_tokens']], [true, 'ollama', undefined], 'a consumer that stops early ends the span, marked cancelled');
   assert.equal(telemetry.spans().length, 3, 'one span per call, ended once');
