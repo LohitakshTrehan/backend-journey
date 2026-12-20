@@ -1,10 +1,12 @@
 // The knowledge task's training data (Chapter 45): question-and-answer pairs written by a model from
 // each chunk of the book, with the eval's own questions kept out.
 //
-//   MODEL_PROVIDER=ollama MODEL_NAME=gemma4:e4b-it-q4_K_M node finetune/knowledge.mjs
+//   ASK=1 MODEL_PROVIDER=ollama MODEL_NAME=gemma4:e4b-it-q4_K_M node finetune/knowledge.mjs
 //
-// It writes finetune/data/knowledge/pairs.jsonl as it goes, one line a chunk, so a run that stops
-// picks up where it left off; then train.jsonl and valid.jsonl, in the chat format mlx_lm.lora reads.
+// With ASK=1, it asks the model about each chunk with no pairs in finetune/data/knowledge/pairs.jsonl,
+// and appends to that file as it goes, one line a chunk, so a run that stops picks up where it left
+// off. Then, with or without ASK, it builds train.jsonl and valid.jsonl from the whole file, in the
+// chat format mlx_lm.lora reads: without ASK, from the pairs already there and nothing else.
 // CORPUS names the folders (default ../book), CONCURRENCY how many chunks to ask about at once
 // (default 1; Ollama serves more only with OLLAMA_NUM_PARALLEL set), LIMIT how many chunks.
 import { existsSync, realpathSync } from 'node:fs';
@@ -112,8 +114,11 @@ if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
   if (env.LIMIT) chunks = chunks.slice(0, Number(env.LIMIT));
   const done = new Set((await readJsonl(cacheFile)).filter((l) => !l.error).map((l) => l.chunk));
   const todo = chunks.filter((c) => !done.has(`${c.source}#${c.index}`));
-  const model = modelFromEnv(env);
-  console.log(todo.length ? `${chunks.length} chunks, ${todo.length} to ask ${model.name} about` : `${chunks.length} chunks, every one asked already`);
+  const ask = env.ASK === '1';
+  const model = ask ? modelFromEnv(env) : null;
+  if (!todo.length) console.log(`${chunks.length} chunks, every one asked already`);
+  else if (ask) console.log(`${chunks.length} chunks, ${todo.length} to ask ${model.name} about`);
+  else console.log(`${chunks.length} chunks, ${todo.length} with no pairs: building from the pairs already asked for (ASK=1 asks about them)`);
   let next = 0;
   let finished = 0;
   const started = Date.now();
@@ -137,7 +142,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
       }
     }
   };
-  await Promise.all(Array.from({ length: Number(env.CONCURRENCY ?? 1) }, worker));
+  if (ask) await Promise.all(Array.from({ length: Number(env.CONCURRENCY ?? 1) }, worker));
 
   // 2. The training set: the latest line for each chunk, contamination dropped, split by chunk.
   const latest = new Map();
