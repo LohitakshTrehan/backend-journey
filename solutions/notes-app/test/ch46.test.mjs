@@ -7,6 +7,8 @@ import express from 'express';
 import pg from 'pg';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { Client as ModernClient } from '@modelcontextprotocol/client';
+import { StdioClientTransport as ModernStdioTransport } from '@modelcontextprotocol/client/stdio';
 import { createApp } from '../app.mjs';
 import { createPgStore } from '../store-pg.mjs';
 import { migrate } from '../migrate.mjs';
@@ -20,7 +22,7 @@ import { createRun, saveRun, loadRun, claimWaiting } from '../agent/runs.mjs';
 import { agentRouter } from '../agent/routes.mjs';
 import { scoreTask, runTask, summarizeAgent, noBudget } from '../agent/evals.mjs';
 import { goldSeen, answerAgentically } from '../agent/retrieval.mjs';
-import { createMcpServer, describeTool, PROTOCOL_VERSIONS, ERRORS } from '../mcp/server.mjs';
+import { createMcpServer, describeTool, PROTOCOL_VERSIONS, LEGACY_VERSIONS, META, ERRORS } from '../mcp/server.mjs';
 import { startFakeToolsServer } from './fake-tools-server.mjs';
 import { freshDatabase } from './db.mjs';
 import { TEST_USER } from './helpers.mjs';
@@ -419,7 +421,7 @@ test('the routes: start a run, see it wait, approve it once, and keep runs to th
 
 // --- Step 5: the MCP server ----------------------------------------------------------------------
 
-test('the MCP server answers JSON-RPC by the rules: initialize, ping, tools, and every kind of error', T, async () => {
+test('the MCP server answers JSON-RPC by the rules of the legacy revisions: initialize, ping, tools, and every kind of error', T, async () => {
   const ada = await userWithNotes([{ title: 'Office door code', body: 'The gate code is 4417.' }]);
   const server = createMcpServer({ toolbox: ada.toolbox, name: 'notes', version: '9.9.9' });
   const req = (id, method, params) => server.handle({ jsonrpc: '2.0', id, method, ...(params && { params }) });
@@ -428,7 +430,8 @@ test('the MCP server answers JSON-RPC by the rules: initialize, ping, tools, and
   assert.deepEqual(await req(3, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } }), {
     jsonrpc: '2.0', id: 3, result: { protocolVersion: '2025-06-18', capabilities: { tools: { listChanged: false } }, serverInfo: { name: 'notes', version: '9.9.9' } },
   }, 'a version the server speaks is echoed');
-  assert.equal((await req('a', 'initialize', { protocolVersion: '1999-01-01' })).result.protocolVersion, PROTOCOL_VERSIONS[0], 'any other gets the newest');
+  assert.equal((await req('a', 'initialize', { protocolVersion: '1999-01-01' })).result.protocolVersion, LEGACY_VERSIONS[0], 'any other gets the newest legacy one');
+  assert.equal((await req('b', 'initialize', { protocolVersion: '2026-07-28' })).result.protocolVersion, LEGACY_VERSIONS[0], 'a handshake is legacy by definition');
   assert.equal(await server.handle({ jsonrpc: '2.0', method: 'notifications/initialized' }), null, 'a notification gets no response');
   assert.equal(await server.handle({ jsonrpc: '2.0', method: 'nonsense/notification' }), null, 'not even an unknown one');
   const list = await req(4, 'tools/list');
@@ -453,7 +456,7 @@ test('the MCP server answers JSON-RPC by the rules: initialize, ping, tools, and
   assert.deepEqual(await throwing.handle({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'search_notes', arguments: { query: 'x' } } }), { jsonrpc: '2.0', id: 2, error: { code: ERRORS.internal, message: 'internal error' } });
 });
 
-test('the official MCP SDK client starts the server over stdio, lists its tools and calls them as one user', { timeout: 30_000 }, async () => {
+test('the official SDK clients start the server over stdio, in both eras, list its tools and call them as one user', { timeout: 30_000 }, async () => {
   const email = `${randomUUID()}@example.com`;
   const { rows: [user] } = await pool.query('INSERT INTO users (email) VALUES ($1) RETURNING id', [email]);
   const note = await store.create({ title: 'Office door code', body: 'The gate code is 4417.', tags: [], ownerId: user.id });
@@ -496,9 +499,47 @@ test('the official MCP SDK client starts the server over stdio, lists its tools 
   } finally {
     child.kill();
   }
+  // The v2 client, pinned to the current revision: it sends server/discover, then requests that carry
+  // their version, and never an initialize.
+  const modern = new ModernClient({ name: 'ch46-modern', version: '1.0.0' }, { versionNegotiation: { mode: { pin: '2026-07-28' } } });
+  await modern.connect(new ModernStdioTransport({ command: process.execPath, args: [`${here}../mcp/server.mjs`], env: { ...process.env, DATABASE_URL: url, NOTES_USER_EMAIL: email }, stderr: 'pipe' }));
+  try {
+    assert.equal(modern.getNegotiatedProtocolVersion(), '2026-07-28');
+    assert.deepEqual((await modern.listTools()).tools.map((t) => t.name), ['search_notes', 'read_note']);
+    const read = await modern.callTool({ name: 'read_note', arguments: { id: note.id } });
+    assert.deepEqual([read.isError, read.structuredContent.title], [false, 'Office door code']);
+  } finally {
+    await modern.close();
+  }
   const nobody = spawn(process.execPath, [`${here}../mcp/server.mjs`], { env: { ...process.env, DATABASE_URL: url, NOTES_USER_EMAIL: 'nobody@example.com' }, stdio: ['pipe', 'pipe', 'pipe'] });
   const code = await new Promise((resolve) => nobody.on('exit', resolve));
   assert.equal(code, 1, 'an unknown user is an error, not an empty server');
+});
+
+test('the MCP server answers the current revision too: no handshake, a version on every request, server/discover', T, async () => {
+  const ada = await userWithNotes([{ title: 'Office door code', body: 'The gate code is 4417.' }]);
+  const server = createMcpServer({ toolbox: ada.toolbox, name: 'notes', version: '9.9.9' });
+  const meta = (v = '2026-07-28') => ({ _meta: { [META.version]: v, 'io.modelcontextprotocol/clientInfo': { name: 't', version: '1' } } });
+  const info = { [META.serverInfo]: { name: 'notes', version: '9.9.9' } };
+  assert.deepEqual(PROTOCOL_VERSIONS, ['2026-07-28', '2025-11-25', '2025-06-18', '2025-03-26']);
+  assert.deepEqual(await server.handle({ jsonrpc: '2.0', id: 1, method: 'server/discover', params: meta() }), {
+    jsonrpc: '2.0', id: 1, result: { resultType: 'complete', supportedVersions: PROTOCOL_VERSIONS, capabilities: { tools: {} }, ttlMs: 3_600_000, cacheScope: 'private', _meta: info },
+  });
+  const list = await server.handle({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: meta() });
+  assert.deepEqual(list.result, { resultType: 'complete', tools: ada.toolbox.tools.map(describeTool), ttlMs: 3_600_000, cacheScope: 'private', _meta: info }, 'no initialize needed: each request stands alone; a list may be cached for an hour, by this user only');
+  const read = await server.handle({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { ...meta(), name: 'read_note', arguments: { id: ada.notes[0].id } } });
+  assert.deepEqual([read.result.resultType, read.result.isError, read.result.structuredContent.body, read.result._meta], ['complete', false, 'The gate code is 4417.', info]);
+  assert.deepEqual(await server.handle({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { ...meta(), name: 'nope' } }), { jsonrpc: '2.0', id: 4, error: { code: ERRORS.invalidParams, message: 'unknown tool: nope' } });
+  assert.deepEqual(await server.handle({ jsonrpc: '2.0', id: 5, method: 'tools/list', params: meta('1900-01-01') }), {
+    jsonrpc: '2.0', id: 5, error: { code: -32022, message: 'Unsupported protocol version', data: { supported: PROTOCOL_VERSIONS, requested: '1900-01-01' } },
+  });
+  assert.equal((await server.handle({ jsonrpc: '2.0', id: 6, method: 'tools/list', params: meta('2025-11-25') })).error.code, -32022, 'a legacy revision named in _meta is no modern request');
+  for (const method of ['ping', 'initialize']) {
+    assert.deepEqual(await server.handle({ jsonrpc: '2.0', id: 7, method, params: meta() }), { jsonrpc: '2.0', id: 7, error: { code: ERRORS.methodNotFound, message: `method not found: ${method}` } }, `the current revision removed ${method}`);
+  }
+  const legacy = createMcpServer({ toolbox: ada.toolbox, name: 'notes', version: '9.9.9' });
+  assert.deepEqual((await legacy.handle({ jsonrpc: '2.0', id: 8, method: 'server/discover' })).result, { resultType: 'complete', supportedVersions: PROTOCOL_VERSIONS, capabilities: { tools: {} }, ttlMs: 3_600_000, cacheScope: 'private', _meta: info }, 'every server answers server/discover, even before any handshake');
+  assert.equal((await legacy.handle({ jsonrpc: '2.0', id: 9, method: 'tools/list' })).error.message, 'not initialized', 'a legacy request still needs the handshake');
 });
 
 // --- Agent evals (complete) ------------------------------------------------------------------------

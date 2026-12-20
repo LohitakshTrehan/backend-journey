@@ -1,0 +1,5 @@
+/* agent.html: in a file of its own, since Chapter 7's Content Security Policy (style-src 'self') blocks inline styles. */
+body { font: 16px/1.5 system-ui, sans-serif; max-width: 42rem; margin: 2rem auto; padding: 0 1rem; }
+textarea { width: 100%; }
+.pending { border: 1px solid #c90; border-radius: 6px; padding: 0.5rem 1rem; margin: 1rem 0; background: #fffbea; }
+pre { white-space: pre-wrap; background: #f5f5f5; padding: 0.5rem; }

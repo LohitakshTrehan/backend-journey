@@ -29,12 +29,28 @@ export function linkCitations(answer, sources) {
   return parts;
 }
 
+// The chunks of a fetch response's body. A ReadableStream is read through its reader, which every
+// browser has (not every browser can for-await a stream); anything else is iterated as it is.
+async function* chunksOf(body) {
+  if (typeof body.getReader !== 'function') return yield* body;
+  const reader = body.getReader();
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) return;
+      yield value;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 // Reads server-sent events from a fetch response's body, yielding { event, data } with data parsed
 // as JSON. The same parsing as Chapter 41's readSse, small enough for the browser.
 export async function* readEvents(body) {
   const decoder = new TextDecoder();
   let buffer = '';
-  for await (const chunk of body) {
+  for await (const chunk of chunksOf(body)) {
     buffer += decoder.decode(chunk, { stream: true }).replace(/\r\n?/g, '\n');
     let end;
     while ((end = buffer.indexOf('\n\n')) !== -1) {

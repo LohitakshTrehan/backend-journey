@@ -119,7 +119,7 @@ async function askServer(question) {
   } catch (err) {
     if (controller.signal.aborted) {
       status(text ? 'Stopped. The answer so far is kept.' : 'Stopped.');
-      render(text ? `${text} …` : '');
+      render(text ? `${text.trimEnd()} …` : '');
     } else {
       status('The connection was lost. What arrived is kept.');
     }

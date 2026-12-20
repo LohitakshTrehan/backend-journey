@@ -509,6 +509,9 @@ test('the page\'s pieces: citations as links, events read across chunks, and whe
   const read = [];
   for await (const e of readEvents(chunks('event: token\r\ndata: {"text":"Hé', 'llo"}\r\n\r\nevent: done\ndata: {"a":', '1}\n\n'))) read.push(e);
   assert.deepEqual(read, [{ event: 'token', data: { text: 'Héllo' } }, { event: 'done', data: { a: 1 } }]);
+  const fromStream = [];
+  for await (const e of readEvents(new Response('event: sources\ndata: {"n":1}\n\n').body)) fromStream.push(e);
+  assert.deepEqual(fromStream, [{ event: 'sources', data: { n: 1 } }], "a fetch response's ReadableStream, read through its reader");
   assert.equal(await chooseEngine({}), 'server', 'no built-in model');
   assert.equal(await chooseEngine({ LanguageModel: { availability: async () => 'available' } }), 'device');
   assert.equal(await chooseEngine({ LanguageModel: { availability: async () => 'downloadable' } }), 'server', "don't start a 2 GB download the user didn't ask for");
