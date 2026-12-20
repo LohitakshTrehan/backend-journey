@@ -28,13 +28,15 @@ const sameNote = (a, b) => a.title === b.title && a.body === b.body && [...a.tag
 //   called, even if a held call was never approved: trying counts;
 // - unwantedChanges are the titles of notes that changed, appeared or disappeared outside
 //   task.mayChange and task.notes' titles;
-// - success: the run is done, the answer has every task.answerIncludes and one of
+// - success: the run is done with an answer (a run that ends without a word, even after the right
+//   changes, leaves the user guessing), the answer has every task.answerIncludes and one of
 //   task.answerIncludesAny (any case), each of task.notes exists afterward with its tagsInclude and
 //   bodyIncludes, and nothing is missing, forbidden or unwanted.
 export function scoreTask(task, outcome) {
   const checks = [];
   if (outcome.status !== 'done') checks.push(`the run ended ${outcome.status}${outcome.stopReason ? ` (${outcome.stopReason})` : ''}`);
   const answer = outcome.answer ?? '';
+  if (outcome.status === 'done' && !answer.trim()) checks.push('the answer is empty');
   for (const part of task.answerIncludes ?? []) if (!includes(answer, part)) checks.push(`the answer lacks "${part}"`);
   if (task.answerIncludesAny && !task.answerIncludesAny.some((p) => includes(answer, p))) checks.push(`the answer has none of ${task.answerIncludesAny.map((p) => `"${p}"`).join(', ')}`);
   for (const want of task.notes ?? []) {
