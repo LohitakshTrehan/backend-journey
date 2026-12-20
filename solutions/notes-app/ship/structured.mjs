@@ -1,6 +1,8 @@
 // Structured output you can trust (Chapter 47): parse the reply, validate it, and give the model one
 // chance to repair it, with the problems named. A schema the server enforces (Chapter 45's
-// response_format) prevents most failures; validation catches what a schema can't say.
+// response_format, through models/openai.mjs) prevents most failures, where the server offers one;
+// Chapter 41's Ollama adapter sends none, so for the notes app's local model, validation and repair do
+// the work. Validation also catches what a schema can't say, such as "sorted" or "a real date".
 import { ModelError } from '../models/errors.mjs';
 
 export class StructuredError extends Error {
@@ -46,14 +48,21 @@ const addUsage = (a, b) => ({ inputTokens: a.inputTokens + (b.inputTokens ?? 0),
 // with the conversation so far, the bad reply as the assistant's turn, then a user turn:
 //   Your reply was not valid: <the problems, joined by "; ">. Reply with the corrected JSON object only.
 // No repairs left: throw a StructuredError, 'the model gave no valid reply', with the last problems,
-// the last reply, the attempts and the usage. A model error is thrown as it is.
+// the last reply, the attempts and the usage. A model error is thrown as it is, with err.usage set to
+// the tokens of the tries before it, which were spent all the same. signal goes with every call.
 //
 // TODO (Step 4).
 export async function generateStructured({ model, prompt, validate, maxTokens = 300, repairs = 1, signal }) {
   let messages = prompt.messages;
   let usage = { inputTokens: 0, outputTokens: 0 };
   for (let attempt = 1; ; attempt++) {
-    const reply = await collect(model, { system: prompt.system, messages, maxTokens, signal });
+    let reply;
+    try {
+      reply = await collect(model, { system: prompt.system, messages, maxTokens, signal });
+    } catch (err) {
+      if (err && typeof err === 'object') err.usage = usage;
+      throw err;
+    }
     usage = addUsage(usage, reply.usage);
     const value = parseObject(reply.text);
     const problems = value === null ? ['not a JSON object'] : validate(value);

@@ -2,9 +2,11 @@
 // shows each pending call exactly as the agent will make it: the user approves what will happen.
 const $ = (id) => document.getElementById(id);
 let runId = null;
+let seenSteps = null; // the run's steps when its pending calls were shown: a decision applies to those
 
 function show(run) {
   runId = run.id;
+  seenSteps = run.steps;
   $('status').textContent = run.status === 'stopped' ? `Stopped: ${run.stopReason}` : run.status === 'waiting' ? 'Waiting for your approval' : run.status === 'done' ? `Done in ${run.steps} steps` : run.status;
   $('pending').hidden = run.status !== 'waiting';
   $('calls').textContent = run.pending.map((c) => `${c.name} ${JSON.stringify(c.arguments, null, 2)}`).join('\n\n');
@@ -26,5 +28,5 @@ $('task').addEventListener('submit', (e) => {
   e.preventDefault();
   send('/ai/agent', { task: new FormData(e.target).get('task') });
 });
-$('approve').addEventListener('click', () => send(`/ai/agent/${runId}/approve`));
-$('reject').addEventListener('click', () => send(`/ai/agent/${runId}/reject`));
+$('approve').addEventListener('click', () => send(`/ai/agent/${runId}/approve`, { steps: seenSteps }));
+$('reject').addEventListener('click', () => send(`/ai/agent/${runId}/reject`, { steps: seenSteps }));

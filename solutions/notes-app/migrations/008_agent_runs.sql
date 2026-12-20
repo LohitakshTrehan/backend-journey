@@ -7,9 +7,9 @@ CREATE TABLE agent_runs (
   user_id     uuid        NOT NULL REFERENCES users (id) ON DELETE CASCADE,
   task        text        NOT NULL,
   status      text        NOT NULL CHECK (status IN ('running', 'waiting', 'done', 'stopped', 'failed')),
-  stop_reason text,                     -- step_limit, budget, cancelled, model_error
+  stop_reason text,                     -- stopped: step_limit, budget, cancelled, model_error; failed: internal
   messages    jsonb       NOT NULL,     -- the conversation: user, assistant with tool calls, tool results
-  pending     jsonb,                    -- the write calls waiting for approval, while status is 'waiting'
+  pending     jsonb,                    -- the reply's tool calls, while one of them waits for approval
   steps       integer     NOT NULL DEFAULT 0,  -- model calls so far
   answer      text,
   created_at  timestamptz NOT NULL DEFAULT now(),

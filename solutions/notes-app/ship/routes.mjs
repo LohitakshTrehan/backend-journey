@@ -8,7 +8,8 @@
 //                                    that answers on the device (Gemini Nano in Chrome)
 //   POST /ai/answers/:id/device     { "answer": "..." }    ->  { grounded, unsupported, refusal, sources }
 //
-// Each feature is behind its flag: a user it's off for gets a 404, as if it didn't exist.
+// Each feature is behind its flag: a user it's off for gets a 404, as if it didn't exist. Feedback
+// isn't: after a kill switch, ratings of answers already shown still count.
 import express from 'express';
 import { pause } from '../backoff.mjs';
 import { withTimeout } from '../resilience.mjs';
@@ -18,54 +19,61 @@ import { pipeEvents, writeEvent, failureResponse } from '../ai/ask.mjs';
 import { selectEvidence, buildRagPrompt, checkCitations } from '../rag/answer.mjs';
 import { formPrompt, validateNote, TAGS } from '../finetune/form.mjs';
 import { createRestorer } from './redact.mjs';
+import { excerpt } from '../rag/retrieve.mjs';
+import { searchNotes } from '../search/store.mjs';
 import { fencePassages, safeLinks } from './fence.mjs';
-import { checkGrounding } from './grounding.mjs';
+import { checkGrounding, REFUSAL } from './grounding.mjs';
 import { generateStructured, StructuredError } from './structured.mjs';
 import { logAnswer, recordFeedback } from './feedback.mjs';
 
-export const REFUSAL = "I couldn't find an answer your notes support.";
+export { REFUSAL };
 
 // An opened stream (Chapter 41's openStream's result) whose text has the redacted values put back,
-// so pipeEvents can stream it as it streams any other. A piece that is all held back yields nothing;
-// what's held at the end comes out just before the done event.
-export async function restoring(opened, entities) {
+// so pipeEvents can stream it as it streams any other, inside its own deadline for each event: nothing
+// here waits on the model. The first event's text is what can be shown of it so far, maybe ''; what's
+// held at the end comes out just before the done event. abort and return reach the stream underneath.
+export function restoring(opened, entities) {
   if (entities.length === 0) return opened;
   const restorer = createRestorer(entities);
-  const source = (async function* () {
+  const restore = (event) => (event.type === 'text' ? { type: 'text', text: restorer.push(event.text) } : event);
+  const iterator = (async function* () {
     try {
-      yield opened.first;
       for (;;) {
         const r = await opened.iterator.next();
         if (r.done) return;
-        yield r.value;
+        if (r.value.type === 'done') {
+          const rest = restorer.flush();
+          if (rest) yield { type: 'text', text: rest };
+        }
+        const event = restore(r.value);
+        if (event.type !== 'text' || event.text) yield event;
       }
     } finally {
       await opened.iterator.return?.();
     }
   })();
-  const mapped = (async function* () {
-    for await (const event of source) {
-      if (event.type === 'text') {
-        const text = restorer.push(event.text);
-        if (text) yield { type: 'text', text };
-      } else {
-        if (event.type === 'done') {
-          const rest = restorer.flush();
-          if (rest) yield { type: 'text', text: rest };
-        }
-        yield event;
-      }
-    }
-  })();
-  const first = await mapped.next();
-  if (first.done) throw new Error('the stream ended without an event');
-  return { iterator: mapped, first: first.value, abort: opened.abort };
+  if (opened.first.type === 'done') {
+    return { iterator: (async function* () {})(), first: opened.first, abort: opened.abort };
+  }
+  return { iterator, first: restore(opened.first), abort: opened.abort };
 }
 
+// Search by keywords alone (Chapter 35's searchNotes), for when the embedding model is down and the
+// hybrid search can't run: passages shaped as Chapter 43's retriever returns them.
+export function keywordRetriever({ searchPool, store, candidates = 20, maxBytes = 3000 }) {
+  return async function retrieve({ ownerId, q }) {
+    const { results } = await searchNotes(searchPool, { ownerId, q, limit: candidates });
+    const notes = await Promise.all(results.map((r) => store.get(r.noteId, { ownerId })));
+    return results.flatMap((r, i) => (notes[i] ? [{ noteId: r.noteId, title: notes[i].title, text: excerpt(notes[i].body, maxBytes), fused: r.score }] : []));
+  };
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const publicSource = (s, i, cited = []) => ({ n: i + 1, noteId: s.noteId, title: s.title, score: s.score, cited: cited.includes(i + 1) });
 
 export function shipRouter({
-  pool, store, retrieve, reranker, chain, flags, suggestModel = null, answerFlag = 'ask-notes', suggestFlag = 'suggest-fields',
+  pool, store, retrieve, keywordRetrieve = null, reranker, chain, flags, suggestModel = null, suggestBreaker = null, suggestMs = 60_000,
+  answerFlag = 'ask-notes', suggestFlag = 'suggest-fields',
   minScore = reranker?.minScore ?? 0.1, top = 5, maxSourceTokens = 2000, dailyMicros = DEFAULT_DAILY_MICROS, maxTokens = 500,
   firstTokenMs = 30_000, idleMs = 15_000, rerankMs = 30_000, allowedHosts = [], baseMs = 200, capMs = 2_000, random = Math.random, sleep = pause,
   now = () => new Date(), log = console.log,
@@ -80,15 +88,23 @@ export function shipRouter({
     return browser.signal;
   };
 
-  // The question, checked, and the evidence for it: retrieved, re-ranked, screened, then chosen.
-  // Resolves to null when it has already answered (a bad question, a failed re-rank, a browser gone).
+  // The question, checked, and the evidence for it: retrieved (by keywords alone if the hybrid search
+  // fails), re-ranked, screened, then chosen. Resolves to null when it has already answered (a bad
+  // question, a failed re-rank, a browser gone).
   async function evidence(req, res, signal) {
     const question = typeof req.body?.question === 'string' ? req.body.question.trim() : '';
     if (question.length < 1 || question.length > 500) {
       res.status(400).json({ error: { code: 'invalid_request', message: 'question must be 1 to 500 characters' } });
       return null;
     }
-    const passages = await retrieve({ ownerId: req.user.id, q: question });
+    let passages;
+    try {
+      passages = await retrieve({ ownerId: req.user.id, q: question });
+    } catch (err) {
+      if (!keywordRetrieve) throw err;
+      log(`hybrid search failed, searching by keywords alone: ${err.message}`);
+      passages = await keywordRetrieve({ ownerId: req.user.id, q: question });
+    }
     let ranked = [];
     if (passages.length) {
       try {
@@ -102,10 +118,13 @@ export function shipRouter({
       }
     }
     if (signal.aborted) return null;
-    // Screen before choosing: a withheld passage frees its place for the next one.
+    // Screen before choosing: a withheld passage frees its place for the next one. The user is told
+    // of a withheld passage only if it would have been used: one that ranked too low anyway is no news.
+    const choose = (list) => selectEvidence(list, { minScore, top, maxTokens: maxSourceTokens });
     const { kept, withheld } = fencePassages(ranked);
-    const shownWithheld = withheld.map((p) => ({ noteId: p.noteId, title: p.title, signs: p.signs }));
-    return { question, sources: selectEvidence(kept, { minScore, top, maxTokens: maxSourceTokens }), shownWithheld };
+    const wouldHave = new Set(choose(ranked).map((p) => p.noteId));
+    const shownWithheld = withheld.filter((p) => wouldHave.has(p.noteId)).map((p) => ({ noteId: p.noteId, title: p.title, signs: p.signs }));
+    return { question, sources: choose(kept), shownWithheld };
   }
 
   router.post('/ai/answer', async (req, res) => {
@@ -131,6 +150,7 @@ export function shipRouter({
 
     let outcome = { status: 'failed', text: '', error: new Error('no outcome'), beforeFirstToken: true };
     let link = null;
+    let respond = () => {}; // what's sent once the usage is settled, so the caller never sees it unsettled
     try {
       const chosen = await chain.open({ prompt, maxTokens, signal, firstTokenMs, baseMs, capMs, random, sleep }).catch((err) => {
         if (signal.aborted) return null;
@@ -138,16 +158,18 @@ export function shipRouter({
       });
       if (!chosen) {
         outcome = { status: 'cancelled', text: '', beforeFirstToken: true };
+        await logAnswer(pool, { userId: req.user.id, question, outcome: 'cancelled' });
         return;
       }
       if (!chosen.link) {
         // No model answered: show what search found, and say so.
         outcome = { status: 'failed', text: '', error: new Error('every model failed'), beforeFirstToken: true };
         const answerId = await logAnswer(pool, { userId: req.user.id, question, outcome: 'search_only', sources: sources.map((s, i) => publicSource(s, i)) });
-        return res.json({ answerId, answer: null, reason: 'model_unavailable', tried: chosen.tried, sources: sources.map((s, i) => ({ ...publicSource(s, i), text: s.text })), withheld: shownWithheld });
+        respond = () => res.json({ answerId, answer: null, reason: 'model_unavailable', tried: chosen.tried, sources: sources.map((s, i) => ({ ...publicSource(s, i), text: s.text })), withheld: shownWithheld });
+        return;
       }
       link = chosen.link;
-      const opened = await restoring(chosen.opened, chosen.entities);
+      const opened = restoring(chosen.opened, chosen.entities);
       outcome = await pipeEvents({ res, opened, idleMs, signal });
       opened.iterator.return?.().catch(() => {});
       if (outcome.status === 'done') {
@@ -157,13 +179,17 @@ export function shipRouter({
         const shown = sources.map((s, i) => publicSource(s, i, cited));
         const answerId = await logAnswer(pool, { userId: req.user.id, question, answer: text, outcome: grounding.grounded ? 'answered' : 'refused', sources: shown, model: link.model.name, grounded: grounding.grounded });
         writeEvent(res, 'sources', { sources: shown, withheld: shownWithheld, invalid });
-        writeEvent(res, 'grounding', { grounded: grounding.grounded, unsupported: grounding.sentences.filter((s) => !s.ok).map((s) => s.text), refusal: grounding.grounded ? null : REFUSAL, removedLinks: removed });
+        // The answer as it may be shown: the streamed text, with links and images removed. The page
+        // replaces what it streamed with this, or with the refusal.
+        writeEvent(res, 'grounding', { grounded: grounding.grounded, text, unsupported: grounding.sentences.filter((s) => !s.ok).map((s) => s.text), refusal: grounding.grounded ? null : REFUSAL, removedLinks: removed });
         writeEvent(res, 'done', { answerId, model: link.model.name, fallback: chosen.tried, usage: outcome.usage, costMicros: costMicros(outcome.usage, link.model.price), finishReason: outcome.finishReason });
       } else {
         await logAnswer(pool, { userId: req.user.id, question, outcome: outcome.status === 'cancelled' ? 'cancelled' : 'failed', model: link.model.name });
         if (outcome.status === 'failed') writeEvent(res, 'error', { code: outcome.error?.code === 'stalled' ? 'model_stalled' : 'model_error', message: outcome.error?.message ?? 'failed' });
       }
-      if (!signal.aborted) res.end();
+      respond = () => {
+        if (!signal.aborted) res.end();
+      };
     } finally {
       let usage = outcome.usage;
       let estimated = false;
@@ -174,6 +200,9 @@ export function shipRouter({
       const cost = outcome.beforeFirstToken || !link ? 0 : costMicros({ inputTokens: 0, outputTokens: 0, ...usage }, link.model.price);
       await settle(pool, usageId, { status: outcome.status, usage, costMicros: cost, estimated, error: outcome.error?.message ?? null, now: now() })
         .catch((err) => log(`settling AI usage ${usageId} failed: ${err.message}`));
+      // The row was reserved under the whole chain's name; it records the model that answered.
+      if (link) await pool.query('UPDATE ai_usage SET model = $2 WHERE id = $1', [usageId, link.model.name]).catch((err) => log(`naming AI usage ${usageId} failed: ${err.message}`));
+      respond();
     }
   });
 
@@ -194,9 +223,10 @@ export function shipRouter({
   // An answer written on the device, checked here as a server answer is, against the sources the
   // server chose for it (not any the browser sends), and logged so it can be rated.
   router.post('/ai/answers/:id/device', async (req, res) => {
+    if (!(await flags.isOn(answerFlag, req.user.id))) return hidden(res);
     const answer = req.body?.answer;
     if (typeof answer !== 'string' || answer.trim() === '' || answer.length > 4000) return res.status(400).json({ error: { code: 'invalid_request', message: 'answer must be 1 to 4,000 characters' } });
-    if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) return hidden(res);
+    if (!UUID.test(req.params.id)) return hidden(res);
     const { rows: [row] } = await pool.query("SELECT sources FROM ai_answers WHERE id = $1 AND user_id = $2 AND outcome = 'pending'", [req.params.id, req.user.id]);
     if (!row) return hidden(res);
     const { text, removed } = safeLinks(answer.trim(), { allowedHosts });
@@ -207,7 +237,7 @@ export function shipRouter({
       "UPDATE ai_answers SET answer = $3, outcome = $4, grounded = $5, model = 'gemini-nano (device)', sources = $6 WHERE id = $1 AND user_id = $2 AND outcome = 'pending'",
       [req.params.id, req.user.id, text, grounding.grounded ? 'answered' : 'refused', grounding.grounded, JSON.stringify(shown)]);
     if (rowCount === 0) return res.status(409).json({ error: { code: 'already_answered', message: 'This answer was already checked' } });
-    res.json({ grounded: grounding.grounded, unsupported: grounding.sentences.filter((s) => !s.ok).map((s) => s.text), refusal: grounding.grounded ? null : REFUSAL, removedLinks: removed, sources: shown });
+    res.json({ grounded: grounding.grounded, text, unsupported: grounding.sentences.filter((s) => !s.ok).map((s) => s.text), refusal: grounding.grounded ? null : REFUSAL, removedLinks: removed, sources: shown });
   });
 
   router.post('/ai/answers/:id/feedback', async (req, res) => {
@@ -215,7 +245,7 @@ export function shipRouter({
     if (!['up', 'down'].includes(rating)) return res.status(400).json({ error: { code: 'invalid_request', message: 'rating must be up or down' } });
     if (reason !== null && (rating !== 'down' || !['wrong', 'off_topic', 'refused'].includes(reason))) return res.status(400).json({ error: { code: 'invalid_request', message: 'reason, with a thumbs down only, must be wrong, off_topic or refused' } });
     if (comment !== null && (typeof comment !== 'string' || comment.length > 500)) return res.status(400).json({ error: { code: 'invalid_request', message: 'comment must be at most 500 characters' } });
-    if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) return hidden(res);
+    if (!UUID.test(req.params.id)) return hidden(res);
     const ok = await recordFeedback(pool, { answerId: req.params.id, userId: req.user.id, rating, reason, comment });
     ok ? res.status(204).end() : hidden(res);
   });
@@ -237,20 +267,28 @@ export function shipRouter({
     }
     let result = null;
     let error = null;
+    let respond = () => {};
     try {
-      result = await generateStructured({ model: suggestModel, prompt, validate: (v) => validateNote(v, { tags }), maxTokens: 300, repairs: 1, signal });
-      res.json({ suggestion: result.value, attempts: result.attempts });
+      const generate = () => withTimeout((s) => generateStructured({ model: suggestModel, prompt, validate: (v) => validateNote(v, { tags }), maxTokens: 300, repairs: 1, signal: s }), suggestMs, { signal });
+      result = await (suggestBreaker ? suggestBreaker.call(generate, { signal }) : generate());
+      respond = () => res.json({ suggestion: result.value, attempts: result.attempts });
     } catch (err) {
       error = err;
       if (signal.aborted) return;
-      if (err instanceof StructuredError) return res.status(502).json({ error: { code: 'invalid_output', message: err.message, problems: err.errors } });
+      if (err instanceof StructuredError) {
+        respond = () => res.status(502).json({ error: { code: 'invalid_output', message: err.message, problems: err.errors } });
+        return;
+      }
       const failure = failureResponse(err);
-      if (failure.retryAfter) res.set('Retry-After', String(failure.retryAfter));
-      res.status(failure.status).json({ error: { code: failure.code, message: err.message } });
+      respond = () => {
+        if (failure.retryAfter) res.set('Retry-After', String(failure.retryAfter));
+        res.status(failure.status).json({ error: { code: failure.code, message: err.message } });
+      };
     } finally {
-      const usage = result?.usage ?? error?.usage ?? {}; // a reply that failed validation still cost its tokens
+      const usage = result?.usage ?? error?.usage ?? {}; // a reply that failed, or failed validation, still cost its tokens
       await settle(pool, usageId, { status: result ? 'done' : signal.aborted ? 'cancelled' : 'failed', usage, costMicros: costMicros({ inputTokens: 0, outputTokens: 0, ...usage }, suggestModel.price), error: error?.message ?? null, now: now() })
         .catch((err) => log(`settling AI usage ${usageId} failed: ${err.message}`));
+      respond();
     }
   });
 

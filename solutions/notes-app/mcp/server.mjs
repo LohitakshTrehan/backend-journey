@@ -10,14 +10,16 @@
 // Logs go to stderr: anything on stdout that isn't a protocol message breaks the connection.
 import { realpathSync } from 'node:fs';
 import readline from 'node:readline';
-import { TOOLS, checkArgs, toolNamed } from '../agent/tools.mjs';
+import { TOOLS, toolNamed } from '../agent/tools.mjs';
 
 // The protocol revisions this server speaks. MCP changed shape in revision 2026-07-28: before it, a
 // client opened a session with an initialize handshake ("legacy" revisions); from it on, there's no
 // handshake, and every request carries its revision in _meta ("modern" revisions). A server that
 // speaks both, as this one does, is "dual-era": older hosts and newer ones can both use it.
 export const MODERN_VERSIONS = ['2026-07-28'];
-export const LEGACY_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26'];
+// 2025-03-26 isn't listed: it required servers to accept batches (an array of messages), which this
+// server refuses, and 2025-06-18 removed them.
+export const LEGACY_VERSIONS = ['2025-11-25', '2025-06-18'];
 export const PROTOCOL_VERSIONS = [...MODERN_VERSIONS, ...LEGACY_VERSIONS];
 
 // The _meta keys a modern request and result carry.
@@ -54,8 +56,7 @@ export function createMcpServer({ toolbox, name = 'notes', version = '1.0.0', lo
     const tool = toolNamed(params?.name, toolbox.tools);
     if (!tool) return [null, ERRORS.invalidParams, `unknown tool: ${params?.name}`];
     const args = params.arguments ?? {};
-    const problems = checkArgs(tool.parameters, args);
-    if (problems.length) return [null, ERRORS.invalidParams, problems.join('; ')];
+    if (typeof args !== 'object' || args === null || Array.isArray(args)) return [null, ERRORS.invalidParams, 'arguments must be an object'];
     try {
       const outcome = await toolbox.run(tool.name, args);
       if (!outcome.ok) return [{ content: [{ type: 'text', text: outcome.error }], isError: true }];
@@ -67,18 +68,21 @@ export function createMcpServer({ toolbox, name = 'notes', version = '1.0.0', lo
   }
 
   // One message:
-  // - Not an object (an array is a batch, which neither era has), or without jsonrpc "2.0", or whose
-  //   method isn't a string: error invalidRequest, with the message's id if it has a string or number
-  //   one, else null. A message with no method but a result or an error is a response to a request of
-  //   ours (this server sends none): null.
+  // - Not an object (an array is a batch, which neither revision this server speaks allows), or without
+  //   jsonrpc "2.0", or whose method isn't a string, or whose id is there but isn't a string or a number
+  //   (MCP forbids null): error invalidRequest, 'invalid request', with the message's id if it's a
+  //   string or a number, else null. A message with no method but a result or an error is a response
+  //   to a request of ours (this server sends none): null.
   // - A notification (a method and no id): no response, ever (null). notifications/initialized is how
   //   a legacy client says it's ready; any other is ignored.
-  // - A modern request: its params._meta[META.version] names a revision. One not in MODERN_VERSIONS is
+  // - A modern request: its params._meta[META.version] names a revision (other _meta keys, such as a
+  //   legacy client's progressToken, don't make a request modern). One not in MODERN_VERSIONS is
   //   error unsupportedVersion, 'Unsupported protocol version', with data { supported:
   //   PROTOCOL_VERSIONS, requested }. Otherwise, with no handshake needed: server/discover answers
-  //   { supportedVersions: PROTOCOL_VERSIONS, capabilities: { tools: {} } }; tools/list and tools/call
-  //   answer as below; anything else (initialize and ping included: the revision removed them) is
-  //   methodNotFound. Every modern result also has resultType 'complete', and _meta with
+  //   { supportedVersions: PROTOCOL_VERSIONS, capabilities: { tools: {} }, ...CACHE }; tools/list and
+  //   tools/call answer as below, and tools/list's result has CACHE's ttlMs and cacheScope too;
+  //   anything else (initialize and ping included: the revision removed them) is methodNotFound.
+  //   Every modern result, isError ones included, also has resultType 'complete', and _meta with
   //   META.serverInfo: { name, version }.
   // - A legacy request (no revision in _meta): initialize answers { protocolVersion,
   //   capabilities: { tools: { listChanged: false } }, serverInfo: { name, version } }, with
@@ -86,14 +90,16 @@ export function createMcpServer({ toolbox, name = 'notes', version = '1.0.0', lo
   //   then on the server is initialized. ping answers {} at any time; server/discover answers as for a
   //   modern request, since every server must. Any other request before initialize: error
   //   invalidRequest, 'not initialized'. Then tools/list and tools/call answer as below, with no
-  //   resultType; anything else is methodNotFound.
+  //   resultType or CACHE; anything else is methodNotFound.
   // - tools/list: { tools: toolbox.tools mapped through describeTool }. tools/call with params
-  //   { name, arguments }: an unknown tool is error invalidParams, 'unknown tool: <name>'; arguments
-  //   (default {}) that fail checkArgs are error invalidParams, the problems joined by '; '. Otherwise
+  //   { name, arguments }: an unknown tool is error invalidParams, 'unknown tool: <name>', and
+  //   arguments (default {}) that aren't an object are error invalidParams, 'arguments must be an
+  //   object': both are protocol errors, a request the server can't act on. Otherwise
   //   toolbox.run(name, arguments): a result is { content: [{ type: 'text', text: <the result as
-  //   JSON> }], structuredContent: <the result>, isError: false }; a tool's own error ({ ok: false })
-  //   is { content: [{ type: 'text', text: <the error> }], isError: true }, a result the model can read,
-  //   not a protocol error. A thrown error is error internal.
+  //   JSON> }], structuredContent: <the result>, isError: false }; a tool's own error ({ ok: false },
+  //   arguments that fail the tool's schema included) is { content: [{ type: 'text', text: <the error>
+  //   }], isError: true }, a result the model can read and correct, not a protocol error. A thrown
+  //   error is error internal, 'internal error'.
   // - methodNotFound's message is 'method not found: <method>'.
   //
   // TODO (Step 5).
@@ -103,6 +109,7 @@ export function createMcpServer({ toolbox, name = 'notes', version = '1.0.0', lo
     if (message.method === undefined && (Object.hasOwn(message, 'result') || Object.hasOwn(message, 'error'))) return null;
     if (message.jsonrpc !== '2.0' || typeof message.method !== 'string') return fail(hasId(message) ? message.id : null, ERRORS.invalidRequest, 'invalid request');
     if (!Object.hasOwn(message, 'id')) return null;
+    if (!hasId(message)) return fail(null, ERRORS.invalidRequest, 'invalid request');
     const { id, method, params = {} } = message;
     const notFound = () => fail(id, ERRORS.methodNotFound, `method not found: ${method}`);
     const discover = { supportedVersions: PROTOCOL_VERSIONS, capabilities: { tools: {} }, ...CACHE };
@@ -149,7 +156,15 @@ export function serveStdio(server, { input = process.stdin, output = process.std
         output.write(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: ERRORS.parse, message: 'parse error' } }) + '\n');
         return;
       }
-      const response = await server.handle(message);
+      let response;
+      try {
+        response = await server.handle(message);
+      } catch {
+        // handle shouldn't throw; if it does, the request still gets an answer, and the server lives on.
+        const id = typeof message?.id === 'string' || typeof message?.id === 'number' ? message.id : null;
+        if (message?.method !== undefined && id === null && !Object.hasOwn(message ?? {}, 'id')) return;
+        response = { jsonrpc: '2.0', id, error: { code: ERRORS.internal, message: 'internal error' } };
+      }
       if (response) output.write(JSON.stringify(response) + '\n');
     });
   });

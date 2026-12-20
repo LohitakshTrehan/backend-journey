@@ -8,10 +8,12 @@ import { words, ngrams, contaminated, splitByGroup, chatExample } from '../finet
 import { KNOWLEDGE_SYSTEM, REFUSAL, parsePairs, buildKnowledgeSet, proseWords } from '../finetune/knowledge.mjs';
 import { makeNotes, TAGS, weekdayOf } from '../finetune/synth.mjs';
 import { FORM_SYSTEM, formPrompt, formUser, formSchema, validateNote, scoreNote, isIsoDate, EXAMPLES } from '../finetune/form.mjs';
-import { readLabel } from '../finetune/make-form.mjs';
+import { readLabel, formSets } from '../finetune/make-form.mjs';
+import { modelFor } from '../finetune/model.mjs';
 import { runForm, summarizeForm } from '../finetune/eval-form.mjs';
 import { LONG_SYSTEM, plainPrompt, longPrompt, chaptersFor, answerPrompted, judgeAll, summarizeKnowledge } from '../finetune/compare.mjs';
 import { createCorrectnessJudge, parseCorrectness, CORRECT_SYSTEM } from '../finetune/correct.mjs';
+import { formTable } from '../finetune/report.mjs';
 import { startFakeOpenAiServer } from './fake-openai-server.mjs';
 
 // No database and no real model: the models are the fake OpenAI-format server.
@@ -51,6 +53,7 @@ test('the OpenAI adapter streams the text, then the usage, from /v1/chat/complet
   assert.equal(body.max_tokens, 64);
   assert.deepEqual(body.messages, [{ role: 'system', content: 'Be brief.' }, { role: 'user', content: 'Say hi.' }], 'the system message goes first');
   assert.equal(body.response_format, undefined, 'no response_format unless asked');
+  assert.equal(body.temperature, undefined, 'no temperature unless one is given');
   assert.equal(headers.authorization, 'Bearer sk-test');
   assert.equal(headers['content-type'], 'application/json');
 
@@ -73,6 +76,13 @@ test('the OpenAI adapter streams the text, then the usage, from /v1/chat/complet
   assert.equal((await collect(model().stream(prompt))).at(-1).finishReason, 'length');
   fake.next({ kind: 'ok', tokens: ['Hi', '!'] });
   assert.deepEqual(await collectText(model(), prompt), { text: 'Hi!', usage: { inputTokens: 21, cachedInputTokens: 0, outputTokens: 2, thinkingTokens: 0 }, finishReason: 'stop' }, "Chapter 43's collectText reads it like any adapter");
+
+  fake.next({ kind: 'ok', tokens: ['A', 'B'], finishWithLast: true, finishReason: 'length', usageTwice: true });
+  assert.deepEqual(await collect(model({ temperature: 0 }).stream(prompt)), [{ type: 'text', text: 'A' }, { type: 'text', text: 'B' }, { type: 'done', usage: { inputTokens: 21, cachedInputTokens: 0, outputTokens: 2, thinkingTokens: 0 }, finishReason: 'length' }], 'text in the chunk that carries finish_reason counts; the last usage chunk wins');
+  assert.equal(fake.requests.at(-1).body.temperature, 0, "the adapter's temperature goes with every request");
+  fake.next({ kind: 'ok', tokens: ['x'] });
+  await collect(model({ temperature: 0 }).stream({ ...prompt, temperature: 0.7 }));
+  assert.equal(fake.requests.at(-1).body.temperature, 0.7, 'a call may name its own');
 });
 
 test('the OpenAI adapter turns errors into ModelErrors, as the other adapters do', T, async () => {
@@ -101,6 +111,8 @@ test('the OpenAI adapter turns errors into ModelErrors, as the other adapters do
   ({ err, seen } = await failure({ kind: 'eof', after: 2 }));
   assert.equal(seen.length, 2);
   assert.deepEqual([err.code, err.retryable], ['incomplete', true], 'a stream that ends without [DONE] is incomplete, even when it ended cleanly');
+  ({ err, seen } = await failure({ kind: 'eof', after: 1, finish: true }));
+  assert.deepEqual([err.code, seen.length], ['incomplete', 1], 'a finish_reason is not the end of the stream: [DONE] is');
   ({ err, seen } = await failure({ kind: 'cut', after: 1 }));
   assert.deepEqual([err.code, err.retryable, seen.length], ['incomplete', true, 1], 'a stream cut off is incomplete');
   const nowhere = createOpenAiModel({ url: 'http://127.0.0.1:9', model: 'm' });
@@ -143,15 +155,20 @@ test('ngrams: the word n-grams of a text, case and punctuation ignored', T, () =
 });
 
 test('contaminated: a training question that copies an eval question is caught, a new question about the same fact is not', T, () => {
-  const evals = ['How long does Cloud Run wait after SIGTERM before it kills an instance?', 'Why must a password hash be slow?'];
+  const evals = ['How long does Cloud Run wait after SIGTERM before it kills an instance?', 'Why must a password hash be slow?', 'What is an SSTable?'];
   assert.equal(contaminated('how long does Cloud Run wait after sigterm before killing it', evals), evals[0], 'six words in a row match: a near copy');
   assert.equal(contaminated('After SIGTERM, how many seconds does Cloud Run give an instance?', evals), null, 'the same fact, asked in new words: kept');
-  assert.equal(contaminated('Why must a password hash be slow?', evals), evals[1], 'a short question shorter than n matches as a whole');
+  assert.equal(contaminated('Why must a password hash be slow?', evals), evals[1], 'an exact copy is caught');
+  assert.equal(contaminated('What is an SSTable in an LSM-tree?', evals), evals[2], 'an eval question shorter than n is compared at its own length');
+  assert.equal(contaminated('What is an LSM-tree?', evals), null);
+  assert.equal(contaminated('So how long does Cloud Run wait, then?', evals), evals[0], 'n is 6 by default: six words in a row');
+  assert.equal(contaminated('How long does Cloud Run take?', evals), null, 'five shared words in a row are not enough');
   assert.equal(contaminated('Why must a password hash be slow and salted?', evals), evals[1]);
   assert.equal(contaminated('Why must it be slow?', evals), null);
   assert.equal(contaminated('What does Cloud Run do?', evals, { n: 3 }), evals[0], 'n can be set: "does cloud run" is shared at n = 3');
   assert.equal(contaminated('What does Cloud Run do?', evals, { n: 4 }), null);
   assert.equal(contaminated('anything', []), null);
+  assert.equal(contaminated('?!', evals), null, 'no words, no match');
 });
 
 test('splitByGroup: a group never straddles train and valid, and the same key always lands on the same side', T, () => {
@@ -172,6 +189,7 @@ test('splitByGroup: a group never straddles train and valid, and the same key al
   assert.deepEqual(again.valid, valid, 'the same items give the same split, every run');
   assert.equal(splitByGroup(items, { key: (x) => x.group, validShare: 0 }).valid.length, 0);
   assert.equal(splitByGroup(items, { key: (x) => x.group, validShare: 1 }).train.length, 0);
+  for (const bad of [NaN, -0.1, 1.5]) assert.throws(() => splitByGroup(items, { key: (x) => x.group, validShare: bad }), RangeError, String(bad));
   assert.equal(splitByGroup(items, { key: (x) => x.group }).valid.length, items.filter((x) => expectValid(x.group, 0.05)).length, 'validShare defaults to 0.05');
   assert.throws(() => splitByGroup(items, { key: (x) => x.group, validShare: 1.5 }), RangeError);
 });
@@ -183,6 +201,9 @@ test('the knowledge set (complete): pairs read from a reply, copies of eval ques
   assert.equal(parsePairs('[not json]'), null);
   assert.deepEqual(parsePairs('[]'), []);
   assert.equal(proseWords('one two\n```js\nconst a = 1;\n```\nthree'), 3, 'code blocks are not prose');
+  assert.equal(proseWords('one two\n```\ncode that never closes'), 2, 'nor is a fence left open');
+  const q = (len) => `${'x'.repeat(len - 1)}?`;
+  assert.deepEqual(parsePairs(JSON.stringify([{ question: q(300), answer: 'a'.repeat(600) }, { question: q(301), answer: 'a' }, { question: 'Why?', answer: 'a'.repeat(601) }])).length, 1, 'a question of at most 300 characters, an answer of at most 600');
   const lines = [
     { chunk: 'book/a.md#0', pairs: [{ question: 'How long does Cloud Run wait after SIGTERM before it kills an instance?', answer: '10 seconds.' }, { question: 'What does Cloud Run send first?', answer: 'SIGTERM.' }] },
     { chunk: 'book/a.md#1', pairs: [{ question: 'What is a B-tree?', answer: 'A sorted tree of pages.' }] },
@@ -197,6 +218,11 @@ test('the knowledge set (complete): pairs read from a reply, copies of eval ques
     chatExample(KNOWLEDGE_SYSTEM, 'How do I bake bread?', REFUSAL),
   ]);
   assert.deepEqual(set.train[0], { messages: [{ role: 'system', content: KNOWLEDGE_SYSTEM }, { role: 'user', content: 'What does Cloud Run send first?' }, { role: 'assistant', content: 'SIGTERM.' }] });
+  const sneaky = buildKnowledgeSet({ lines: [], evalQuestions: ['How do I knit a scarf?'], offTopic: ['How do I knit a scarf?', 'Why do cats purr?', 'What is a waltz?'], validShare: 1 });
+  assert.deepEqual(sneaky.dropped, [{ question: 'How do I knit a scarf?', copies: 'How do I knit a scarf?' }], 'an off-topic question that copies an eval question is dropped too');
+  assert.deepEqual([sneaky.train.length, sneaky.valid.length], [0, 2], 'validShare is passed on');
+  const groups = buildKnowledgeSet({ lines: [], evalQuestions: [], offTopic: Array.from({ length: 200 }, (_, i) => `Question number ${i}?`), validShare: 0.5 });
+  assert.ok(groups.train.length > 50 && groups.valid.length > 50, 'each off-topic question is a group of its own');
 });
 
 // --- Step 3: the form task -----------------------------------------------------------------------
@@ -219,6 +245,11 @@ test('validateNote: every problem with a reply, in order', T, () => {
   assert.equal(isIsoDate('2027-12-31'), true);
   assert.equal(isIsoDate('2027-13-01'), false);
   assert.equal(isIsoDate(' 2027-12-31'), false);
+  assert.deepEqual(validateNote({ title: 'x', tags: [], dates: ['2027-03-01', '2027-02-30', '2027-03-02'] }), ['"2027-02-30" is not a date as YYYY-MM-DD'], 'only the real dates are checked for order');
+  assert.deepEqual(validateNote({ title: 7, tags: [] }), ['missing key "dates"', 'title is not a string'], 'a missing key stops no other check');
+  assert.deepEqual(validateNote({ title: 'x', tags: [{}], dates: [] }), ['tag {} is not in the list']);
+  assert.deepEqual(validateNote({ title: 'x', tags: [], dates: ['2027-02-30', '2027-02-30'] }), ['"2027-02-30" is not a date as YYYY-MM-DD', '"2027-02-30" is not a date as YYYY-MM-DD'], 'a bad date is never a repeat');
+  assert.deepEqual(validateNote({ title: 'one two three four five six seven eight\tnine', tags: [], dates: [] }), ['title has 9 words, more than 8'], 'any whitespace separates words');
 });
 
 test('scoreNote: strict JSON, then each field on its own', T, () => {
@@ -244,7 +275,43 @@ test('scoreNote: strict JSON, then each field on its own', T, () => {
   assert.deepEqual(scoreNote(JSON.stringify({ title: 'Dentist', tags: [], dates: [] }), { tags: [], dates: [], keywords: ['dentist'] }).exact, true, 'nothing to tag and no dates: empty lists are right');
   assert.equal(scoreNote(JSON.stringify({ title: 'Design doc due', tags: ['work'], dates: [] }), { tags: ['work'], dates: [], keywords: ['design doc'] }).title, true, 'a keyword of two words');
   assert.equal(scoreNote('null', truth).json, true, 'null is JSON, though not an object');
+  const rent = { tags: [], dates: [], keywords: ['rent'] };
+  assert.equal(scoreNote(JSON.stringify({ title: 'Parent-teacher meeting', tags: [], dates: [] }), rent).title, false, 'a keyword must start a word');
+  assert.equal(scoreNote(JSON.stringify({ title: 'Rents are due', tags: [], dates: [] }), rent).title, true);
+  assert.equal(scoreNote(JSON.stringify({ title: 'Dentist', tags: [], dates: [] }), { tags: [], dates: [], keywords: ['dentist', 'crown'] }).title, false, 'every keyword');
 });
+
+// An independent reading of the date phrases makeNotes writes, to check the truth it records.
+const MONTH_NAMES = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+function datesIn(text, today) {
+  const base = Date.parse(`${today}T00:00:00Z`);
+  const plus = (n) => new Date(base + n * 86_400_000).toISOString().slice(0, 10);
+  const pad = (n) => String(n).padStart(2, '0');
+  const next = (m, d) => {
+    for (let y = Number(today.slice(0, 4)); ; y++) if (`${y}-${pad(m)}-${pad(d)}` > today) return `${y}-${pad(m)}-${pad(d)}`;
+  };
+  const count = (w) => (/^\d+$/.test(w) ? Number(w) : ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'].indexOf(w));
+  const monthOf = (name) => MONTH_NAMES.findIndex((m) => m.startsWith(name.slice(0, 3))) + 1;
+  const found = [];
+  let rest = text.toLowerCase();
+  const take = (re, fn) => {
+    rest = rest.replace(re, (...m) => {
+      found.push(fn(...m));
+      return ' ';
+    });
+  };
+  const month = '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
+  take(/\b\d{4}-\d{2}-\d{2}\b/g, (all) => all);
+  take(/\bthe day after tomorrow\b/g, () => plus(2));
+  take(/\btomorrow\b/g, () => plus(1));
+  take(/\btoday\b/g, () => plus(0));
+  take(/\b(?:in|within) a week\b/g, () => plus(7));
+  take(/\b(?:in|within) (\w+) weeks\b/g, (all, n) => plus(7 * count(n)));
+  take(/\b(?:in|within) (\w+) days\b/g, (all, n) => plus(count(n)));
+  take(new RegExp(`\\b${month} (\\d{1,2})\\b`, 'g'), (all, m, d) => next(monthOf(m), Number(d)));
+  take(new RegExp(`\\b(\\d{1,2}) ${month}\\b`, 'g'), (all, d, m) => next(monthOf(m), Number(d)));
+  return [...new Set(found)].sort();
+}
 
 test('the synthetic notes, the prompt and the teacher\'s labels (complete)', T, () => {
   const notes = makeNotes({ seed: 7, count: 300 });
@@ -264,6 +331,7 @@ test('the synthetic notes, the prompt and the teacher\'s labels (complete)', T, 
     }
   }
   assert.ok(relative > 5, 'some notes say "tomorrow"');
+  for (const n of notes) assert.deepEqual(datesIn(n.text, n.today), n.truth.dates, `${n.id}: every date the note names, read from its words: ${n.text}`);
   assert.equal(weekdayOf('2027-01-04'), 'Monday');
   const note = { today: '2027-01-04', text: 'Gym tomorrow.' };
   assert.equal(formUser(note), `Today: 2027-01-04 (Monday)\nTags: ${TAGS.join(', ')}\n\nNote:\nGym tomorrow.`);
@@ -273,6 +341,13 @@ test('the synthetic notes, the prompt and the teacher\'s labels (complete)', T, 
   assert.deepEqual(shot.messages[1], { role: 'assistant', content: JSON.stringify(EXAMPLES[0].answer) });
   for (const e of EXAMPLES) assert.deepEqual(validateNote(e.answer), [], 'the examples follow the rules they teach');
   assert.deepEqual(formSchema().json_schema.schema.properties.tags.items.enum, TAGS);
+  assert.deepEqual(formSchema(['a', 'b']), { type: 'json_schema', json_schema: { name: 'note', strict: true, schema: { type: 'object', additionalProperties: false, required: ['title', 'tags', 'dates'], properties: { title: { type: 'string' }, tags: { type: 'array', items: { type: 'string', enum: ['a', 'b'] } }, dates: { type: 'array', items: { type: 'string', pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' } } } } } });
+  const mine = formPrompt(note, { fewShot: true, tags: ['garden', 'ideas'] });
+  assert.match(mine.messages[0].content, new RegExp(`Tags: ${TAGS.join(', ')}`), 'each example keeps the list its answer was written for');
+  assert.match(mine.messages[6].content, /Tags: garden, ideas/);
+  const sets = formSets();
+  const texts = [...sets.train, ...sets.valid, ...sets.test].map((n) => n.text);
+  assert.deepEqual([sets.train.length, sets.valid.length, sets.test.length, new Set(texts).size], [500, 50, 100, 650], 'no note text is in two sets, or twice in one');
   assert.deepEqual(readLabel('```json\n{"title": " Gym ", "tags": ["health"], "dates": ["2027-01-05"]}\n```'), { title: 'Gym', tags: ['health'], dates: ['2027-01-05'] }, 'a teacher\'s fence is fine: the label is rewritten as plain JSON');
   assert.equal(readLabel('{"title": "Gym", "tags": ["gym"], "dates": []}'), null, 'an invalid label is no training example');
   assert.equal(readLabel('no JSON'), null);
@@ -306,11 +381,12 @@ test('answering the plain and long ways, then grading for correctness, on fakes'
     { id: 'q3', question: 'What is a B-tree?', answerable: true, gold: [{ source: 'book/b.md', contains: 'sorted pages' }], reference: 'Sorted pages.' },
   ];
   const documents = [{ source: 'book/a.md', text: 'Cloud Run waits 10 seconds.' }, { source: 'book/b.md', text: 'A B-tree keeps sorted pages.' }];
-  fake.next({ kind: 'ok', tokens: ['10 seconds.'] }, { kind: 'ok', tokens: ["The book doesn't cover that."] }, { kind: 'status', status: 400 });
+  fake.next({ kind: 'ok', tokens: [' 10 seconds.', ' \n'] }, { kind: 'ok', tokens: ["The book doesn't cover that."] }, { kind: 'status', status: 400 });
   const plain = await answerPrompted({ way: 'plain', items, model: model(), retry: { sleep: async () => {} } });
   assert.deepEqual(plain.map((r) => [r.id, r.way, r.answer, r.error === null]), [['q1', 'plain', '10 seconds.', true], ['q2', 'plain', "The book doesn't cover that.", true], ['q3', 'plain', null, false]], 'a question that fails is recorded, and the run goes on');
   assert.deepEqual(fake.requests.at(-3).body.messages, [{ role: 'system', content: KNOWLEDGE_SYSTEM }, { role: 'user', content: 'How long does Cloud Run wait?' }]);
-  assert.equal(plain[0].costMicros, 21 + 2 * 1);
+  assert.equal(plain[0].costMicros, 21 + 2 * 2);
+  assert.equal(fake.requests.at(-3).body.max_tokens, 300, 'answers get 300 tokens');
   assert.match(plain[2].error, /^bad_request/);
 
   fake.next({ kind: 'ok', tokens: ['Ten.'] }, { kind: 'ok', tokens: ['No.'] }, { kind: 'ok', tokens: ['Sorted.'] });
@@ -332,9 +408,18 @@ test('answering the plain and long ways, then grading for correctness, on fakes'
   assert.equal(judgeRequest.messages[1].content, '<question>\nHow long does Cloud Run wait?\n</question>\n\n<reference>\n10 seconds.\n</reference>\n\n<passages>\n[1] passage with waits 10 seconds\n</passages>\n\n<answer>\nTen.\n</answer>');
   assert.match(fake.requests.at(-3).body.messages[1].content, /<reference>\n\(none: the book does not cover this question\)\n<\/reference>\n\n<passages>\n\(none\)\n<\/passages>/);
   assert.equal(parseCorrectness('{"correct": "maybe", "refused": "no"}'), null);
+  assert.equal(parseCorrectness('{"correct": "yes", "refused": "partly"}'), null, 'refused is yes or no');
+  assert.deepEqual(parseCorrectness('{"correct": "yes", "refused": "no", "reason": 7}'), { correct: 'yes', refused: 'no', reason: '' });
+  assert.deepEqual(judged.map((r) => r.judgeCostMicros), [23, 46, 23], "each verdict's cost, a reply asked for again included");
+  const before = fake.requests.length;
+  const skipped = await judgeAll({ records: [{ id: 'q1', error: 'boom', answer: null }, { id: 'q3', noEvidence: true, answer: null }], items, judge: createCorrectnessJudge({ model: model() }) });
+  assert.deepEqual([fake.requests.length, skipped.map((r) => r.verdict ?? null)], [before, [null, null]], 'a failed question and one with no answer are not judged');
 
   const summary = summarizeKnowledge([...judged, { id: 'q9', answerable: true, error: 'boom' }, { id: 'q8', answerable: false, noEvidence: true, answer: null, verdict: null, ms: 5 }]);
   assert.deepEqual([summary.questions, summary.failed, summary.correct, summary.partly, summary.refusedAnswerable, summary.refusedOffTopic], [4, ['q9'], 0.5, 0.5, 0, 1]);
+  const timed = (ms) => ({ id: `t${ms}`, answerable: true, ms, costMicros: 5, judgeCostMicros: 7, usage: { inputTokens: 10, outputTokens: 3 } });
+  const t = summarizeKnowledge([timed(100), timed(300), timed(200)]);
+  assert.deepEqual([t.p50Ms, t.p95Ms, t.costMicros, t.judgeCostMicros, t.meanInputTokens, t.outputTokens], [200, 300, 15, 21, 10, 9], "the judge's cost is counted apart");
 });
 
 test('the form run (complete) scores each reply, and a failure counts as wrong', T, async () => {
@@ -346,4 +431,25 @@ test('the form run (complete) scores each reply, and a failure counts as wrong',
   assert.deepEqual(fake.requests.at(-1).body.response_format, formSchema(), 'schema sends the JSON schema as response_format');
   const s = summarizeForm(records);
   assert.deepEqual([s.notes, s.failed, s.json, s.exact], [3, 1, 1 / 3, 1 / 3]);
+  fake.next({ kind: 'ok', tokens: [answer(notes[0])] });
+  await runForm({ notes: notes.slice(0, 1), model: model(), fewShot: true });
+  const sent = fake.requests.at(-1).body;
+  assert.deepEqual([sent.messages.length, sent.response_format, sent.max_tokens], [8, undefined, 200], 'few-shot: the system message, three examples and the note; no schema unless asked; 200 tokens');
+  const scored = (score) => ({ score, usage: { inputTokens: 1, outputTokens: 1 }, ms: 1, costMicros: 0 });
+  const shares = summarizeForm([scored({ json: true, valid: true, title: true, tags: true, dates: false, exact: false }), scored({ json: true, valid: false, title: false, tags: true, dates: false, exact: false })]);
+  assert.deepEqual([shares.valid, shares.title, shares.tags, shares.dates], [0.5, 0.5, 1, 0]);
+  assert.match(formTable([{ model: 'm', summary: { ...shares, json: 0.335 } }]), /\| m \| 34% \| 50% \|/, 'shares round to the nearest percent');
+});
+
+test('modelFor (complete): the model, and the judge, from the environment', T, async () => {
+  const judge = modelFor({ JUDGE_PROVIDER: 'openai', JUDGE_URL: fake.url, JUDGE_MODEL: 'judge-e4b', JUDGE_LABEL: 'e4b judge' }, 'JUDGE');
+  fake.next({ kind: 'ok', tokens: ['x'] });
+  await collect(judge.stream(prompt));
+  assert.deepEqual([judge.name, fake.requests.at(-1).body.model, fake.requests.at(-1).body.temperature], ['e4b judge', 'judge-e4b', 0], 'JUDGE_MODEL, as in Chapter 44; temperature 0 unless set');
+  const main = modelFor({ MODEL_PROVIDER: 'openai', OPENAI_URL: fake.url, MODEL_NAME: 'fine-1b', MODEL_TEMPERATURE: '0.5' });
+  fake.next({ kind: 'ok', tokens: ['x'] });
+  await collect(main.stream(prompt));
+  assert.deepEqual([main.name, fake.requests.at(-1).body.model, fake.requests.at(-1).body.temperature], ['fine-1b', 'fine-1b', 0.5]);
+  assert.equal(modelFor({ JUDGE_PROVIDER: 'ollama', JUDGE_MODEL: 'gemma4:e4b-it-q4_K_M' }, 'JUDGE').name, 'gemma4:e4b-it-q4_K_M');
+  assert.equal(modelFor({ MODEL_NAME: 'gemma4:e2b-it-q4_K_M' }).name, 'gemma4:e2b-it-q4_K_M', 'Ollama by default');
 });

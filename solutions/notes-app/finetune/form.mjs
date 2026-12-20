@@ -1,5 +1,6 @@
 // The form task (Chapter 45): a free-text note turned into strict JSON, scored exactly, with no judge.
 import { TAGS, weekdayOf } from './synth.mjs';
+import { words } from './data.mjs';
 
 export { TAGS };
 
@@ -25,9 +26,10 @@ export const EXAMPLES = [
 ];
 
 // The prompt for one note: FORM_SYSTEM, then, with fewShot, each example as a user turn and its answer
-// as an assistant turn, then the note.
+// as an assistant turn, then the note. The examples keep the tag list their answers were written for
+// (TAGS), so each one is right by its own list, whatever list the note gets.
 export function formPrompt(note, { tags = TAGS, fewShot = false } = {}) {
-  const shots = fewShot ? EXAMPLES.flatMap((e) => [{ role: 'user', content: formUser(e.note, tags) }, { role: 'assistant', content: JSON.stringify(e.answer) }]) : [];
+  const shots = fewShot ? EXAMPLES.flatMap((e) => [{ role: 'user', content: formUser(e.note, TAGS) }, { role: 'assistant', content: JSON.stringify(e.answer) }]) : [];
   return { system: FORM_SYSTEM, messages: [...shots, { role: 'user', content: formUser(note, tags) }] };
 }
 
@@ -72,12 +74,13 @@ export function isIsoDate(s) {
 //   each other key, in the object's own order;
 // - for title: 'title is not a string', or 'title is empty' (only spaces), or 'title has 11 words,
 //   more than 8';
-// - for tags: 'tags is not a list', or for each bad entry 'tag "shopping" is not in the list' (a
-//   non-string entry shows as JSON: 'tag 3 is not in the list'), then 'tag "work" is repeated' for each
-//   tag after its first time;
-// - for dates: 'dates is not a list', or for each bad entry '"2027-02-30" is not a date as YYYY-MM-DD'
-//   (shown as JSON), then '"2027-03-01" is repeated' for each repeat, then 'dates are not sorted' once,
-//   if the valid dates aren't in ascending order.
+// - for tags: 'tags is not a list', or, for each entry in order, 'tag "shopping" is not in the list' (a
+//   non-string entry shows as JSON: 'tag 3 is not in the list') or 'tag "work" is repeated' (a tag in
+//   the list seen before);
+// - for dates: 'dates is not a list', or, for each entry in order, '"2027-02-30" is not a date as
+//   YYYY-MM-DD' (shown as JSON) or '"2027-03-01" is repeated'; then 'dates are not sorted' once, if the
+//   real dates, each counted once, aren't in ascending order.
+// Every check runs, whatever an earlier one found (a missing key doesn't stop the title's check).
 //
 // TODO (Step 3).
 export function validateNote(value, { tags = TAGS } = {}) {
@@ -127,8 +130,8 @@ export function validateNote(value, { tags = TAGS } = {}) {
 //   asked for JSON only, and a program reading it would fail too);
 // - valid: json, and validateNote finds no problem; errors is validateNote's list ([] when json is
 //   false);
-// - title: the parsed title is a non-empty string of at most 8 words that contains each keyword,
-//   case ignored;
+// - title: the parsed title is a non-empty string of at most 8 words (wordCount) in which each keyword
+//   starts a word, case ignored: "rent" counts in "Pay the rent" and "Rents due", not in "Parent";
 // - tags: the parsed tags are a list holding exactly the truth's tags, in any order, without repeats;
 // - dates: the parsed dates are a list holding exactly the truth's dates, in any order, without
 //   repeats;
@@ -147,7 +150,7 @@ export function scoreNote(reply, truth, { tags = TAGS } = {}) {
   const obj = value !== null && typeof value === 'object' && !Array.isArray(value) ? value : {};
   const sameSet = (list, want) => Array.isArray(list) && list.length === want.length && new Set(list).size === list.length && want.every((x) => list.includes(x));
   const title = typeof obj.title === 'string' && obj.title.trim() !== '' && wordCount(obj.title) <= 8
-    && truth.keywords.every((k) => obj.title.toLowerCase().includes(k.toLowerCase()));
+    && truth.keywords.every((k) => ` ${words(obj.title).join(' ')}`.includes(` ${words(k).join(' ')}`));
   const result = { json: true, valid: errors.length === 0, title, tags: sameSet(obj.tags, truth.tags), dates: sameSet(obj.dates, truth.dates), errors };
   result.exact = result.valid && result.title && result.tags && result.dates;
   return result;

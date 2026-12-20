@@ -7,6 +7,7 @@
 //   { kind: 'status', status, retryAfter, body } that status, and an error body
 //   { kind: 'error', message }                   200, with {"error": message}
 //   { kind: 'hang' }                             nothing, not even the headers
+//   { kind: 'partial' }                          the headers and the start of the body, then nothing
 //   { kind: 'reply', fn }                        fn(body) returns the step to use, for a model that
 //                                                reacts to what it reads
 // Each reply reports 50 prompt tokens and 10 output tokens unless the step says otherwise (usage).
@@ -34,6 +35,11 @@ export async function startFakeToolsServer() {
     let step = script.shift() ?? { kind: 'answer', text: 'Done.' };
     if (step.kind === 'reply') step = step.fn(body);
     if (step.kind === 'hang') return;
+    if (step.kind === 'partial') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.write('{"message":');
+      return;
+    }
     const send = (status, json) => {
       record.finished = true;
       const headers = { 'content-type': 'application/json' };

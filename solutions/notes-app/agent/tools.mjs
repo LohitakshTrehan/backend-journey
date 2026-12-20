@@ -5,7 +5,10 @@ import { uuidFrom } from '../rag/ingest.mjs';
 
 const UUID = '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
 const id = { type: 'string', pattern: UUID, description: "The note's id, as search_notes returns it." };
-const tagList = { type: 'array', maxItems: 10, items: { type: 'string', minLength: 1, maxLength: 30 } };
+// The pattern \S asks for at least one character that isn't a space: the store trims titles and tags,
+// and refuses an empty one.
+const title = { type: 'string', minLength: 1, maxLength: 200, pattern: '\\S' };
+const tagList = { type: 'array', maxItems: 10, items: { type: 'string', minLength: 1, maxLength: 30, pattern: '\\S' } };
 
 // write: true marks a tool that changes notes. The agent holds such a call for the user's approval.
 export const TOOLS = [
@@ -22,12 +25,12 @@ export const TOOLS = [
   {
     name: 'create_note', write: true,
     description: 'Create a new note. The user must approve it first.',
-    parameters: { type: 'object', additionalProperties: false, required: ['title'], properties: { title: { type: 'string', minLength: 1, maxLength: 200 }, body: { type: 'string', maxLength: 10_000 }, tags: tagList } },
+    parameters: { type: 'object', additionalProperties: false, required: ['title'], properties: { title, body: { type: 'string', maxLength: 10_000 }, tags: tagList } },
   },
   {
     name: 'update_note', write: true,
     description: "Replace a note's title, its text, or both. Read the note first. The user must approve it first.",
-    parameters: { type: 'object', additionalProperties: false, required: ['id'], minProperties: 2, properties: { id, title: { type: 'string', minLength: 1, maxLength: 200 }, body: { type: 'string', maxLength: 10_000 } } },
+    parameters: { type: 'object', additionalProperties: false, required: ['id'], minProperties: 2, properties: { id, title, body: { type: 'string', maxLength: 10_000 } } },
   },
   {
     name: 'tag_note', write: true,
@@ -49,7 +52,7 @@ const typeOf = (v) => (v === null ? 'null' : Array.isArray(v) ? 'array' : Number
 //   properties: each present property checked against its schema, in the schema's order
 //   additionalProperties: false: '$: unexpected "ownerId"' for each other key, in the value's order
 //   minProperties: '$: expected at least 2 properties, got 1'
-//   minLength, maxLength (strings, counted in characters): '$.query: longer than 200 characters', or
+//   minLength, maxLength (strings, counted in code points, as JSON Schema counts them): '$.query: longer than 200 characters', or
 //     'shorter than 1 character' ('characters' for any other minimum)
 //   pattern: '$.id: does not match ^[0-9a-f]{8}-...' (the pattern itself)
 //   maxItems: '$.tags: more than 10 items'; items: each item checked, as '$.tags[0]'

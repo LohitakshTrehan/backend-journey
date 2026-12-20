@@ -46,12 +46,18 @@ async function* chunksOf(body) {
 }
 
 // Reads server-sent events from a fetch response's body, yielding { event, data } with data parsed
-// as JSON. The same parsing as Chapter 41's readSse, small enough for the browser.
+// as JSON: the part of Chapter 41's readSse this page needs, small enough for the browser. Bytes are
+// decoded as one stream, so a character split across chunks arrives whole, and a line end of CR LF,
+// CR or LF counts once, even when its CR and LF arrive in different chunks.
 export async function* readEvents(body) {
   const decoder = new TextDecoder();
   let buffer = '';
+  let cr = ''; // a CR at the end of a chunk: its LF may come with the next one
   for await (const chunk of chunksOf(body)) {
-    buffer += decoder.decode(chunk, { stream: true }).replace(/\r\n?/g, '\n');
+    let text = cr + decoder.decode(chunk, { stream: true });
+    cr = text.endsWith('\r') ? '\r' : '';
+    if (cr) text = text.slice(0, -1);
+    buffer += text.replace(/\r\n?/g, '\n');
     let end;
     while ((end = buffer.indexOf('\n\n')) !== -1) {
       const block = buffer.slice(0, end);
