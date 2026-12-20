@@ -78,8 +78,8 @@ test('redact: each kind of personal data becomes a numbered placeholder, the sam
   assert.equal(out, 'Mail [EMAIL_1] or call [PHONE_1]; card [CARD_1], not 4111 1111 1111 1112. Ada again: [EMAIL_1], [EMAIL_1]. '
     + 'Server [IP_1], version 1.2.3, date 2027-03-14, SSN [SSN_1], key [KEY_1], phone [PHONE_2].', 'a card that fails Luhn, a version and a date are not personal data; an address in capitals is the same address');
   assert.deepEqual(entities.map((e) => [e.placeholder, e.value]), [['[EMAIL_1]', 'ada@example.com'], ['[PHONE_1]', '+1 (415) 555-0132'], ['[CARD_1]', '4111 1111 1111 1111'], ['[IP_1]', '10.0.0.12'], ['[SSN_1]', '123-45-6789'], ['[KEY_1]', 'sk-abcdefghijklmnop1234'], ['[PHONE_2]', '020 7946 0958']]);
-  const shapes = ['Card 4111 1111 1111 1111 12/28.', 'Amex 3782 822463 10005 05/27.', 'Card 4111-1111-1111-1111 123.', 'Call 415 555 0132.', 'SSN 123 45 6789.', 'Host fe80::1ff:fe23:4567:890a.', 'Loopback ::1.', 'In C++, std::vector.'];
-  assert.deepEqual(shapes.map((t) => redact(t).text), ['Card [CARD_1] 12/28.', 'Amex [CARD_1] 05/27.', 'Card [CARD_1] 123.', 'Call [PHONE_1].', 'SSN [SSN_1].', 'Host [IP_1].', 'Loopback [IP_1].', 'In C++, std::vector.'], 'an expiry or a code after a card stays out of it; spaced phones and SSNs; IPv6');
+  const shapes = ['Card 4111 1111 1111 1111 12/28.', 'Amex 3782 822463 10005 05/27.', 'Card 4111-1111-1111-1111 123.', 'Call 415 555 0132.', 'SSN 123 45 6789.', 'Host fe80::1ff:fe23:4567:890a.', 'Loopback ::1.', 'Mapped ::ffff:203.0.113.7.', 'In C++, std::vector.'];
+  assert.deepEqual(shapes.map((t) => redact(t).text), ['Card [CARD_1] 12/28.', 'Amex [CARD_1] 05/27.', 'Card [CARD_1] 123.', 'Call [PHONE_1].', 'SSN [SSN_1].', 'Host [IP_1].', 'Loopback [IP_1].', 'Mapped [IP_1].', 'In C++, std::vector.'], 'an expiry or a code after a card stays out of it; spaced phones and SSNs; IPv6');
   assert.deepEqual(redact('Write to 415-555-0132@example.com.').entities.map((e) => [e.type, e.value]), [['EMAIL', '415-555-0132@example.com']], 'where two kinds overlap, the earlier kind wins, whole');
   assert.deepEqual(redact('My 4111 1111 1111 1111 is at 10.0.0.1').entities.map((e) => e.type), ['CARD', 'IP']);
   assert.equal(redact('Pay 4111 1111 1111 1111@example.com').text, 'Pay 4111 1111 1111 [EMAIL_1]', 'an email that starts inside a card number still wins: the kind decides, not the position');
@@ -87,7 +87,7 @@ test('redact: each kind of personal data becomes a numbered placeholder, the sam
   assert.equal(redact('Call 415-555-0132, or 415-555-0132 again.').text, 'Call [PHONE_1], or [PHONE_1] again.', 'the same number, the same placeholder');
   assert.deepEqual(redact('Call 4111111111111111 now.').entities.map((e) => e.type), ['CARD'], 'a card number is a card, not a phone: the earlier kind wins');
   assert.deepEqual(redact('nothing here, 42 times').entities, []);
-  assert.deepEqual(redact('id 1234567890, at 1797488435875, arXiv 1603.09320, rows 200 400 600 800, metadata 169.254.169.254.').entities.map((e) => [e.type, e.value]), [['IP', '169.254.169.254']],
+  assert.deepEqual(redact('id 1234567890, at 1797488435875, arXiv 1603.09320, rows 200 400 600 800 1000 1100, metadata 169.254.169.254.').entities.map((e) => [e.type, e.value]), [['IP', '169.254.169.254']],
     "ids, timestamps, paper numbers and rows of numbers aren't phone numbers, and an IP address is an IP address");
   assert.deepEqual(['(415) 555-0132', '415.555.0132', '+15555550100'].map((t) => redact(`call ${t}.`).text), ['call [PHONE_1].', 'call [PHONE_1].', 'call [PHONE_1].']);
   const { prompt, entities: shared } = redactPrompt({ system: 'Reply to bob@example.com.', messages: [{ role: 'user', content: 'From bob@example.com and eve@example.com' }, { role: 'assistant', content: 'eve@example.com' }] });
@@ -724,7 +724,7 @@ test('POST /ai/notes/:id/suggest: structured output, validated against the user\
   let res = await post(base, `/ai/notes/${note.id}/suggest`, {});
   assert.deepEqual(await res.json(), { suggestion: { title: 'Dentist cleaning', tags: ['health'], dates: ['2027-03-14'] }, attempts: 2 });
   const first = fake.requests.at(-2).body.messages.at(-1).content;
-  assert.equal(first, 'Today: 2027-03-13 (Saturday)\nTags: health, travel\n\nNote:\nDentist\n\nCleaning tomorrow at 10.', "the user's own tags, today's date");
+  assert.equal(first, 'Today: 2027-03-13 (Saturday)\nTags:\n- health\n- travel\n\nNote:\nDentist\n\nCleaning tomorrow at 10.', "the user's own tags, today's date");
   assert.match(fake.requests.at(-1).body.messages.at(-1).content, /tag "dental" is not in the list/);
   fake.next({ kind: 'ok', tokens: ['nope'] }, { kind: 'ok', tokens: ['still nope'] });
   res = await post(base, `/ai/notes/${note.id}/suggest`, {});
