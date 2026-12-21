@@ -255,6 +255,10 @@ test('the toolbox acts only as its user, and a create run twice makes one note',
   assert.deepEqual((await ranked.toolbox.run('search_notes', { query: 'Green BLUE' })).result.notes.map((n) => n.title), ['Two', 'One'], 'the plain search: most words first, and no note with none');
   const broken = createToolbox({ store: { ...store, update: async () => { throw new Error('db down'); } }, search: simpleSearch(store), ownerId: ada.ownerId });
   await assert.rejects(broken.run('tag_note', { id: ada.notes[1].id, add: ['x'] }), /db down/, 'a store that fails is an error for the server, not an answer for the model');
+  let given;
+  const hung = createToolbox({ store, search: ({ signal }) => { given = signal; return new Promise(() => {}); }, ownerId: ada.ownerId, toolMs: 50 });
+  assert.deepEqual(await hung.run('search_notes', { query: 'x' }), { ok: false, error: 'the tool took too long' }, 'a tool that hangs answers the model after toolMs');
+  assert.equal(given.aborted, true, 'and its search was told to stop');
 });
 
 // --- Step 3: the loop -----------------------------------------------------------------------------
@@ -331,6 +335,9 @@ test('advance stops at the step limit, an empty budget, a failed call and a brow
   await advance(run, { model: chat(), toolbox: ada.toolbox, budget: recordingBudget(), maxSteps: 3 });
   assert.deepEqual([run.status, run.stopReason, run.steps], ['stopped', 'step_limit', 3]);
   assert.equal(fake.pending(), 0, 'exactly three model calls');
+  const limited = recordingBudget();
+  await advance(Object.assign(fresh('x'), { steps: 3 }), { model: chat(), toolbox: ada.toolbox, budget: limited, maxSteps: 3 });
+  assert.deepEqual([limited.calls.reserved.length, limited.calls.settled.length], [0, 0], 'at the limit, nothing is reserved: a reservation left unsettled would hold the budget until midnight');
 
   const before = fake.requests.length;
   const broke = fresh('x');
@@ -424,6 +431,11 @@ test('resume: an approval makes the changes once, with a key per call; a rejecti
   assert.deepEqual(no.messages[2], toolMessage({ id: 'u1', name: 'update_note' }, { ok: false, error: DECLINED }));
   assert.deepEqual(trace2.filter((s) => s.kind === 'rejected').map((s) => [s.name, s.input]), [['update_note', { id: noteId, title: 'Trip' }]]);
   await assert.rejects(resume(fresh('x'), 'maybe', deps), TypeError);
+  fake.next({ kind: 'calls', calls: [{ name: 'read_note', arguments: { id: noteId }, id: 'r1' }, { name: 'update_note', arguments: { id: noteId, title: 'Trip' }, id: 'u2' }] }, { kind: 'answer', text: 'Read it; left the title.' });
+  const mixed = fresh('Read it and rename it.');
+  await advance(mixed, deps2);
+  await resume(mixed, 'reject', deps2);
+  assert.deepEqual(mixed.messages.slice(2, 4).map((m) => JSON.parse(m.content).title ?? JSON.parse(m.content).error), ['Trip to Lisbon', DECLINED], 'a rejection declines the writes; the reads in the same reply still run');
 
   // A model that gives no ids gets call_0 in every reply: the step keeps two creates apart.
   fake.next({ kind: 'calls', stringArgs: true, calls: [{ name: 'create_note', arguments: { title: 'Shoes' } }] },
@@ -598,6 +610,7 @@ test('the MCP server answers JSON-RPC by the rules of the legacy revisions: init
   assert.deepEqual(await req(7, 'tools/call', { name: 'read_note', arguments: { id: 'x', extra: 1 } }), { jsonrpc: '2.0', id: 7, result: { content: [{ type: 'text', text: badText }], isError: true } }, 'arguments that break the schema are a result the model can correct');
   assert.deepEqual(await req(8, 'tools/call', { name: 'read_note' }), { jsonrpc: '2.0', id: 8, result: { content: [{ type: 'text', text: 'bad arguments: $: missing "id"' }], isError: true } }, 'arguments default to {}');
   assert.deepEqual(await req(13, 'tools/call', { name: 'read_note', arguments: ['x'] }), { jsonrpc: '2.0', id: 13, error: { code: ERRORS.invalidParams, message: 'arguments must be an object' } }, 'arguments that are no object at all are a malformed request');
+  for (const params of [['read_note'], 'read_note', null]) assert.deepEqual(await server.handle({ jsonrpc: '2.0', id: 15, method: 'tools/list', params }), { jsonrpc: '2.0', id: 15, error: { code: ERRORS.invalidParams, message: 'params must be an object' } }, `params ${JSON.stringify(params)}: MCP's params are named`);
   const progress = await req(14, 'tools/call', { name: 'read_note', arguments: { id: ada.notes[0].id }, _meta: { progressToken: 1 } });
   assert.deepEqual([progress.result?.isError, progress.result?.resultType], [false, undefined], 'other _meta, such as a progress token, keeps a request legacy');
   assert.deepEqual(describeTool(TOOLS.find((t) => t.name === 'tag_note')).annotations, { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false }, 'removing tags destroys something');
@@ -651,6 +664,12 @@ test('the official SDK clients start the server over stdio, in both eras, list i
     assert.deepEqual([bad.isError, bad.content[0].text], [true, `bad arguments: $.id: does not match ${TOOLS[1].parameters.properties.id.pattern}`]);
   } finally {
     await reader.close();
+  }
+  const zero = await connect({ MCP_WRITES: '0' });
+  try {
+    assert.equal((await zero.listTools()).tools.length, 2, 'MCP_WRITES=0 is no permission: only 1 is');
+  } finally {
+    await zero.close();
   }
   const writer = await connect({ MCP_WRITES: '1' });
   try {

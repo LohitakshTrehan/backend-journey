@@ -70,7 +70,7 @@ Anthropic's "Building effective agents" draws the same line between workflows, w
 
 The model chooses which tool to call and with what arguments. It never chooses who the call is for. Each request builds a toolbox bound to `req.user.id`, and no tool's schema has a field for a user: an `ownerId` in a call fails validation, with `$: unexpected "ownerId"`, before the tool runs. A note id from another user's account finds nothing, because the store looks up notes by id and owner together.
 
-A bad call gets an error message back, not an exception: "bad arguments: $.id: does not match ...". The model reads it and can try again, as a person reads a form's error. The lab's `checkArgs` checks the small part of JSON Schema the tools use, and names where each problem is.
+A bad call gets an error message back, not an exception: "bad arguments: $.id: does not match ...". The model reads it and can try again, as a person reads a form's error. A tool that takes longer than 20 seconds answers the same way, with "the tool took too long", so a hung search can't hold a run, or its approval, for ever. The lab's `checkArgs` checks the small part of JSON Schema the tools use, and names where each problem is.
 
 Every write is safe to repeat. Updating a title or adding a tag twice changes nothing the second time. Creating a note twice would make two, so the code passes `create_note` a key the model never sees, made of the run's id, its step and the call's id, and makes the note's id from it. The step is there because a model that sends no ids gets `call_0` in every reply. An approval run again after a crash asks for the same id, finds the note there, and returns it. That's Chapter 10's idempotency key, made from the call instead of a header: an identifier for the operation that travels with it end to end, so a repeat is recognized wherever it arrives (Ref: DDIA: chapter 12 page 518-519).
 
@@ -78,7 +78,7 @@ Every write is safe to repeat. Updating a title or adding a tag twice changes no
 
 The lab's agent reads freely and changes nothing on its own. When the model calls `create_note`, `update_note` or `tag_note` with valid arguments, the run stops with the status `waiting`, and the user sees the exact calls: the tool and its arguments, as they'll run. They approve or reject; on approval the changes are made, and the results go back to the model, which carries on. A reply with a change in it waits as a whole: its reads run when the user decides, so every result goes back to the model in the order it asked for them.
 
-A run must survive between the request that started it and the one that approves it, minutes later and maybe on another server, so it lives in Postgres: its messages, its pending calls and its step count, in `agent_runs`. Two approvals sent at once, from a double click or two tabs, must not both make the change, and an approval must apply to the changes the user saw, not to a later batch shown in another tab. So an approval names the run's step count as the page showed it (`{ "steps": 3 }`), and one conditional `UPDATE`, from `waiting` to `running` for those steps, decides: the second finds the run no longer waiting, and gets a 409. It's the same pattern as Chapter 33's seats and Chapter 21's lost updates: compare-and-set, where a write goes through only if the row still holds what the writer saw (Ref: DDIA: chapter 7 page 242-246). A server that dies while it makes the changes leaves the run `running`, with its changes still pending. After 15 minutes, longer than any run takes, an approval may take it again, and `create_note`'s key makes that safe.
+A run must survive between the request that started it and the one that approves it, minutes later and maybe on another server, so it lives in Postgres: its messages, its pending calls and its step count, in `agent_runs`. Two approvals sent at once, from a double click or two tabs, must not both make the change, and an approval must apply to the changes the user saw, not to a later batch shown in another tab. So an approval names the run's step count as the page showed it (`{ "steps": 3 }`), and one conditional `UPDATE`, from `waiting` to `running` for those steps, decides: the second finds the run no longer waiting, and gets a 409. It's the same pattern as Chapter 33's seats and Chapter 21's lost updates: compare-and-set, where a write goes through only if the row still holds what the writer saw (Ref: DDIA: chapter 7 page 242-246). A server that dies while it makes the changes leaves the run `running`, with its changes still pending. After 15 minutes, longer than any run takes (eight model calls of at most a minute each, and tools of at most 20 seconds), an approval may take it again, and `create_note`'s key makes that safe.
 
 `tag_note` has a smaller race of its own. It reads the note's tags, changes the list, and writes the whole list back, so a tag the user changes in another tab between the read and the write is lost. The fix is the same compare-and-set: an optional precondition on the store's `update` (the `updatedAt` it read), as Chapter 26 gave the store an optional `outbox`, and a retry when the note changed. The lab leaves this race, a few milliseconds wide, in one user's own notes.
 
@@ -167,7 +167,7 @@ Without a session, any copy of a server can answer any request, which suits a se
 The tools work the same in both:
 
 1. `tools/list`: the server lists its tools, each with a name, a description, an input schema and hints: `readOnlyHint` for a tool that changes nothing, `destructiveHint` for one that can overwrite, `idempotentHint` for one that's safe to repeat. A host may ask the user before a call that isn't read-only. The hints are the server's own claims, so a host trusts them only as far as it trusts the server: `readOnlyHint` is no permission.
-2. `tools/call`: the client names a tool and its arguments. A result carries `content`, text the model reads, `structuredContent`, the same as JSON, and `isError`. A tool that ran and failed, such as "no such note", or arguments that fail its schema, is a result with `isError: true`, which the model can read and correct. An unknown tool, or arguments that aren't an object at all, is a protocol error, -32602: a request the server can't act on.
+2. `tools/call`: the client names a tool and its arguments. A result carries `content`, text the model reads, `structuredContent`, the same as JSON, and `isError`. A tool that ran and failed, such as "no such note", or arguments that fail its schema, is a result with `isError: true`, which the model can read and correct (2025-06-18 also allows a protocol error for bad arguments; the server answers every revision the newer way). An unknown tool, arguments that aren't an object at all, or `params` that aren't an object, is a protocol error, -32602: a request the server can't act on. The server handles one request at a time, in order, so a `notifications/cancelled` can't stop a call already running: fine for one user's server on their own machine, not for a shared one.
 
 | Option | Example | Pros | Cons |
 | --- | --- | --- | --- |
@@ -179,9 +179,9 @@ The lab writes the server by hand and tests it with both official TypeScript cli
 
 ## Read alongside
 
-**Core, this week:**
+**Core, these two weeks:**
 
-- **AlgoMaster** AI Engineering: [What are AI Agents?](https://algomaster.io/learn/ai-engineering/what-are-ai-agents), for its minimal agent loop, [How to Design Tool Schemas for LLMs](https://algomaster.io/learn/ai-engineering/designing-tool-schemas), [From Text Generation to Action](https://algomaster.io/learn/ai-engineering/from-text-generation-to-action) and [What is MCP?](https://algomaster.io/learn/ai-engineering/what-is-mcp); with Premium, [Structured Workflows with Tool Use](https://algomaster.io/learn/ai-engineering/structured-workflows-with-tool-use), on approval gates, and [Agent Evaluation and Testing](https://algomaster.io/learn/ai-engineering/agent-evaluation-and-testing).
+- **AlgoMaster** AI Engineering: [What are AI Agents?](https://algomaster.io/learn/ai-engineering/what-are-ai-agents), for its minimal agent loop, [Designing Tool Schemas](https://algomaster.io/learn/ai-engineering/designing-tool-schemas), [From Text Generation to Action](https://algomaster.io/learn/ai-engineering/from-text-generation-to-action) and [What is MCP?](https://algomaster.io/learn/ai-engineering/what-is-mcp); with Premium, [Structured Workflows with Tool Use](https://algomaster.io/learn/ai-engineering/structured-workflows-with-tool-use), on approval gates, and [Agent Evaluation and Testing](https://algomaster.io/learn/ai-engineering/agent-evaluation-and-testing).
 - **DDIA** chapter 7, "Preventing Lost Updates", page 242-246, for compare-and-set, and chapter 12, "The End-to-End Argument for Databases", page 516-520, for operation identifiers.
 - **Stanford CS329Z:** "Tool Use & Function Calling" ([slides](https://web.stanford.edu/class/cs329z/slides/lecture04.pdf), [video](https://www.youtube.com/watch?v=s0S38lz6O7M)) and "Agent Design Patterns & Scaffolds" ([slides](https://web.stanford.edu/class/cs329z/slides/lecture06.pdf), [video](https://www.youtube.com/watch?v=JC_pLC5EX_w)).
 - **Free:** Thorsten Ball's [How to Build an Agent](https://ampcode.com/notes/how-to-build-an-agent), the same loop in Go; Anthropic's [Writing effective tools for AI agents](https://www.anthropic.com/research/writing-tools-for-agents) and [Building effective agents](https://www.anthropic.com/research/building-effective-agents). Then Simon Willison's [The lethal trifecta for AI agents](https://simonwillison.net/2025/Jun/16/the-lethal-trifecta/); and the MCP specification: [Lifecycle](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle) and [Tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools) in revision 2025-11-25, then [Versioning and Compatibility](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning) and the [changelog](https://modelcontextprotocol.io/specification/2026-07-28/changelog) of 2026-07-28.
@@ -191,7 +191,7 @@ The lab writes the server by hand and tests it with both official TypeScript cli
 - **Stanford CS329Z:** "Frameworks & Orchestration" ([slides](https://web.stanford.edu/class/cs329z/slides/lecture05.pdf), [video](https://www.youtube.com/watch?v=q0Q-Hy8TTps)), "Agent Memory Architectures" ([slides](https://web.stanford.edu/class/cs329z/slides/lecture07.pdf), [video](https://www.youtube.com/watch?v=qh5tP6PBZ6U)), "Multi-Agent Systems" ([slides](https://web.stanford.edu/class/cs329z/slides/lecture08.pdf), [video](https://www.youtube.com/watch?v=TlX_ft_PQIM)) and "Coding & Software Agents" ([slides](https://web.stanford.edu/class/cs329z/slides/lecture18.pdf), [video](https://www.youtube.com/watch?v=kx6314HoVPI)).
 - **Papers:** [ReAct](https://arxiv.org/abs/2210.03629); [Not what you've signed up for](https://arxiv.org/abs/2302.12173), on injections that arrive in retrieved text; [Design Patterns for Securing LLM Agents against Prompt Injections](https://arxiv.org/abs/2506.08837); and [τ-bench](https://arxiv.org/abs/2406.12045), on evaluating agents that use tools.
 - **Free:** Anthropic's [Demystifying evals for AI agents](https://www.anthropic.com/research/demystifying-evals-for-ai-agents); Ollama's [Tool calling](https://docs.ollama.com/capabilities/tool-calling); the [JSON-RPC 2.0 specification](https://www.jsonrpc.org/specification). MCP's [server/discover](https://modelcontextprotocol.io/specification/2026-07-28/server/discover) and [stdio](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio) pages and its [Inspector](https://modelcontextprotocol.io/docs/tools/inspector). Hugging Face's [AI Agents Course](https://huggingface.co/learn/agents-course/unit0/introduction) and [MCP Course](https://huggingface.co/learn/mcp-course/unit0/introduction), written before the 2026-07-28 revision; Microsoft's [AI Agents for Beginners](https://github.com/microsoft/ai-agents-for-beginners), whose Lesson 13 covers memory. And two talks from AI Engineer, [Building Agents with Model Context Protocol](https://www.youtube.com/watch?v=kQmXtrmQ5Zg) and [Your MCP Server is Bad (and you should feel bad)](https://www.youtube.com/watch?v=96G7FLab8xc).
-- **AlgoMaster**, with Premium: AI Engineering's [Agent Sandboxing and Security](https://algomaster.io/learn/ai-engineering/agent-sandboxing-and-security), [Agentic RAG](https://algomaster.io/learn/ai-engineering/agentic-rag), [Human-in-the-Loop Patterns](https://algomaster.io/learn/ai-engineering/human-in-the-loop-patterns) and [Remote MCP Servers](https://algomaster.io/learn/ai-engineering/remote-mcp-servers).
+- **AlgoMaster**, with Premium: AI Engineering's [Agent Sandboxing and Security](https://algomaster.io/learn/ai-engineering/agent-sandboxing-and-security), [Agentic RAG](https://algomaster.io/learn/ai-engineering/agentic-rag), [Human-in-the-Loop Patterns](https://algomaster.io/learn/ai-engineering/human-in-the-loop-patterns) and [Remote MCP Servers with Streamable HTTP](https://algomaster.io/learn/ai-engineering/remote-mcp-servers).
 
 ## Lab
 
@@ -318,7 +318,7 @@ export async function advance(run, { model, toolbox, budget, trace = async () =>
 ```
 
 ```bash
-node --test --test-name-pattern='advance|injected' test/ch46.test.mjs
+node --test --test-name-pattern='advance: search|advance stops' test/ch46.test.mjs
 ```
 
 <details><summary>Hint 1: a held call is untouched</summary>
@@ -370,7 +370,7 @@ export async function resume(run, decision, deps) {
 ```
 
 ```bash
-node --test --test-name-pattern='resume|claimWaiting|routes' test/ch46.test.mjs
+node --test --test-name-pattern='resume|claimWaiting|routes|advance holds|injected' test/ch46.test.mjs
 ```
 
 Then add the agent to `server.mjs`. Add the import with the others:
@@ -414,6 +414,8 @@ Write `handle` in `mcp/server.mjs`:
   //   (MCP forbids null): error invalidRequest, 'invalid request', with the message's id if it's a
   //   string or a number, else null. A message with no method but a result or an error is a response
   //   to a request of ours (this server sends none): null.
+  // - A request whose params are there but aren't an object (MCP's params are always named, never a
+  //   list): error invalidParams, 'params must be an object'.
   // - A notification (a method and no id): no response, ever (null). notifications/initialized is how
   //   a legacy client says it's ready; any other is ignored.
   // - A modern request: its params._meta[META.version] names a revision (other _meta keys, such as a

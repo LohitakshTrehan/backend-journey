@@ -25,22 +25,28 @@ export function luhnValid(digits) {
 // IP address is never taken for a phone number.
 export const KINDS = [
   { type: 'EMAIL', pattern: /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.\p{L}{2,}/gu },
-  { type: 'KEY', pattern: /\b(?:sk-[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|gh[pousr]_[A-Za-z0-9]{36})\b/g },
-  // A card number as cards print it: four groups of four, American Express's 4-6-5, or 13 to 19 digits
-  // in a row. Written as groups, a following expiry or security code ("4111 1111 1111 1111 12/28")
+  // API keys with a known prefix: OpenAI's and Anthropic's (sk-), Stripe's (sk_live_, sk_test_, rk_...),
+  // AWS access key ids, Google's, GitHub's classic and fine-grained tokens, and Slack's.
+  { type: 'KEY', pattern: /\b(?:sk-[A-Za-z0-9_-]{16,}|[sr]k_(?:live|test)_[A-Za-z0-9]{16,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22,}|xox[abprs]-[A-Za-z0-9-]{10,})\b/g },
+  // A card number as cards print it: four groups of four, American Express's 4-6-5, Diners Club's
+  // 4-6-4, or 13 to 19 digits in a row. Written as groups, a following expiry or security code ("4111 1111 1111 1111 12/28")
   // stays out of the match, so the Luhn check sees the card alone.
-  { type: 'CARD', pattern: /\b(?:\d{4}[ -]){3}\d{4}\b|\b\d{4}[ -]\d{6}[ -]\d{5}\b|\b\d{13,19}\b/g, check: (m) => luhnValid(m.replace(/[ -]/g, '')) },
+  { type: 'CARD', pattern: /\b(?:\d{4}[ -]){3}\d{4}\b|\b\d{4}[ -]\d{6}[ -]\d{4,5}\b|\b\d{13,19}\b/g, check: (m) => luhnValid(m.replace(/[ -]/g, '')) },
   { type: 'SSN', pattern: /\b\d{3}([- ])\d{2}\1\d{4}\b/g },
   // IPv4; IPv6 with an IPv4 address at its end (::ffff:203.0.113.7, whose IPv6 part alone would leave
   // .0.113.7 behind); and IPv6 in full (eight groups) or shortened with "::" and at least one group
-  // ("::" alone hides nothing, and text uses it as a separator: "update :: caused by ::").
-  { type: 'IP', pattern: /(?<![\w:])(?:[0-9a-f]{0,4}:){2,6}(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b|\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b|(?<![\w:])(?:(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}:){1,7}:(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?|::[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})(?![\w:]|\.\d)/gi },
-  // A phone number in a shape people write one: with a + and a country code, as (415) 555-0132, as
-  // 415-555-0132, 415.555.0132 or 415 555 0132, or a national number starting with 0, as 020 7946
-  // 0958. A bare run of digits is too often an id, a timestamp or a count to call a phone number. Three
-  // numbers in a list can still look like one (600 800 1000): a rule against lists would also let a
-  // real number beside another through ("Plumber 415 555 0132 24/7"), and a redactor errs toward hiding.
-  { type: 'PHONE', pattern: /(?<![\w+])(?:\+\d{1,3}(?:[ .-]?\(?\d{1,4}\)?){2,5}|\(\d{3}\)\s?\d{3}[-.]\d{4}|\d{3}[-. ]\d{3}[-. ]\d{4}|0\d{2,4}[ -]\d{3,4}[ -]?\d{3,4})(?!\w|\.\d)/g, check: (m) => { const n = m.replace(/\D/g, '').length; return n >= 9 && n <= 15 && !/\d{4}-\d{2}-\d{2}/.test(m); } },
+  // ("::" alone hides nothing, and text uses it as a separator: "update :: caused by ::"). A shortened
+  // one needs a digit somewhere: "abc::def" is a name in C++ or Ruby, and fe80::1 has its digits.
+  { type: 'IP', pattern: /(?<![\w:])(?:[0-9a-f]{0,4}:){2,6}(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b|\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b|(?<![\w:])(?:(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|(?=[0-9a-f:]*\d)(?:(?:[0-9a-f]{1,4}:){1,7}:(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?|::[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6}))(?![\w:]|\.\d)/gi },
+  // A phone number in a shape people write one: with a + and a country code; as (415) 555-0132 or
+  // (415) 555 0132; as 415-555-0132, 415.555.0132, 415 555 0132 or 415 5550132; as India's 98765
+  // 43210; or a national number starting with 0 and another digit, as 020 7946 0958 or France's 01 23
+  // 45 67 89, though not inside a longer run of pairs, as a hex dump prints bytes (00 starts an
+  // international prefix, and "1 000 000 000" is a count). A bare run of digits is too often an id, a
+  // timestamp or a count to call a phone number. Three numbers in a list can still look like one (600
+  // 800 1000): a rule against lists would also let a real number beside another through ("Plumber 415
+  // 555 0132 24/7"), and a redactor errs toward hiding.
+  { type: 'PHONE', pattern: /(?<![\w+])(?:\+\d{1,3}(?:[ .-]?\(?\d{1,4}\)?){2,5}|\(\d{3}\)\s?\d{3}[-. ]\d{4}|\d{3}[-. ]\d{3}[-. ]\d{4}|\d{3}[-. ]\d{7}|[6-9]\d{4}[ -]\d{5}|0[1-9](?:[ .]\d{2}){4}(?![ .][0-9a-f]{2}\b)|0[1-9]\d{1,3}[ -]\d{3,4}[ -]?\d{3,4})(?!\w|\.\d)/g, check: (m) => { const n = m.replace(/\D/g, '').length; return n >= 9 && n <= 15 && !/\d{4}-\d{2}-\d{2}/.test(m); } },
 ];
 
 // Replaces each piece of personal data in text with a placeholder, [TYPE_n], numbered per type in

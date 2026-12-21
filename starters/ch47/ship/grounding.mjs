@@ -65,13 +65,20 @@ export function numbersIn(s) {
   return [...found];
 }
 
-export const REFUSAL_PATTERN = /\b(don't|do not|doesn't|does not)\s+(cover|answer|say|mention|contain)|\bnot (covered|mentioned)\b|\bno (information|mention)\b/i;
+// A curly apostrophe counts as a straight one: phones and word processors type "don’t".
+export const REFUSAL_PATTERN = /\b(don['’]t|do not|doesn['’]t|does not)\s+(cover|answer|say|mention|contain)|\bnot (covered|mentioned)\b|\bno (information|mention)\b/i;
+
+// What starts a second clause: a semicolon or a colon, a word that joins one, or ", and" and the like.
+const SECOND_CLAUSE = /[;:]|\b(but|however|though|although|because|since|whereas|so|yet|which|then)\b|,\s*(and|or|while)\b/i;
 
 // Checks each sentence of an answer written from `sources` (each { title, text }, numbered from 1):
 // - a sentence that says the sources don't cover the question (REFUSAL_PATTERN) needs no citation,
-//   as long as it says nothing else: no number, and no second clause after "but", "however",
-//   "though", "although" or a semicolon ("The note doesn't say, but it renews in 2030" is checked);
-// - a line that only introduces what follows (it ends with a colon, and has no number) needs none;
+//   as long as it says nothing else: no number, no second clause (SECOND_CLAUSE: "The note doesn't
+//   say, but it renews in 2030" and "The note doesn't cover it, so you can cancel" are checked), and
+//   at most 3 content words besides the refusal's own (what it doesn't cover: "a venue", "the price
+//   of the plan");
+// - a line that only introduces what follows needs none: it ends with a colon, isn't the answer's
+//   last sentence, and has no number and at most 3 content words ("Here are the dates:");
 // - any other sentence must cite at least one source that exists (Chapter 43's checkCitations); at
 //   least minOverlap of its content words (contentWords, after its citations are removed) must appear
 //   among the content words of the sources it cites, taken together; and every number in it

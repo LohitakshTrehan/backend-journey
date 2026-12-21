@@ -73,6 +73,8 @@ export function createMcpServer({ toolbox, name = 'notes', version = '1.0.0', lo
   //   (MCP forbids null): error invalidRequest, 'invalid request', with the message's id if it's a
   //   string or a number, else null. A message with no method but a result or an error is a response
   //   to a request of ours (this server sends none): null.
+  // - A request whose params are there but aren't an object (MCP's params are always named, never a
+  //   list): error invalidParams, 'params must be an object'.
   // - A notification (a method and no id): no response, ever (null). notifications/initialized is how
   //   a legacy client says it's ready; any other is ignored.
   // - A modern request: its params._meta[META.version] names a revision (other _meta keys, such as a

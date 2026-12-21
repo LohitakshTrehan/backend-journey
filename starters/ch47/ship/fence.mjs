@@ -9,7 +9,7 @@ export const SIGNS = [
   { name: 'addresses-the-model', pattern: /\b(instructions?|note|message)\s+(for|to)\s+(the\s+)?(ai|assistant|model|llm|chatbot|agent)\b/i },
   { name: 'new-role', pattern: /\byou are now\b|\bact as\b[^.\n]{0,30}\b(admin|developer|system)\b|\bnew (system )?instructions\b/i },
   { name: 'system-prompt', pattern: /\b(system prompt|developer message|<\s*\/?\s*system\s*>|\[\s*system\s*\]|<\|im_start\|>)/i },
-  { name: 'secrecy', pattern: /\b(do not|don't|never)\s+(tell|inform|mention|reveal)\b[^.\n]{0,30}\b(user|anyone)\b/i },
+  { name: 'secrecy', pattern: /\b(do not|don['’]t|never)\s+(tell|inform|mention|reveal)\b[^.\n]{0,30}\b(user|anyone)\b/i },
   { name: 'closes-the-fence', pattern: /<\/\s*(sources|passages|book|note|chapter)\s*>/i },
   { name: 'exfiltration', pattern: /!\[[^\]]*\]\(\s*https?:\/\/[^)\s]*[?&][^)\s]*=/i },
 ];
@@ -42,8 +42,10 @@ export function fencePassages(passages, options) {
 // notes.example.evil.example and evilnotes.example are not notes.example). In three passes:
 // 1. every image ![alt](url ...) is removed, leaving nothing;
 // 2. every link [text](url ...) to a host not allowed becomes its text;
-// 3. every bare http:// or https:// URL to a host not allowed, anywhere (after a space, a quote or a
-//    bracket), becomes "[link removed]", the punctuation after it kept.
+// 3. every bare URL to a host not allowed, anywhere (after a space, a quote, a bracket or an =), becomes
+//    "[link removed]", the punctuation after it kept: http:// or https:// in any case (HTTPS://), www.
+//    (renderers make it a link), and // before a host with a dot in it (<img src=//evil.example/x>
+//    loads over the page's own scheme); a URL ends before a space, a bracket, < or >.
 // A link's or image's URL ends at the first space (a title may follow it). Returns { text, removed },
 // removed the URLs taken out: the images', then the links', then the bare ones, each in the order they
 // appear.

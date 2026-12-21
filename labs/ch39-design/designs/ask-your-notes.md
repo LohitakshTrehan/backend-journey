@@ -16,7 +16,7 @@ The pieces exist. Chapter 42's vectors service and Chapter 35's search service i
 
 - A user asks a question in their own words and gets an answer from their own notes, with every claim cited, or "I couldn't find an answer your notes support".
 - At least 85% of answerable questions in the eval set answered correctly and faithfully, and at least 90% of off-topic ones refused, before each step of the rollout.
-- No email address, phone number, card number, IP address, Social Security number or key reaches a hosted model, and no note text reaches one without the user's consent.
+- No email address, phone number, card number, IP address, Social Security number or key, in a shape the redactor knows, reaches a hosted model, and no note text reaches one without the user's consent.
 - The feature can be turned off for everyone within 10 seconds, without a deploy.
 
 ### Non-goals
@@ -99,10 +99,11 @@ Half a million users is 5% of the 10 million daily users, asking 3 questions eac
 - `ai_answers (id, user_id, question, answer, outcome, sources, model, grounded, created_at)`, deleted after 90 days.
 - `ai_feedback (answer_id, user_id, rating, reason, comment, created_at)`, one per user per answer.
 - `ai_usage` and `ai_budgets`, from Chapter 41.
+- `ai_preferences (user_id, enabled, hosted_consent, consented_at)`: a user who turned the feature off, and whether they agreed to the hosted fallback, and when.
 
 ### Flows
 
-- **The main path.** Flag, budget reservation, retrieval, screening, the first model that answers, the grounding check, the log, the settled budget.
+- **The main path.** Flag, the user's preferences (off means a 404, as a flag that is off; no consent leaves the hosted link out of their chain), budget reservation, retrieval, screening, the first model that answers, the grounding check, the log, the settled budget.
 - **The local pool is down.** Its breaker opens once half or more of at least ten calls in ten seconds have failed; every question then goes to the hosted model, redacted, until a probe succeeds.
 - **Every model is down.** The user gets the matching notes, labeled as search results, and the outcome `search_only` is logged and alerted on.
 - **The user leaves mid-answer.** The model call is aborted, and the budget is charged for what was generated.
@@ -144,7 +145,7 @@ Chapter 46's agent with read-only tools answers each question.
 ### Reliability
 
 - The SLO: 99.5% of questions answered or honestly degraded, over 30 days, alerted on burn rate as in Chapter 38.
-- A circuit breaker per model link, and a 30-second deadline to the first token.
+- A circuit breaker per model link, and a deadline to the first token of 6 s, twice the p95 goal, so a hung pool trips its breaker within seconds. The lab's 30 s is for a laptop's CPU; at 52 questions a second, 30 s would hold about 1,560 requests before the first one timed out.
 - The kill switch turns the feature off within the flags cache's 5 seconds, on every server.
 
 ### Observability
