@@ -50,11 +50,11 @@ Chunks can be too small, too: a lone sentence loses the context that says what "
 | By sentence or paragraph | Split on blank lines, then sentences, merging up to a size | Pieces read as whole thoughts | Needs a sentence splitter; code and tables break it |
 | Semantic | Split where the embeddings of neighboring sentences stop being similar | Cuts where the topic changes | An embedding call per sentence; sizes hard to control |
 
-The overlap in fixed-size chunking keeps a sentence that straddles a cut whole in at least one chunk. It costs storage: with 200 words and an overlap of 40, a fifth of each window is a copy.
+The overlap in fixed-size chunking keeps a sentence of up to 40 words (the overlap) that straddles a cut whole in at least one chunk. It costs storage: with 200 words and an overlap of 40, a fifth of each window is a copy.
 
-The lab combines two. It cuts Markdown by heading, and cuts any section longer than 200 words into fixed-size windows with an overlap of 40. Each chunk's title is its heading path, such as "42 · Embeddings and vector search › Lab › Step 3: exact and approximate", which tells both BM25 and the embedding what the chunk is about, and tells the reader where a citation points. Headings inside fenced code aren't headings: a `#` line in a shell block is a comment.
+The lab combines two. It cuts Markdown by heading, and cuts any section longer than 200 words into fixed-size windows with an overlap of 40. Each chunk's title is its heading path, such as "42 · Embeddings and vector search: meaning as numbers, HNSW and hybrid search › Lab › Step 3: exact and approximate", which tells both BM25 and the embedding what the chunk is about, and tells the reader where a citation points. Headings inside fenced code aren't headings: a `#` line in a shell block is a comment.
 
-On this book, as written up to this chapter, plus `notes/`, that gives 2,061 chunks from 52 files. Most long sections are cut, so the median chunk is 200 words, and the smallest is 24.
+On this book, as written up to this chapter, plus `notes/`, that gave 2,061 chunks from 52 files; with Chapters 44 to 47 it gives 2,396 from 57. Most long sections are cut, so the median chunk is 200 words, and the smallest is 24.
 
 ## Retrieval: cast a wide net, then sort
 
@@ -62,7 +62,7 @@ The lab stores each chunk as a note, tagged `corpus`, owned by one user. That re
 
 The search must also enforce access. Hybrid search filters by owner in the same query that ranks, so a user's question can only retrieve their own notes. Enforce permissions in retrieval, before any text reaches the model: once a passage is in the prompt, the answer can repeat it.
 
-Retrieval asks hybrid search for 20 candidates, more than the prompt will hold. At this stage, missing the right passage is worse than including weak ones, because nothing later can recover a passage that wasn't retrieved, while a re-ranker can push weak ones down.
+Retrieval asks hybrid search for 20 candidates, more than the prompt will hold. At this stage, missing the right passage is worse than including weak ones, because nothing later can recover a passage that wasn't retrieved, while a re-ranker can push weak ones down. The keyword half has a limit here: Chapter 35's `websearch_to_tsquery` needs every word of a question in a passage, so a long question in everyday words often matches nothing by keyword, and retrieval leans on meaning. Two of the eight on-topic questions in `rag/questions.txt` matched no chunk by keyword at all.
 
 Loading the book showed a cost of the event-driven design. The vectors service embeds each event as it arrives, one note per call to the model, and on the sandbox's CPU that ran at about 0.8 chunks a second. Chapter 42's backfill embeds 32 notes per call, and ran at about 2.9 a second. For a bulk load, run the backfill; the service then keeps up with edits one at a time.
 
@@ -80,7 +80,7 @@ A *cross-encoder* reads the question and one passage as a single input, and retu
 | Model, listwise | One call with every passage: "list the helpful ones, best first" | One call; can compare passages with each other | A long prompt; the reply must be parsed; no calibrated score |
 | A hosted re-ranking API | A cloud provider's rank endpoint | Nothing to run; often strong | Sends your text to a service; costs per call |
 
-The lab's cross-encoder is mixedbread's `mxbai-rerank-xsmall-v1`, under the Apache 2.0 license: 12 layers, 87 MB at 8 bits, reading at most 512 tokens per pair, enough for a question and a 200-word chunk. transformers.js downloads it on first use and runs it on the CPU through ONNX Runtime. Its score is the sigmoid of the model's output, a number from 0 to 1. The lab also builds the listwise model re-ranker, to compare.
+The lab's cross-encoder is mixedbread's `mxbai-rerank-xsmall-v1`, under the Apache 2.0 license: 12 layers, 87 MB at 8 bits, reading at most 512 tokens per pair, enough for a question and a 200-word chunk. Hugging Face's transformers.js downloads it on first use and runs it on the CPU through ONNX Runtime, a library that runs exported models. Its score is the sigmoid of the model's output, a function that squashes any number into 0 to 1. The lab also builds the listwise model re-ranker, to compare.
 
 Step 6's comparison ran on the whole book in the sandbox, on its CPU, with eleven questions: eight the book answers and three it doesn't. Each timing is the first time that prompt ran: a second run of the model re-ranker took 0.6 to 2.2 seconds, probably because Ollama reused its work on the start the prompts share (the system message); the sandbox didn't check which tokens it skipped.
 
@@ -96,7 +96,7 @@ The top three show where each one helps:
 - **"How do I make a POST request safe to retry?"** All three methods found Chapter 10's idempotency keys and Chapter 3's section on methods; the cross-encoder put Chapter 3's first, at 0.91, just above Chapter 10's at 0.89.
 - **"Why are prices kept in whole cents rather than as decimals?"** Hybrid search ranked Chapter 34's "Money is an integer" first. The cross-encoder scored it 0.06, third, behind the chapter's Check section at 0.34. The answer was still right, from the Check answer alone.
 
-The cross-encoder often prefers Check sections, whose question-and-answer shape matches a question's. The model re-ranker was the pickiest, and recognized the off-topic questions outright, but took two to six times as long as the cross-encoder, and its reply has to be parsed. Neither result is a verdict: three questions show where to look, and Chapter 44 measures on fifty.
+The cross-encoder often prefers Check sections, whose question-and-answer shape matches a question's. The model re-ranker was the pickiest, and recognized the off-topic questions outright, but took several times as long as the cross-encoder, and its reply has to be parsed. Neither result is a verdict: three questions show where to look, and Chapter 44 measures on fifty.
 
 ## Choosing evidence, and saying "I don't know"
 
@@ -152,7 +152,7 @@ That checks that the citations point somewhere. It can't check that the cited so
 
 ## Streaming it through Chapter 41's route
 
-`POST /ai/ask` takes a question about all your notes, and reuses Chapter 41's machinery unchanged: `reserve` before the call, `openStream` with its retries and breaker, `pipeEvents` for the token events, `settle` at the end. Its first token may wait 30 seconds, not 10: Chapter 40 estimates that a laptop takes 5 to 20 seconds to read a prompt of 2,000 tokens. A model re-ranker gets the browser's signal and a deadline too, and a browser that leaves before the reservation leaves nothing to settle. It differs in three more places:
+`POST /ai/ask` takes a question about all your notes, and reuses Chapter 41's machinery unchanged: `reserve` before the call, `openStream` with its retries and breaker, `pipeEvents` for the token events, `settle` at the end. Its first token may wait 30 seconds, not 10: Chapter 40 estimates that a laptop takes 5 to 20 seconds to read a prompt of 2,000 tokens. Retrieval and the re-ranker get the browser's signal and a deadline too, 10 and 30 seconds: retrieval embeds the question, and an embedding model can be down, missing or hung like any model. Their failures answer as a model call's do (Chapter 41's `failureResponse`), so an embedding model that isn't installed is a 502, not a 404 from this route. A browser that leaves before the reservation leaves nothing to settle. It differs in three more places:
 
 1. **No evidence, no stream.** Retrieval and re-ranking happen before the reservation, so a question that finds nothing gets a JSON answer and, with the cross-encoder, costs no chat-model tokens: only the question's embedding, and 2 to 4 seconds of CPU for the cross-encoder in the sandbox, which a busy server would put behind Chapter 38's bulkhead. The model re-ranker (`RERANKER=llm`) calls the chat model before the reservation, outside the budget: a production route would reserve for it too.
 2. **A `sources` event after the tokens.** Which sources were cited is known only once the answer is complete, so the route sends the list then, each source marked cited or not, with the numbers that named nothing.
@@ -177,14 +177,14 @@ Each of these fixes a failure the basic pipeline has; Chapter 44's evals tell yo
 
 **Core, this week:**
 
-- **AlgoMaster** AI Engineering: [What Is RAG? Retrieval-Augmented Generation](https://algomaster.io/learn/ai-engineering/what-is-rag), [Advanced RAG: HyDE, Hybrid Search, Reranking](https://algomaster.io/learn/ai-engineering/advanced-retrieval-techniques) and [RAG Citations, Grounding and Abstention](https://algomaster.io/learn/ai-engineering/rag-with-citations-and-grounding).
+- **AlgoMaster** AI Engineering: [What is RAG?](https://algomaster.io/learn/ai-engineering/what-is-rag), [Advanced Retrieval Techniques](https://algomaster.io/learn/ai-engineering/advanced-retrieval-techniques) and [RAG with Citations and Grounding](https://algomaster.io/learn/ai-engineering/rag-with-citations-and-grounding).
 - **DDIA** chapter 12, "Combining Specialized Tools by Deriving Data", page 490-494, on indexes as derived data, and chapter 11, "Keeping Systems in Sync", page 452-454.
 - **Stanford CS329Z** lecture 3, "Retrieval-Augmented Generation (RAG)": its [slides](https://web.stanford.edu/class/cs329z/slides/lecture03.pdf) and [video](https://www.youtube.com/watch?v=psLc-46GqY0), from retrievers to re-ranking and agentic RAG.
 - **Free:** Anthropic's [Contextual Retrieval](https://www.anthropic.com/news/contextual-retrieval), on chunk context, BM25 with embeddings, and re-ranking, with numbers. OWASP's [LLM01:2025 Prompt Injection](https://genai.owasp.org/llmrisk/llm01-prompt-injection/), on direct and indirect injection.
 
 **Go deeper:**
 
-- **AlgoMaster** AI Engineering: [Production RAG Pipeline Tutorial in Python](https://algomaster.io/learn/ai-engineering/building-a-production-rag-pipeline), [Prompt Injection: Attacks and Defenses](https://algomaster.io/learn/ai-engineering/defending-against-prompt-injection) and [Context Engineering](https://algomaster.io/learn/ai-engineering/context-engineering).
+- **AlgoMaster** AI Engineering: [Building a Production RAG Pipeline](https://algomaster.io/learn/ai-engineering/building-a-production-rag-pipeline), [Defending Against Prompt Injection](https://algomaster.io/learn/ai-engineering/defending-against-prompt-injection) and [Context Engineering](https://algomaster.io/learn/ai-engineering/context-engineering).
 - **Papers:** [Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks](https://arxiv.org/abs/2005.11401), where the name comes from; [Precise Zero-Shot Dense Retrieval without Relevance Labels](https://arxiv.org/abs/2212.10496), HyDE's; and [Lost in the Middle: How Language Models Use Long Contexts](https://arxiv.org/abs/2307.03172).
 - **Free:** LangChain's [RAG From Scratch](https://www.youtube.com/playlist?list=PLfaIDFEXuae2LXbO1_PKyVJiQ23ZztA0x) videos, from indexing to query rewriting and routing, in Python; the re-ranker's [model card](https://huggingface.co/mixedbread-ai/mxbai-rerank-xsmall-v1); and the [transformers.js documentation](https://huggingface.co/docs/transformers.js/index).
 
@@ -368,7 +368,7 @@ export function checkCitations(answer, count) {
 VECTOR_TESTS=1 node --test test/ch43.test.mjs
 ```
 
-All 12 pass. The two route tests run `rag/routes.mjs` against your functions: one streams an answer and checks the `sources` event, the other asks a question nothing answers and checks that the fake model server got no request.
+All 12 pass. The two route tests run `rag/routes.mjs` against your functions. One streams an answer and checks the `sources` event. The other checks every way a question can go wrong: nothing good enough (and no model call), retrieval or re-ranking that fails or hangs, a model down before its first token, a browser that leaves at each stage, an empty budget, and the default top 5 and token budget.
 
 <details><summary>Hint 1: stop, don't skip</summary>
 

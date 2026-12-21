@@ -33,7 +33,7 @@ Two models, one for each side of the lab:
 | Size of a vector | 768, or fewer by Matryoshka | 3,072 by default; 768 is one of the sizes Google recommends |
 | Cost | Nothing per call; your laptop's time | $0.15 per million tokens for `gemini-embedding-001` on 2026-12-19, with a free tier |
 | Pros | Private, free, and nothing leaves the machine | No local compute, and a larger model |
-| Cons | Slower on a laptop: about 4 to 20 texts a second on this book's cloud machine's CPU, fewer the longer they are | Text leaves your machine; on the free tier, Google may use it |
+| Cons | Slower on a laptop: about 1 to 5 texts a second on this book's cloud machine's CPU, fewer the longer they are | Text leaves your machine; on the free tier, Google may use it |
 
 Whichever you choose, every vector in one index must come from the same model and the same prompts. Vectors from two models live in different spaces, and comparing them means nothing. Changing the model means embedding everything again.
 
@@ -147,9 +147,9 @@ The lab adds a `vectors/` service to the notes app, beside Chapter 35's `search/
 
 ## Read alongside
 
-**Core, this week:**
+**Core, these two weeks:**
 
-- **AlgoMaster** AI Engineering: [Embeddings Explained: Vectors and Similarity](https://algomaster.io/learn/ai-engineering/what-are-embeddings), [How to Choose an Embedding Model (MTEB)](https://algomaster.io/learn/ai-engineering/choosing-embedding-models), [Vector Databases: ANN Indexes and HNSW](https://algomaster.io/learn/ai-engineering/vector-databases) and [Building a Semantic Search Engine](https://algomaster.io/learn/ai-engineering/building-a-semantic-search-engine).
+- **AlgoMaster** AI Engineering: [What Are Embeddings?](https://algomaster.io/learn/ai-engineering/what-are-embeddings), [Choosing Embedding Models](https://algomaster.io/learn/ai-engineering/choosing-embedding-models), [Vector Databases](https://algomaster.io/learn/ai-engineering/vector-databases) and [Building a Semantic Search Engine](https://algomaster.io/learn/ai-engineering/building-a-semantic-search-engine).
 - **DDIA** chapter 3, "Multi-column indexes", page 87-88, on indexes over several dimensions, and "Full-text search and fuzzy indexes", page 88.
 - **Stanford CS329Z** lecture 3, "Retrieval-Augmented Generation (RAG)": its [slides](https://web.stanford.edu/class/cs329z/slides/lecture03.pdf) and [video](https://www.youtube.com/watch?v=psLc-46GqY0) cover HNSW, BM25 and hybrid retrievers; the rest of it is Chapter 43's.
 - **Jordan has no life:** [Introduction To Vector Search](https://www.youtube.com/watch?v=uiXi_-1JlZk).
@@ -157,7 +157,7 @@ The lab adds a `vectors/` service to the notes app, beside Chapter 35's `search/
 
 **Go deeper:**
 
-- **AlgoMaster** AI Engineering: [Scaling Vector Search: Sharding, PQ](https://algomaster.io/learn/ai-engineering/scaling-vector-search) and [Advanced RAG: HyDE, Hybrid Search, Reranking](https://algomaster.io/learn/ai-engineering/advanced-retrieval-techniques).
+- **AlgoMaster** AI Engineering: [Scaling Vector Search](https://algomaster.io/learn/ai-engineering/scaling-vector-search) and [Advanced Retrieval Techniques](https://algomaster.io/learn/ai-engineering/advanced-retrieval-techniques).
 - **Papers:** [Efficient and robust approximate nearest neighbor search using Hierarchical Navigable Small World graphs](https://arxiv.org/abs/1603.09320), HNSW's paper, and [Reciprocal Rank Fusion outperforms Condorcet and individual Rank Learning Methods](https://plg.uwaterloo.ca/~gvcormac/cormacksigir09-rrf.pdf), RRF's, with its k = 60.
 - **Free:** Gemini's [embeddings guide](https://aistudio.google.com/docs/embeddings), and Ollama's [Generate embeddings](https://docs.ollama.com/api/embed).
 
@@ -372,7 +372,7 @@ Try five questions of your own: one in other words than the note's, one with a c
 ## Break it
 
 1. **Leave the setting on the connection.** In `annSearch`, pass `false` as `set_config`'s last argument. The index test fails with `the connection goes back to the pool with the default: SET LOCAL, or set_config(..., true)` and `'7' !== '40'`: the next borrower of that connection searches with your setting.
-2. **Give the index a tie-break.** In `annSearch`, order by the distance, then `note_id`. The index test fails with `the approximate search must use the HNSW index:`, followed by a plan of `Sort` over `Seq Scan on note_vectors`: every row was compared and sorted.
+2. **Give the index a tie-break.** In `annSearch`, order by the distance, then `note_id`. Two tests fail. The index test fails with `the approximate search must use the HNSW index:`, followed by a plan of `Sort` over `Seq Scan on note_vectors`: every row was compared and sorted. And the recall test fails, because a search that reads every row finds the true nearest even at `ef_search` 10.
 3. **Compare versions as text.** In `applyEvent`, compare `current.version >= event.id` without `BigInt`. The first store test fails with `event ids are bigint strings: compare them as numbers, not as text`: event 10,000,000,000,000,001 sorted before event 12.
 
 ## Check

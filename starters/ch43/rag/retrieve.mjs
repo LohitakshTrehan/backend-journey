@@ -13,12 +13,14 @@ export function excerpt(text, maxBytes = 3000) {
   return `${(lastSpace > 0 ? cut.slice(0, lastSpace) : cut).trimEnd()} ...`;
 }
 
-// Returns retrieve({ ownerId, q }), which resolves to up to `candidates` passages, best first:
+// Returns retrieve({ ownerId, q, signal }), which resolves to up to `candidates` passages, best first:
 // [{ noteId, title, text, fused, keywordRank, semanticRank }], each text cut by excerpt. A note deleted
-// since it was indexed is left out.
+// since it was indexed is left out. signal, if given, reaches the embedding call: when the route gives
+// up on retrieval, or the browser leaves, the request to the embedding model is closed too.
 export function createRetriever({ searchPool, vectorsPool, embedder, store, candidates = 20, efSearch = 40, maxBytes = 3000 }) {
-  return async function retrieve({ ownerId, q }) {
-    const { results } = await hybridSearch({ searchPool, vectorsPool, embedder, ownerId, q, limit: candidates, candidates: Math.max(50, candidates), efSearch });
+  return async function retrieve({ ownerId, q, signal }) {
+    const embedding = signal ? { ...embedder, embed: (items, options = {}) => embedder.embed(items, { ...options, signal }) } : embedder;
+    const { results } = await hybridSearch({ searchPool, vectorsPool, embedder: embedding, ownerId, q, limit: candidates, candidates: Math.max(50, candidates), efSearch });
     const notes = await Promise.all(results.map((r) => store.get(r.noteId, { ownerId })));
     return results.flatMap((r, i) => (notes[i]
       ? [{ noteId: r.noteId, title: notes[i].title, text: excerpt(notes[i].body, maxBytes), fused: r.score, keywordRank: r.keywordRank, semanticRank: r.semanticRank }]

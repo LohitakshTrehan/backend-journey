@@ -7,11 +7,12 @@ import { collectText } from './collect.mjs';
 // A cross-encoder run in Node by transformers.js: a small model, downloaded once (about 96 MB for this
 // one at 8 bits) and run on the CPU. It scores each (question, passage) pair as one input, so it sees
 // how the two relate, which two separate embeddings can't. Its score is a probability, from 0 to 1.
-export function createCrossEncoder({ model = 'mixedbread-ai/mxbai-rerank-xsmall-v1', dtype = 'q8', batchSize = 8, minScore = 0.1, cacheDir } = {}) {
+// transformers, the library's module, is loaded when first needed; a test can give a fake one.
+export function createCrossEncoder({ model = 'mixedbread-ai/mxbai-rerank-xsmall-v1', dtype = 'q8', batchSize = 8, minScore = 0.1, cacheDir, transformers = () => import('@huggingface/transformers') } = {}) {
   let loading = null;
   const load = () => {
     loading ??= (async () => {
-      const { AutoTokenizer, AutoModelForSequenceClassification, env } = await import('@huggingface/transformers');
+      const { AutoTokenizer, AutoModelForSequenceClassification, env } = await transformers();
       if (cacheDir) env.cacheDir = cacheDir;
       const tokenizer = await AutoTokenizer.from_pretrained(model);
       const scorer = await AutoModelForSequenceClassification.from_pretrained(model, { dtype });
