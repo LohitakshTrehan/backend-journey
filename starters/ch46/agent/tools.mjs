@@ -14,7 +14,7 @@ const tagList = { type: 'array', maxItems: 10, items: { type: 'string', minLengt
 export const TOOLS = [
   {
     name: 'search_notes', write: false,
-    description: "Search the user's notes by meaning and by keywords. Returns up to 5 notes, best first, each with its id, title and the start of its text. Search again with other words if the results don't help.",
+    description: "Search the user's notes by meaning and by keywords. Returns up to 5 notes, best first, each with its id, title and the 40 words of its text that best match the query: read a note to see all of it. Search again with other words if the results don't help.",
     parameters: { type: 'object', additionalProperties: false, required: ['query'], properties: { query: { type: 'string', minLength: 1, maxLength: 200, description: 'What to look for, in a few words.' } } },
   },
   {
@@ -65,10 +65,28 @@ export function checkArgs(schema, value, where = '$') {
   throw new Error('checkArgs: not written yet (Step 2)');
 }
 
-const snippet = (text, words = 40) => {
+// The part of a note a search shows: the window of `words` words that holds the most of the query's
+// words (then the most matches), centred among the windows that tie, with "..." where text was cut.
+// A note's first words are often not the ones that answer: the first version showed the first 40, and
+// the agent, which could read the rest, almost never did.
+export function snippet(text, query = '', words = 40) {
   const all = text.split(/\s+/).filter(Boolean);
-  return all.length > words ? `${all.slice(0, words).join(' ')} ...` : all.join(' ');
-};
+  if (all.length <= words) return all.join(' ');
+  const norm = (w) => w.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+  const wanted = new Set((query.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []));
+  const keys = all.map(norm);
+  let best = [-1, -1];
+  let starts = [];
+  for (let i = 0; i + words <= all.length; i++) {
+    const inWindow = keys.slice(i, i + words).filter((k) => wanted.has(k));
+    const score = [new Set(inWindow).size, inWindow.length];
+    if (score[0] > best[0] || (score[0] === best[0] && score[1] > best[1])) [best, starts] = [score, [i]];
+    else if (score[0] === best[0] && score[1] === best[1]) starts.push(i);
+  }
+  const start = best[0] === 0 ? 0 : starts[Math.floor(starts.length / 2)];
+  const end = start + words;
+  return `${start > 0 ? '... ' : ''}${all.slice(start, end).join(' ')}${end < all.length ? ' ...' : ''}`;
+}
 const normalizeTags = (tags) => [...new Set(tags.map((t) => t.trim().toLowerCase()))];
 
 // A search that needs no search service: the user's notes ranked by how many of the query's words
@@ -97,7 +115,7 @@ export function createToolbox({ store, search, ownerId, tools = TOOLS }) {
   const handlers = {
     async search_notes({ query }) {
       const found = await search({ ownerId, q: query, limit: 5 });
-      return { notes: found.slice(0, 5).map((n) => ({ id: n.noteId, title: n.title, snippet: snippet(n.text) })) };
+      return { notes: found.slice(0, 5).map((n) => ({ id: n.noteId, title: n.title, snippet: snippet(n.text, query) })) };
     },
     async read_note({ id: noteId }) {
       const note = await store.get(noteId, { ownerId });
