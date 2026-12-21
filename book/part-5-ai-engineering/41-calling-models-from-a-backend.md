@@ -97,7 +97,7 @@ A call to a model is a remote call, so it can fail in ways a function call can't
 
 The first deadline must allow for a cold start. On this book's cloud machine, the route's first answer from Gemma 4 E2B took 8.0 seconds to its first token, because Ollama had to load the model; the next took 0.4 seconds.
 
-Retries follow Chapter 28's rules, with one more. A 429, a 500, 502, 503 or 504, a timeout or a stream that broke is retried; a 400 isn't, since the same request would fail the same way. The wait is the provider's `Retry-After`, plus jitter spread over at least as long again, as `fetchWithRetry` waits, so a crowd turned away together comes back spread out. A `Retry-After` longer than 5 seconds isn't waited for at all: the browser gets a 503 at once and decides itself. And the new rule: once any of the answer has reached the browser, nothing is retried, because a second try would start the answer again, and charge for it again.
+Retries follow Chapter 28's rules, with two changes. A 429, a 500 (which Chapter 28 leaves out), 502, 503 or 504, a timeout or a stream that broke is retried; a 400 isn't, since the same request would fail the same way. The wait is the provider's `Retry-After`, plus jitter spread over at least as long again, as `fetchWithRetry` waits, so a crowd turned away together comes back spread out. A `Retry-After` longer than 5 seconds isn't waited for at all: the browser gets a 503 at once and decides itself. And the second change: once any of the answer has reached the browser, nothing is retried, because a second try would start the answer again, and charge for it again.
 
 Around every try sits Chapter 38's circuit breaker, with its defaults. When at least half of the last 10 seconds' calls failed, and there were at least 10, it opens, and the route answers 503 at once for the next 5 seconds instead of making users wait for a model that's down. What counts as a failure matters: a 400 is the app's own bug, not the model's, so it doesn't open the breaker.
 
@@ -139,20 +139,21 @@ A local model costs nothing per token, but a budget with a price of zero limits 
 
 ## What the lab builds
 
-The lab adds two folders to the notes app, a migration and a page. In `models/`, you write `readLines` and `readSse`, and the Ollama adapter's `stream`; the Gemini adapter, the fake adapter and `modelFromEnv` are complete. In `ai/`, you write `reserve` and `settle` in `budget.mjs`, and `openStream` and `pipeEvents` in `ask.mjs`; the router around them is complete. The tests run every adapter against a fake model server that speaks Ollama's and Gemini's protocols, and streams, stalls, cuts off or refuses on cue, so no test calls a real model. `public/ask.html` asks from a browser.
+The lab adds two folders to the notes app, a migration and a page. In `models/`, you write `readLines` and `readSse`, and the Ollama adapter's `stream`; the Gemini adapter, the fake adapter and `modelFromEnv` are complete. In `ai/`, you write `reserve` and `settle` in `budget.mjs`, and `openStream` and `pipeEvents` in `ask.mjs`; the router around them is complete. The tests run every adapter against a fake model server that speaks Ollama's and Gemini's protocols, and streams, stalls, cuts off or refuses on cue, so no test calls a real model. `public/ask.html` asks from a browser. Chapter 43 streams its answers through these same functions.
 
 ## Read alongside
 
 **Core, this week:**
 
-- **AlgoMaster** AI Engineering: [LLM API Tutorial: Your First Call in Python](https://algomaster.io/learn/ai-engineering/making-your-first-llm-api-call), [Streaming LLM Responses and Chat History](https://algomaster.io/learn/ai-engineering/streaming-and-conversation-management), [Rate Limiting and API Management](https://algomaster.io/learn/ai-engineering/rate-limiting-and-api-management) and [Designing for Reliability](https://algomaster.io/learn/ai-engineering/designing-for-reliability).
+- **AlgoMaster** AI Engineering: [Making Your First LLM API Call](https://algomaster.io/learn/ai-engineering/making-your-first-llm-api-call), [Streaming and Conversation Management](https://algomaster.io/learn/ai-engineering/streaming-and-conversation-management), [Rate Limiting and API Management](https://algomaster.io/learn/ai-engineering/rate-limiting-and-api-management) and [Designing for Reliability](https://algomaster.io/learn/ai-engineering/designing-for-reliability).
 - **DDIA** chapter 4, "Dataflow Through Services: REST and RPC", page 131-136, above all its part on the problems with remote procedure calls, page 134-135; and chapter 8, "Timeouts and Unbounded Delays", page 281-284.
 - **Free:** MDN's [Using server-sent events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events/Using_server-sent_events). Ollama's [Generate a chat message](https://docs.ollama.com/api/chat). Gemini's [streaming generated content](https://aistudio.google.com/api-reference/generate-content/stream-generate-content) reference, and its [troubleshooting](https://aistudio.google.com/docs/troubleshooting) page's retry strategy.
 
 **Go deeper:**
 
-- **AlgoMaster** AI Engineering: [AI Gateway Pattern: LiteLLM and Portkey](https://algomaster.io/learn/ai-engineering/the-ai-gateway-pattern), [LLM Latency Optimization Techniques](https://algomaster.io/learn/ai-engineering/latency-optimization), [LLM Observability and Monitoring](https://algomaster.io/learn/ai-engineering/monitoring-and-observability), [Scaling LLM Apps: Queues and Rate Limits](https://algomaster.io/learn/ai-engineering/scaling-ai-applications) and [Handling LLM Production Incidents](https://algomaster.io/learn/ai-engineering/handling-production-incidents).
+- **AlgoMaster** AI Engineering: [The AI Gateway Pattern](https://algomaster.io/learn/ai-engineering/the-ai-gateway-pattern), [Latency Optimization](https://algomaster.io/learn/ai-engineering/latency-optimization), [Monitoring and Observability](https://algomaster.io/learn/ai-engineering/monitoring-and-observability), [Scaling AI Applications](https://algomaster.io/learn/ai-engineering/scaling-ai-applications) and [Handling Production Incidents](https://algomaster.io/learn/ai-engineering/handling-production-incidents).
 - **Jordan has no life:** [Long Polling, Websockets, Server Sent Events - Who Wins?](https://www.youtube.com/watch?v=fIwOd4PToAY)
+- **Stanford CS329Z:** lecture 2, "LLMs for Builders" (Chapter 40's), again for its last part, on structured output, constrained decoding and context engineering: [slides](https://web.stanford.edu/class/cs329z/slides/lecture02.pdf), and its video from [the course page](https://cs329z.stanford.edu/).
 - **Free:** the HTML standard's [server-sent events](https://html.spec.whatwg.org/multipage/server-sent-events.html), which `readSse` follows. Ollama's [OpenAI compatibility](https://docs.ollama.com/api/openai-compatibility). Gemini's [libraries](https://aistudio.google.com/docs/libraries), with the `@google/genai` SDK, and its [API key](https://aistudio.google.com/docs/api-key) page on keeping a key safe. nginx's [proxy module](https://nginx.org/en/docs/http/ngx_http_proxy_module.html), on `proxy_buffering` and `X-Accel-Buffering`.
 
 ## Lab
@@ -215,7 +216,7 @@ export async function* readSse(body) {
 node --test --test-name-pattern='readLines|readSse|Gemini' test/ch41.test.mjs
 ```
 
-The tests feed each parser one byte at a time, the worst case, and again in odd pieces. When both pass, so does the Gemini adapter's test: the adapter is complete, and reads its events with your `readSse`.
+The tests feed each parser one byte at a time, the worst case, and again in odd pieces. When both pass, so does the Gemini adapter's test: the adapter is complete, and reads its events with your `readSse`. It also knows Gemini's two quiet failures: a thought part is thinking, not answer, and a prompt Gemini blocks comes back with no answer at all and a `blockReason`, which the adapter turns into a `bad_request`, so the same prompt isn't sent again.
 
 <details><summary>Hint 1: a buffer and a decoder</summary>
 
@@ -523,7 +524,7 @@ Each model needs its own breaker, or one model's failures would stop the other. 
 
 </details>
 
-**3. Cheap requests first.** Under Chapter 28's concurrency limit, a question to a model holds its slot for seconds, and `defaultPriority` counts every POST as critical. Write a priority function that makes `POST /notes/:id/ask` low priority and keeps the rest of `defaultPriority`. Done when a test fills the limit with slow asks and a note's GET still gets a slot.
+**3. Cheap requests first.** Under Chapter 28's concurrency limit, a question to a model holds its slot for seconds, and `defaultPriority` counts every POST under `/notes` as critical. Write a priority function that makes `POST /notes/:id/ask` low priority and keeps the rest of `defaultPriority`. Done when a test fills the limit with slow asks and a note's GET still gets a slot.
 
 **4. Cache answers.** Answer a question asked before about the same note from a cache, keyed by the note's id, its `updatedAt` and the question normalized (trimmed, lowercased). Done when a repeat question is answered with no model call and costs nothing, and an edit to the note makes the next answer new; your write-up says when a cache of model answers is wrong even with a correct key.
 

@@ -54,9 +54,9 @@ Vocabularies differ a lot, so token counts don't transfer between model families
 | Gemma 4 | about 262,000 | Shared by every Gemma 4 size; many languages get whole-word tokens |
 | Your lab's BPE, trained on this book | 1,024 | English prose from one book |
 
-A bigger vocabulary means fewer tokens per text, so a cheaper and faster answer, but a bigger table of token vectors inside the model. The lab's experiments count the same texts with each tokenizer. On this book's cloud machine, Gemma 4 needed 8 tokens for a short Hindi sentence that your 1,024-token BPE, trained only on English, needed 79 for: one per byte. Gemma also gives every digit its own token, so "1234567890" is 10 tokens. That's why a long number costs more than it looks, and why models stumble on arithmetic.
+A bigger vocabulary means fewer tokens per text, so a cheaper and faster answer, but a bigger table of token vectors inside the model. The lab's experiments count the same texts with each tokenizer. On this book's cloud machine, Gemma 4 needed 8 tokens for a short Hindi sentence that your 1,024-token BPE, trained only on English, needed 79 for: one per byte. Gemma also gives every digit its own token, so "1234567890" is 10 tokens. That's why a long number costs more than it looks. Tokenizers that cut numbers into chunks of uneven length make arithmetic harder for a model; one token a digit, as Gemma does, is one way around that.
 
-Two practical rules follow. Count tokens with the tokenizer of the model you call: Gemini's API has a `countTokens` method, Ollama returns `prompt_eval_count` with every answer, and a guess of four characters a token is only a rough average for English. And a model can stop in the middle of a character, since a token can hold part of an emoji's four bytes, so a stream of tokens must be decoded with care: Chapter 41 meets this.
+Two practical rules follow. Count tokens with the tokenizer of the model you call: Gemini's API has a `countTokens` method, Ollama returns `prompt_eval_count` with each answer (the tokens it read: a cached prefix may not count), and a guess of four characters a token is only a rough average for English. And a model can stop in the middle of a character, since a token can hold part of an emoji's four bytes, so a stream of tokens must be decoded with care: Chapter 41 meets this.
 
 ## Inside the model, briefly
 
@@ -114,7 +114,7 @@ The model's scores become probabilities through *softmax*: raise e to each score
 
 Engines apply these in different orders, and the order changes the result. llama.cpp, the engine Ollama runs this chapter's models on, applies top-k and top-p first and temperature last, so temperature reshapes only the tokens that survived. Hugging Face's transformers library applies temperature first, so a high temperature lets more tokens into the top-p set. The lab follows llama.cpp, and Ollama's server log confirms the order, printing each request's chain as `top-k -> ?typical -> top-p -> ?min-p -> ?xtc -> temp-ext`.
 
-Gemma 4's model card recommends temperature 1.0 with top-p 0.95 and top-k 64. For answers that must be the same each time, such as a classifier or Chapter 44's grader, use temperature 0. Even then, a hosted model can vary slightly, because the order of floating-point additions changes with how requests are batched together on the server.
+Gemma 4's model card recommends temperature 1.0 with top-p 0.95 and top-k 64. For answers that must be the same each time, such as a classifier or a grader, use temperature 0. Even then, a hosted model can vary slightly, because the order of floating-point additions changes with how requests are batched together on the server.
 
 Hosted models are taking these settings away. Gemini's documentation says that Gemini 3.5 Flash, 3.5 Flash-Lite and later Flash models, and all Gemini 4 models, ignore `temperature`, `top_p` and `top_k`: a value in range is accepted with a 200 and no warning, and has no effect. So with those models, a setting you send isn't proof of how the answer was sampled, and repeatable answers need other means, such as Chapter 44's checks on many answers.
 
@@ -145,7 +145,7 @@ A model that takes images turns each one into tokens too: a vision encoder cuts 
 
 ## What it costs
 
-Hosted models charge per million tokens, and output costs more than input, often four to five times, because writing runs one token per pass. Thinking tokens are billed as output. On December 19, 2026, Gemini's paid prices included:
+Hosted models charge per million tokens, and output costs more than input, often four to six times, because writing runs one token per pass. Thinking tokens are billed as output. On December 19, 2026, Gemini's paid prices included:
 
 | Model | Input, per million tokens | Output, per million tokens |
 | --- | --- | --- |
@@ -153,7 +153,7 @@ Hosted models charge per million tokens, and output costs more than input, often
 | `gemini-3.1-flash-lite` | $0.25 | $1.50 |
 | `gemini-3.8-flash` | $0.75 ($1.50 from January 1, 2027) | $3.75 ($7.50 from January 1, 2027) |
 
-A question answered from documents might send 2,000 tokens and get 300 back. With Flash-Lite that's 2,000 × $0.10 / 1,000,000 + 300 × $0.40 / 1,000,000 = $0.00032; a million such answers cost $320. With Gemini 3.8 Flash at today's price, $2,625. Cached input, a long prefix the provider has kept from an earlier call, is billed at a lower price, which is why the lab's `costMicros` takes it apart.
+A question answered from documents might send 2,000 tokens and get 300 back. With `gemini-2.5-flash-lite` that's 2,000 × $0.10 / 1,000,000 + 300 × $0.40 / 1,000,000 = $0.00032; a million such answers cost $320. With Gemini 3.8 Flash at today's price, $2,625. Cached input, a long prefix the provider has kept from an earlier call, is billed at a lower price, which is why the lab's `costMicros` takes it apart.
 
 Like Chapter 34's ledger, the lab keeps money in whole units: micro-dollars, millionths of a dollar. A cost is the price per million tokens times the token count, divided by a million and rounded up once at the end, so a bill is never undercounted.
 
@@ -179,13 +179,13 @@ The lab is in `labs/ch40-llm/`, in Node with no dependencies. You write a byte-l
 
 **Core, this week:**
 
-- **AlgoMaster** AI Engineering: [What Is a Large Language Model (LLM)?](https://algomaster.io/learn/ai-engineering/what-are-llms), [LLM Tokenization: BPE, WordPiece, tiktoken](https://algomaster.io/learn/ai-engineering/tokenization), [LLM Decoding: Greedy, Sampling, Beam Search](https://algomaster.io/learn/ai-engineering/how-llms-generate-text), [LLM Temperature, Top-p and Top-k Explained](https://algomaster.io/learn/ai-engineering/understanding-llm-parameters) and [LLM API Costs: Token Pricing and Budgets](https://algomaster.io/learn/ai-engineering/understanding-ai-application-costs).
+- **AlgoMaster** AI Engineering: [What are Large Language Models (LLMs)?](https://algomaster.io/learn/ai-engineering/what-are-llms), [Tokenization](https://algomaster.io/learn/ai-engineering/tokenization), [How LLMs Generate Text](https://algomaster.io/learn/ai-engineering/how-llms-generate-text), [Understanding LLM Parameters](https://algomaster.io/learn/ai-engineering/understanding-llm-parameters) and [Understanding AI Application Costs](https://algomaster.io/learn/ai-engineering/understanding-ai-application-costs).
 - **Stanford CS329Z**, Part V's companion: lecture 2, "LLMs for Builders", [slides](https://web.stanford.edu/class/cs329z/slides/lecture02.pdf), on decoding, attention, context length and training. Its video is linked from [the course page](https://cs329z.stanford.edu/).
 - **Free:** Andrej Karpathy's [Let's build the GPT Tokenizer](https://www.youtube.com/watch?v=zduSFxRajkE), which builds BPE as the lab does. 3Blue1Brown's [Transformers, the tech behind LLMs](https://www.youtube.com/watch?v=wjZofJX0v4M) and [Attention in transformers, step-by-step](https://www.youtube.com/watch?v=eMlx5fFNoYc). Ollama's [Context length](https://docs.ollama.com/context-length), and Gemini's [Understand and count tokens](https://aistudio.google.com/docs/tokens).
 
 **Go deeper:**
 
-- **AlgoMaster** AI Engineering: [Transformer Architecture and Self-Attention](https://algomaster.io/learn/ai-engineering/transformer-architecture), [How LLMs Are Trained: Pretraining to RLHF](https://algomaster.io/learn/ai-engineering/llm-training-pipeline), [Self-Hosting LLMs with vLLM and Ollama](https://algomaster.io/learn/ai-engineering/self-hosting-models) and [Vision Language Models: Image Input and OCR](https://algomaster.io/learn/ai-engineering/vision-models-and-image-understanding).
+- **AlgoMaster** AI Engineering: [Transformer Architecture (Simplified)](https://algomaster.io/learn/ai-engineering/transformer-architecture), [The LLM Training Pipeline](https://algomaster.io/learn/ai-engineering/llm-training-pipeline), [Self-Hosting Models](https://algomaster.io/learn/ai-engineering/self-hosting-models) and [Vision Models and Image Understanding](https://algomaster.io/learn/ai-engineering/vision-models-and-image-understanding).
 - **Free:** Karpathy's [Deep Dive into LLMs like ChatGPT](https://www.youtube.com/watch?v=7xTGNNLPyMI) and his [minbpe](https://github.com/karpathy/minbpe) code. Hugging Face's [Byte-Pair Encoding tokenization](https://huggingface.co/learn/llm-course/chapter6/5). Jay Alammar's [The Illustrated Transformer](https://jalammar.github.io/illustrated-transformer/). Google's Machine Learning Crash Course: [Introduction to Large Language Models](https://developers.google.com/machine-learning/crash-course/llm). The [Gemma 4 model card](https://gemma.ai/models/gemma-4/model-card/), Gemini's [pricing](https://aistudio.google.com/docs/pricing) and [text generation](https://aistudio.google.com/docs/text-generation) pages, and Chrome's [Prompt API](https://developer.chrome.com/docs/ai/prompt-api).
 - **Papers:** [Neural Machine Translation of Rare Words with Subword Units](https://arxiv.org/abs/1508.07909), which brought BPE to language models; [Attention Is All You Need](https://arxiv.org/abs/1706.03762), the transformer; and [The Curious Case of Neural Text Degeneration](https://arxiv.org/abs/1904.09751), which introduced top-p sampling.
 
@@ -392,7 +392,7 @@ Quit other apps, plug in, and turn Low Power Mode off. Then run the experiments 
 node experiments.mjs > results-e2b.md
 ```
 
-It trains your tokenizer on this book's text, then prints six tables: tokens per text, speed and memory, thinking on and off, sampling, an image as input, and a prompt longer than the window. Then the other two, one at a time. Close Chrome before E4B, which needs about 9.5 GB:
+It trains your tokenizer on this book's text, then prints six tables: tokens per text, speed and memory, thinking on and off, sampling, an image as input, and a prompt longer than the window. Then the other two, one at a time. Close Chrome before E4B, which took about 9 GB of memory once loaded on the cloud machine:
 
 ```bash
 MODELS=qwen3:4b node experiments.mjs > results-qwen.md

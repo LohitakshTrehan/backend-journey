@@ -38,6 +38,8 @@ export function createGeminiModel({ apiKey, model, url = GEMINI_URL, price = { i
         for await (const event of readSse(res.body)) {
           const chunk = JSON.parse(event.data);
           if (chunk.error) throw new ModelError('model_error', chunk.error.message ?? 'error in stream');
+          // A blocked prompt gets no candidates: sending it again would be blocked again.
+          if (chunk.promptFeedback?.blockReason) throw new ModelError('bad_request', `the prompt was blocked: ${chunk.promptFeedback.blockReason}`);
           const candidate = chunk.candidates?.[0];
           for (const part of candidate?.content?.parts ?? []) {
             if (typeof part.text === 'string' && part.text !== '' && !part.thought) yield { type: 'text', text: part.text };

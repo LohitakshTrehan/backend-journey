@@ -12,7 +12,9 @@
 //   { kind: 'silent' }                             sends the headers, then nothing at all
 //   { kind: 'hang' }                               sends nothing, not even the headers
 // An 'ok' step also takes blankLines (Ollama: a blank line before each line) and doneReason
-// (Ollama's done_reason, 'stop' by default).
+// (Ollama's done_reason, 'stop' by default); for Gemini, thoughts (parts marked thought: true, sent
+// before the tokens), noFinish (the last chunk carries no finishReason) and blockReason (one chunk
+// with promptFeedback.blockReason and no candidates, as Gemini answers a blocked prompt, and the end).
 // requests holds one record per request: { protocol, path, headers, body, aborted, closed }. aborted
 // becomes true if the client closed the connection before the answer was complete; closed resolves
 // when the connection is closed, either way. reset() empties the script.
@@ -63,6 +65,13 @@ export async function startFakeModelServer() {
     res.flushHeaders();
     if (step.kind === 'silent') return; // the client's timeout ends it
 
+    if (protocol === 'gemini' && step.blockReason) {
+      record.finished = true;
+      return res.end(`data: ${JSON.stringify({ promptFeedback: { blockReason: step.blockReason }, usageMetadata: { promptTokenCount: 21, totalTokenCount: 21 } })}${eol}${eol}`);
+    }
+    if (protocol === 'gemini') {
+      for (const thought of step.thoughts ?? []) res.write(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: thought, thought: true }], role: 'model' }, index: 0 }] })}${eol}${eol}`);
+    }
     const count = step.kind === 'ok' ? tokens.length : (step.after ?? 0);
     const usage = step.usage ?? { input: 21, output: tokens.length, thoughts: 0, cached: 0 };
     for (let i = 0; i < count; i++) {
@@ -92,7 +101,7 @@ export async function startFakeModelServer() {
       res.end(JSON.stringify({ model: body?.model, created_at: new Date().toISOString(), message: { role: 'assistant', content: '' }, done: true, done_reason: step.doneReason ?? 'stop', prompt_eval_count: usage.input, eval_count: usage.output }) + '\n');
     } else {
       const last = {
-        candidates: [{ content: { parts: [{ text: '' }], role: 'model' }, finishReason: 'STOP', index: 0 }],
+        candidates: [{ content: { parts: [{ text: '' }], role: 'model' }, ...(!step.noFinish && { finishReason: 'STOP' }), index: 0 }],
         usageMetadata: { promptTokenCount: usage.input, cachedContentTokenCount: usage.cached, candidatesTokenCount: usage.output, thoughtsTokenCount: usage.thoughts, totalTokenCount: usage.input + usage.output + usage.thoughts },
       };
       res.end(`data: ${JSON.stringify(last)}${eol}${eol}`);

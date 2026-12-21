@@ -11,6 +11,7 @@ const ln = (probs) => probs.map(Math.log);
 test('softmax turns logits into probabilities, and temperature sharpens or flattens them', () => {
   close(softmax([1, 2, 3]), [0.09, 0.2447, 0.6652], 'softmax of 1, 2, 3');
   close(softmax([1000, 1001]), [0.2689, 0.7311], 'huge logits must not overflow to NaN: subtract the largest first');
+  close(softmax([-1000, -1001]), [0.7311, 0.2689], 'and huge negative ones must not underflow to NaN: the largest, not 0');
   close(softmax([1, 2], 0.5), [0.1192, 0.8808], 'temperature 0.5 divides the logits by 0.5: sharper');
   close(softmax([1, 3], 2), [0.2689, 0.7311], 'temperature 2 divides them by 2: flatter');
   close(softmax([0, -Infinity, 0]), [0.5, 0, 0.5], 'a logit of -Infinity has probability 0');

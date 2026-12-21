@@ -13,7 +13,7 @@ import { createGeminiModel } from '../models/gemini.mjs';
 import { ModelError } from '../models/errors.mjs';
 import { reserve, settle, usageToday, testHooks, BudgetError } from '../ai/budget.mjs';
 import { askRouter, openStream, buildPrompt, SYSTEM } from '../ai/ask.mjs';
-import { worstCaseMicros, promptTokens, estimateTokens } from '../ai/cost.mjs';
+import { worstCaseMicros, maxPromptTokens, promptTokens, estimateTokens } from '../ai/cost.mjs';
 import { startFakeModelServer } from './fake-model-server.mjs';
 import { freshDatabase } from './db.mjs';
 import { TEST_USER } from './helpers.mjs';
@@ -157,6 +157,9 @@ test('readLines and readSse at the edges: a CR that ends a chunk, a character cu
     for (const chunk of chunks) yield new Uint8Array(chunk);
   }
   assert.deepEqual(await collect(readLines(raw(Buffer.from('ab'), Buffer.from([0xc3])))), ['ab\uFFFD'], 'a character the stream ends in the middle of is U+FFFD, not lost');
+  assert.deepEqual(await collect(readLines(raw(Buffer.from('a\rb'), Buffer.from('\nc')))), ['a', 'b', 'c'], 'a lone \r inside a chunk ends a line; the \n that starts the next chunk ends the next');
+  assert.deepEqual(await collect(readLines(raw(Buffer.from('a\r'), Buffer.alloc(0), Buffer.from('\nb')))), ['a', 'b'], 'an empty chunk between \r and \n changes nothing: one line end');
+  assert.deepEqual((await collect(readSse(bytes('\uFEFFdata: x\n\n')))).map((e) => e.data), ['x'], 'a byte order mark at the start is ignored, as the HTML standard says');
   assert.deepEqual(await collect(readSse(bytes('id: 1\ndata:  two \n\nid\ndata: x\n\nid: a\u0000b\ndata: y\n\n'))), [
     { event: 'message', data: ' two ', id: '1' },
     { event: 'message', data: 'x', id: '' },
@@ -257,6 +260,16 @@ test('the Gemini adapter (complete) sends the key in a header, and reads the usa
   await assert.rejects(collect(gemini().stream(prompt)), (err) => err.code === 'rate_limited' && err.retryAfterMs === 26_000, "Google's RetryInfo gives the wait when there's no Retry-After");
   fake.next({ kind: 'cut', after: 1 });
   await assert.rejects(collect(gemini().stream(prompt)), (err) => err.code === 'incomplete');
+  fake.next({ kind: 'ok', tokens: ['Hi'], thoughts: ['Let me think about greetings.'] });
+  assert.deepEqual((await collect(gemini().stream(prompt))).filter((e) => e.type === 'text'), [{ type: 'text', text: 'Hi' }], "a thought part is thinking, not the answer");
+  fake.next({ kind: 'ok', tokens: ['Hi'], noFinish: true });
+  await assert.rejects(collect(gemini().stream(prompt)), (err) => err.code === 'incomplete' && err.retryable, 'a stream that ends with no finishReason is incomplete');
+  fake.next({ kind: 'ok', blockReason: 'SAFETY' });
+  await assert.rejects(collect(gemini().stream(prompt)), (err) => err.code === 'bad_request' && !err.retryable && /blocked: SAFETY/.test(err.message), 'a blocked prompt is not worth sending again');
+  fake.next({ kind: 'status', status: 429, retryAfter: 3, body: { error: { code: 429, message: 'quota', status: 'RESOURCE_EXHAUSTED', details: [{ '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '26s' }] } } });
+  await assert.rejects(collect(gemini().stream(prompt)), (err) => err.retryAfterMs === 3000, 'a Retry-After header comes first');
+  fake.next({ kind: 'status', status: 500 });
+  await assert.rejects(collect(gemini().stream(prompt)), (err) => err.code === 'unavailable' && err.retryable, 'a 500 is worth a retry');
 });
 
 // --- Step 3: the budget -----------------------------------------------------------------------------
@@ -342,6 +355,8 @@ test('reserve and settle: a budget row that already exists, a failed reservation
     await assert.rejects(reserve(small, { userId: '00000000-0000-4000-8000-0000000000ff', model: 'm', estimateMicros: 1, now: new Date() }));
     assert.ok(released.at(-1) instanceof Error, 'a client that failed goes back with its error, so pg-pool closes it');
     assert.equal((await small.query('SELECT 1 AS one')).rows[0].one, 1);
+    await assert.rejects(reserve(small, { userId: user, model: 'm', estimateMicros: 10_000_000, dailyMicros: 1000, now: new Date('2027-03-10T12:00:00Z') }), BudgetError);
+    assert.equal(released.at(-1), undefined, 'a refusal is no failure: its healthy client goes back without an error');
   } finally {
     await small.end();
   }
@@ -381,6 +396,13 @@ test('openStream gives up on a model that sends no first token, and closes every
   await Promise.all(attempts.map((r) => r.closed));
   assert.ok(attempts.every((r) => r.aborted), 'each attempt that timed out closed its connection to the model');
 
+  const empty = { name: 'empty', provider: 'fake', price: PRICE, calls: 0, async *stream() { empty.calls++; } };
+  await assert.rejects(openStream({ model: empty, prompt, maxTokens: 50, signal: new AbortController().signal, sleep: async () => {} }), (err) => err.code === 'incomplete');
+  assert.equal(empty.calls, 3, 'a stream that ends with no event is incomplete, and retried');
+  const usage = { inputTokens: 5, cachedInputTokens: 0, outputTokens: 0, thinkingTokens: 50 };
+  const thinker = { name: 'thinker', provider: 'fake', price: PRICE, calls: 0, async *stream() { thinker.calls++; yield { type: 'done', usage, finishReason: 'length' }; } };
+  const opened = await openStream({ model: thinker, prompt, maxTokens: 50, signal: new AbortController().signal, sleep: async () => {} });
+  assert.deepEqual([opened.first, thinker.calls], [{ type: 'done', usage, finishReason: 'length' }, 1], 'a done event first is an answer, an empty one: it is not retried');
   fake.next({ kind: 'silent' });
   const browser = new AbortController();
   const reason = new Error('the browser left');
@@ -464,8 +486,12 @@ test('POST /notes/:id/ask streams token events, then done with the usage and its
   const { body } = fake.requests.at(-1);
   assert.equal(body.messages[0].content, SYSTEM);
   assert.match(body.messages[1].content, /Trip to Lisbon[\s\S]*07:40[\s\S]*When does the flight leave\?/);
+  assert.match(body.messages[1].content, /^<note>\nTitle: Trip to Lisbon\n\n[\s\S]*\n<\/note>\n\nQuestion: When does the flight leave\?$/, 'the note is fenced off as data, as the system message says');
   const row = await eventually(async () => (await lastUsage())?.status === 'done' && lastUsage(), 'the call should be settled as done');
   assert.deepEqual([row.input_tokens, row.output_tokens, Number(row.cost_micros), row.estimated, row.note_id], [21, 3, 27, false, noteA.id]);
+  const bytesOf = (s) => Buffer.byteLength(s);
+  assert.equal(Number(row.reserved_micros), (bytesOf(body.messages[0].content) + bytesOf(body.messages[1].content) + 8 * 2) * 1 + 400 * 2, 'it reserved the worst case: a token per byte plus 8 a message, and every answer token, at their prices');
+  assert.deepEqual([maxPromptTokens(prompt), worstCaseMicros(prompt, 50, PRICE)], [9 + 7 + 8 * 2, 32 + 50 * 2], 'by hand: "Be brief." and "Say hi." are 9 and 7 bytes');
   const usage = await (await fetch(`${base}/ai/usage`)).json();
   assert.equal(usage.spentMicros, 27);
   await eventually(() => closed.count === 1, "the route closes the model's stream after its done event, so the model's response body is released");
@@ -518,6 +544,32 @@ test('failures before the first token are HTTP errors; after it, an error event,
   assert.equal(events[2].data.code, 'model_error');
   assert.equal(fake.requests.length - before, 1, 'once words reached the browser, a retry would repeat them');
   row = await eventually(async () => { const r = await lastUsage(); return r.status === 'failed' && r.estimated && r; }, 'settled as failed, estimated');
+
+  fake.next({ kind: 'status', status: 404, body: { error: "model 'fake-e2b' not found" } });
+  res = await ask(base, noteA.id, 'Hotel?');
+  assert.deepEqual([res.status, res.headers.get('retry-after'), (await res.json()).error.code], [502, null, 'model_error'], 'a model that is missing is no outage to wait out: 502, with no Retry-After');
+  row = await eventually(async () => (await lastUsage())?.status === 'failed' && lastUsage(), 'settled as failed');
+  assert.equal(Number(row.cost_micros), 0);
+
+  const short = { name: 'short', provider: 'fake', price: PRICE, async *stream() { yield { type: 'text', text: 'Half' }; } };
+  const cutShort = await startApp({ model: short });
+  const ended = await eventsOf(await ask(cutShort, noteA.id, 'Hotel?'));
+  assert.deepEqual([ended.map((e) => e.event), ended[1].data.code], [['token', 'error'], 'model_error'], 'a stream that ends with no done event is an error, not a finished answer');
+
+  const breaker = createCircuitBreaker({ minimumCalls: 1, openMs: 60_000 });
+  await breaker.call(async () => { throw new Error('down'); }).catch(() => {});
+  const opened = await startApp({ breaker });
+  const calls = fake.requests.length;
+  res = await ask(opened, noteA.id, 'Hotel?');
+  assert.deepEqual([res.status, res.headers.get('retry-after'), (await res.json()).error.code, fake.requests.length], [503, '5', 'model_unavailable', calls], 'an open breaker answers at once: 503, try again in 5 seconds, and no model call');
+
+  const plain = await startApp();
+  for (let i = 0; i < 11; i++) {
+    fake.next({ kind: 'status', status: 400 });
+    assert.equal((await ask(plain, noteA.id, 'Hotel?')).status, 502);
+  }
+  fake.next({ kind: 'ok' });
+  assert.equal((await ask(plain, noteA.id, 'Hotel?')).status, 200, "the route's own breaker counts no 400: eleven of our own mistakes don't open it");
 });
 
 test('a model that stalls mid-answer is cut off at the idle deadline', T, async () => {
