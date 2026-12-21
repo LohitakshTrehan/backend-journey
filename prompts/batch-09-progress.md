@@ -6,7 +6,7 @@ The session writing batch 9 (`prompts/batch-09.md`) keeps this file current, so 
 
 1. Read `CLAUDE.md`, `prompts/batch-09.md` and this file.
 2. Restart services if the container is new: Postgres and Redis (`CLAUDE.md`'s "Sandbox notes"), Docker, and Ollama (download as in `prompts/batch-08-progress.md`), run with `OLLAMA_NUM_PARALLEL=4 OLLAMA_MAX_LOADED_MODELS=1` (two Gemma models loaded at once plus `npm ci` hit the memory limit on 2026-12-20).
-3. The `reference-solutions` worktree holds the work in progress: `git fetch origin reference-solutions && git worktree add <scratchpad>/refsol reference-solutions`. Its `solutions/notes-app/` has Chapters 45 to 47's code and tests (commit "Batch 9 work in progress"); `earlier-versions/ch44-server.mjs`, `ch44-package*.json` and `ch46-server.mjs` rebuild Chapters 45 to 47's starting states.
+3. The `reference-solutions` worktree holds the work in progress: `git fetch origin reference-solutions && git worktree add <scratchpad>/refsol reference-solutions`. Its `solutions/notes-app/` has Chapters 45 to 47's code and tests (commit "Batch 9 work in progress"); `earlier-versions/ch45-server.mjs`, `ch45-package*.json` and `ch46-server.mjs` rebuild Chapters 45 to 47's starting states.
 
 ## Checked in the sandbox on 2026-12-20
 
@@ -32,14 +32,14 @@ The session writing batch 9 (`prompts/batch-09.md`) keeps this file current, so 
 ## Steps
 
 - [x] Unknowns tried (above)
-- [ ] Knowledge pairs: `finetune/knowledge.mjs` with E4B on 1,584 chunks, running in the scratchpad's `w45app` (`gen-knowledge.log`), about 6 hours from 07:05
-- [ ] Form data: `finetune/make-form.mjs` with E4B
-- [ ] PEFT runs (form, then knowledge) on `unsloth/gemma-3-1b-it`; MLX short run; serve and compare
-- [ ] RAG corpus loaded (notes, search, vectors) for the knowledge comparison and Chapter 46's agentic retrieval
-- [ ] Chapter 45: starter, doc, export, ERRATA, CLAUDE.md, commit
-- [ ] Chapter 46: real runs (agent evals on E2B and Qwen3, injection, agentic retrieval), starter, doc, export, commit
-- [ ] Chapter 47: real runs (screening false positives on the book, grounding on real answers, fallbacks, suggest), Playwright check of the page, design doc, starter, doc, export, commit
-- [ ] Indexes, reviews, final report
+- [x] Knowledge pairs: `finetune/knowledge.mjs` with E4B on 1,584 chunks, running in the scratchpad's `w45app` (`gen-knowledge.log`), about 6 hours from 07:05
+- [x] Form data: `finetune/make-form.mjs` with E4B
+- [x] PEFT runs (form, then knowledge) on `unsloth/gemma-3-1b-it`; MLX short run; serve and compare
+- [x] RAG corpus loaded (notes, search, vectors) for the knowledge comparison and Chapter 46's agentic retrieval
+- [x] Chapter 45: starter, doc, export, ERRATA, CLAUDE.md, commit
+- [x] Chapter 46: real runs (agent evals on E2B and Qwen3, injection, agentic retrieval), starter, doc, export, commit
+- [x] Chapter 47: real runs (screening false positives on the book, grounding on real answers, fallbacks, suggest), Playwright check of the page, design doc, starter, doc, export, commit
+- [x] Indexes, reviews, final report
 
 ## Doc tabs (created 2026-12-20, 13:40)
 
@@ -59,3 +59,7 @@ The session writing batch 9 (`prompts/batch-09.md`) keeps this file current, so 
 - **Found:** `mlx_lm.lora` reads `test.jsonl` from `--data` even when only training, and refuses a plain-text one with `--mask-prompt` (reproduced on 270M): the form test notes are now `test-notes.jsonl`. The form task's tags were underspecified (bare names: E4B's tags matched the generator's on 96 of 500; 249 notes tagged urgent): each tag now has a description (`TAG_ABOUT`), a 90-note pilot got 60% of tags right and 48% exact; all 550 are being relabeled (old labels kept as `labels.no-descriptions.jsonl`, `labels.pilot.jsonl`).
 - **Running chain** (detached): `chain-knowledge.sh` (after the relabel: `knowledge.mjs` twice, CONCURRENCY=8; log `gen-knowledge.log`), then `chain-peft.sh` (rebuild the form set, backfill vectors, then a PEFT pilot at learning rates 1e-5, 1e-4 and 1e-3, 30 steps each, in `peft/pilot-*`; log `chain-peft.log`). After it: choose the rate, train form (200 steps) and knowledge (one epoch), serve with `serve/serve.py`, run the evals.
 - Page checks (Playwright) rerun after the review fixes: 13 of 13 on `/ask-notes.html` (new: a stopped answer marked unchecked, an outside image removed from the checked answer, no evidence with feedback), 3 of 3 on `/agent.html`. Chapter 47's Break it reproduced (Break it 2 fails three tests, now said); Chapter 45's Break it 1 to 3 reproduced (3 fails two tests, now said); Break it 4 will be "learn too fast", from the pilot.
+
+## Done (2026-12-21)
+
+Every step above is finished: the three chapters are written, reviewed twice, exported and committed; the reference branch has the code, the second review's tests and `solutions/sandbox-batch9/`; `main` has the starters, the book, ERRATA and `CLAUDE.md`. Next is a Part V audit, proposed to the owner and not started.
