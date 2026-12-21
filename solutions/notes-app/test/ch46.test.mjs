@@ -241,7 +241,11 @@ test('the toolbox acts only as its user, and a create run twice makes one note',
   const twenty = Array.from({ length: 20 }, (_, i) => ({ noteId: `n${i}`, title: `T${i}`, text: long }));
   const many = createToolbox({ store, search: async () => twenty, ownerId: ada.ownerId });
   const five = (await many.run('search_notes', { query: 'x' })).result.notes;
-  assert.deepEqual([five.length, five[0].snippet], [5, `${long.split(' ').slice(0, 40).join(' ')} ...`], 'at most 5 results, each with the first 40 words');
+  assert.deepEqual([five.length, five[0].snippet], [5, `${long.split(' ').slice(0, 40).join(' ')} ...`], 'at most 5 results, and with no word of the query, the first 40 words');
+  const later = (await many.run('search_notes', { query: 'W50, please' })).result.notes[0].snippet;
+  assert.equal(later, `... ${long.split(' ').slice(16, 56).join(' ')} ...`, 'the 40 words around the match, centred among the windows that hold it');
+  const both = createToolbox({ store, search: async () => [{ noteId: 'n', title: 'T', text: long.replace('w5 ', 'w55 ') }], ownerId: ada.ownerId });
+  assert.equal((await both.run('search_notes', { query: 'w55 w59' })).result.notes[0].snippet, `... ${long.replace('w5 ', 'w55 ').split(' ').slice(20).join(' ')}`, 'the window with the most query words wins, even past a single earlier match');
   const ranked = await userWithNotes([{ title: 'One', body: 'blue' }, { title: 'Two', body: 'blue green' }, { title: 'Three', body: 'red' }]);
   assert.deepEqual((await ranked.toolbox.run('search_notes', { query: 'Green BLUE' })).result.notes.map((n) => n.title), ['Two', 'One'], 'the plain search: most words first, and no note with none');
   const broken = createToolbox({ store: { ...store, update: async () => { throw new Error('db down'); } }, search: simpleSearch(store), ownerId: ada.ownerId });
