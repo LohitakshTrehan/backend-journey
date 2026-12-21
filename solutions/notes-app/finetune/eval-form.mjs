@@ -27,8 +27,9 @@ export function unfence(reply) {
 }
 
 // A form run's summary: the share of notes with valid JSON, a valid object, each field right, and all
-// right, with latency and tokens; then the share of replies in a fence, and of those all right once the
-// fence is read past. A note that failed to run counts as wrong, and in `failed`.
+// right, with latency and tokens; then the share of notes whose reply was in a fence, and the share
+// all right once a fence is read past (of every note, as the others are). A note that failed to run
+// counts as wrong, and in `failed`.
 export function summarizeForm(records) {
   return {
     notes: records.length,

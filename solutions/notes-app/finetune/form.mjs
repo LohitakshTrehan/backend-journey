@@ -16,7 +16,7 @@ export const FORM_SYSTEM = [
 // The user message for one note: today's date and weekday, the user's tags, one a line, each with
 // what it's for where the user said (about: a tag's description by its name), then the note.
 export function formUser(note, tags = TAGS, about = TAG_ABOUT) {
-  const list = tags.map((t) => (about[t] ? `- ${t}: ${about[t]}` : `- ${t}`)).join('\n');
+  const list = tags.map((t) => (Object.hasOwn(about, t) ? `- ${t}: ${about[t]}` : `- ${t}`)).join('\n');
   return `Today: ${note.today} (${weekdayOf(note.today)})\nTags:\n${list}\n\nNote:\n${note.text}`;
 }
 

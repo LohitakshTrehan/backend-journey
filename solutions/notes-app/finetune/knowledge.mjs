@@ -96,6 +96,23 @@ async function readJsonl(file) {
   return (await readFile(file, 'utf8')).split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l));
 }
 
+// Whether to ask the teacher: only with ASK=1, so that building the set from the committed pairs never
+// starts hours of generation by accident.
+export const asking = (env) => env.ASK === '1';
+
+// Which chunks to ask the teacher about: those with no pairs in the cache (a line with an error doesn't
+// count). Without ask, none: the set is built from the cache alone. Returns { missing, todo, message }.
+export function planAsk(chunks, cacheLines, { ask = false, modelName = null } = {}) {
+  const done = new Set(cacheLines.filter((l) => !l.error).map((l) => l.chunk));
+  const missing = chunks.filter((c) => !done.has(`${c.source}#${c.index}`));
+  const message = !missing.length
+    ? `${chunks.length} chunks, every one asked already`
+    : ask
+      ? `${chunks.length} chunks, ${missing.length} to ask ${modelName} about`
+      : `${chunks.length} chunks, ${missing.length} with no pairs: building from the pairs already asked for (ASK=1 asks about them)`;
+  return { missing, todo: ask ? missing : [], message };
+}
+
 if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
   const { modelFromEnv } = await import('../models/index.mjs');
   const { collectText } = await import('../rag/collect.mjs');
@@ -112,13 +129,10 @@ if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
   const documents = (await readCorpus((env.CORPUS ?? '../book').split(' '))).filter((d) => !d.source.endsWith('ERRATA.md'));
   let chunks = chunkDocuments(documents, { ownerId: 'training' }).filter((c) => proseWords(c.body) >= 60);
   if (env.LIMIT) chunks = chunks.slice(0, Number(env.LIMIT));
-  const done = new Set((await readJsonl(cacheFile)).filter((l) => !l.error).map((l) => l.chunk));
-  const todo = chunks.filter((c) => !done.has(`${c.source}#${c.index}`));
-  const ask = env.ASK === '1';
-  const model = ask ? modelFromEnv(env) : null;
-  if (!todo.length) console.log(`${chunks.length} chunks, every one asked already`);
-  else if (ask) console.log(`${chunks.length} chunks, ${todo.length} to ask ${model.name} about`);
-  else console.log(`${chunks.length} chunks, ${todo.length} with no pairs: building from the pairs already asked for (ASK=1 asks about them)`);
+  const model = asking(env) ? modelFromEnv(env) : null;
+  const plan = planAsk(chunks, await readJsonl(cacheFile), { ask: asking(env), modelName: model?.name });
+  console.log(plan.message);
+  const { todo } = plan;
   let next = 0;
   let finished = 0;
   const started = Date.now();
@@ -142,7 +156,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
       }
     }
   };
-  if (ask) await Promise.all(Array.from({ length: Number(env.CONCURRENCY ?? 1) }, worker));
+  await Promise.all(Array.from({ length: Number(env.CONCURRENCY ?? 1) }, worker));
 
   // 2. The training set: the latest line for each chunk, contamination dropped, split by chunk.
   const latest = new Map();

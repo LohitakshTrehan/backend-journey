@@ -5,7 +5,7 @@ import { createOpenAiModel } from '../models/openai.mjs';
 import { ModelError } from '../models/errors.mjs';
 import { collectText } from '../rag/collect.mjs';
 import { words, ngrams, contaminated, splitByGroup, chatExample } from '../finetune/data.mjs';
-import { KNOWLEDGE_SYSTEM, REFUSAL, parsePairs, buildKnowledgeSet, proseWords } from '../finetune/knowledge.mjs';
+import { KNOWLEDGE_SYSTEM, REFUSAL, parsePairs, buildKnowledgeSet, proseWords, asking, planAsk } from '../finetune/knowledge.mjs';
 import { makeNotes, TAGS, weekdayOf } from '../finetune/synth.mjs';
 import { FORM_SYSTEM, formPrompt, formUser, formSchema, validateNote, scoreNote, isIsoDate, EXAMPLES, TAG_ABOUT } from '../finetune/form.mjs';
 import { readLabel, formSets } from '../finetune/make-form.mjs';
@@ -199,6 +199,14 @@ test('splitByGroup: a group never straddles train and valid, and the same key al
 });
 
 test('the knowledge set (complete): pairs read from a reply, copies of eval questions dropped, refusals added, in the chat format', T, () => {
+  const chunks = [{ source: 'a.md', index: 0 }, { source: 'a.md', index: 1 }];
+  const cached = [{ chunk: 'a.md#0', pairs: [] }, { chunk: 'a.md#1', error: 'unreadable: ...' }];
+  assert.deepEqual([asking({}), asking({ ASK: '0' }), asking({ ASK: 'yes' }), asking({ ASK: '1' })], [false, false, false, true], 'only ASK=1 asks the teacher');
+  const quiet = planAsk(chunks, cached, { ask: false });
+  assert.deepEqual([quiet.missing.map((c) => c.index), quiet.todo, quiet.message], [[1], [], '2 chunks, 1 with no pairs: building from the pairs already asked for (ASK=1 asks about them)'], 'without asking, nothing is asked: a failed line counts as no pairs');
+  const loud = planAsk(chunks, cached, { ask: true, modelName: 'e4b' });
+  assert.deepEqual([loud.todo.map((c) => c.index), loud.message], [[1], '2 chunks, 1 to ask e4b about']);
+  assert.equal(planAsk(chunks, [...cached, { chunk: 'a.md#1', pairs: [] }], { ask: true }).message, '2 chunks, every one asked already');
   assert.deepEqual(parsePairs('Sure:\n```json\n[{"question": " What is slow start? ", "answer": "A limit that doubles. "}, {"question": "In the passage, what doubles?", "answer": "x"}, {"question": "No question mark", "answer": "x"}, {"question": "Empty?", "answer": ""}, 7]\n```'),
     [{ question: 'What is slow start?', answer: 'A limit that doubles.' }]);
   assert.equal(parsePairs('no array here'), null);
@@ -340,6 +348,7 @@ test('the synthetic notes, the prompt and the teacher\'s labels (complete)', T, 
   assert.equal(weekdayOf('2027-01-04'), 'Monday');
   const note = { today: '2027-01-04', text: 'Gym tomorrow.' };
   assert.equal(formUser(note, ['health', 'garden'], { health: 'doctors and the gym' }), 'Today: 2027-01-04 (Monday)\nTags:\n- health: doctors and the gym\n- garden\n\nNote:\nGym tomorrow.');
+  assert.equal(formUser(note, ['constructor', '__proto__', 'toString'], {}), 'Today: 2027-01-04 (Monday)\nTags:\n- constructor\n- __proto__\n- toString\n\nNote:\nGym tomorrow.', "a user's tag named like an object's own property has no description");
   assert.equal(formUser(note), `Today: 2027-01-04 (Monday)\nTags:\n${TAGS.map((t) => `- ${t}: ${TAG_ABOUT[t]}`).join('\n')}\n\nNote:\nGym tomorrow.`, 'every tag of the default list has its description');
   assert.deepEqual(formPrompt(note), { system: FORM_SYSTEM, messages: [{ role: 'user', content: formUser(note) }] });
   const shot = formPrompt(note, { fewShot: true });
@@ -438,7 +447,10 @@ test('the form run (complete) scores each reply, and a failure counts as wrong',
   const s = summarizeForm(records);
   assert.deepEqual([s.notes, s.failed, s.json, s.exact], [3, 1, 1 / 3, 1 / 3]);
   assert.deepEqual([records[1].fenced, records[1].unfenced.exact, s.fenced, s.exactUnfenced], [true, true, 1 / 3, 2 / 3], 'the second score reads past the fence');
-  assert.deepEqual(['```json\n{"a":1}\n```', '``` \n{}\n```\n', '{"a":1}', 'Here: ```json\n{}\n```'].map(unfence), ['{"a":1}', '{}', '{"a":1}', 'Here: ```json\n{}\n```'], 'only a reply that is all fence is unfenced');
+  assert.deepEqual(['```json\n{"a":1}\n```', '``` \n{}\n```\n', '```JSON\n{}\n```', '```json\n{}```', '{"a":1}', 'Here: ```json\n{}\n```'].map(unfence), ['{"a":1}', '{}', '{}', '{}', '{"a":1}', 'Here: ```json\n{}\n```'], 'only a reply that is all fence is unfenced');
+  fake.next({ kind: 'ok', tokens: ['Here: ```json\n', answer(notes[0]), '\n```'] });
+  const [prose] = await runForm({ notes: notes.slice(0, 1), model: model() });
+  assert.deepEqual([prose.fenced, prose.unfenced.json], [false, false], 'a fence inside other text is no fence around the reply');
   fake.next({ kind: 'ok', tokens: [answer(notes[0])] });
   await runForm({ notes: notes.slice(0, 1), model: model(), fewShot: true });
   const sent = fake.requests.at(-1).body;
