@@ -53,28 +53,25 @@ for prm in model.parameters():
 opt = torch.optim.Adam([q for q in model.parameters() if q.requires_grad], lr=a.lr)
 if a.resume and os.path.exists(state_file): opt.load_state_dict(torch.load(state_file)['opt'])
 
-def batch(items):
-    n = max(len(x) for x, _ in items)
-    ids = torch.full((len(items), n), tok.pad_token_id or 0); labels = torch.full((len(items), n), -100); mask = torch.zeros((len(items), n), dtype=torch.long)
-    for i, (x, plen) in enumerate(items):
-        ids[i, :len(x)] = torch.tensor(x); mask[i, :len(x)] = 1
-        labels[i, plen:len(x)] = torch.tensor(x[plen:])
-    return ids, mask, labels
-
-def loss_of(items):
-    ids, mask, labels = batch(items)
+# One example at a time, with logits only for the answer's positions: Gemma 3's vocabulary has 262,144
+# tokens, so full-precision logits for a padded batch of four, prompt included, took over 13 GB and the
+# process was killed. Each example's summed loss is divided by the batch's answer tokens, so the
+# gradient is the batch-of-four mean, as mlx_lm.lora computes it with --mask-prompt.
+def item_loss(x, plen):
+    keep = len(x) - plen + 1  # positions plen-1 .. len-1; position p predicts token p+1
     with torch.autocast('cpu', dtype=torch.bfloat16):
-        out = model(input_ids=ids, attention_mask=mask)
-    logits = out.logits.float()[:, :-1]
-    target = labels[:, 1:]
-    n = (target != -100).sum()
-    return torch.nn.functional.cross_entropy(logits.reshape(-1, logits.size(-1)), target.reshape(-1), ignore_index=-100, reduction='sum') / n, int(mask.sum())
+        out = model(input_ids=torch.tensor([x]), logits_to_keep=keep)
+    logits = out.logits.float()[0, :-1]
+    target = torch.tensor(x[plen:])
+    return torch.nn.functional.cross_entropy(logits, target, reduction='sum'), len(target)
 
 def val_loss():
     model.eval(); total = 0; count = 0
     with torch.no_grad():
         for i in range(0, min(len(valid), a.val_batches * a.batch_size), a.batch_size):
-            l, _ = loss_of(valid[i:i + a.batch_size]); total += l.item(); count += 1
+            items = valid[i:i + a.batch_size]
+            sums = [item_loss(x, plen) for x, plen in items]
+            total += sum(l.item() for l, _ in sums) / sum(n for _, n in sums); count += 1
     model.train(); return total / max(count, 1)
 
 rng = random.Random(0)
@@ -86,11 +83,15 @@ model.train()
 t0 = time.time(); toks = 0; losses = []
 for step in range(start + 1, a.iters + 1):
     items = [train[j] for j in order[(step - 1) * a.batch_size: step * a.batch_size]]
-    loss, n = loss_of(items)
-    loss.backward(); opt.step(); opt.zero_grad()
-    toks += n; losses.append(loss.item())
+    answer_tokens = sum(len(x) - plen for x, plen in items)
+    batch_loss = 0.0
+    for x, plen in items:
+        l, _ = item_loss(x, plen)
+        (l / answer_tokens).backward(); batch_loss += l.item()
+    opt.step(); opt.zero_grad()
+    toks += sum(len(x) for x, _ in items); losses.append(batch_loss / answer_tokens)
     if step % 10 == 0:
         say(event='train', step=step, loss=sum(losses) / len(losses), tokens_per_s=round(toks / (time.time() - t0), 1)); losses = []
     if step % a.eval_every == 0 or step == a.iters: say(event='eval', step=step, val_loss=val_loss())
     if step % a.save_every == 0 or step == a.iters:
-        model.save_pretrained(a.out); torch.save({'step': step, 'opt': opt.state_dict()}, state_file); say(event='saved', step=step)
+        model.save_pretrained(a.out); model.save_pretrained(os.path.join(a.out, f'step-{step:07d}')); torch.save({'step': step, 'opt': opt.state_dict()}, state_file); say(event='saved', step=step)
