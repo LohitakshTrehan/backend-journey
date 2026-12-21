@@ -18,8 +18,9 @@ export function modelFor(env = process.env, prefix = 'MODEL') {
   const provider = env[`${prefix}_PROVIDER`] ?? 'ollama';
   const name = prefix === 'MODEL' ? env.MODEL_NAME : env[`${prefix}_MODEL`];
   if (provider === 'openai') {
-    return createOpenAiModel({
-      url: env[`${prefix}_URL`] ?? env.OPENAI_URL ?? 'http://localhost:8080',
+    const url = env[`${prefix}_URL`] ?? env.OPENAI_URL ?? 'http://localhost:8080';
+    const model = createOpenAiModel({
+      url,
       model: name ?? 'default_model',
       label: env[`${prefix}_LABEL`],
       apiKey: env.OPENAI_API_KEY ?? null,
@@ -27,6 +28,8 @@ export function modelFor(env = process.env, prefix = 'MODEL') {
       reasoningEffort: env[`${prefix}_REASONING_EFFORT`] ?? null,
       price: SHADOW_PRICE,
     });
+    // Where the model runs, so compare.mjs can ask an Ollama behind /v1 to unload it.
+    return { ...model, server: { url, model: name ?? 'default_model' } };
   }
   return modelFromEnv({ ...env, MODEL_PROVIDER: provider, MODEL_NAME: name });
 }

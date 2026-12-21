@@ -45,7 +45,7 @@ Prompting is the first thing to try, because a prompt is free to change and to r
 
 **Structured output.** The server can hold the model's reply to a JSON schema. At each step of generation, it allows only the tokens that keep the output valid: after `{"tags": [`, only a quote or a closing bracket, then only the tags the schema's `enum` lists. This is constrained decoding, and it works on Chapter 40's sampling step: the tokens the schema forbids get a probability of 0 before one is drawn. OpenAI's API calls it `response_format`, and the servers that copy its API (Ollama's `/v1`, llama.cpp's server, vLLM) accept it; Gemini's API takes a response schema; Ollama's own API takes `format`. A schema guarantees the reply parses and has the right shape. It can't say "sorted" or "a real date", and it can't make the content right: a model forced into valid JSON can still put the wrong date in it. So the reply is still validated, as the form task's `validateNote` does.
 
-The lesson for the form task: try zero-shot, then few-shot, then a schema, and measure each. The experiment below does exactly that.
+The lesson for the form task: try zero-shot, then few-shot, then a schema, and measure each. The experiment below does exactly that. Chapter 47 then ships the task as the notes app's suggestion feature: a title, tags and dates proposed for a note, for the user to accept.
 
 ## Long prompts: the whole document, every time
 
@@ -187,8 +187,8 @@ The knowledge task's results: Chapter 44's 53 questions answered each way, grade
 
 What the rows say:
 
-- **The fine-tune learned the book's voice, not its facts.** Asked plainly, it answered in one confident sentence, with a number where the book has one. The number was usually wrong: a new TCP connection "can send up to 1,024 packets" (the book says about 10), and Cloud Run "waits 100 ms" (10 seconds). It got no more right than the base model: 2 of 45 against 6, a gap no bigger than the one called chance below. Its validation loss fell from 6.7 to 2.4 in the first 200 steps, and only to 2.3 in the next 800: the facts in the answers stayed hard to predict. What it did learn was a behavior, refusing a question the book doesn't cover (7 of 8, against the base model's 3), which 55 of its training examples showed it.
-- **Without sources, a small model guesses.** The base 1B refused few of the questions it couldn't answer, and guessed instead: "The 2022 FIFA World Cup was won by Argentina." E2B, a bigger model, mostly refused instead, two thirds of the answerable ones: honest, though it still got only 18% right.
+- **The fine-tune learned the book's voice, not its facts.** Asked plainly, it answered in one confident sentence, with a number where the book has one. The number was usually wrong: a new TCP connection "can send up to 1,024 packets" (the book says about 10), and Cloud Run "waits 100 ms" (10 seconds). It got no more right than the base model: 2 of 45 against 6, a gap no bigger than the one called chance below. Its validation loss fell from 6.7 to 2.4 in the first 200 steps, and only to 2.3 in the next 800: the facts in the answers stayed hard to predict. What it did learn was a behavior, refusing a question the book doesn't cover (7 of 8, against the base model's 3), which the 55 refusals in its training set showed it (the other 5 of the 60 went to validation).
+- **Without sources, a small model guesses.** The base 1B refused few of the questions it couldn't answer, and guessed instead, naming the winner of a football final the book never mentions. E2B, a bigger model, mostly refused instead, two thirds of the answerable ones: honest, though it still got only 18% right.
 - **Sources did the work.** RAG took the 1B model from 13% to 53%, and E2B from 18% to 91%. The fine-tune plus RAG got 62%, 4 questions of 45 ahead of RAG alone (10 questions improved and 6 got worse): few enough to be chance (Check 4), so it's no evidence that fine-tuning for facts pays.
 - **The long prompt cost more for no more.** It got 49% right against RAG's 53%, 2 questions apart, while it read about 9,600 tokens a question, nearly eight times RAG's, and took nearly three times as long at the median. Given an off-topic question and the chapter retrieval ranked first, it refused only half the time: the 1B model found something to say. It did get the most answers partly right, 18%.
 
@@ -213,7 +213,7 @@ A fine-tune that holds facts is derived data, like a search index or a cache: bu
 **Core, this week:**
 
 - **DDIA** chapter 12, "Combining Specialized Tools by Deriving Data", page 490-494: a fine-tune is data derived from the book, like a search index.
-- **AlgoMaster** AI Engineering: [What Is RAG?](https://algomaster.io/learn/ai-engineering/what-is-rag), for its "Three Approaches to Grounding Models" and "When RAG Is Not the Right Choice"; [Anatomy of an Effective Prompt](https://algomaster.io/learn/ai-engineering/anatomy-of-an-effective-prompt), on few-shot examples; and [Structured Output from LLMs](https://algomaster.io/learn/ai-engineering/structured-output-from-llms). The course has no lesson on fine-tuning: the newsletter's [How LLMs are Actually Trained](https://blog.algomaster.io/p/how-llms-are-actually-trained) shows where LoRA fits.
+- **AlgoMaster** AI Engineering: [What is RAG?](https://algomaster.io/learn/ai-engineering/what-is-rag), for its "Three Approaches to Grounding Models" and "When RAG Is Not the Right Choice"; [Anatomy of an Effective Prompt](https://algomaster.io/learn/ai-engineering/anatomy-of-an-effective-prompt), on few-shot examples; and [Structured Output from LLMs](https://algomaster.io/learn/ai-engineering/structured-output-from-llms). The course has no lesson on fine-tuning: the newsletter's [How LLMs are Actually Trained](https://blog.algomaster.io/p/how-llms-are-actually-trained) shows where LoRA fits.
 - **Stanford CS329Z:** "Optimization" ([slides](https://web.stanford.edu/class/cs329z/slides/lecture09.pdf), [video](https://www.youtube.com/watch?v=e_m99aR7_3Q)), on changing the prompt against changing the weights.
 - **Papers:** [Fine-Tuning or Retrieval? Comparing Knowledge Injection in LLMs](https://arxiv.org/abs/2312.05934), a comparison like this chapter's, with unsupervised fine-tuning, and [LoRA: Low-Rank Adaptation of Large Language Models](https://arxiv.org/abs/2106.09685).
 - **Free:** MLX's [LoRA guide](https://github.com/ml-explore/mlx-lm/blob/main/mlx_lm/LORA.md), for the lab's commands, and Google's [Fine-tune Gemma 4 models](https://gemma.ai/tuning/), whose "RAG, LoRA, or full fine-tuning" section makes the same choice.
@@ -352,7 +352,7 @@ Read `finetune/data/knowledge/dropped.jsonl`: each line is a training question a
 ASK=1 MODEL_PROVIDER=ollama MODEL_NAME=gemma4:e4b-it-q4_K_M LIMIT=5 CORPUS="../notes" node finetune/knowledge.mjs
 ```
 
-It adds the new pairs to `pairs.jsonl` and rebuilds the training files from the whole cache, so your notes' pairs would join Step 6's training. Put the committed files back afterward with `git checkout finetune/data/knowledge`.
+It adds the new pairs to `pairs.jsonl` and rebuilds the training files from the whole cache, so your notes' pairs would join Step 6's training. Put the committed files back afterward with `git checkout finetune/data/knowledge`, then run `node finetune/knowledge.mjs` again: the training files it rebuilt aren't committed, so only a rebuild takes your notes' pairs out of them.
 
 <details><summary>Hint 1: a short text</summary>
 
@@ -615,7 +615,7 @@ When the prompt that works is long, the volume is high, and the behavior is stab
 
 <details><summary>Answer</summary>
 
-E2B has about 5 billion parameters counting its per-layer embeddings, five times Gemma 3 1B's, so its 4-bit weights alone take about 3.5 GB and training needs more for activations, the values each layer computes, kept for the backward pass. Expect a better zero-shot score than 1B's, and a smaller gain from fine-tuning, since there's less to fix. If the fine-tuned 1B matches the fine-tuned E2B, the 1B wins on speed and memory at serving time, which is distillation's point.
+E2B has about 5 billion parameters counting its per-layer embeddings, five times Gemma 3 1B's, so its 4-bit weights alone take about 3.5 GB, the size of mlx-community's build. Chapter 40's 1.5 GB is what decode reads for each token, without the per-layer embedding tables and the image and audio encoders. Training needs more again, for activations, the values each layer computes, kept for the backward pass. Expect a better zero-shot score than 1B's, and a smaller gain from fine-tuning, since there's less to fix. If the fine-tuned 1B matches the fine-tuned E2B, the 1B wins on speed and memory at serving time, which is distillation's point.
 
 </details>
 

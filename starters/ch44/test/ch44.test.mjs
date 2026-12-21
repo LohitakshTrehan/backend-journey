@@ -10,7 +10,7 @@ import { recallAtK, reciprocalRank, ndcgAtK, mean, percentile } from '../evals/m
 import { confusionMatrix, percentAgreement, cohensKappa } from '../evals/agreement.mjs';
 import { parseVerdict, createJudge, GRADES, JUDGE_SYSTEM } from '../evals/judge.mjs';
 import { compareRuns } from '../evals/gate.mjs';
-import { answerAll, judgeAll } from '../evals/run.mjs';
+import { answerAll, judgeAll, withRetries } from '../evals/run.mjs';
 import { loadDataset, goldIndex } from '../evals/dataset.mjs';
 import { summarize } from '../evals/report.mjs';
 import { startFakeModelServer } from './fake-model-server.mjs';
@@ -49,6 +49,7 @@ test('recallAtK and reciprocalRank: what share of the gold was found, and how hi
   assert.deepEqual([50, 95, 0, 100].map((p) => percentile([5, 100, 20, 9], p)), [9, 100, 5, 100], 'percentile by nearest rank, sorted as numbers');
   assert.equal(percentile([10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 20, 19, 18, 17, 16, 15, 14, 13, 12, 11], 50), 10);
   assert.equal(percentile([], 50), null);
+  assert.deepEqual([50, 95].map((p) => percentile(Array.from({ length: 53 }, (_, i) => i + 1), p)), [27, 51], 'rank ceil(p / 100 * n): with 53 values, p95 is the 51st');
   assert.deepEqual([mean([1, null, 0, undefined]), mean([null])], [0.5, null], 'a mean skips what is missing');
 });
 
@@ -80,6 +81,7 @@ test('confusionMatrix and percentAgreement count pairs of labels, and refuse lis
   assert.throws(() => confusionMatrix(['yes'], ['yes', 'no'], GRADES), RangeError, 'different lengths');
   assert.throws(() => percentAgreement(['yes'], ['maybe'], GRADES), RangeError, 'a label that is not a category');
   assert.throws(() => cohensKappa(['yes', 'no'], ['yes'], GRADES), RangeError);
+  assert.throws(() => cohensKappa([], ['yes'], GRADES), RangeError, 'lists that differ, even when one is empty');
   assert.throws(() => confusionMatrix(['yes'], ['maybe'], GRADES), RangeError, "the second rater's labels are checked too");
   assert.throws(() => confusionMatrix(['Yes'], ['yes'], GRADES), RangeError, 'labels match exactly');
   assert.throws(() => percentAgreement(['yes', 'no'], ['yes'], GRADES), RangeError, 'different lengths');
@@ -93,6 +95,8 @@ test("cohensKappa: agreement beyond chance, from perfect to worse than chance", 
   close(cohensKappa(a, b, ['yes', 'no']), 0.4, 'po = 0.7 and pe = 0.5');
   assert.equal(cohensKappa(['yes', 'no', 'partly'], ['yes', 'no', 'partly'], GRADES), 1, 'perfect');
   assert.equal(cohensKappa(['yes', 'yes', 'no', 'no'], ['yes', 'no', 'yes', 'no'], ['yes', 'no']), 0, 'no better than chance');
+  close(cohensKappa(['yes', 'yes', 'no', 'no', 'partly'], ['yes', 'no', 'no', 'partly', 'partly'], GRADES), 7 / 17, 'po 3/5 and pe 8/25, not rounded');
+  close(percentAgreement(['yes', 'no', 'no'], ['yes', 'yes', 'yes'], GRADES), 1 / 3, 'a share, not rounded');
   assert.equal(cohensKappa(['yes', 'no'], ['no', 'yes'], ['yes', 'no']), -1, 'worse than chance');
   assert.equal(cohensKappa(['yes', 'yes', 'yes'], ['yes', 'yes', 'yes'], GRADES), null, "one label everywhere: pe is 1, and agreement can't be told from chance");
   close(cohensKappa(['yes', 'yes', 'yes', 'no'], ['yes', 'yes', 'yes', 'yes'], ['yes', 'no']), 0, 'a judge that always says yes agrees 75% of the time, and kappa sees through it');
@@ -110,6 +114,7 @@ test('parseVerdict reads the grades from a reply, fenced or not, and refuses any
   assert.equal(parseVerdict('{"faithfulness": "mostly", "relevance": "yes", "refused": "no"}'), null, 'not a grade');
   assert.equal(parseVerdict('{"faithfulness": "not sure", "relevance": "yes", "refused": "no"}'), null, 'a grade must be exactly one of yes, partly and no');
   assert.equal(parseVerdict('{"faithfulness": "yes, mostly", "relevance": "yes", "refused": "no"}'), null, 'a grade with more after it');
+  assert.equal(parseVerdict('{"faithfulness": "yes.", "relevance": "yes", "refused": "no"}'), null, 'a grade with a full stop is not exactly a grade');
   assert.equal(parseVerdict('{"faithfulness": "yes", "relevance": "yes", "refused": "partly"}'), null, 'refused is yes or no');
   assert.equal(parseVerdict('{"faithfulness": "yes", "relevance": "yes"}'), null, 'refused missing');
   assert.equal(parseVerdict('{"faithfulness": "yes", "refused": "no"}'), null, 'relevance missing');
@@ -130,6 +135,7 @@ test('the judge sends the rubric with the question, the sources and the answer, 
   const { body } = fake.requests.at(-1);
   assert.equal(body.messages[0].content, JUDGE_SYSTEM);
   for (const criterion of ['faithfulness: "yes"', 'relevance: "yes"', 'refused: "yes"']) assert.ok(JUDGE_SYSTEM.includes(criterion), `the rubric defines ${criterion.split(':')[0]}`);
+  for (const rule of ['claims nothing else, is faithful', 'is the right answer: it is relevant']) assert.ok(JUDGE_SYSTEM.includes(rule), `the rubric says a refusal ${rule.split(', ').at(-1).split(': ').at(-1)}`);
   assert.equal(body.options.num_predict, 200, 'a judge reply is short: 200 tokens at most');
   assert.match(body.messages[1].content, /^<sources>\n\[1\] Containers\nIt waits 10 seconds, then sends SIGKILL\.\n\n\[2\] Signals\nSIGTERM asks a process to stop\.\n<\/sources>/, 'each source numbered, in order, with its text');
   assert.match(body.messages[1].content, /<question>\nHow long does docker stop wait\?\n<\/question>/);
@@ -163,7 +169,8 @@ test('compareRuns passes small changes and improvements, and names every metric 
   assert.deepEqual(compareRuns(BASE, { ...BASE, refusedAnswerable: 0.1 }, { maxRefusedChange: 0.2 }).failures, []);
   assert.deepEqual(compareRuns({ ...BASE, mrr: 0.75 }, { ...BASE, mrr: 0.5 }, { maxDrop: 0.25 }).failures, [], 'a drop of exactly the threshold passes: only more fails');
   assert.deepEqual(compareRuns(BASE, { ...BASE, p95Ms: 30_000, costMicros: 6000 }).failures, [], 'growing by exactly half passes too');
-  assert.deepEqual(compareRuns({ ...BASE, faithful: null, refusedAnswerable: null }, { ...BASE, refusedAnswerable: 0.5 }).failures, [], "a baseline without a measure can't be compared on it");
+  assert.deepEqual(compareRuns(BASE, { ...BASE, recallAt5: 0.88, refusedAnswerable: 0.05, faithful: 0.85 }).failures, [], 'exactly the threshold, whatever floating point makes of 0.9 - 0.88');
+  assert.deepEqual(compareRuns({ ...BASE, faithful: null, refusedAnswerable: null, p95Ms: null, costMicros: null }, { ...BASE, refusedAnswerable: 0.5 }).failures, [], "a baseline without a measure can't be compared on it");
   assert.deepEqual(compareRuns(BASE, { ...BASE, relevant: 0.8 }, { maxGradeDrop: 0.2 }).failures, []);
   assert.deepEqual(compareRuns(BASE, { ...BASE, costMicros: 7000 }, { maxSlower: 1 }).failures, ['costMicros grew from 4000 to 7000'], 'maxSlower is for latency only');
   assert.deepEqual(compareRuns(BASE, { ...BASE, p95Ms: 31_000 }, { maxCostlier: 1 }).failures, ['p95Ms grew from 20000 to 31000'], 'maxCostlier is for cost only');
@@ -210,6 +217,11 @@ test('a run loads the set, scores retrieval against the gold, answers, judges, a
   await assert.rejects(loadDataset([path.join(dir, 'nowhere.jsonl')]), { code: 'ENOENT' }, 'a missing file that is not optional is an error');
   await write('twice.jsonl', [items[0], items[0]]);
   await assert.rejects(loadDataset([path.join(dir, 'twice.jsonl')]), /twice.jsonl:2: each item needs an id of its own/);
+  await write('noquestion.jsonl', [{ ...items[0], question: ' ' }]);
+  await assert.rejects(loadDataset([path.join(dir, 'noquestion.jsonl')]), /noquestion.jsonl:1: no question/);
+  await write('maybe.jsonl', [{ ...items[0], answerable: 'yes' }]);
+  await assert.rejects(loadDataset([path.join(dir, 'maybe.jsonl')]), /maybe.jsonl:1: answerable must be true or false/);
+  await assert.rejects(loadDataset([path.join(dir, 'dataset.jsonl'), dir], { optional: [dir] }), { code: 'EISDIR' }, 'only a missing optional file is skipped: any other error stands');
   await write('nogold.jsonl', [{ ...items[0], gold: [] }]);
   await assert.rejects(loadDataset([path.join(dir, 'nogold.jsonl')]), /nogold.jsonl:1: an answerable question needs gold passages/);
 
@@ -245,10 +257,11 @@ test('a run loads the set, scores retrieval against the gold, answers, judges, a
   const none = await answerAll({ items, goldFor: (id) => gold.get(id), retrieve, reranker, model: ollama(), ownerId: 'ada', answers: false });
   assert.equal(fake.requests.length, calls, 'answers: false makes no model call');
   assert.deepEqual(none.map((r) => [r.answer, r.noEvidence]), [[null, false], [null, false], [null, true], [null, false], [null, false]]);
+  assert.deepEqual(['judged', 'faithful', 'relevant', 'refusedOffTopic'].map((k) => summarize(none)[k]), [0, null, null, 1 / 2], 'with no judge, the grades are missing, not 0; only the pipeline refused');
 
   fake.next(
     { kind: 'status', status: 503 },
-    { kind: 'ok', tokens: ['It waits 10 seconds [1].'], usage: { input: 100, output: 10 } },
+    { kind: 'ok', tokens: ['It waits 10 seconds [1].'], usage: { input: 100, output: 10 }, delayMs: 60 },
     { kind: 'ok', tokens: ['A sorted segment [1], see also [2].'], usage: { input: 80, output: 12 } },
     { kind: 'status', status: 400 },
     { kind: 'ok', tokens: ['The sources do not cover the GDP of Japan [1].'], usage: { input: 60, output: 9 } },
@@ -262,7 +275,9 @@ test('a run loads the set, scores retrieval against the gold, answers, judges, a
   assert.equal(records[1].retrieval.recallAt5, 0.5, 'one of its two gold passages was found');
   assert.deepEqual(records[2].retrieval, { recallAt5: null, rr: null, ndcgAt10: null }, 'an off-topic question has nothing to find');
   assert.deepEqual(records.map((r) => r.noEvidence), [false, false, true, false, false], "z scored 0.12, under the re-ranker's minScore of 0.15");
-  assert.equal(records[2].bestScore, 0.12, 'the best score is kept, to study the threshold');
+  assert.deepEqual([records[0].bestScore, records[2].bestScore], [0.9, 0.12], 'the best score is kept, to study the threshold');
+  assert.deepEqual(records.map((r) => r.gold), [['docker', 'docker-2'], ['sstable', 'compaction'], [], ['fsync'], []], 'the ids of the gold chunks, as goldIndex found them');
+  assert.ok(records[0].ms >= 60, `the time covers the answer, which took at least 60 ms, not ${records[0].ms} ms`);
   assert.deepEqual(records[0].sources, [{ n: 1, noteId: 'docker', title: 'Containers', score: 0.9, text: 'docker stop waits 10 seconds.' }, { n: 2, noteId: 'x', title: 'X', score: 0.2, text: 'other' }], 'each source with the text the model saw');
   assert.deepEqual(records[1].citations, { cited: [1], invalid: [2], uncited: false }, 'one source was given, so [2] names nothing');
   assert.match(records[3].error, /^bad_request: /, 'a failure that a retry cannot fix is recorded, and the run goes on');
@@ -301,6 +316,9 @@ test('a run loads the set, scores retrieval against the gold, answers, judges, a
   assert.equal(deep.ranked.length, 10, 'the record keeps the top 10');
   assert.equal(deep.sources.length, 5, "selectEvidence's top 5");
   assert.equal(deep.costMicros, 10 + 2 * 2, 'a model re-ranker costs too');
+  assert.deepEqual(['inputTokens', 'outputTokens', 'costMicros'].map((k) => summarize([deep])[k]), [0, 0, 14], "tokens are the answering model's; the re-ranker shows in the cost");
+  const counted = summarize([...records, { ...records[1], id: 'q8', citations: { cited: [1], invalid: [2, 3], uncited: false } }, { id: 'q9', answerable: true, error: 'unavailable: down', costMicros: 500, ms: 0 }]);
+  assert.deepEqual([counted.invalidCitations, counted.costMicros], [2, 302 + 104], 'answers with an invalid citation, not citations; a failed question costs nothing in the summary');
 
   // A judge that fails for good: the run records it and goes on.
   const again = records.slice(0, 2).map((r) => ({ ...r, verdict: null, judgeCostMicros: 0 }));
@@ -310,8 +328,16 @@ test('a run loads the set, scores retrieval against the gold, answers, judges, a
   assert.match(again[0].judgeError, /^bad_request: /);
   assert.deepEqual([again[0].verdict, again[1].verdict?.faithfulness, saved], [null, 'no', ['q1', 'q2']], 'onRecord after every judgment');
 
+  // withRetries: two retries by default, each wait the Retry-After plus a backoff spread over at least as long.
+  const tries = [];
+  const slept = [];
+  const busy = Object.assign(new Error('busy'), { code: 'rate_limited', retryable: true, retryAfterMs: 3000 });
+  await assert.rejects(withRetries(async () => { tries.push(1); throw busy; }, { random: () => 0.5, sleep: async (ms) => slept.push(ms) }), /busy/);
+  assert.deepEqual([tries.length, slept], [3, [3000 + 1500, 3000 + 1500]], 'three tries; each wait is the 3 s asked for, plus a backoff spread over at least 3 s');
   const timed = summarize(records.map((r, i) => ({ ...r, ms: [40, 10, 90, 99, 20][i] })));
   assert.deepEqual([timed.p50Ms, timed.p95Ms], [20, 90], "latency percentiles over every question that ran, refusals included: q4's 99 ms is left out");
   const fromTraining = { id: 'q6', answerable: false, retrieval: { recallAt5: null, rr: null, ndcgAt10: null }, noEvidence: false, citations: { cited: [], invalid: [], uncited: true }, verdict: { faithfulness: 'no', relevance: 'yes', refused: 'no', reason: '' }, ms: 0 };
   assert.equal(summarize([...records, fromTraining]).refusedOffTopic, 2 / 3, 'an answer from training, with no citation, is an answer, not a refusal');
+  const nothingFound = { id: 'q7', answerable: true, retrieval: { recallAt5: 0, rr: 0, ndcgAt10: 0 }, noEvidence: true, citations: null, verdict: null, ms: 0 };
+  assert.equal(summarize([...records, nothingFound]).refusedAnswerable, 1 / 3, 'an answerable question with no evidence was refused: a threshold set too high shows here');
 });

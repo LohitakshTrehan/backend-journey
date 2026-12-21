@@ -95,7 +95,7 @@ Three grades, not a score out of 10: a judge's 7 and 8 mean little, while "partl
 
 Judges have known biases. The paper that introduced MT-Bench found strong judges agreeing with people over 80% of the time when comparing two answers, about as often as people agree with each other; the lab grades one answer at a time, which that number doesn't cover. It also listed their failures: *position bias* (favoring an answer for where it sits, often first), *verbosity bias* (preferring the longer one) and *self-enhancement* (preferring answers written by its own model). In the lab's runs, Gemma 4 E4B judges answers from its own family, which is why its grades need checking against yours.
 
-A judge's reply must also be readable. In the sandbox, Qwen3 4B, asked for JSON only, began "Okay, let's tackle this problem" and ran out of its 200 tokens before any JSON appeared, even with thinking turned off (Chapter 40 saw the same). `parseVerdict` takes the text between the first `{` and the last `}`, and the judge asks once more if that fails. Structured output is the stronger fix: Gemini accepts a JSON schema for its reply, and Ollama a `format`, so the model can't produce anything else.
+A judge's reply must also be readable. In the sandbox, Qwen3 4B, asked for JSON only, began "Okay, let's tackle this problem" and ran out of its 200 tokens before any JSON appeared, even with thinking turned off (Chapter 40 saw the same). `parseVerdict` takes the text between the first `{` and the last `}`, and the judge asks once more if that fails. Structured output is the stronger fix: Gemini accepts a JSON schema for its reply, and Ollama a `format`, so the model can't produce anything else. The judge also samples: it runs through Chapter 41's adapter, which sends no temperature, so each grade is one draw at the model's default, and two runs can grade the same answer differently. Hard problem 2 pins it.
 
 ## Trusting the judge: Cohen's kappa
 
@@ -135,7 +135,7 @@ A full run took about half an hour in the sandbox, so one failed call mustn't co
 
 Two speeds keep it usable. `ANSWERS=0` scores retrieval only, with no chat-model call (it still embeds each question and runs the cross-encoder): in the sandbox it took 3 minutes for the 53 questions, most of it the cross-encoder, fast enough for every change to chunking or search. The full run, with answers and the judge, is for a change to the prompt or the model, or a nightly job.
 
-The gate caught a real regression in the sandbox. Retrieval alone without the re-ranker (`RERANKER=none`) scored recall@5 0.933, MRR 0.800 and nDCG@10 0.843, against the baseline's 0.956, 0.877 and 0.906. The gate failed all three, with `FAIL recallAt5 fell from 0.956 to 0.933`, `FAIL mrr fell from 0.877 to 0.800` and `FAIL ndcgAt10 fell from 0.906 to 0.843`. Recall fell by one question, and MRR and nDCG further: most right passages still made the top five, only lower down, which is what those two measure.
+The gate caught a real regression in the sandbox. Retrieval alone without the re-ranker (`ANSWERS=0 RERANKER=none`), on the book through Chapter 44, scored recall@5 0.911, MRR 0.800 and nDCG@10 0.840, against a retrieval-only baseline's 0.956, 0.900 and 0.917. The gate failed four checks: `FAIL recallAt5 fell from 0.956 to 0.911`, `FAIL mrr fell from 0.900 to 0.800`, `FAIL ndcgAt10 fell from 0.917 to 0.840` and `FAIL refusedOffTopic fell from 1.000 to 0.000`. Recall fell by two questions, and MRR and nDCG further: most right passages still made the top five, only lower down, which is what those two measure. And with no re-ranker there's no score to refuse on, so all eight off-topic questions got evidence, where the cross-encoder had found nothing good enough for any of them.
 
 The run also reports latency as percentiles, p50 and p95, not as a mean: a mean hides the slow tail that users notice (Ref: DDIA: chapter 1 page 13-17). And it reports cost, at Chapter 41's shadow price for local models, with the judge's cost kept apart from the answers'.
 
@@ -176,7 +176,7 @@ Then the three models on every third question, 18 of them, each answering from t
 
 - **E2B was enough here.** It was as faithful and as relevant as E4B, at less than half the latency, with shorter answers. One answer in 15 is about 7 points, so these runs show that E4B isn't clearly better on this set, not that the two are equal.
 - **Qwen3 wrote its reasoning into its answers.** Every answer began like "Okay, the user is asking how many packets...", and 10 of 15 ran into the 500-token cap before they finished. Chapter 40 saw the same: with thinking turned off, Ollama's `qwen3:4b` writes its reasoning into the answer itself. That cost two and a half times as much as E2B at the shadow price, and about 100 seconds an answer.
-- **The judge didn't mind.** It graded 13 of Qwen3's transcripts faithful and all 15 relevant, though no one would ship them: the rubric asks about the claims and the question, not the form, and a long answer that contains the fact passes. That's verbosity bias at work. A criterion for form, or a plain check that the answer is short, would catch it.
+- **The judge didn't mind.** It graded 13 of Qwen3's transcripts faithful and all 15 relevant, though no one would ship them: the rubric asks about the claims and the question, not the form, and a long answer that contains the fact passes. That's a gap in the rubric, and the one verbosity bias exploits. A criterion for form, or a plain check that the answer is short, would catch it.
 
 So on this set, E2B is the smallest model that's good enough. Your laptop's numbers will differ: run the comparison there, on your own questions too, before you choose.
 
@@ -184,9 +184,9 @@ So on this set, E2B is the smallest model that's good enough. Your laptop's numb
 
 **Core, this week:**
 
-- **AlgoMaster** AI Engineering: [RAG Evaluation: Metrics and RAGAS](https://algomaster.io/learn/ai-engineering/evaluating-rag-systems) and [Prompt Templates, Versioning and Testing](https://algomaster.io/learn/ai-engineering/prompt-templates-and-pipelines).
+- **AlgoMaster** AI Engineering: [Evaluating RAG Systems](https://algomaster.io/learn/ai-engineering/evaluating-rag-systems) and [Prompt Templates and Pipelines](https://algomaster.io/learn/ai-engineering/prompt-templates-and-pipelines).
 - **DDIA** chapter 1, "Describing Performance", page 13-17, on percentiles and why the mean hides the slow requests.
-- **Stanford CS329Z:** the slides of "Evaluation Fundamentals & Benchmark Design" ([PDF](https://web.stanford.edu/class/cs329z/slides/lecture13.pdf)) and its video, [How to Evaluate AI Agents: Benchmark Design](https://www.youtube.com/watch?v=_iVIugwpiUI), and the slides of "LLM-as-Judge & Evaluation Infrastructure" ([PDF](https://web.stanford.edu/class/cs329z/slides/lecture15.pdf)), on graders, judge prompts and their biases.
+- **Stanford CS329Z:** the slides of "Evaluation Fundamentals & Benchmark Design" ([PDF](https://web.stanford.edu/class/cs329z/slides/lecture13.pdf)) and its video, [How to Evaluate AI Agents: Benchmark Design](https://www.youtube.com/watch?v=_iVIugwpiUI), and the slides of "LLM-as-Judge & Evaluation Infrastructure" ([PDF](https://web.stanford.edu/class/cs329z/slides/lecture15.pdf)) and its video, [LLM-as-a-Judge: How to Grade AI Agents](https://www.youtube.com/watch?v=J61-q-mk9y0), on graders, judge prompts and their biases.
 - **Free:** Hamel Husain's [Your AI Product Needs Evals](https://hamel.dev/blog/posts/evals/), on the three levels of evaluation and reading your traces.
 
 **Go deeper:**
@@ -343,7 +343,9 @@ Write `compareRuns` in `evals/gate.mjs`:
 // - "p95Ms grew from 21000 to 33000" when p95 latency grew by more than maxSlower of the baseline's;
 // - "costMicros grew from 4000 to 6500" likewise for cost, with maxCostlier.
 // A metric that is null or missing in either run is skipped (a run without a judge has no faithful or
-// relevant; 0 is a value, not a missing one). thresholds overrides THRESHOLDS one key at a time.
+// relevant; 0 is a value, not a missing one). A change of exactly the threshold passes: compare with a
+// margin of 1e-9, since 0.9 - 0.88 is 0.020000000000000018 in floating point. thresholds overrides
+// THRESHOLDS one key at a time.
 //
 // TODO (Step 4).
 export function compareRuns(baseline, current, thresholds = {}) {
@@ -375,13 +377,13 @@ Then the full run, answered by `gemma4:e2b-it-q4_K_M` and judged by `gemma4:e4b-
 DATABASE_URL=postgres://localhost/notes_dev SEARCH_DATABASE_URL=postgres://localhost/notes_search VECTORS_DATABASE_URL=postgres://postgres:dev@localhost:5442/notes_vectors OWNER_EMAIL=corpus@example.com MODEL_PROVIDER=ollama MODEL_NAME=gemma4:e2b-it-q4_K_M JUDGE_PROVIDER=ollama JUDGE_MODEL=gemma4:e4b-it-q4_K_M node evals/run.mjs
 ```
 
-To judge with Gemini instead, make a key in Google AI Studio and set `JUDGE_PROVIDER=gemini JUDGE_MODEL=gemini-3.1-flash-lite GEMINI_API_KEY=XXXX`. On the free tier your prompts may be used to improve Google's products, so send only public text: this book and the write-ups in your public repo qualify.
+To judge with Gemini instead, make a key in Google AI Studio and set `JUDGE_PROVIDER=gemini JUDGE_MODEL=gemini-3.1-flash-lite`, with `GEMINI_API_KEY` read into the shell as in Chapter 41's Step 6 (`read -rs`), not typed on the command line. On the free tier your prompts may be used to improve Google's products, so send only public text: this book and the write-ups in your public repo qualify.
 
 Then:
 
 1. **Compare the models** on every third question, with `EVERY=3`, the same `JUDGE_PROVIDER` and `JUDGE_MODEL` as the full run, and `MODEL_NAME` set to `gemma4:e2b-it-q4_K_M`, `gemma4:e4b-it-q4_K_M` and `qwen3:4b` in turn, and print them side by side with `node evals/report.mjs evals/runs/*.json`.
 2. **Label 30 to 50 answers** from the full run with `node evals/label.mjs evals/runs/<run>.json`, without looking at the judge's grades, then run `node evals/calibrate.mjs evals/runs/<run>.json` for agreement and kappa.
-3. **Set a baseline and try the gate.** Copy the full run to `evals/baseline.json` and commit it. Run retrieval alone again, with `ANSWERS=0 RERANKER=none`, then `node evals/gate.mjs evals/baseline.json evals/runs/<new run>.json`, and see which measures it names.
+3. **Set a baseline and try the gate.** Run retrieval alone, with `ANSWERS=0`, copy that run to `evals/baseline.json` and commit it. Run it again with `ANSWERS=0 RERANKER=none`, then `node evals/gate.mjs evals/baseline.json evals/runs/<new run>.json`, and see which measures it names. Gate like against like: a retrieval-only run has no judge, so its refusals are only the pipeline's own, and against a judged baseline it would fail on that alone.
 
 Record your laptop's times, your kappa, and which model you'd ship, in your write-up.
 
@@ -451,7 +453,7 @@ Retrieval doesn't vary: the same index and models give the same ranking (a rebui
 
 </details>
 
-**3. Calibrate the re-ranker's confidence.** Use your labels to check Chapter 43's threshold: group the labeled answers by their best cross-encoder score (below 0.1, 0.1 to 0.3, 0.3 to 0.6, above 0.6), and compute the share labeled faithful and relevant in each. Done when your write-up shows the table and says where you'd set `minScore`, and what that would cost in answerable questions refused.
+**3. Calibrate the re-ranker's confidence.** Use your labels to check Chapter 43's threshold: group the labeled answers by their best cross-encoder score (below 0.1, 0.1 to 0.3, 0.3 to 0.6, above 0.6), and compute the share labeled faithful and relevant in each. Run the eval with `RAG_MIN_SCORE=0` first, or nothing below 0.1 gets an answer to label. Done when your write-up shows the table and says where you'd set `minScore`, and what that would cost in answerable questions refused.
 
 <details><summary>Answer</summary>
 
