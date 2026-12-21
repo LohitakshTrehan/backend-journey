@@ -65,6 +65,10 @@ export function checkArgs(schema, value, where = '$') {
   throw new Error('checkArgs: not written yet (Step 2)');
 }
 
+// The words a search compares, for a query and a note alike: lowercase runs of letters and digits, so
+// "Ada's" holds "ada" and "07:40" holds "07" and "40".
+const wordsOf = (s) => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+
 // The part of a note a search shows: the window of `words` words that holds the most of the query's
 // words (then the most matches), centred among the windows that tie, with "..." where text was cut.
 // A note's first words are often not the ones that answer: the first version showed the first 40, and
@@ -72,13 +76,12 @@ export function checkArgs(schema, value, where = '$') {
 export function snippet(text, query = '', words = 40) {
   const all = text.split(/\s+/).filter(Boolean);
   if (all.length <= words) return all.join(' ');
-  const norm = (w) => w.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
-  const wanted = new Set((query.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []));
-  const keys = all.map(norm);
+  const wanted = new Set(wordsOf(query));
+  const hits = all.map((w) => wordsOf(w).filter((k) => wanted.has(k)));
   let best = [-1, -1];
   let starts = [];
   for (let i = 0; i + words <= all.length; i++) {
-    const inWindow = keys.slice(i, i + words).filter((k) => wanted.has(k));
+    const inWindow = hits.slice(i, i + words).flat();
     const score = [new Set(inWindow).size, inWindow.length];
     if (score[0] > best[0] || (score[0] === best[0] && score[1] > best[1])) [best, starts] = [score, [i]];
     else if (score[0] === best[0] && score[1] === best[1]) starts.push(i);
@@ -93,12 +96,11 @@ const normalizeTags = (tags) => [...new Set(tags.map((t) => t.trim().toLowerCase
 // their title and text hold. For tests, and for a laptop without Chapter 35's and 42's services; the
 // server passes Chapter 43's hybrid retriever instead.
 export function simpleSearch(store) {
-  const wordsOf = (s) => new Set(s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
   return async ({ ownerId, q, limit = 5 }) => {
-    const query = [...wordsOf(q)];
+    const query = [...new Set(wordsOf(q))];
     const notes = await store.list({ ownerId });
     return notes
-      .map((n) => ({ note: n, hits: query.filter((w) => wordsOf(`${n.title} ${n.body}`).has(w)).length }))
+      .map((n) => ({ note: n, hits: query.filter((w) => new Set(wordsOf(`${n.title} ${n.body}`)).has(w)).length }))
       .filter((x) => x.hits > 0)
       .sort((a, b) => b.hits - a.hits)
       .slice(0, limit)

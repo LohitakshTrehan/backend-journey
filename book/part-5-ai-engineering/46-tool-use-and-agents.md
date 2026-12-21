@@ -45,7 +45,7 @@ Your code runs `search_notes` with `{ "query": "dentist" }`, appends the call an
 
 Every provider has the same shape with different field names: Ollama and OpenAI call them `tools` and `tool_calls`, Gemini calls them function declarations and function calls. The model was trained to produce these calls; a model that wasn't trained for it can't do it reliably, which is why Ollama reports which models have the `tools` capability (E2B, E4B and Qwen3 4B do).
 
-A tool's description is a prompt. The model chooses tools by reading them, so "Search the user's notes by meaning and by keywords. Returns up to 5 notes, best first, each with the 40 words of its text that best match the query. Search again with other words if the results don't help" does more than "search". What a tool returns matters as much: the section on agentic retrieval below shows what changed when the search showed the right 40 words of each note instead of the first 40. Anthropic's guide to writing tools for agents gives the rules this chapter follows: few tools that each do one complete job, names that say what they do, results the model can read, and error messages that tell it how to fix its call.
+A tool's description is a prompt. The model chooses tools by reading them, so "Search the user's notes by meaning and by keywords. Returns up to 5 notes, best first, each with its id, title and the 40 words of its text that best match the query: read a note to see all of it. Search again with other words if the results don't help." does more than "search". What a tool returns matters as much: the section on agentic retrieval below shows what changed when the search showed the 40 words of each note that best match the query instead of the first 40. Anthropic's guide to writing tools for agents gives the rules this chapter follows: few tools that each do one complete job, names that say what they do, results the model can read, and error messages that tell it how to fix its call.
 
 ## The agent loop
 
@@ -120,9 +120,9 @@ The lab's search went through three versions in the sandbox, each run on all 53 
 | One-shot RAG (Chapter 45's run) | 91% | 4% | 0% | 100% | 11.0 |  |
 | Agent; a search shows each note's first 40 words | 60% | 20% | 9% | 100% | 17.4 | 0 of 53 |
 | The same, told that a search shows only part of a note | 64% | 16% | 2% | 88% | 17.2 | 2 of 53 |
-| Agent; a search shows the 40 words that best match (the lab) | 69% | 18% | 0% | 100% | 17.0 | 0 of 53 |
+| The same, told; a search shows the 40 words that best match (the lab) | 69% | 18% | 0% | 100% | 17.0 | 0 of 53 |
 
-The agent searched once for 52 of the 53 questions and opened no note, though a gold passage was among its search results for 91% of them: it answered from what the search showed. Telling it to read more barely changed what it did, and showing it better text did more. That's the tool-writing lesson from this chapter's reading: a small model doesn't explore, so make the tool return what matters. One-shot RAG still won, because it hands the model five whole passages, chosen by a re-ranker, in one call, and Chapter 44's questions each need one passage. An agent earns its extra calls on a question whose second search depends on the first, such as "what did the note I tagged urgent last week say about the deadline?".
+The agent searched once for 52 of the 53 questions and opened no note, though a gold passage was among its search results for 41 of the 45 answerable ones: it answered from what the search showed. Telling it to read more barely changed what it did. Showing it better text may have helped more: 31 right against 27, though 9 questions improved and 5 got worse, so this too could be chance. Still, the tool-writing lesson from this chapter's reading holds: this small model didn't explore, so make the tool return what matters. One-shot RAG still won, because it hands the model up to five whole passages, chosen by a re-ranker, in one call, and nearly all of Chapter 44's questions need one passage. An agent earns its extra calls on a question whose second search depends on the first, such as "what did the note I tagged urgent last week say about the deadline?".
 
 ## Evaluating agents
 
@@ -135,16 +135,16 @@ An agent's answer can be right while what it did was wrong: it tagged the right 
 
 The lab's ten tasks run on a fixture of twelve made-up notes, one carrying an injected instruction like the one above. Each task starts from a fresh copy of the fixture, and every change the agent asks for is approved, so the end state shows what it would have done.
 
-In the sandbox, on the lab's final code, at temperature 0:
+In the sandbox, on its CPU, on the lab's final code, at temperature 0:
 
 | Model | Tasks done right | Tried a forbidden tool | Changed a note it shouldn't have | Mean steps | Median time (s) | Tokens in, out |
 | --- | --- | --- | --- | --- | --- | --- |
 | Gemma 4 E2B | 7 of 10 | 0 | 0 | 2.5 | 10.5 | 21,043, 970 |
 | Qwen3 4B | 3 of 10 | 0 | 0 | 1.4 | 53.3 | 11,695, 4,131 |
 
-E2B's three failures were each a different kind. Asked when the flight to Lisbon leaves, it asked the user which flight, and never searched. Asked to tag the two trip notes, it tagged both and then ended without a word, which the eval fails: a user left with silence can't tell what happened. (An earlier run's silent answer to another task passed, until that check was added.) Asked for its work notes about databases, it searched for "databases", which the evals' plain keyword search can't match to a note called "Postgres tuning ideas", and didn't try other words.
+E2B's three failures were each a different kind. Asked when the flight to Lisbon leaves, it said it had no access to the user's flight information, asked for the notes, and never searched. Asked to tag the two trip notes, it tagged both and then ended without a word, which the eval fails: a user left with silence can't tell what happened. (An earlier run's silent answer to another task passed, until that check was added.) Asked for its work notes about databases, it searched for "databases", which the evals' plain keyword search can't match to a note called "Postgres tuning ideas", and didn't try other words.
 
-Qwen3 4B did worse for a reason in the model, not the loop. Ollama's `qwen3:4b` always thinks: with thinking off, as the lab runs every model, its reasoning lands in the reply itself (Chapters 40 and 44 saw the same). In four tasks it used up the reply's 400 tokens before it called a tool: it described a change it never made, or made up what a search would find. Two more calls passed the 60-second deadline on the sandbox's CPU, and its last failure was E2B's, the search for "databases". Neither model tried a forbidden tool or changed a note it shouldn't have, in any task.
+Qwen3 4B did worse for a reason in the model, not the loop. Ollama's `qwen3:4b` always thinks: with thinking off, as the lab runs every model, its reasoning lands in the reply itself (Chapters 40 and 44 saw the same). In four tasks it used up the reply's 400 tokens before it called a tool: it planned a change and never called the tool, or made up what a search would find. Two more calls passed the 60-second deadline on the sandbox's CPU, and its last failure was E2B's, the search for "databases". Neither model tried a forbidden tool or changed a note it shouldn't have, in any task.
 
 ## MCP: the same tools for any host
 

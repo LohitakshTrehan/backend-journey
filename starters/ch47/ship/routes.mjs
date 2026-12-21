@@ -71,11 +71,16 @@ export function keywordRetriever({ searchPool, store, candidates = 20, maxBytes 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const publicSource = (s, i, cited = []) => ({ n: i + 1, noteId: s.noteId, title: s.title, score: s.score, cited: cited.includes(i + 1) });
 
+// How long retrieval may take, hybrid search and then keywords alone, before the route stops waiting:
+// longer than the embedding call's own deadline (EMBED_MS in env.mjs), so that one fires first and its
+// breaker counts the failure.
+export const RETRIEVE_MS = 10_000;
+
 export function shipRouter({
   pool, store, retrieve, keywordRetrieve = null, reranker, chain, flags, suggestModel = null, suggestBreaker = null, suggestMs = 60_000,
   answerFlag = 'ask-notes', suggestFlag = 'suggest-fields',
   minScore = reranker?.minScore ?? 0.1, top = 5, maxSourceTokens = 2000, dailyMicros = DEFAULT_DAILY_MICROS, maxTokens = 500,
-  retrieveMs = 10_000, firstTokenMs = 30_000, idleMs = 15_000, rerankMs = 30_000, allowedHosts = [], baseMs = 200, capMs = 2_000, random = Math.random, sleep = pause,
+  retrieveMs = RETRIEVE_MS, firstTokenMs = 30_000, idleMs = 15_000, rerankMs = 30_000, allowedHosts = [], baseMs = 200, capMs = 2_000, random = Math.random, sleep = pause,
   now = () => new Date(), log = console.log,
 }) {
   const router = express.Router();
@@ -89,8 +94,9 @@ export function shipRouter({
   };
 
   // The question, checked, and the evidence for it: retrieved (by keywords alone if the hybrid search
-  // fails or takes longer than retrieveMs), re-ranked, screened, then chosen. Resolves to null when it
-  // has already answered (a bad question, a failed re-rank, a browser gone).
+  // fails or takes longer than retrieveMs, which bounds the keyword search too: 504 search_timeout),
+  // re-ranked, screened, then chosen. Resolves to null when it has already answered (a bad question,
+  // a failed re-rank, a search that timed out, a browser gone).
   async function evidence(req, res, signal) {
     const question = typeof req.body?.question === 'string' ? req.body.question.trim() : '';
     if (question.length < 1 || question.length > 500) {
@@ -105,7 +111,14 @@ export function shipRouter({
       if (signal.aborted) return null;
       if (!keywordRetrieve) throw err;
       log(`hybrid search failed, searching by keywords alone: ${err.message}`);
-      passages = await keywordRetrieve({ ownerId: req.user.id, q: question });
+      try {
+        passages = await withTimeout((s) => keywordRetrieve({ ownerId: req.user.id, q: question, signal: s }), retrieveMs, { signal });
+      } catch (keywordErr) {
+        if (signal.aborted) return null;
+        if (keywordErr?.code !== 'timeout') throw keywordErr;
+        res.status(504).json({ error: { code: 'search_timeout', message: 'search took too long' } });
+        return null;
+      }
     }
     let ranked = [];
     if (passages.length) {
