@@ -37,7 +37,8 @@ export function chunkDocuments(documents, { ownerId, maxWords = 200, overlap = 4
   const notes = [];
   for (const { source, text } of documents) {
     for (const chunk of chunkByHeading(text, { maxWords, overlap })) {
-      const heading = chunk.path.length ? chunk.path.join(' › ') : path.basename(source);
+      const named = chunk.path.filter((title) => title !== ''); // a heading with no title ("#") names nothing
+      const heading = named.length ? named.join(' › ') : path.basename(source);
       notes.push({
         id: uuidFrom(`${ownerId}:${source}#${chunk.index}`),
         title: [...heading].length > MAX_TITLE ? `${cut(heading, MAX_TITLE - 1)}…` : heading,

@@ -12,6 +12,7 @@ test('train merges the most frequent pair first, counts each word as often as it
   assert.deepEqual(train('aaab aaab aaab', { vocabSize: 258 }), [[a, a], [a, b]], 'vocabSize 258 leaves room for two merges');
   assert.throws(() => train('x', { vocabSize: 100 }), RangeError, 'a vocabulary must hold the 256 bytes');
   assert.deepEqual(train('acab acab', { vocabSize: 257 }), [[a, b]], 'a tie on the left id goes to the smaller right id: a+b before a+c');
+  assert.deepEqual(train('abac abac', { vocabSize: 257 }), [[a, b]], 'ties go to the smaller ids, wherever the pair first appears: a+b before a+c, though a+c comes later');
   assert.deepEqual(train('aaa aaa bc bc bc', { vocabSize: 257 }), [[a, a]], 'aaa holds a+a twice: pairs overlap, so a+a (4) beats b+c (3)');
   assert.deepEqual(train('ab cd', { vocabSize: 300 }), [], 'every pair occurs once: nothing is worth a merge');
   assert.deepEqual(train('ab ab', { vocabSize: 256 }), [], 'vocabSize 256 leaves room for no merge');
@@ -20,6 +21,7 @@ test('train merges the most frequent pair first, counts each word as often as it
 test('train never merges across the pieces splitWords makes', () => {
   // Pieces: "ab", ".", " ab", ".", " ab", ".". Across pieces, b+. would appear 3 times too.
   assert.deepEqual(splitWords('ab. ab. ab.'), ['ab', '.', ' ab', '.', ' ab', '.']);
+  assert.deepEqual(splitWords(' नमस्ते 1234567'), [' नमस्ते', ' 123', '456', '7'], 'a word keeps its vowel signs; digits go in runs of up to three');
   assert.deepEqual(train('ab. ab. ab.', { vocabSize: 300 }), [[a, b], [space, 256]], 'b and . sit in different pieces, so they never merge');
 });
 
@@ -56,6 +58,7 @@ test('any text survives encode then decode, and a trained tokenizer uses fewer t
     assert.ok(ids.every((id) => Number.isInteger(id) && id >= 0 && id < 256 + merges.length), `every id is a byte or a merge, for ${JSON.stringify(text.slice(0, 20))}`);
     assert.equal(decode(ids, merges, vocab), text, `round trip of ${JSON.stringify(text.slice(0, 20))}`);
   }
+  assert.equal(decode([0xe0, 0xa4], merges, vocab), '\uFFFD', 'a character cut off partway decodes as U+FFFD, not an error');
   const bytes = new TextEncoder().encode(english).length;
   assert.ok(encode(english, merges).length < bytes / 3, 'on the text it learned from, the tokenizer needs far fewer tokens than bytes');
 });

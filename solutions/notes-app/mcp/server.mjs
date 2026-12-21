@@ -73,6 +73,8 @@ export function createMcpServer({ toolbox, name = 'notes', version = '1.0.0', lo
   //   (MCP forbids null): error invalidRequest, 'invalid request', with the message's id if it's a
   //   string or a number, else null. A message with no method but a result or an error is a response
   //   to a request of ours (this server sends none): null.
+  // - A request whose params are there but aren't an object (MCP's params are always named, never a
+  //   list): error invalidParams, 'params must be an object'.
   // - A notification (a method and no id): no response, ever (null). notifications/initialized is how
   //   a legacy client says it's ready; any other is ignored.
   // - A modern request: its params._meta[META.version] names a revision (other _meta keys, such as a
@@ -110,6 +112,7 @@ export function createMcpServer({ toolbox, name = 'notes', version = '1.0.0', lo
     if (message.jsonrpc !== '2.0' || typeof message.method !== 'string') return fail(hasId(message) ? message.id : null, ERRORS.invalidRequest, 'invalid request');
     if (!Object.hasOwn(message, 'id')) return null;
     if (!hasId(message)) return fail(null, ERRORS.invalidRequest, 'invalid request');
+    if (Object.hasOwn(message, 'params') && (message.params === null || typeof message.params !== 'object' || Array.isArray(message.params))) return fail(message.id, ERRORS.invalidParams, 'params must be an object');
     const { id, method, params = {} } = message;
     const notFound = () => fail(id, ERRORS.methodNotFound, `method not found: ${method}`);
     const discover = { supportedVersions: PROTOCOL_VERSIONS, capabilities: { tools: {} }, ...CACHE };

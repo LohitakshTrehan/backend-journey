@@ -23,6 +23,8 @@ test('thinking tokens are billed as output', () => {
 test('cached input tokens are part of the input, at their own price, and the total is rounded once', () => {
   assert.equal(costMicros({ inputTokens: 10_000, cachedInputTokens: 8_000, outputTokens: 200 }, cached), 1340, '2,000 × 0.3 + 8,000 × 0.03 + 200 × 2.5');
   assert.equal(costMicros({ inputTokens: 1, outputTokens: 1 }, lite), 1, '0.1 + 0.4 = 0.5, rounded up once: rounding each part up would charge 2');
+  assert.equal(costMicros({ inputTokens: 2, outputTokens: 7 }, lite), 3, '0.2 + 2.8 is exactly 3 in whole units; 2 × 0.1 + 7 × 0.4 in floating point is 3.0000000000000004, which rounds up to 4');
+  assert.equal(costMicros({ inputTokens: 10, cachedInputTokens: 10, outputTokens: 0 }, { input: 100_000, cachedInput: 0, output: 0 }), 0, 'a cached price of 0 is free, not missing');
   assert.equal(costMicros({ inputTokens: 10, cachedInputTokens: 10 }, lite), 1, 'without a cached price, cached tokens cost the input price');
 });
 

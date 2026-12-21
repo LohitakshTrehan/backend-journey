@@ -25,14 +25,14 @@ import { summarize } from './report.mjs';
 // Calls fn, and again after a retryable failure (a 429, a 5xx, a timeout: Chapter 41's isRetryable).
 // Each wait is the provider's Retry-After (0 if it gave none) plus Chapter 28's backoff, spread over at
 // least as long, as Chapter 41's openStream waits. Throws the last error.
-export async function withRetries(fn, { retries = 2, baseMs = 1000, capMs = 30_000, sleep = pause } = {}) {
+export async function withRetries(fn, { retries = 2, baseMs = 1000, capMs = 30_000, random = Math.random, sleep = pause } = {}) {
   for (let attempt = 0; ; attempt++) {
     try {
       return await fn();
     } catch (err) {
       if (attempt >= retries || !isRetryable(err)) throw err;
       const asked = err.retryAfterMs ?? 0;
-      await sleep(asked + backoffDelay(attempt, { baseMs, capMs, atLeastMs: asked }));
+      await sleep(asked + backoffDelay(attempt, { baseMs, capMs, random, atLeastMs: asked }));
     }
   }
 }

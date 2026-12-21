@@ -206,14 +206,19 @@ if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
       };
       await answerPrompted({ way, items, model, documents, bestSourceOf, onRecord });
     }
-    await unload(model, env.OLLAMA_URL);
+    // One model at a time, also for a model reached through OpenAI's format: Ollama behind /v1 unloads it
+    // through its own API; any other server (mlx_lm.server) answers 404, and keeps its one model.
+    const release = async (m) => (m.provider === 'openai'
+      ? fetch(`${m.server.url}/api/generate`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: m.server.model, keep_alive: 0 }) }).catch(() => {})
+      : unload(m, env.OLLAMA_URL));
+    await release(model);
     await unload({ provider: env.EMBED_PROVIDER ?? 'ollama', name: embedder.name }, env.OLLAMA_URL);
     if (env.JUDGE_PROVIDER) {
       const judgeModel = modelFor(env, 'JUDGE');
       judgeName = judgeModel.name;
       const goldTextOf = async (item) => Promise.all([...gold.get(item.id).keys()].map(async (id) => (await store.get(id, { ownerId: owner.id }))?.body ?? ''));
       await judgeAll({ records, items, judge: createCorrectnessJudge({ model: judgeModel }), goldTextOf, price: judgeModel.price, onRecord: save });
-      await unload(judgeModel, env.OLLAMA_URL);
+      await release(judgeModel);
     }
     await save();
     console.log(JSON.stringify(summarizeKnowledge(records), null, 2));

@@ -2,6 +2,7 @@
 // that runs it. Every tool acts as the signed-in user: the user's id comes from the session, never
 // from the model, and no schema has a field for it.
 import { uuidFrom } from '../rag/ingest.mjs';
+import { withTimeout, ResilienceError } from '../resilience.mjs';
 
 const UUID = '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
 const id = { type: 'string', pattern: UUID, description: "The note's id, as search_notes returns it." };
@@ -137,12 +138,14 @@ export function simpleSearch(store) {
 // The tools bound to one user. run(name, args, { key }) checks the arguments, runs the tool as ownerId,
 // and resolves to { ok: true, result } or { ok: false, error }: a bad argument or a missing note is an
 // answer the model can read and act on, not an exception. key, for create_note, makes the new note's
-// id, so running the same call twice (a retry after a crash) can't make two notes.
-export function createToolbox({ store, search, ownerId, tools = TOOLS }) {
+// id, so running the same call twice (a retry after a crash) can't make two notes. A tool gets toolMs
+// (20 s) to finish, with a signal search may use: one that takes longer answers { ok: false, error:
+// 'the tool took too long' }, so a hung search can't hold a run, and its approval, for ever.
+export function createToolbox({ store, search, ownerId, tools = TOOLS, toolMs = 20_000 }) {
   if (!ownerId) throw new TypeError('createToolbox needs the signed-in user\'s id');
   const handlers = {
-    async search_notes({ query }) {
-      const found = await search({ ownerId, q: query, limit: 5 });
+    async search_notes({ query }, { signal }) {
+      const found = await search({ ownerId, q: query, limit: 5, signal });
       return { notes: found.slice(0, 5).map((n) => ({ id: n.noteId, title: n.title, snippet: snippet(n.text, query) })) };
     },
     async read_note({ id: noteId }) {
@@ -181,7 +184,13 @@ export function createToolbox({ store, search, ownerId, tools = TOOLS }) {
       if (!tool || !handlers[name]) return { ok: false, error: `there is no tool named ${JSON.stringify(name)}` };
       const problems = checkArgs(tool.parameters, args);
       if (problems.length) return { ok: false, error: `bad arguments: ${problems.join('; ')}` };
-      const result = await handlers[name](args, { key });
+      let result;
+      try {
+        result = await withTimeout((signal) => handlers[name](args, { key, signal }), toolMs);
+      } catch (err) {
+        if (err instanceof ResilienceError && err.code === 'timeout') return { ok: false, error: 'the tool took too long' };
+        throw err;
+      }
       if (result === null) return { ok: false, error: 'no such note' };
       if (result.error) return { ok: false, error: result.error };
       return { ok: true, result };

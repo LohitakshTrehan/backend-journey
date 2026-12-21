@@ -75,6 +75,8 @@ test('the OpenAI adapter streams the text, then the usage, from /v1/chat/complet
 
   fake.next({ kind: 'ok', tokens: ['x'], finishReason: 'length' });
   assert.equal((await collect(model().stream(prompt))).at(-1).finishReason, 'length');
+  fake.next({ kind: 'ok', tokens: ['x'], finishBefore: 'length', finishReason: 'stop' });
+  assert.equal((await collect(model().stream(prompt))).at(-1).finishReason, 'stop', 'the last finish_reason seen');
   fake.next({ kind: 'ok', tokens: ['Hi', '!'] });
   assert.deepEqual(await collectText(model(), prompt), { text: 'Hi!', usage: { inputTokens: 21, cachedInputTokens: 0, outputTokens: 2, thinkingTokens: 0 }, finishReason: 'stop' }, "Chapter 43's collectText reads it like any adapter");
 
@@ -117,6 +119,10 @@ test('the OpenAI adapter turns errors into ModelErrors, as the other adapters do
   assert.deepEqual([err.code, err.retryable], ['incomplete', true], 'a stream that ends without [DONE] is incomplete, even when it ended cleanly');
   ({ err, seen } = await failure({ kind: 'eof', after: 1, finish: true }));
   assert.deepEqual([err.code, seen.length], ['incomplete', 1], 'a finish_reason is not the end of the stream: [DONE] is');
+  ({ err, seen } = await failure({ kind: 'eof', after: 1, finish: true, usage: true }));
+  assert.deepEqual([err.code, seen.length], ['incomplete', 1], 'nor is the usage chunk');
+  ({ err, seen } = await failure({ kind: 'bad-chunk', after: 1 }));
+  assert.deepEqual([err.code, err.retryable, seen.length], ['incomplete', true, 1], 'a data line that is not JSON breaks the stream: it is not skipped');
   ({ err, seen } = await failure({ kind: 'cut', after: 1 }));
   assert.deepEqual([err.code, err.retryable, seen.length], ['incomplete', true, 1], 'a stream cut off is incomplete');
   const nowhere = createOpenAiModel({ url: 'http://127.0.0.1:9', model: 'm' });
@@ -165,6 +171,8 @@ test('contaminated: a training question that copies an eval question is caught, 
   assert.equal(contaminated('Why must a password hash be slow?', evals), evals[1], 'an exact copy is caught');
   assert.equal(contaminated('What is an SSTable in an LSM-tree?', evals), evals[2], 'an eval question shorter than n is compared at its own length');
   assert.equal(contaminated('What is an LSM-tree?', evals), null);
+  assert.equal(contaminated('What is an SSTable?', ['How is an SSTable sorted, and what is an SSTable used for?']), 'How is an SSTable sorted, and what is an SSTable used for?', 'a training question shorter than n is compared at its own length too');
+  assert.equal(contaminated('Why must a password hash be slow, and how long does Cloud Run wait after SIGTERM?', evals), evals[0], 'the first eval question it copies');
   assert.equal(contaminated('So how long does Cloud Run wait, then?', evals), evals[0], 'n is 6 by default: six words in a row');
   assert.equal(contaminated('How long does Cloud Run take?', evals), null, 'five shared words in a row are not enough');
   assert.equal(contaminated('Why must a password hash be slow and salted?', evals), evals[1]);
@@ -217,8 +225,8 @@ test('the knowledge set (complete): pairs read from a reply, copies of eval ques
   const q = (len) => `${'x'.repeat(len - 1)}?`;
   assert.deepEqual(parsePairs(JSON.stringify([{ question: q(300), answer: 'a'.repeat(600) }, { question: q(301), answer: 'a' }, { question: 'Why?', answer: 'a'.repeat(601) }])).length, 1, 'a question of at most 300 characters, an answer of at most 600');
   const lines = [
-    { chunk: 'book/a.md#0', pairs: [{ question: 'How long does Cloud Run wait after SIGTERM before it kills an instance?', answer: '10 seconds.' }, { question: 'What does Cloud Run send first?', answer: 'SIGTERM.' }] },
-    { chunk: 'book/a.md#1', pairs: [{ question: 'What is a B-tree?', answer: 'A sorted tree of pages.' }] },
+    { chunk: 'book/a.md#0', source: 'book/a.md', pairs: [{ question: 'How long does Cloud Run wait after SIGTERM before it kills an instance?', answer: '10 seconds.' }, { question: 'What does Cloud Run send first?', answer: 'SIGTERM.' }] },
+    { chunk: 'book/a.md#1', source: 'book/a.md', pairs: [{ question: 'What is a B-tree?', answer: 'A sorted tree of pages.' }] },
     { chunk: 'book/b.md#0', error: 'unreadable', pairs: null },
   ];
   const set = buildKnowledgeSet({ lines, evalQuestions: ['How long does Cloud Run wait after SIGTERM before it kills an instance?'], offTopic: ['How do I bake bread?'], validShare: 0 });
@@ -229,6 +237,8 @@ test('the knowledge set (complete): pairs read from a reply, copies of eval ques
     chatExample(KNOWLEDGE_SYSTEM, 'What is a B-tree?', 'A sorted tree of pages.'),
     chatExample(KNOWLEDGE_SYSTEM, 'How do I bake bread?', REFUSAL),
   ]);
+  const split = buildKnowledgeSet({ lines, evalQuestions: [], validShare: 0.6 });
+  assert.deepEqual([split.valid.map((x) => x.messages[1].content), split.train.map((x) => x.messages[1].content)], [['How long does Cloud Run wait after SIGTERM before it kills an instance?', 'What does Cloud Run send first?'], ['What is a B-tree?']], "grouped by chunk, not by file: a.md#0's pairs stay together, a.md#1's may go the other way");
   assert.deepEqual(set.train[0], { messages: [{ role: 'system', content: KNOWLEDGE_SYSTEM }, { role: 'user', content: 'What does Cloud Run send first?' }, { role: 'assistant', content: 'SIGTERM.' }] });
   const sneaky = buildKnowledgeSet({ lines: [], evalQuestions: ['How do I knit a scarf?'], offTopic: ['How do I knit a scarf?', 'Why do cats purr?', 'What is a waltz?'], validShare: 1 });
   assert.deepEqual(sneaky.dropped, [{ question: 'How do I knit a scarf?', copies: 'How do I knit a scarf?' }], 'an off-topic question that copies an eval question is dropped too');
@@ -252,6 +262,8 @@ test('validateNote: every problem with a reply, in order', T, () => {
   assert.deepEqual(validateNote({ title: 'x', tags: [], dates: ['2027-03-02', '2027-02-30', '2027-3-1', 20270301, '2027-03-02', '2027-03-01'] }),
     ['"2027-02-30" is not a date as YYYY-MM-DD', '"2027-3-1" is not a date as YYYY-MM-DD', '20270301 is not a date as YYYY-MM-DD', '"2027-03-02" is repeated', 'dates are not sorted']);
   assert.deepEqual(validateNote({ title: 'x', tags: ['ideas'], dates: [] }, { tags: ['ideas', 'garden'] }), [], 'the list is the user\'s own');
+  assert.deepEqual(validateNote({ title: 'x', tags: [], dates: ['2027-03-03', '2027-03-02', '2027-03-01'] }), ['dates are not sorted'], 'once, however many are out of order');
+  assert.deepEqual(validateNote({ zeta: 1, title: 'x', tags: [], dates: [], alpha: 2 }), ['unknown key "zeta"', 'unknown key "alpha"'], "unknown keys in the object's own order");
   assert.deepEqual(validateNote({ title: 'x', tags: ['work'], dates: [] }, { tags: ['ideas'] }), ['tag "work" is not in the list']);
   assert.equal(isIsoDate('2027-02-29'), false);
   assert.equal(isIsoDate('2027-12-31'), true);
@@ -274,6 +286,7 @@ test('scoreNote: strict JSON, then each field on its own', T, () => {
   const unsorted = scoreNote(JSON.stringify({ ...right, dates: ['2027-03-09', '2027-03-01'] }), truth);
   assert.deepEqual([unsorted.valid, unsorted.dates, unsorted.exact], [false, true, false], 'unsorted dates are the right dates, but not valid');
   assert.deepEqual(unsorted.errors, ['dates are not sorted']);
+  assert.equal(scoreNote(JSON.stringify({ ...right, title: 'Dentist  appointment  for  the  crown  on  my  tooth' }), truth).title, true, 'eight words, whatever the spaces between them');
   const wrong = scoreNote(JSON.stringify({ title: 'DENTIST visit', tags: ['health'], dates: ['2027-03-01', '2027-03-09', '2027-03-09'] }), truth);
   assert.deepEqual([wrong.valid, wrong.title, wrong.tags, wrong.dates], [false, true, false, false], 'the keyword in any case; a missing tag; a repeated date');
   const noKeyword = scoreNote(JSON.stringify({ ...right, title: 'Teeth' }), truth);
@@ -435,6 +448,7 @@ test('answering the plain and long ways, then grading for correctness, on fakes'
   const timed = (ms) => ({ id: `t${ms}`, answerable: true, ms, costMicros: 5, judgeCostMicros: 7, usage: { inputTokens: 10, outputTokens: 3 } });
   const t = summarizeKnowledge([timed(100), timed(300), timed(200)]);
   assert.deepEqual([t.p50Ms, t.p95Ms, t.costMicros, t.judgeCostMicros, t.meanInputTokens, t.outputTokens], [200, 300, 15, 21, 10, 9], "the judge's cost is counted apart");
+  assert.equal(summarizeKnowledge([timed(100), { id: 'n', answerable: false, noEvidence: true, answer: null, verdict: null, ms: 1, usage: null }]).meanInputTokens, 10, 'a question with no model call has no prompt to average in');
 });
 
 test('the form run (complete) scores each reply, and a failure counts as wrong', T, async () => {
@@ -442,6 +456,7 @@ test('the form run (complete) scores each reply, and a failure counts as wrong',
   const answer = (n) => JSON.stringify({ title: n.truth.keywords[0], tags: n.truth.tags, dates: n.truth.dates });
   fake.next({ kind: 'ok', tokens: [answer(notes[0])] }, { kind: 'ok', tokens: ['```json\n', answer(notes[1]), '\n```'] }, { kind: 'status', status: 400 });
   const records = await runForm({ notes, model: model(), schema: true });
+  assert.equal(fake.requests.at(-1).body.messages.length, 2, 'schema alone: the system message and the note, no examples');
   assert.deepEqual(records.map((r) => r.score?.exact ?? null), [true, false, null]);
   assert.deepEqual(fake.requests.at(-1).body.response_format, formSchema(), 'schema sends the JSON schema as response_format');
   const s = summarizeForm(records);
@@ -472,4 +487,9 @@ test('modelFor (complete): the model, and the judge, from the environment', T, a
   assert.deepEqual([main.name, fake.requests.at(-1).body.model, fake.requests.at(-1).body.temperature, fake.requests.at(-1).body.reasoning_effort], ['fine-1b', 'fine-1b', 0.5, 'none']);
   assert.equal(modelFor({ JUDGE_PROVIDER: 'ollama', JUDGE_MODEL: 'gemma4:e4b-it-q4_K_M' }, 'JUDGE').name, 'gemma4:e4b-it-q4_K_M');
   assert.equal(modelFor({ MODEL_NAME: 'gemma4:e2b-it-q4_K_M' }).name, 'gemma4:e2b-it-q4_K_M', 'Ollama by default');
+  const keyed = modelFor({ JUDGE_PROVIDER: 'openai', JUDGE_URL: fake.url, OPENAI_URL: 'http://127.0.0.1:9', OPENAI_API_KEY: 'sk-test' }, 'JUDGE');
+  fake.next({ kind: 'ok', tokens: ['x'] });
+  await collect(keyed.stream(prompt));
+  assert.equal(fake.requests.at(-1).headers.authorization, 'Bearer sk-test', "JUDGE_URL before OPENAI_URL, and OPENAI_API_KEY as a bearer token");
+  assert.deepEqual(keyed.server, { url: fake.url, model: 'default_model' }, 'where the model runs, to unload it');
 });

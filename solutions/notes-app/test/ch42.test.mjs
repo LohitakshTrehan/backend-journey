@@ -1,4 +1,5 @@
 import { test, before, after } from 'node:test';
+import http from 'node:http';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
@@ -7,7 +8,8 @@ import { createPgStore } from '../store-pg.mjs';
 import { createPollingRelay } from '../relay.mjs';
 import { createMemoryBus } from '../bus-memory.mjs';
 import { migrateSearch, applyEvent as applySearchEvent } from '../search/store.mjs';
-import { createFakeEmbedder, unit } from '../models/embeddings.mjs';
+import { createFakeEmbedder, createOllamaEmbedder, createGeminiEmbedder, unit } from '../models/embeddings.mjs';
+import { backfill } from '../vectors/backfill.mjs';
 import { dot, norm, cosineSimilarity, truncate, recallAtK } from '../vectors/math.mjs';
 import { migrateVectors, applyEvent, exactSearch, annSearch, toSql } from '../vectors/store.mjs';
 import { reciprocalRankFusion, hybridSearch } from '../vectors/hybrid.mjs';
@@ -56,7 +58,7 @@ test('dot, norm and cosine similarity', T, () => {
   assert.equal(cosineSimilarity([1, 2], [0, 0]), 0, 'on either side');
 });
 
-test('truncate keeps the first dimensions and scales them back to length 1', T, () => {
+test('truncate keeps the first dimensions and scales them back to length 1, as the embedders do', T, async () => {
   const v = truncate([3, 4, 12], 2);
   close(v[0], 0.6, 'first of [3, 4] scaled by 5');
   close(v[1], 0.8, 'second');
@@ -68,6 +70,42 @@ test('truncate keeps the first dimensions and scales them back to length 1', T, 
   close(norm(truncate([3, 4], 2)), 1, 'a cut to the full length is allowed: it only scales');
   for (const bad of [0, 4, 1.5]) assert.throws(() => truncate([1, 2, 3], bad), RangeError, `dimensions ${bad}`);
   assert.throws(() => truncate([0, 0, 5], 2), RangeError, 'a cut of zeros has no direction');
+
+  // The embedders (complete), against a fake of Ollama's /api/embed and Gemini's batchEmbedContents.
+  const seen = [];
+  const server = http.createServer(async (req, res) => {
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    const body = JSON.parse(raw);
+    seen.push({ path: req.url, headers: req.headers, body });
+    const vector = Array.from({ length: 768 }, (_, i) => (i === 0 ? 3 : i === 1 ? 4 : 0));
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(req.url === '/api/embed' ? { embeddings: body.input.map(() => vector) } : { embeddings: body.requests.map(() => ({ values: vector })) }));
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const ollama = createOllamaEmbedder({ url });
+    const [doc] = await ollama.embed([{ title: 'Trip', text: 'Flight at 07:40.' }]);
+    await ollama.embed([{ text: 'When do I fly?' }], { kind: 'query' });
+    await ollama.embed(['Untitled text.'], { kind: 'document' });
+    assert.deepEqual(seen.slice(0, 3).map((x) => [x.path, x.body.model, x.body.dimensions, x.body.input]), [
+      ['/api/embed', 'embeddinggemma', 768, ['title: Trip | text: Flight at 07:40.']],
+      ['/api/embed', 'embeddinggemma', 768, ['task: search result | query: When do I fly?']],
+      ['/api/embed', 'embeddinggemma', 768, ['title: none | text: Untitled text.']],
+    ], "EmbeddingGemma's two prompts, documents by default, and the dimensions asked for");
+    close(doc[0], 0.6, 'scaled to length 1');
+    const gemini = createGeminiEmbedder({ apiKey: 'test-key', url });
+    const [g] = await gemini.embed([{ title: 'Trip', text: 'Flight at 07:40.' }, { text: 'No title.' }]);
+    await gemini.embed([{ title: 'Ignored', text: 'When do I fly?' }], { kind: 'query' });
+    const [docs, query] = seen.slice(3);
+    assert.deepEqual([docs.path, docs.headers['x-goog-api-key'], query.headers['x-goog-api-key']], ['/v1beta/models/gemini-embedding-001:batchEmbedContents', 'test-key', 'test-key'], 'the key in a header, never the URL');
+    assert.deepEqual(docs.body.requests.map((r) => [r.taskType, r.title, r.outputDimensionality, r.content.parts[0].text]), [['RETRIEVAL_DOCUMENT', 'Trip', 768, 'Flight at 07:40.'], ['RETRIEVAL_DOCUMENT', undefined, 768, 'No title.']]);
+    assert.deepEqual(query.body.requests.map((r) => [r.taskType, r.title]), [['RETRIEVAL_QUERY', undefined]], 'a query has no title');
+    close(norm(g), 1, "Gemini's cut vectors scaled back to length 1");
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
 });
 
 test('recallAtK counts how many of the true nearest the approximate search found', T, () => {
@@ -77,6 +115,7 @@ test('recallAtK counts how many of the true nearest the approximate search found
   assert.equal(recallAtK([], ['a'], 5), 1, 'nothing to find, nothing missed');
   assert.equal(recallAtK(['a', 'b'], ['x', 'y', 'a'], 10), 1 / 2, 'found is cut at k, not at the length of truth');
   assert.equal(recallAtK(['a', 'b', 'c'], ['a', 'a', 'a'], 3), 1 / 3, 'a repeat in found counts once');
+  assert.equal(recallAtK(['a', 'b', 'c'], ['a'], 3), 1 / 3, 'a search that found fewer than k found less: divide by the truth, not by what was found');
 });
 
 // --- Step 5: fusing two rankings ------------------------------------------------------------------
@@ -93,6 +132,8 @@ test('reciprocalRankFusion: scores of 1 / (k + rank), summed, with ties, weights
   close(weighted[0].score, 3 / 61 + 1 / 62, 'the weight multiplies each list\'s share');
   assert.deepEqual(reciprocalRankFusion([['a', 'b'], ['b', 'a']], { weights: [1, 3] }).map((f) => f.id), ['b', 'a'], 'the heavier list wins');
   assert.deepEqual(reciprocalRankFusion([['z', 'a'], ['y', 'a']], { k: 0 }).map((f) => f.id), ['y', 'z', 'a'], 'all three score 1: ties go to the better best rank (y and z were first), then to the smaller id');
+  assert.deepEqual(reciprocalRankFusion([['x', 'p', 'q'], ['y', 'z', 'q', 'w', 'v', 'p']], { k: 0 }).map((f) => f.id), ['x', 'y', 'p', 'q', 'z', 'w', 'v'], 'p (ranks 2 and 6) and q (3 and 3) tie at 2/3: the better best rank wins, not the smaller sum');
+  assert.throws(() => reciprocalRankFusion([['a']], { k: -0.5 }), RangeError, 'k must be 0 or more');
   const zero = reciprocalRankFusion([['x', 'y'], ['y']], { k: 0 });
   close(zero[0].score, 1 / 2 + 1, 'with k = 0, rank 1 scores 1');
   const repeated = reciprocalRankFusion([['a', 'b', 'a']]);
@@ -273,6 +314,18 @@ test('a delete leaves a tombstone that an older event cannot undo', V, async () 
   assert.equal(await applyEvent(vectorsPool, embedder, event(42, 'note.created', other)), 'applied', 'created again with the same id, as an import retried after a delete');
   const { rows: [back] } = await vectorsPool.query('SELECT deleted, embedding IS NOT NULL AS has FROM note_vectors WHERE note_id = $1', [other.id]);
   assert.deepEqual([back.deleted, back.has], [false, true], 'a newer create clears the tombstone');
+  // A delete that goes stale between its version check and its write: event 52 lands in between.
+  const raced = { id: randomUUID(), ownerId: ADA, title: 'Raced', body: 'x' };
+  await applyEvent(vectorsPool, embedder, event(50, 'note.created', raced));
+  let first = true;
+  const racing = { query: async (sql, params) => {
+    const result = await vectorsPool.query(sql, params);
+    if (first && /^SELECT version/.test(sql)) { first = false; await applyEvent(vectorsPool, embedder, event(52, 'note.updated', { ...raced, body: 'newer' })); }
+    return result;
+  } };
+  assert.equal(await applyEvent(racing, embedder, event(51, 'note.deleted', raced)), 'unchanged', 'the newer update landed first: the delete must not go through');
+  const { rows: [kept] } = await vectorsPool.query('SELECT version, deleted FROM note_vectors WHERE note_id = $1', [raced.id]);
+  assert.deepEqual([kept.version, kept.deleted], ['52', false], "the delete's write has the version guard too");
 });
 
 // --- Step 3: exact and approximate search ------------------------------------------------------------
@@ -419,6 +472,13 @@ test('hybridSearch fuses BM25 and meaning: a question in other words, and an exa
   assert.equal(embedder.calls.at(-1).kind, 'query', 'the question is embedded as a query');
   assert.equal((await hybridSearch({ searchPool, vectorsPool, embedder, ownerId: ADA, q: 'TP 1351', limit: 1 })).results.length, 1, 'cut to limit');
   close((await hybridSearch({ searchPool, vectorsPool, embedder, ownerId: ADA, q: 'TP 1351', k: 0 })).results[0].score, 2, 'k reaches the fusion: 1/1 twice');
+  const either = await run('flight');
+  assert.ok(either.results.some((r) => r.noteId === notes.packing.id && r.keywordRank === null), 'BM25 found the flight, and the packing list still comes by meaning: one list never filters the other');
+  const sd = recording(searchPool);
+  const vd = recording(vectorsPool);
+  await hybridSearch({ searchPool: sd, vectorsPool: vd, embedder, ownerId: ADA, q: 'flight' });
+  assert.ok(sd.log.some((x) => /websearch_to_tsquery/.test(x.sql) && x.params.includes(50)) && vd.log.some((x) => /<=>/.test(x.sql) && x.params.includes(50)), 'by default, each list asks for 50 candidates');
+  assert.equal(await efSearchIn(vd.log), '40', "and the vector search runs at pgvector's ef_search of 40");
   const empty = await hybridSearch({ searchPool, vectorsPool, embedder, ownerId: ADA, q: '' });
   assert.equal(empty.results.length, 3, 'an empty q still gets the semantic list');
   // The two lists' sizes and ef_search, from the statements each pool ran.
@@ -437,11 +497,30 @@ test('hybridSearch fuses BM25 and meaning: a question in other words, and an exa
   const ps = { query: async (text, values) => { if (/websearch_to_tsquery/.test(text)) { signal('bm25'); await waitFor('embedding'); } return searchPool.query(text, values); } };
   const pe = { name: 'fake', embed: async (items, opts) => { signal('embedding'); await waitFor('bm25'); return embedder.embed(items, opts); } };
   await hybridSearch({ searchPool: ps, vectorsPool, embedder: pe, ownerId: ADA, q: 'TP 1351' });
+
+  // The backfill (complete): what an event already embedded is skipped, documents go in as documents,
+  // and a newer event that lands during the backfill is never overwritten.
+  const calls = [];
+  const spy = { name: 'fake', embed: (items, opts) => { calls.push(opts.kind); return embedder.embed(items, opts); } };
+  await backfill({ notesPool, vectorsPool, embedder: spy, log: () => {} });
+  assert.deepEqual(calls, [], 'every note is already embedded at its version: no model call');
+  await vectorsPool.query('UPDATE note_vectors SET version = 1 WHERE note_id = $1', [notes.packing.id]);
+  let landed = false;
+  const racingVectors = { query: async (sql, params) => {
+    const result = await vectorsPool.query(sql, params);
+    if (!landed && /^SELECT note_id, version/.test(sql)) { landed = true; await vectorsPool.query('UPDATE note_vectors SET version = 9000000000000000000 WHERE note_id = $1', [notes.packing.id]); }
+    return result;
+  } };
+  await backfill({ notesPool, vectorsPool: racingVectors, embedder: spy, log: () => {} });
+  assert.deepEqual(calls, ['document'], 'the stale note, embedded once, as a document');
+  const { rows: [packing] } = await vectorsPool.query('SELECT version FROM note_vectors WHERE note_id = $1', [notes.packing.id]);
+  assert.equal(packing.version, '9000000000000000000', 'the newer version that landed meanwhile stays: the write has the version guard');
 });
 
 test('the vectors app answers semantic and hybrid searches for the user in X-User-Id only', V, async () => {
   const { notes, embedder } = await loadHybrid();
-  const app = createVectorsApp({ vectorsPool, searchPool, embedder });
+  const v = recording(vectorsPool);
+  const app = createVectorsApp({ vectorsPool: v, searchPool, embedder });
   const server = app.listen(0, '127.0.0.1');
   await new Promise((r) => server.once('listening', r));
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -452,7 +531,13 @@ test('the vectors app answers semantic and hybrid searches for the user in X-Use
     const hybrid = await (await get('/search/hybrid?q=When%20does%20my%20plane%20depart%3F')).json();
     assert.equal(hybrid.results[0].noteId, notes.flight.id);
     assert.equal(hybrid.results[0].title, 'Trip to Lisbon', 'with its title, from the search index');
+    assert.equal((await get(`/search/semantic?q=${'x'.repeat(201)}`)).status, 400, 'q is 1 to 200 characters');
     const semantic = await (await get('/search/semantic?q=plane&k=2')).json();
+    assert.equal(embedder.calls.at(-1).kind, 'query', 'the search text is embedded as a query');
+    v.log.length = 0;
+    await (await get('/search/semantic?q=plane&k=500&ef=13')).json();
+    assert.ok(v.log.some((x) => /<=>/.test(x.sql) && x.params.includes(50)), 'k is capped at 50');
+    assert.equal(await efSearchIn(v.log), '13', 'ef reaches the search as its ef_search');
     assert.equal(semantic.results.length, 2);
     assert.ok(semantic.results[0].similarity >= semantic.results[1].similarity);
     const bob = await (await get('/search/hybrid?q=flight', BOB)).json();

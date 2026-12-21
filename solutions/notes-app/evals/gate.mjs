@@ -29,7 +29,9 @@ export const THRESHOLDS = {
 // - "p95Ms grew from 21000 to 33000" when p95 latency grew by more than maxSlower of the baseline's;
 // - "costMicros grew from 4000 to 6500" likewise for cost, with maxCostlier.
 // A metric that is null or missing in either run is skipped (a run without a judge has no faithful or
-// relevant; 0 is a value, not a missing one). thresholds overrides THRESHOLDS one key at a time.
+// relevant; 0 is a value, not a missing one). A change of exactly the threshold passes: compare with a
+// margin of 1e-9, since 0.9 - 0.88 is 0.020000000000000018 in floating point. thresholds overrides
+// THRESHOLDS one key at a time.
 //
 // TODO (Step 4).
 export function compareRuns(baseline, current, thresholds = {}) {
@@ -40,10 +42,10 @@ export function compareRuns(baseline, current, thresholds = {}) {
   const failures = [];
   const known = (name) => baseline[name] !== null && baseline[name] !== undefined && current[name] !== null && current[name] !== undefined;
   const fell = (name, by) => {
-    if (known(name) && baseline[name] - current[name] > by) failures.push(`${name} fell from ${baseline[name].toFixed(3)} to ${current[name].toFixed(3)}`);
+    if (known(name) && baseline[name] - current[name] > by + 1e-9) failures.push(`${name} fell from ${baseline[name].toFixed(3)} to ${current[name].toFixed(3)}`);
   };
   for (const name of ['recallAt5', 'mrr', 'ndcgAt10']) fell(name, t.maxDrop);
-  if (known('refusedAnswerable') && current.refusedAnswerable - baseline.refusedAnswerable > t.maxRefusedChange) {
+  if (known('refusedAnswerable') && current.refusedAnswerable - baseline.refusedAnswerable > t.maxRefusedChange + 1e-9) {
     failures.push(`refusedAnswerable rose from ${baseline.refusedAnswerable.toFixed(3)} to ${current.refusedAnswerable.toFixed(3)}`);
   }
   fell('refusedOffTopic', t.maxRefusedChange);

@@ -14,10 +14,13 @@ import { selectEvidence, buildRagPrompt, checkCitations } from './answer.mjs';
 
 // The first token may take a while: firstTokenMs is 30 s, not Chapter 41's 10, because a prompt of about
 // 2,000 tokens of sources can take 20 seconds to read on a laptop, and each retry starts reading again.
+// Retrieval gets retrieveMs (10 s) and the browser's signal: it calls the embedding model, which can be
+// down, missing or hung like any model. Its failures answer as a model call's do (failureResponse): an
+// embedding model that isn't installed is a 502, not a 404 from this route.
 export function ragRouter({
   pool, model, retrieve, reranker, minScore = reranker.minScore, top = 5, maxSourceTokens = 2000,
   breaker = createCircuitBreaker({ isFailure: (err) => err?.code !== 'bad_request' }),
-  dailyMicros = DEFAULT_DAILY_MICROS, maxTokens = 500, firstTokenMs = 30_000, idleMs = 15_000, retries = 2, maxWaitMs = 5_000, rerankMs = 30_000,
+  dailyMicros = DEFAULT_DAILY_MICROS, maxTokens = 500, firstTokenMs = 30_000, idleMs = 15_000, retries = 2, maxWaitMs = 5_000, retrieveMs = 10_000, rerankMs = 30_000,
   baseMs = 200, capMs = 2_000, random = Math.random, sleep = pause, now = () => new Date(), log = console.log,
 }) {
   const router = express.Router();
@@ -32,7 +35,15 @@ export function ragRouter({
     const question = typeof req.body?.question === 'string' ? req.body.question.trim() : '';
     if (question.length < 1 || question.length > 500) return res.status(400).json({ error: { code: 'invalid_request', message: 'question must be 1 to 500 characters' } });
 
-    const passages = await retrieve({ ownerId: req.user.id, q: question });
+    let passages;
+    try {
+      passages = await withTimeout((signal) => retrieve({ ownerId: req.user.id, q: question, signal }), retrieveMs, { signal: browser.signal });
+    } catch (err) {
+      if (browser.signal.aborted) return;
+      const failure = failureResponse(err);
+      if (failure.retryAfter) res.set('Retry-After', String(failure.retryAfter));
+      return res.status(failure.status).json({ error: { code: failure.code, message: err.message } });
+    }
     let ranked = [];
     if (passages.length) {
       try {
