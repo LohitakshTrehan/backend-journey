@@ -3,3 +3,4 @@
 data/
 artifacts/
 *.db
+__pycache__/
