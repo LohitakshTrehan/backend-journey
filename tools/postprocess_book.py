@@ -126,12 +126,12 @@ def widget_text(text):
 LINKS = {
     '00-start-here.md': [
         ('Written so far: Part I \u00b7 Behind the API (1 to 5), Part II \u00b7 Backend toolkit (6 to 14), '
-         'Part III \u00b7 How systems scale (15 to 24) and Part IV \u00b7 System design (25 to 39). Also written: '
+         'Part III \u00b7 How systems scale (15 to 24), Part IV \u00b7 System design (25 to 39), '
          'Part V \u00b7 AI engineering (40 to 47) and Part VI \u00b7 ML foundations',
          'Written so far: [Part I \u00b7 Behind the API](part-1-behind-the-api/README.md) (1 to 5), '
          '[Part II \u00b7 Backend toolkit](part-2-backend-toolkit/README.md) (6 to 14), '
-         '[Part III \u00b7 How systems scale](part-3-how-systems-scale/README.md) (15 to 24) and '
-         '[Part IV \u00b7 System design](part-4-system-design/README.md) (25 to 39). Also written: '
+         '[Part III \u00b7 How systems scale](part-3-how-systems-scale/README.md) (15 to 24), '
+         '[Part IV \u00b7 System design](part-4-system-design/README.md) (25 to 39), '
          '[Part V \u00b7 AI engineering](part-5-ai-engineering/README.md) (40 to 47) and '
          '[Part VI \u00b7 ML foundations](part-6-ml-foundations/README.md)'),
     ],

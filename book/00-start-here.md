@@ -51,7 +51,7 @@ The book has 60 chapters in seven parts. Part V, AI engineering, comes after Par
 **Tabs, in order:**
 
 1. Start here: this tab
-2. One tab per part, with its chapters nested under it. Written so far: [Part I · Behind the API](part-1-behind-the-api/README.md) (1 to 5), [Part II · Backend toolkit](part-2-backend-toolkit/README.md) (6 to 14), [Part III · How systems scale](part-3-how-systems-scale/README.md) (15 to 24) and [Part IV · System design](part-4-system-design/README.md) (25 to 39). Also written: [Part V · AI engineering](part-5-ai-engineering/README.md) (40 to 47) and [Part VI · ML foundations](part-6-ml-foundations/README.md) (48 to 54).
+2. One tab per part, with its chapters nested under it. Written so far: [Part I · Behind the API](part-1-behind-the-api/README.md) (1 to 5), [Part II · Backend toolkit](part-2-backend-toolkit/README.md) (6 to 14), [Part III · How systems scale](part-3-how-systems-scale/README.md) (15 to 24), [Part IV · System design](part-4-system-design/README.md) (25 to 39), [Part V · AI engineering](part-5-ai-engineering/README.md) (40 to 47) and [Part VI · ML foundations](part-6-ml-foundations/README.md) (48 to 54).
 
 | # | Part | Chapter | Lab | Read alongside | Status |
 | --- | --- | --- | --- | --- | --- |
@@ -102,7 +102,7 @@ The book has 60 chapters in seven parts. Part V, AI engineering, comes after Par
 | 45 | V | Prompting, RAG or fine-tuning? | Compare a prompt, a long prompt, RAG and a LoRA fine-tune on two tasks: answering from the book, and turning a note into JSON | DDIA ch. 12, page 490-494; AlgoMaster AI Engineering: What is RAG?, Anatomy of an Effective Prompt | Not started |
 | 46 | V | Tool use and agents | An agent that calls your notes API, and an MCP server for the same tools | DDIA ch. 7, page 242-246, ch. 12, page 516-520; AlgoMaster AI Engineering: What are AI Agents?, What is MCP? | Not started |
 | 47 | V | Shipping AI features | Guardrails, grounding, fallbacks, a staged rollout and streaming UX; pitch one for your product | DDIA ch. 12, page 536-543; AlgoMaster AI Engineering: Structured Output from LLMs, Defending Against Prompt Injection | Not started |
-| 48 | VI, optional | Just enough math for ML: gradients, least squares and softmax | Gradients by hand, checked numerically; least squares in closed form and by batch, mini-batch and stochastic gradient descent; softmax and cross-entropy, in NumPy | 3Blue1Brown, Essence of Linear Algebra; AlgoMaster Python: NumPy Basics; AlgoMaster animations: Gradient Descent | Not started |
+| 48 | VI, optional | Just enough math for ML: gradients, least squares and softmax | Gradients by hand, checked numerically; least squares in closed form and by batch, mini-batch and stochastic gradient descent; softmax and cross-entropy, in NumPy | 3Blue1Brown, Essence of linear algebra; AlgoMaster Python: NumPy Basics; AlgoMaster animations: Gradient Descent | Not started |
 | 49 | VI, optional | The ML workflow: data, features and evaluation | A spam classifier: TF-IDF and logistic regression from scratch, then scikit-learn, judged by precision and recall, with planted leaks to find | [Google ML Crash Course](https://developers.google.com/machine-learning/crash-course); AlgoMaster ML System Design: Offline Model Evaluation and Data Leakage, ML Metrics | Not started |
 | 50 | VI, optional | Classic models: regression, trees and boosting | A decision tree and gradient boosting from scratch on California house prices, against scikit-learn; k-means from scratch | Google's Decision Forests course; AlgoMaster ML System Design: Common ML Algorithms and When to Use Each, Ensembles | Not started |
 | 51 | VI, optional | Neural networks from scratch | An autograd engine on numbers, then on arrays; a small network trained on handwritten digits, checked against PyTorch | Andrej Karpathy, Neural Networks: Zero to Hero; AlgoMaster animations: Neural Network, Backpropagation | Not started |
@@ -131,7 +131,7 @@ Labs run on a personal laptop under a personal GitHub account, not on a corp mac
 | Java 21, Graphviz, gnuplot (for Gossip Glomers) | Chapter 19 (Hard problems; labs from Chapter 22) | `brew install openjdk@21 graphviz gnuplot && brew link --force openjdk@21` |
 | Postgres with pgvector | Chapter 42 | `docker run -d -p 5442:5432 -e POSTGRES_PASSWORD=dev pgvector/pgvector:1.0.0-pg16` |
 | Python 3.12 and uv | Chapter 45 and Part VI | `brew install python@3.12 uv` |
-| A free GPU (Google Colab) | Chapters 45, 52 and 53 | Nothing to install; open [colab.research.google.com](https://colab.research.google.com) |
+| A free GPU notebook (Kaggle or Google Colab) | Chapter 45, and Chapters 52 and 53 when a run is too slow on the Mac | Nothing to install: a free [Kaggle](https://www.kaggle.com) account, or [Colab](https://colab.research.google.com) |
 
 On Linux, use your package manager's packages of the same names.
 
@@ -143,8 +143,8 @@ This book is the path through the material. The resources below fill in depth. U
 
 | Resource | Role in this book |
 | --- | --- |
-| *Designing Data-Intensive Applications* (Kleppmann) | Part III's companion, also cited in Part IV where it fits. Each chapter explains the ideas itself and cites the pages to read alongside. Chapter and page numbers follow the first edition. |
-| AlgoMaster roadmaps: Backend, Full-Stack, RAG, Generative AI, Machine Learning, Deep Learning | The roadmaps work as checklists. For the lessons themselves, each chapter's Read alongside section links specific lessons from whichever AlgoMaster course fits, from Computer Networks and API Design to Operating Systems, Go and System Design Interviews, plus newsletter articles. |
+| *Designing Data-Intensive Applications* (Kleppmann) | Part III's companion, also cited in Parts IV and V where it fits, and in Chapter 54. Each chapter explains the ideas itself and cites the pages to read alongside. Chapter and page numbers follow the first edition. |
+| AlgoMaster roadmaps: Backend, Full-Stack, RAG, Generative AI, Machine Learning, Deep Learning | The roadmaps work as checklists. For the lessons themselves, each chapter's Read alongside section links specific lessons from whichever AlgoMaster course fits, from Computer Networks and API Design to Operating Systems, Go, System Design Interviews, ML System Design and AI Engineering, plus its animations and newsletter articles. |
 | [Jordan has no life](https://www.youtube.com/@jordanhasnolife5163/playlists) (YouTube) | Free videos by an ex-Google engineer. Systems Design 2.0 covers most of DDIA's topics in 10-minute videos, for Part III. Deep Dives explains one paper or system per video, including all six papers in Chapter 24. Systems Design Questions 3.0 works through interview problems, for Part IV. Each chapter's Read alongside links the videos that fit it. |
 | [Stanford CS329Z, Engineering AI Agents](https://cs329z.stanford.edu/) | The companion for Part V. A Stanford course from fall 2026, with public slides and lecture videos on LLMs, RAG, tool use, agents, memory, evaluation and safety. Each Part V chapter names the lectures to watch. |
 | [roadmap.sh](https://roadmap.sh) Backend, System Design and AI Engineer | Checklists. Tick off topics; don't read them start to finish. |
@@ -157,7 +157,8 @@ This book is the path through the material. The resources below fill in depth. U
 | [A Tour of Go](https://go.dev/tour) | Free. The Go crash course for Chapter 15. |
 | [Gossip Glomers](https://fly.io/dist-sys) | Free distributed systems challenges for the Hard problems of Chapter 19 and the labs of Chapters 22 and 23. |
 | [MIT 6.5840](https://pdos.csail.mit.edu/6.824/) | Free labs, including Raft, for the Chapter 23 stretch goal, and MapReduce, which Chapter 24's reading links. |
-| [Google Machine Learning Crash Course](https://developers.google.com/machine-learning/crash-course) | Free. Google's own ML introduction, for Chapters 49 and 50. |
+| [Google Machine Learning Crash Course](https://developers.google.com/machine-learning/crash-course) | Free. Google's own ML introduction, for Chapters 48, 49 and 51; its Decision Forests and Clustering courses serve Chapter 50. |
 | *Neural Networks: Zero to Hero* (Andrej Karpathy) | Free videos that build neural networks and a small GPT from scratch, for Chapters 51 to 53. |
-| 3Blue1Brown, *Essence of Linear Algebra* and *Neural Networks* | Free visual explanations, for Chapters 48 and 51. |
+| 3Blue1Brown, *Essence of linear algebra* and *Neural Networks* | Free visual explanations, for Chapters 48 and 51 to 53. |
 | [Rules of ML](https://developers.google.com/machine-learning/guides/rules-of-ml) (Martin Zinkevich) | Lessons from running ML in production at Google, for Chapter 54. |
+| [Kaggle](https://www.kaggle.com) | Free GPU notebooks when a Part VI training run is too slow on the Mac (Chapters 52 and 53), and competitions for Part VI's Hard problems, scored on their leaderboards. Its Learn courses are in Go deeper. |
