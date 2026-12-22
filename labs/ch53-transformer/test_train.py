@@ -1,10 +1,12 @@
+import copy
 import math
 
 import numpy as np
 import torch
 
+import train as train_module
 from model import TinyGPT
-from train import Config, estimate_loss, get_batch, train
+from train import Config, estimate_loss, get_batch, train, warmup_cosine
 
 
 def test_get_batch():
@@ -36,7 +38,7 @@ def test_estimate_loss():
     assert all(p.grad is None for p in model.parameters())
 
 
-def test_training_learns_a_short_text():
+def test_training_learns_a_short_text(monkeypatch):
     text = "the cat sat on the mat. " * 40
     chars = sorted(set(text))
     ids = np.array([chars.index(c) for c in text])
@@ -45,9 +47,66 @@ def test_training_learns_a_short_text():
     config = Config(steps=300, batch_size=16, peak_lr=3e-3, final_lr=3e-4, warmup_steps=20, eval_every=100,
                     eval_batches=4)
     lines = []
+    clipped = []
+    real_clip = torch.nn.utils.clip_grad_norm_
+
+    def spy(parameters, max_norm, *args, **kwargs):
+        clipped.append(max_norm)
+        return real_clip(parameters, max_norm, *args, **kwargs)
+
+    rates = []
+    real_make = train_module.make_optimizer
+
+    def recording_optimizer(model, config):
+        optimizer = real_make(model, config)
+        real_step = optimizer.step
+
+        def step(*args, **kwargs):
+            rates.append([group["lr"] for group in optimizer.param_groups])
+            return real_step(*args, **kwargs)
+
+        optimizer.step = step
+        return optimizer
+
+    monkeypatch.setattr(train_module, "make_optimizer", recording_optimizer)
+    monkeypatch.setattr(torch.nn.utils, "clip_grad_norm_", spy)
     history = train(model, ids, ids, config, log=lines.append)
+    monkeypatch.undo()
+    assert clipped == [config.clip] * 300, "clip the gradients' norm to config.clip at every step"
+    expected = [warmup_cosine(s, 300, 20, 3e-3, 3e-4) for s in range(300)]
+    assert len(rates) == 300 and all(math.isclose(lr, want, rel_tol=1e-9, abs_tol=1e-12)
+                                     for r, want in zip(rates, expected) for lr in r), (
+        "before each step, set every group's lr to warmup_cosine(step, ...)")
     assert [h["step"] for h in history] == [100, 200, 300]
     assert len(lines) == 3
     assert history[0]["lr"] < config.peak_lr and math.isclose(history[-1]["lr"], 3e-4, rel_tol=0.01), (
         "the rate follows warmup_cosine, ending near final_lr")
     assert history[-1]["val_loss"] < 0.2, f"a repeated sentence should be easy to learn: got {history[-1]['val_loss']:.3f}"
+
+
+def test_each_step_starts_from_fresh_gradients(monkeypatch):
+    ids = np.arange(64) % 7
+    batch = get_batch(ids, 8, 4, np.random.default_rng(5))
+    monkeypatch.setattr(train_module, "get_batch", lambda *args: batch)
+    # a rate of 0 keeps the weights still; a clip too large to act keeps summed gradients visible
+    still = Config(steps=3, batch_size=4, peak_lr=0.0, final_lr=0.0, warmup_steps=1, eval_every=3, eval_batches=1,
+                   clip=1e9)
+    torch.manual_seed(4)
+    model = TinyGPT(vocab_size=7, block_size=8, n_layer=1, n_head=2, n_embd=16)
+    train(model, ids, ids, still, log=lambda line: None)
+    left = [p.grad.clone() for p in model.parameters()]
+    model.zero_grad()
+    model.train()
+    model(*batch)[1].backward()
+    torch.nn.utils.clip_grad_norm_(model.parameters(), still.clip)
+    assert all(torch.allclose(a, p.grad) for a, p in zip(left, model.parameters())), (
+        "at a rate of 0 on one batch, the last step's gradients are that batch's: zero them before each backward")
+    torch.manual_seed(4)
+    noisy = TinyGPT(vocab_size=7, block_size=8, n_layer=1, n_head=2, n_embd=16, dropout=0.5)
+    twin = copy.deepcopy(noisy)
+    torch.manual_seed(11)
+    train(noisy, ids, ids, still, log=lambda line: None)
+    torch.manual_seed(12)
+    train(twin, ids, ids, still, log=lambda line: None)
+    assert all(torch.equal(a.grad, b.grad) for a, b in zip(noisy.parameters(), twin.parameters())), (
+        "train seeds torch with config.seed, so dropout draws the same masks whatever ran before")

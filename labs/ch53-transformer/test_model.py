@@ -21,6 +21,11 @@ def test_block_adds_to_its_input():
     torch.manual_seed(0)
     fresh = Block(16, 4)
     assert not torch.allclose(fresh(x), x)
+    with torch.no_grad():
+        mid = x + fresh.attn(fresh.ln1(x))
+        expected = mid + fresh.mlp(fresh.ln2(mid))
+    assert torch.allclose(fresh(x), expected, atol=1e-6), (
+        "x + attn(ln1(x)), then that + mlp(ln2(that)): each part normalizes its own input")
 
 
 def test_attention_layer_matches_numpy_reference():
@@ -53,6 +58,12 @@ def test_the_model():
         b, _ = model(changed)
     assert torch.allclose(a[0, :6], b[0, :6], atol=1e-6), "logits at positions 0 to 5 can't see tokens 6 to 9"
     assert not torch.allclose(a[0, 6:], b[0, 6:])
+    with torch.no_grad():
+        h = model.tok(idx) + model.pos(torch.arange(10))
+        for block in model.blocks:
+            h = block(h)
+        assert torch.allclose(a, model.head(model.ln_f(h)), atol=1e-6), (
+            "token embeddings plus position vectors, the blocks, the final layer norm, then the output layer")
     with pytest.raises(ValueError):
         model(torch.zeros(1, 17, dtype=torch.long))
 
