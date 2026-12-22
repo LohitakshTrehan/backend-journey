@@ -35,6 +35,14 @@ def test_split_keeps_every_copy_on_one_side():
     for i in valid:
         b = bucket(normalize(texts[i]), 1)
         assert 0.6 <= b < 0.8, "validation is the bucket range [0.6, 0.8)"
+    variants = [v for i in range(40) for v in (f"Call me {i} NOW", f"call me {i}  now", f" CALL ME {i}\tnow ")]
+    sides = split_by_text(variants, seed=1)
+    for i in range(40):
+        where = [next(n for n, part in enumerate(sides) if 3 * i + j in part) for j in range(3)]
+        assert len(set(where)) == 1, f"{variants[3 * i]!r} and its copies in other case and spacing split up: {where}"
+    train, valid, test = split_by_text(texts, seed=1, shares=(0.5, 0.3, 0.2))
+    for part, low, high in ((train, 0.0, 0.5), (valid, 0.5, 0.8), (test, 0.8, 1.0)):
+        assert all(low <= bucket(normalize(texts[i]), 1) < high for i in part), "shares sets the bucket ranges"
 
 
 def test_split_is_stable_as_data_grows():
@@ -64,4 +72,11 @@ def test_group_folds():
     for f, (_, valid) in enumerate(folds):
         assert all(fold_of[normalize(texts[i])] == f for i in valid), (
             "distinct keys in order of first appearance, one permutation, key at shuffled position i in fold i % k"
+        )
+    variants = [v for i in range(30) for v in (f"Call me {i} NOW", f"call me {i}  now", f" CALL ME {i}\tnow ")]
+    three = group_folds(variants, k=3, seed=1)
+    assert len(three) == 3, "k sets the number of folds"
+    for _, valid in three:
+        assert len(valid) % 3 == 0 and all(set(range(3 * (i // 3), 3 * (i // 3) + 3)) <= set(valid) for i in valid), (
+            "copies in other case and spacing share a fold"
         )

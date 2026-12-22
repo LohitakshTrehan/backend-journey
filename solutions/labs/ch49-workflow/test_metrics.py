@@ -18,6 +18,9 @@ def test_confusion_and_rates_match_scikit_learn():
     assert precision_recall_f1(np.array([1, 0, 1]), np.array([0, 0, 0])) == (0.0, 0.0, 0.0), (
         "no message called spam: precision has no denominator, and is 0.0"
     )
+    assert precision_recall_f1(np.array([0, 0]), np.array([0, 1])) == (0.0, 0.0, 0.0), (
+        "no spam at all: recall has no denominator, and is 0.0 too"
+    )
     assert confusion([1, 0, 1, 0], [True, True, False, False]) == (1, 1, 1, 1), "lists and booleans work too"
 
 

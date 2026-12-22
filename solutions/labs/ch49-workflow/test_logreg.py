@@ -44,6 +44,8 @@ def test_log_loss_is_stable():
     with np.errstate(over="raise", invalid="raise", divide="raise"):
         assert np.isclose(log_loss(np.array([1.0]), np.array([-1000.0])), 1000.0), "confidently wrong costs 1000, not inf"
         assert np.isclose(log_loss(np.array([0.0]), np.array([-1000.0])), 0.0)
+        assert np.isclose(log_loss(np.array([0.0]), np.array([1000.0])), 1000.0), "and the other way round"
+        assert np.isclose(log_loss(np.array([1.0]), np.array([1000.0])), 0.0)
 
 
 def test_gradient_matches_the_numeric_one_on_dense_and_sparse_rows():
@@ -73,3 +75,12 @@ def test_fit_matches_scikit_learn():
         f"weights {model.w}, {model.b} should match scikit-learn's {theirs.coef_[0]}, {theirs.intercept_[0]}"
     )
     assert np.allclose(predict_proba(X, model), theirs.predict_proba(X)[:, 1], atol=1e-4)
+    assert np.isclose(model.losses[-1], logreg_grad(X, y, model.w, model.b, lam)[0]), (
+        "the last loss is the one after the final step, at the weights returned"
+    )
+    one = fit_logreg(X, y, lam=lam, lr=0.5, epochs=1)
+    _, dw, db = logreg_grad(X, y, np.zeros(4), 0.0, lam)
+    assert np.allclose(one.w, -0.5 * dw) and np.isclose(one.b, -0.5 * db), "one step of size lr from zeros"
+    assert len(one.losses) == 2 and np.isclose(one.losses[1], logreg_grad(X, y, one.w, one.b, lam)[0]), (
+        "losses[1] is the loss after the first step"
+    )
