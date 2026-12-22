@@ -361,7 +361,7 @@ No. The gap is fixed overhead per operation, and threads that don't pay for them
 
 <details><summary>Answer</summary>
 
-Adam scales each weight's step by its own gradient history, so weights with small, steady gradients still move. In the sandbox, on the 64-64-10 network, SGD at 0.1 first reached 95% at epoch 5 and ended at 97.7%; Adam at 0.001 took until epoch 8 and ended at 97.2%; Adam at 0.01 reached it at epoch 2 and ended at 98.0%. Adam's default rate, 0.001, is often too cautious for a small network; a short sweep of learning rates matters with any optimizer.
+Adam scales each weight's step by its own gradient history, so weights with small, steady gradients still move. In the sandbox, on the 64-64-10 network, SGD at 0.1 first reached 95% at epoch 5 and ended at 97.7%; Adam at 0.001 took until epoch 8 and ended at 97.2%; Adam at 0.01 reached it at epoch 2 and ended at 98.0%. SGD's epoch 4 got 377 of 397 right, 94.96%, which prints as 0.950 at three decimals: compare counts, not rounded shares. Adam's default rate, 0.001, is often too cautious for a small network; a short sweep of learning rates matters with any optimizer.
 
 </details>
 
