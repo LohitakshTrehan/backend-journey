@@ -7,7 +7,7 @@ It ends with a recommender you trained, answering from a small Python service, w
 | Chapter | Estimated hours | Weeks |
 | --- | --- | --- |
 | [48 · Just enough math for ML](48-just-enough-math-for-ml.md) | 12–16 | 61–62 |
-| 49 · The ML workflow | 12–16 | 63–64 |
+| [49 · The ML workflow](49-the-ml-workflow.md) | 12–16 | 63–64 |
 | 50 · Classic models | 12–16 | 65–66 |
 | 51 · Neural networks from scratch | 12–16 | 67–68 |
 | 52 · Deep learning with PyTorch | 12–16 | 69–70 |
