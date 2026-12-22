@@ -215,7 +215,9 @@ def serving(stage_now, path):
     pipeline.save(stage, ranker, rows, path / "artifacts", "experiment")
     users, items = replay(data, t_test)
     db = path / "store.db"
-    store.rebuild(db, data, users, items, t_test)
+    for p in (db, db.with_name("store.db-wal"), db.with_name("store.db-shm")):
+        p.unlink(missing_ok=True)  # a fresh store: rebuild would keep the last run's ratings and requests
+    store.create(db, data, users, items, t_test).close()
     clock = {"now": t_test}
     app = create_app(load_artifacts(path / "artifacts"), db, clock=lambda: clock["now"])
     port = free_port()
@@ -293,17 +295,21 @@ def drift():
     rows = []
     young = set(np.flatnonzero(data.age < 25).tolist())
     test = window(data, start=t_test)
-    for name, users in [("Test-window users, in order", test.user.tolist()[::10]),
-                        ("Only users under 25", [u for u in test.user.tolist()[::10] if u in young] * 2)]:
+    requests = list(zip(test.user.tolist(), test.time.tolist()))[::10]
+    for name, chosen in [("Test-window users, in order", requests),
+                         ("Only users under 25", [(u, t) for u, t in requests if u in young] * 2)]:
         server, thread, url, clock, db = serving(t_test, path)
         with httpx2.Client(base_url=url, timeout=10) as client:
-            for u in users:
+            for u, t in chosen:
+                clock["now"] = t  # each request at its rating's own time, as serve's are
                 client.get(f"/recommendations/{u}")
             report = client.get("/drift").json()
         server.should_exit = True
         thread.join(10)
         for feature, r in report.items():
             rows.append([name, feature, r["n"], f"{r['psi']:.3f}", r["status"]])
+    print("Every 10th rating of the test window asks for recommendations at that rating's time, from a store frozen "
+          "at the cutoff.\n")
     table(["Traffic", "Feature", "Requests", "PSI", "Status"], rows)
 
 

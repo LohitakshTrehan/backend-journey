@@ -2,7 +2,7 @@ import math
 
 import numpy as np
 
-from drift import proportions, psi, quantile_edges, report
+from drift import proportions, psi, quantile_edges, report, status
 
 
 def test_proportions():
@@ -11,6 +11,11 @@ def test_proportions():
     assert got.tolist() == [1 / 8, 2 / 8, 2 / 8, 2 / 8, 1 / 8], "a value on an edge goes to the bin above; nan last"
     assert proportions([], edges).tolist() == [0, 0, 0, 0, 0]
     assert math.isclose(proportions(np.arange(100.0), quantile_edges(np.arange(100.0))).sum(), 1)
+    values = [math.nan] * 7 + list(range(1, 101))
+    assert quantile_edges(values).tolist() == np.quantile(np.arange(1.0, 101.0), np.arange(1, 10) / 10).tolist(), (
+        "the edges are the deciles of the values that aren't missing: nine inner edges")
+    assert quantile_edges([5.0] * 50 + [6.0] * 50).tolist() == [5.0, 5.5, 6.0], "repeated edges once each"
+    assert quantile_edges([math.nan, math.nan]).tolist() == []
 
 
 def test_psi():
@@ -33,4 +38,7 @@ def test_report_flags_a_shift():
     missing = report(reference, {"x": [math.nan] * 300 + rng.normal(0, 1, 700).tolist()})["x"]
     assert same["status"] == "ok" and moved["status"] == "act", (same, moved)
     assert missing["status"] == "act", "a surge of missing values (new users) is drift too"
-    assert report(reference, {})["x"]["status"] == "no data"
+    empty = report(reference, {})["x"]
+    assert empty == {"psi": None, "status": "no data", "n": 0}, "no data: psi is None (JSON has no nan), not nan"
+    assert [status(v) for v in (0.0999, 0.1, 0.2, 0.2499, 0.25)] == ["ok", "watch", "watch", "watch", "act"]
+

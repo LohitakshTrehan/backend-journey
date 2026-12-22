@@ -2,6 +2,7 @@
 
 import dataclasses
 import math
+import os
 import pathlib
 import time
 
@@ -53,7 +54,8 @@ def epoch_seed(seed, epoch):
 
 
 def train_epoch(model, loader, optimizer, scheduler, device, config, generator):
-    """One pass over loader: returns (mean loss, accuracy) over the training images it saw.
+    """One pass over loader: returns (mean loss, accuracy), two Python floats, over the training
+    images it saw.
 
     Put the model in training mode. For each batch of uint8 images and labels: move both to device;
     if config.augment, apply data.augment with generator and config.padding; normalize with
@@ -66,7 +68,8 @@ def train_epoch(model, loader, optimizer, scheduler, device, config, generator):
 
 
 def evaluate(model, loader, device, config):
-    """(mean loss, accuracy) over every image in loader, with no augmentation and no gradients.
+    """(mean loss, accuracy), two Python floats, over every image in loader, with no augmentation
+    and no gradients.
 
     Use evaluation mode (model.eval()), so batch norm uses its running statistics and dropout is off,
     and torch.no_grad(). Put the model back in the mode it was in before, so a caller in the middle
@@ -109,14 +112,41 @@ class EarlyStopping:
         raise NotImplementedError("load_state_dict: not written yet (Step 6)")
 
 
+def write_atomically(path, obj):
+    """torch.save(obj) to path, so that a crash or a power cut partway leaves the old file whole.
+    Complete.
+
+    Write a temporary file beside path, flush it and fsync it to the disk, rename it over path, then
+    fsync the folder, so the rename itself survives a power cut too (Chapter 37's writeAtomically
+    does the same). A rename alone is atomic if the process dies, but after a power cut the new name
+    could point at data that never reached the disk. A failed write removes its temporary file.
+    """
+    path = pathlib.Path(path)
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        with open(tmp, "wb") as f:
+            torch.save(obj, f)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    folder = os.open(path.parent, os.O_RDONLY)
+    try:
+        os.fsync(folder)
+    finally:
+        os.close(folder)
+
+
 def save_checkpoint(path, model, optimizer, scheduler, stopper, epoch, history, config):
     """Saves everything a run needs to continue exactly, with torch.save, to path.
 
     One dict: "model", "optimizer", "scheduler" and "stopper" (each object's state_dict()), "epoch"
     (the last epoch finished), "history" and "config" (dataclasses.asdict(config)). Only tensors,
     numbers, strings, lists and dicts, so load_checkpoint can use torch.load's weights_only=True.
-    Write to a temporary file beside path, then rename it over path, so a crash mid-write leaves
-    the previous checkpoint whole (Chapter 37's atomic output files).
+    Save it with write_atomically(path, state), so a crash or a power cut mid-write leaves the
+    previous checkpoint whole.
     """
     raise NotImplementedError("save_checkpoint: not written yet (Step 6)")
 
@@ -136,9 +166,11 @@ def fit(model, train, val, config, checkpoint_dir, device="cpu", resume=False, l
     weight_decay), then the scheduler (make_scheduler over config.epochs * batches_per_epoch steps,
     with config.warmup_epochs * batches_per_epoch of warmup, rounded down), where batches_per_epoch =
     len(train labels) // config.batch_size, since training drops the last partial batch; then
-    EarlyStopping(config.patience). With resume, and checkpoint_dir/last.pt there, load it, log
+    EarlyStopping(config.patience). With resume, and checkpoint_dir/last.pt there: if its "config"
+    differs from dataclasses.asdict(config), raise ValueError naming the fields that differ (a
+    resume continues the same run; a changed one would mix two schedules); otherwise load it, log
     `resumed after epoch N` (N the epoch it saved), and continue after that epoch; a run that had
-    already stopped early trains no more.
+    already stopped early trains no more. With resume and no last.pt, start from epoch 1.
 
     For each epoch e, counting from 1: seed = epoch_seed(config.seed, e); call torch.manual_seed(seed)
     (dropout draws from torch's global state); make the training loader with make_loader(...,
@@ -146,9 +178,8 @@ def fit(model, train, val, config, checkpoint_dir, device="cpu", resume=False, l
     augmentation; run train_epoch; then evaluate(model, val loader, device, config), whose loader
     isn't shuffled. Append {"epoch", "lr" (the rate after the epoch), "train_loss", "train_acc",
     "val_loss", "val_acc", "seconds"} to the history, and log a line. If the stopper calls it a new
-    best, save the model's state_dict to checkpoint_dir/best.pt, atomically as save_checkpoint does
-    (a temporary file beside it, then a rename); then save_checkpoint to checkpoint_dir/last.pt; then
-    stop early if stopper.should_stop.
+    best, save the model's state_dict to checkpoint_dir/best.pt with write_atomically; then
+    save_checkpoint to checkpoint_dir/last.pt; then stop early if stopper.should_stop.
 
     At the end, load best.pt's weights into the model, so it holds the epoch with the lowest
     validation loss, not the last one. If the stopper has no best (its best is still infinite: every

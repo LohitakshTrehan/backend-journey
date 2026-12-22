@@ -103,3 +103,4 @@ def test_generate_uses_the_cache_and_evaluation_mode():
     noisy = TinyGPT(vocab_size=40, block_size=24, n_layer=2, n_head=2, n_embd=16, dropout=0.5).double().train()
     assert generate(noisy, [1, 2], 12, temperature=0) == generate(noisy, [1, 2], 12, temperature=0), (
         "generate in evaluation mode: dropout off, so greedy decoding is repeatable")
+    assert noisy.training, "generate puts the model back in the mode it was in, as estimate_loss does"

@@ -14,6 +14,8 @@ import math
 import os
 import pathlib
 import pickle
+import secrets
+import shutil
 
 import numpy as np
 import torch
@@ -152,28 +154,61 @@ def replace_file(target, write):
         building.unlink(missing_ok=True)
 
 
+def sync_folder(folder):
+    """Syncs a folder's entries (its renames and new files) to disk."""
+    fd = os.open(folder, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def save(stage, ranker, ranker_rows, path, version, settings=SETTINGS):
-    """Writes the serving artifacts to path: the factors, the towers, the features, the ranker and
-    the drift reference, each through replace_file, and meta.json last."""
+    """Writes a new set of serving artifacts under path, then switches to it; returns its folder's
+    name.
+
+    The factors, the towers, the features, the ranker, the drift reference and meta.json go into a
+    new folder, path/<version>-<8 random hex digits>, which nothing writes again. Only when every
+    file is on disk does path/current, replaced through replace_file, name the new folder:
+    serve.load_artifacts reads current first. A save that fails partway leaves current naming the
+    last whole set, so nothing ever loads half of one; and the earlier sets stay, so switching back
+    is rewriting current (switch_to)."""
     path = pathlib.Path(path)
     path.mkdir(parents=True, exist_ok=True)
+    name = f"{version}-{secrets.token_hex(4)}"
+    folder = path / name
     user_first = np.unique(ranker_rows[2], return_index=True)[1]
     ref = reference(ranker_rows[0][user_first])
     meta = {"version": version, "trained_until": stage.now, "features": FEATURES, "candidates": settings["candidates"]}
     users = np.array(sorted(stage.mf_users))
     towers = {"state": stage.towers.state_dict(), "n_users": stage.data.n_users, "n_items": stage.data.n_items,
               "known_items": sorted(stage.known_items)}
-    replace_file(path / "mf.npz", lambda f: np.savez(f, P=stage.mf.P, Q=stage.mf.Q, b=stage.mf.b, users=users))
-    replace_file(path / "towers.pt", lambda f: torch.save(towers, f))
-    replace_file(path / "features.npz", lambda f: np.savez(f, ufeat=stage.ufeat, ifeat=stage.ifeat))
-    replace_file(path / "ranker.pkl", lambda f: pickle.dump(ranker, f))
-    replace_file(path / "reference.json", lambda f: f.write(json.dumps(ref).encode()))
-    replace_file(path / "meta.json", lambda f: f.write(json.dumps(meta).encode()))
-    folder = os.open(path, os.O_RDONLY)
+    folder.mkdir()
     try:
-        os.fsync(folder)  # the renames themselves, on disk
-    finally:
-        os.close(folder)
+        replace_file(folder / "mf.npz", lambda f: np.savez(f, P=stage.mf.P, Q=stage.mf.Q, b=stage.mf.b, users=users))
+        replace_file(folder / "towers.pt", lambda f: torch.save(towers, f))
+        replace_file(folder / "features.npz", lambda f: np.savez(f, ufeat=stage.ufeat, ifeat=stage.ifeat))
+        replace_file(folder / "ranker.pkl", lambda f: pickle.dump(ranker, f))
+        replace_file(folder / "reference.json", lambda f: f.write(json.dumps(ref).encode()))
+        replace_file(folder / "meta.json", lambda f: f.write(json.dumps(meta).encode()))
+        sync_folder(folder)  # the files' names, on disk
+        sync_folder(path)  # the new folder's name
+    except BaseException:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
+    switch_to(path, name)
+    return name
+
+
+def switch_to(path, name):
+    """Points path/current at the saved set name, atomically: a rollback is switch_to an older one.
+    A service loads its artifacts when it starts, so it serves the switched set from its next
+    start."""
+    path = pathlib.Path(path)
+    if not (path / name / "meta.json").is_file():
+        raise FileNotFoundError(f"no saved set {name} in {path}")
+    replace_file(path / "current", lambda f: f.write(name.encode()))
+    sync_folder(path)
 
 
 if __name__ == "__main__":
@@ -185,7 +220,7 @@ if __name__ == "__main__":
     t_label, t_test = cutoff(data.time, 0.6), cutoff(data.time, 0.8)
     ranker, rows = train_ranker(data, t_label, t_test)
     stage = fit_stage(data, t_test)
-    save(stage, ranker, rows, LAB / "artifacts", "movielens-" + str(t_test))
+    name = save(stage, ranker, rows, LAB / "artifacts", "movielens-" + str(t_test))
     db = LAB / "store.db"
     store.rebuild(db, data, stage.user_states, stage.item_states, t_test)
-    print(f"saved {LAB / 'artifacts'} and {db}: models and features as of {t_test}")
+    print(f"saved {LAB / 'artifacts' / name} and {db}: models and features as of {t_test}")

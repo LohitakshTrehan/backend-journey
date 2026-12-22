@@ -5,12 +5,25 @@ import time
 import numpy as np
 import torch
 
+import data
 import train as train_module
 from model import TinyGPT
-from train import Config, estimate_loss, get_batch, train, warmup_cosine
+from train import Config, estimate_loss, get_batch, make_optimizer, train, warmup_cosine
 
 
-def test_get_batch():
+def test_get_batch(tmp_path):
+    names = ["01-a.md", "04-b.md", "12-c.md", "21-d.md", "33-e.md", "44-f.md", "50-g.md", "53-h.md", "ERRATA.md"]
+    for name in names:
+        (tmp_path / name).write_text(f"text of {name}\n", encoding="utf-8")
+    docs = data.read_book(tmp_path)
+    assert [p for p, _ in docs] == names[:-1], "every chapter but ERRATA, sorted by path"
+    train_text, val_text = data.split_documents(docs)
+    for name in names[1:7]:
+        assert f"text of {name}" in val_text and f"text of {name}" not in train_text, f"{name} is held out"
+    for name in ("01-a.md", "53-h.md"):
+        assert f"text of {name}" in train_text and f"text of {name}" not in val_text, f"{name} trains"
+    tok = data.CharTokenizer(train_text)
+    assert tok.encode("é") == [0] and tok.decode(tok.encode("text")) == "text", "id 0 for a character never seen"
     ids = np.arange(100, 140)
     x, y = get_batch(ids, 8, 500, np.random.default_rng(0))
     assert x.shape == y.shape == (500, 8) and x.dtype == torch.long
@@ -43,6 +56,11 @@ def test_estimate_loss():
     assert math.isclose(a, manual, rel_tol=1e-6), "the mean over batches from np.random.default_rng(seed)"
     assert estimate_loss(model, ids, 4, 5) == a and not model.training, "a model in evaluation mode stays in it"
     assert all(p.grad is None for p in model.parameters())
+    wide = TinyGPT(vocab_size=20, block_size=16, n_layer=1, n_head=2, n_embd=16).eval()
+    rng = np.random.default_rng(0)
+    with torch.no_grad():
+        manual = np.mean([wide(*get_batch(ids, 16, 4, rng))[1].item() for _ in range(5)])
+    assert math.isclose(estimate_loss(wide, ids, 4, 5), manual, rel_tol=1e-6), "windows of model.block_size tokens"
 
 
 def recording_steps(monkeypatch):
@@ -81,11 +99,20 @@ def test_training_learns_a_short_text(monkeypatch):
     history = train(model, ids, val_ids, config, log=lines.append)
     elapsed = time.perf_counter() - began
     monkeypatch.undo()
+    groups = make_optimizer(TinyGPT(30, block_size=16, n_layer=1, n_head=2, n_embd=16), Config()).param_groups
+    decayed = [p for g in groups if g["weight_decay"] == 0.1 for p in g["params"]]
+    kept = [p for g in groups if g["weight_decay"] == 0.0 for p in g["params"]]
+    assert decayed and kept and all(p.ndim >= 2 for p in decayed) and all(p.ndim < 2 for p in kept), (
+        "weight decay on the matrices only")
+    assert warmup_cosine(0, 5000, 100, 1e-3, 1e-4) == 1e-5 and warmup_cosine(99, 5000, 100, 1e-3, 1e-4) == 1e-3
+    assert math.isclose(warmup_cosine(2550, 5000, 100, 1e-3, 1e-4), 5.5e-4) and warmup_cosine(5000, 5000, 100, 1e-3, 1e-4) == 1e-4
     expected = [warmup_cosine(s, 300, 20, 3e-3, 3e-4) for s in range(300)]
     assert len(steps) == 300 and all(math.isclose(lr, want, rel_tol=1e-9, abs_tol=1e-12)
                                      for (rates, _), want in zip(steps, expected) for lr in rates), (
-        "before each step, set every group's lr to warmup_cosine(step, ...)")
-    assert all(norm <= config.clip * (1 + 1e-5) for _, norm in steps), "clip the gradients' total norm before each step"
+        "build the optimizer with make_optimizer, and before each step set every group's lr to "
+        "warmup_cosine(step, ...)")
+    assert all(norm <= config.clip * (1 + 1e-5) for _, norm in steps), (
+        "clip the gradients' total norm before each step (the test watches the optimizer make_optimizer builds)")
     assert [h["step"] for h in history] == [120, 240, 300], "a row every eval_every steps, and one after the last"
     assert len(lines) == 3
     assert 0 < history[0]["seconds"] < history[1]["seconds"] < history[2]["seconds"] <= elapsed, (
@@ -117,7 +144,8 @@ def test_each_step_starts_from_fresh_gradients(monkeypatch):
     tight = copy.deepcopy(base).eval()
     train(tight, mixed, mixed, Config(peak_lr=1e-3, final_lr=1e-4, clip=1e-3, **quick), log=lambda line: None)
     assert len(steps) == 3 and all(norm <= 1e-3 * (1 + 1e-5) for _, norm in steps), (
-        "clip before optimizer.step, so every step sees a total norm of at most config.clip")
+        "build the optimizer with make_optimizer, and clip before optimizer.step, so every step sees a total norm "
+        "of at most config.clip")
     assert tight.training, "train puts the model in training mode, whatever mode it came in"
     monkeypatch.undo()
     ids = np.arange(64) % 7

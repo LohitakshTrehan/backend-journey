@@ -42,6 +42,8 @@ def test_apply_rating():
     assert (user.count, user.rating_sum, user.last_time) == (2, 6, 2000)
     assert user.genre_counts[:4] == [0, 2, 0, 1]
     assert (item.count, item.rating_sum) == (1, 4)
+    apply_rating(user, ItemState(1990, [0] * 19), 3, 1500)  # it arrived late
+    assert (user.count, user.last_time) == (3, 2000), "a late rating counts, but last_time stays the latest"
 
 
 def test_pair_features(monkeypatch):
@@ -68,3 +70,5 @@ def test_pair_features(monkeypatch):
         monkeypatch.undo()
         time.tzset()
     assert late[FEATURES.index("item_age_years")] == 3, "the year of now in UTC, whatever the machine's time zone"
+    new_year = pair_features(user, ItemState(1990, [0] * 19), 915_150_600, 0.5, 0.25)  # 1999-01-01 00:30 UTC
+    assert new_year[FEATURES.index("item_age_years")] == 9, "the calendar year of now, not days over 365.25"

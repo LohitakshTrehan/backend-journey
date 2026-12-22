@@ -43,8 +43,9 @@ class ItemState:
 
 def apply_rating(user, item, rating, time):
     """Records one rating in both states, in place: the user's and the movie's count and rating sum
-    grow, the user's last_time becomes time, and each of the movie's genres adds 1 to the user's
-    genre_counts. Ratings must arrive in time order."""
+    grow, the user's last_time becomes the later of last_time and time (a rating can arrive late,
+    and the latest one still counts), and each of the movie's genres adds 1 to the user's
+    genre_counts. Every result is the same in any order of arrival, so a stream matches a replay."""
     raise NotImplementedError("apply_rating: not written yet (Step 4)")
 
 

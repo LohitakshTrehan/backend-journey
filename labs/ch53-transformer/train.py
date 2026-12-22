@@ -25,10 +25,13 @@ class Config:
 
 
 def warmup_cosine(step, total_steps, warmup_steps, peak_lr, final_lr=0.0):
-    """Chapter 52's schedule, copied: a linear warmup, then a cosine decay to final_lr. Complete."""
+    """Chapter 52's schedule, copied: a linear warmup, then a cosine decay to final_lr. Raises
+    ValueError unless 0 <= warmup_steps < total_steps. Complete."""
+    if not 0 <= warmup_steps < total_steps:
+        raise ValueError(f"need 0 <= warmup_steps < total_steps, got {warmup_steps} and {total_steps}")
     if step < warmup_steps:
         return peak_lr * (step + 1) / warmup_steps
-    progress = min(1.0, (step - warmup_steps) / max(1, total_steps - warmup_steps))
+    progress = min(1.0, (step - warmup_steps) / (total_steps - warmup_steps))
     return final_lr + (peak_lr - final_lr) * (1 + math.cos(math.pi * progress)) / 2
 
 
@@ -43,8 +46,8 @@ def get_batch(ids, block_size, batch_size, rng):
 
 
 def estimate_loss(model, ids, batch_size, batches, seed=0):
-    """The mean loss over `batches` batches of windows drawn by get_batch from
-    np.random.default_rng(seed), in evaluation mode and without gradients; the model goes back to
+    """The mean loss over `batches` batches of windows of model.block_size tokens, drawn by get_batch
+    from np.random.default_rng(seed), in evaluation mode and without gradients; the model goes back to
     the mode it was in. Fixed draws make two estimates of the same model the same."""
     raise NotImplementedError("estimate_loss: not written yet (Step 4)")
 
@@ -62,12 +65,14 @@ def make_optimizer(model, config):
 def train(model, train_ids, val_ids, config, device="cpu", log=print):
     """Trains for config.steps steps; returns the history, a list of dicts.
 
-    torch.manual_seed(config.seed), and draw batches from np.random.default_rng(config.seed). Each
-    step: set every group's lr to warmup_cosine(step, config.steps, config.warmup_steps,
-    config.peak_lr, config.final_lr); get a batch; compute the loss; zero the gradients;
-    backpropagate; clip the gradients' total norm to config.clip with
-    torch.nn.utils.clip_grad_norm_; step. After the steps that are multiples of config.eval_every,
-    and after the last, append {"step" (steps done), "lr", "train_loss", "val_loss", "seconds"},
-    with both losses from estimate_loss (config.batch_size, config.eval_batches), and log a line.
+    Move the model to device and put it in training mode; build the optimizer with
+    make_optimizer(model, config); torch.manual_seed(config.seed), and draw batches from
+    np.random.default_rng(config.seed), moving each to device. Each step: set every group's lr to
+    warmup_cosine(step, config.steps, config.warmup_steps, config.peak_lr, config.final_lr); get a
+    batch; compute the loss; zero the gradients; backpropagate; clip the gradients' total norm to
+    config.clip with torch.nn.utils.clip_grad_norm_; step. After the steps that are multiples of
+    config.eval_every, and after the last, append {"step" (steps done), "lr", "train_loss",
+    "val_loss", "seconds"}, with both losses from estimate_loss (config.batch_size,
+    config.eval_batches), and log a line.
     """
     raise NotImplementedError("train: not written yet (Step 4)")

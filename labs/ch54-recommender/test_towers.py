@@ -4,6 +4,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
+import towers
 from conftest import made_up
 from metrics import score
 from split import recommend_popular, seen, top_k, truth, window
@@ -37,6 +38,7 @@ def test_tower_vectors():
     assert uf.shape == (data.n_users + 1, 29) and itf.shape == (data.n_items + 1, 29)
     assert np.all(uf[1:, :7].sum(1) == 1) and np.all(uf[1:, 8:].sum(1) == 1), "one age band, one occupation"
     assert np.all(itf[1:, 19:].sum(1) == 1), "one year band"
+    assert np.array_equal(uf[:, 7], data.female.astype(np.float32)) and uf[1:, 7].any()
     torch.manual_seed(0)
     model = TwoTower(5, 6, user_dim=3, item_dim=2, dim=8)
     feats = torch.tensor([[1.0, 0, 0], [0, 1.0, 0]])
@@ -64,16 +66,48 @@ def test_tower_vectors():
         "order, then F.normalize along the last axis")
 
 
-def test_towers_score_users_they_never_saw():
+def test_towers_score_users_they_never_saw(monkeypatch):
     data, _, t_test = made_up()
     train, test = window(data, end=t_test), window(data, start=t_test)
     uf, itf = user_features(data), item_features(data)
+    calls, ids = [], {"user": [], "item": []}
+    real = {"loss": towers.in_batch_loss, "user": TwoTower.user_vectors, "item": TwoTower.item_vectors}
+
+    def loss(u, v, item_ids, temperature, log_q=None):
+        calls.append((temperature, log_q))
+        return real["loss"](u, v, item_ids, temperature, log_q)
+
+    def spy(kind):
+        def vectors(self, i, feats):
+            ids[kind].append(i.clone())
+            return real[kind](self, i, feats)
+        return vectors
+
+    monkeypatch.setattr(towers, "in_batch_loss", loss)
+    monkeypatch.setattr(TwoTower, "user_vectors", spy("user"))
+    monkeypatch.setattr(TwoTower, "item_vectors", spy("item"))
     model, history = fit_towers(train, uf, itf, data.n_users, data.n_items, epochs=8, seed=0)
+    monkeypatch.undo()
     assert history[-1] < history[0]
+    share = np.bincount(train.item, minlength=data.n_items + 1) / len(train.item)
+    assert all(t == 0.1 for t, _ in calls) and all(q is not None for _, q in calls)
+    rated = torch.from_numpy(share > 0)
+    assert rated.sum() > 100 and torch.allclose(
+        calls[0][1][rated], torch.log(torch.tensor(share[share > 0], dtype=torch.float32)), atol=1e-5), (
+        "the logQ correction is each movie's log share of the training ratings")
+    for kind in ("user", "item"):
+        dropped = float((torch.cat(ids[kind]) == 0).float().mean())
+        assert 0.08 < dropped < 0.12, f"about a tenth of the {kind} ids become 0 in training, not {dropped:.3f}"
     known = set(train.user.tolist())
     cold = {u: v for u, v in truth(train, test).items() if u not in known}
     users = sorted(cold)
     scores = tower_scores(model, users, known, uf, itf, set(train.item.tolist()))
+    some = int(train.item[0])
+    fewer = tower_scores(model, users[:3], known, uf, itf, set(train.item.tolist()) - {some})
+    with torch.no_grad():
+        uv = model.user_vectors(torch.zeros(3, dtype=torch.long), torch.from_numpy(uf[users[:3]]))
+        unknown = (uv @ model.item_vectors(torch.tensor([0]), torch.from_numpy(itf[some:some + 1])).T)[:, 0]
+    assert np.allclose(fewer[:, some], unknown.numpy(), atol=1e-6), "a movie not in known_items is scored as id 0"
     before = seen(train)
     recs = {u: top_k(scores[k], before.get(u, set()), 10) for k, u in enumerate(users)}
     ours = score(recs, cold)["recall@10"]

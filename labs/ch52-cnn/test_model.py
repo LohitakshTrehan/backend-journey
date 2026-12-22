@@ -1,7 +1,7 @@
 import torch
 from torch import nn
 
-from model import SmallCNN, count_parameters
+from model import SmallCNN, conv_block, count_parameters
 
 
 def test_shapes_and_size():
@@ -17,6 +17,12 @@ def test_shapes_and_size():
     assert all(p.kernel_size in (2, (2, 2)) and p.stride in (2, (2, 2)) and p.padding in (0, (0, 0))
                for p in pools), (
         "each max pool is 2 by 2 with stride 2 and no padding, nn.MaxPool2d(2): it halves the height and the width")
+    kinds = [type(m) for m in model.features]
+    assert kinds == [nn.Sequential, nn.Sequential, nn.MaxPool2d] * 3, (
+        f"self.features: each stage is two conv_blocks, then its pool; got {[k.__name__ for k in kinds]}")
+    block = conv_block(3, 8)
+    assert [type(m) for m in block] == [nn.Conv2d, nn.BatchNorm2d, nn.ReLU] and block[1].momentum == 0.1, (
+        "the complete conv_block: convolution, batch norm (PyTorch's default momentum), then ReLU")
     assert [m.p for m in model.modules() if isinstance(m, nn.Dropout)] == [0.3]
     assert sum(isinstance(m, nn.AdaptiveAvgPool2d) for m in model.modules()) == 1, "each channel's average, not its maximum"
     assert isinstance(model.head, nn.Sequential) and [type(m) for m in model.head] == [

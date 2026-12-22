@@ -6,7 +6,7 @@ import torch.nn.functional as F
 
 import model as model_module
 from attention import sinusoidal_positions
-from model import Block, CausalSelfAttention, TinyGPT
+from model import Block, CausalSelfAttention, KVCache, TinyGPT
 
 
 def test_block_adds_to_its_input():
@@ -72,6 +72,14 @@ def test_the_model():
             "token embeddings plus position vectors, the blocks, the final layer norm, then the output layer")
     with pytest.raises(ValueError):
         model(torch.zeros(1, 17, dtype=torch.long))
+    for positions in ("learned", "sinusoidal"):
+        # the meta device stands in for the Mac's GPU: a mask made on the CPU fails here, as it would on MPS
+        remote = TinyGPT(40, block_size=24, n_layer=2, n_head=2, n_embd=16, positions=positions).to("meta").eval()
+        cache = KVCache(remote.n_layer)
+        with torch.no_grad():
+            remote(torch.zeros(1, 5, dtype=torch.long, device="meta"), cache=cache)
+            remote(torch.zeros(1, 1, dtype=torch.long, device="meta"), cache=cache)
+        assert cache.length == 6, "make the cache's mask on x's device (device=x.device), not the CPU"
 
 
 def test_dropout_where_it_belongs(monkeypatch):
@@ -86,7 +94,8 @@ def test_dropout_where_it_belongs(monkeypatch):
     real_sdpa = F.scaled_dot_product_attention
 
     def recording(*args, **kwargs):
-        rates.append(kwargs.get("dropout_p", 0.0))
+        # scaled_dot_product_attention(query, key, value, attn_mask, dropout_p, is_causal, ...)
+        rates.append(kwargs["dropout_p"] if "dropout_p" in kwargs else args[4] if len(args) > 4 else 0.0)
         return real_sdpa(*args, **kwargs)
 
     monkeypatch.setattr(model_module.F, "scaled_dot_product_attention", recording)
@@ -98,6 +107,12 @@ def test_dropout_where_it_belongs(monkeypatch):
     with torch.no_grad():
         embedded = model.tok(idx) + model.pos(torch.arange(9))
     assert torch.allclose(calls["drop"][0], embedded), "dropout comes after the position vectors are added"
+    projected = []
+    hook = model.blocks[0].attn.proj.register_forward_hook(lambda mod, inputs, out: projected.append(out.detach()))
+    calls["blocks.0.attn.drop"].clear()
+    model(idx)
+    hook.remove()
+    assert torch.equal(calls["blocks.0.attn.drop"][0], projected[0]), "attention's dropout takes self.proj's output"
     rates.clear()
     model.eval()
     model(idx)

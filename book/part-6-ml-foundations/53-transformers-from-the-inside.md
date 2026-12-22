@@ -158,7 +158,7 @@ Generation is the loop from Chapter 40: run the model on the tokens so far, take
 
 With 124 new tokens the whole text fits in the 128-token context, and the cache halved the time. The saving is modest because this model is small: each full pass is cheap, so fixed costs per step dominate, and the saving grows with the model and the context. With 500 new tokens the cache saved nothing, for a reason the next paragraphs explain. Both ways chose exactly the same tokens.
 
-The cache costs memory: two vectors per layer per token. The lab's model needs 4 KiB per token in float32. Gemma 3 1B, by its configuration, would need 26 KiB per token in 16-bit floats if every layer kept every token: about 830 MiB at its full 32,768. But 22 of its 26 layers attend only to the last 512 tokens (*sliding-window attention*), which brings it to about 140 MiB. That's why the KV cache, not the weights, often limits how many users a GPU can serve at once.
+The cache costs memory: two vectors per layer per token. The lab's model needs 4 KiB per token in float32. Gemma 3 1B, by its configuration, would need 26 KiB per token in 16-bit floats if every layer kept every token: about 830 MiB at its full 32,768. But 22 of its 26 layers attend only to the last 512 tokens (*sliding-window attention*; the technical report gives 1,024, the 1B's configuration 512), which brings it to about 140 MiB. That's why the KV cache, not the weights, often limits how many users a GPU can serve at once.
 
 The lab's position vectors are absolute, so once a sequence passes 128 tokens, the window slides and every token's position changes: the cache must be rebuilt at every step, and caching stops helping. Rotary positions remove the position part of that problem, since a query and a key interact through their distance only. They don't make a sliding cache exact by themselves: a token's keys in the second block were computed while it could still see tokens that have since dropped out of the window. Models that slide a window are trained with a banded mask, each token seeing only the last W tokens at every layer, so a cache that drops its oldest entries computes exactly what training did.
 
@@ -281,9 +281,11 @@ def attention(q, k, v, mask=None):
     """Scaled dot-product attention: returns (out, weights).
 
     scores = q @ k's last two axes swapped, divided by sqrt(d), the size of q's last axis: one score
-    per pair of positions, (..., T, T). Where mask is False, set the score to -inf, so that position
-    gets weight 0. weights = softmax of the scores along the last axis: each row sums to 1. out =
-    weights @ v, (..., T, d). mask, when given, is (T, T) and broadcasts over the leading axes.
+    per pair of positions, (..., T, T). Keep q's dtype: divide by math.sqrt(d), a Python float.
+    np.sqrt(d) is a float64 NumPy number, and NumPy 2 makes a float32 array divided by it float64.
+    Where mask is False, set the score to -inf, so that position gets weight 0. weights = softmax of
+    the scores along the last axis: each row sums to 1. out = weights @ v, (..., T, d). mask, when
+    given, is (T, T) and broadcasts over the leading axes.
     """
     raise NotImplementedError("attention: not written yet (Step 1)")
 ```
@@ -292,7 +294,7 @@ def attention(q, k, v, mask=None):
 uv run pytest test_attention.py -k "causal or attention_matches or stable"
 ```
 
-The tests compare your attention with PyTorch's `scaled_dot_product_attention` on one sequence, a batch and a batch of heads, check that changing the last positions changes nothing before them, and multiply the queries by 10,000 to make sure nothing overflows.
+The tests compare your attention with PyTorch's `scaled_dot_product_attention` on one sequence, a batch and a batch of heads, check that changing the last positions changes nothing before them, and multiply the queries by 10,000 to make sure nothing overflows. Float32 inputs must give float32 outputs: divide by `math.sqrt(d)`, a Python float, because `np.sqrt(d)` is a float64 NumPy number, and NumPy 2 turns a float32 array divided by it into float64, which does twice the work.
 
 <details><summary>Hint: the last two axes</summary>
 
@@ -335,12 +337,12 @@ Write `CausalSelfAttention.forward`, `Block.forward` and `TinyGPT.forward` in `m
     def forward(self, x, cache=None):
         """x is (B, T, C); returns (B, T, C).
 
-        q, k, v = self.qkv(x) split into its three C-wide parts, each reshaped to heads:
-        (B, n_head, T, C // n_head). Without a cache, run F.scaled_dot_product_attention with
-        is_causal=True. With one (this layer's dict, as in KVCache.layers), put the cached keys and
-        values in front of the new ones (torch.cat on the positions axis), store the result back in
-        the dict, and let new token t, at position cache length + t, see every key up to and
-        including its own: a boolean attn_mask of shape (T, past + T), True where it may look. Use
+        q, k, v = self.qkv(x) split into its three C-wide parts, each reshaped to heads: (B, n_head,
+        T, C // n_head). Without a cache, run F.scaled_dot_product_attention with is_causal=True.
+        With one (this layer's dict, as in KVCache.layers), put the cached keys and values in front
+        of the new ones (torch.cat on the positions axis), store the result back in the dict, and
+        let new token t, at position cache length + t, see every key up to and including its own: a
+        boolean attn_mask of shape (T, past + T), made on x's device, True where it may look. Use
         dropout_p=self.dropout only in training. Merge the heads back to (B, T, C), then apply
         self.proj and self.drop.
         """
@@ -355,7 +357,7 @@ One test zeroes the output layers of both parts of a block and requires the bloc
 
 <details><summary>Hint: the cache's mask</summary>
 
-With `past` positions cached and T new ones, new token t sits at position past + t and may see keys 0 to past + t. `torch.ones(T, past + T, dtype=torch.bool).tril(diagonal=past)` is exactly that: row t is True through column past + t.
+With `past` positions cached and T new ones, new token t sits at position past + t and may see keys 0 to past + t. `torch.ones(T, past + T, dtype=torch.bool, device=x.device).tril(diagonal=past)` is exactly that: row t is True through column past + t. Make it on `x`'s device: a mask on the CPU fails beside tensors on the Mac's GPU.
 
 </details>
 
@@ -388,13 +390,13 @@ Write `generate`:
 def generate(model, prompt, max_new_tokens, temperature=1.0, top_k=0, top_p=1.0, seed=0, use_cache=True):
     """Extends prompt, a list of token ids, by max_new_tokens tokens; returns the whole list.
 
-    Use evaluation mode, and draw with sampling.sample from one seeded_random(seed). Each step
-    needs the logits of the last position, with the context cut to the last block_size tokens.
-    Without the cache, run the model on that whole context every step. With it, run the model on
-    the whole context once into a new KVCache, then on just the newest token, while the sequence
-    still fits in block_size; once it doesn't, every step's context starts at a new place, so its
-    positions all change, and each step must start a new cache from the cut context. Both ways
-    choose exactly the same tokens.
+    Use evaluation mode, and put the model back in the mode it was in at the end. Draw with
+    sampling.sample from one seeded_random(seed). Each step needs the logits of the last position,
+    with the context cut to the last block_size tokens. Without the cache, run the model on that
+    whole context every step. With it, run the model on the whole context once into a new KVCache,
+    then on just the newest token, while the sequence still fits in block_size; once it doesn't,
+    every step's context starts at a new place, so its positions all change, and each step must
+    start a new cache from the cut context. Both ways choose exactly the same tokens.
     """
     raise NotImplementedError("generate: not written yet (Step 5)")
 ```
@@ -412,14 +414,14 @@ uv run python experiments.py data
 uv run python experiments.py all
 ```
 
-`data` trains the BPE once (2 seconds in the sandbox) and saves its merges in `data/`. `all` runs every table in this chapter, about 50 minutes in the sandbox, of which the character model takes 16; on your Mac the experiments pick MPS, and your times go in your notes. For a shorter first run, set `STEPS=1000`; `DEVICE=cpu` compares the CPU with MPS. If your Mac can't finish in an evening, run the same commands in a free Kaggle GPU notebook, as Hard problem 1 does. Losses are seeded but will differ a little from the chapter's, on other hardware and as the book grows.
+`data` trains the BPE once (2 seconds in the sandbox) and saves its merges in `data/`. `all` runs every table in this chapter, about 50 minutes in the sandbox, of which the character model takes 16; on your Mac the experiments pick MPS, and your times go in your notes. For a shorter first run, set `STEPS=1000`; `DEVICE=cpu` compares the CPU with MPS. If your Mac can't finish in an evening, run the same commands in a free Kaggle GPU notebook, as Hard problem 1 does. Choose the T4 if Kaggle offers a choice: PyTorch 2.16's Linux wheels are built for CUDA 13, which no longer supports older GPUs such as the P100. Losses are seeded but will differ a little from the chapter's, on other hardware and as the book grows.
 
 ## Break it
 
-1. **Forget the scale.** In `attention`, leave out `/ np.sqrt(d)`. Two tests fail: `shape (5, 8), causal False`, against PyTorch's `scaled_dot_product_attention`, and `shape (7, 12), causal True`, against `nn.MultiheadAttention`. Unscaled scores grow with d, so the softmax is sharper than PyTorch's and the outputs differ. A model trained this way still learns, but its softmax saturates sooner, with gradients near 0.
+1. **Forget the scale.** In `attention`, leave out `/ math.sqrt(d)`. Two tests fail: `shape (5, 8), causal False`, against PyTorch's `scaled_dot_product_attention`, and `shape (7, 12), causal True`, against `nn.MultiheadAttention`. Unscaled scores grow with d, so the softmax is sharper than PyTorch's and the outputs differ. A model trained this way still learns, but its softmax saturates sooner, with gradients near 0.
 2. **Reshape straight to heads.** In `split_heads`, reshape (..., T, C) to (..., H, T, D) directly, without the swap. Two tests fail, the first with `head 2 of position 0 holds features 4 and 5`. The test's numbers are their own places in memory: for position 0 of the second sequence you got 36 and 37 where it expects 28 and 29, position 1's features instead of position 0's. A reshape keeps the numbers in memory order, so (T, C) read as (H, T, D) cuts across positions: head 2's "position 0" holds another position's features. Only the swap of the T and H axes keeps each position's numbers together.
 3. **Normalize after the addition.** In `Block.forward`, write `x = self.ln1(x + self.attn(x, cache))` and the same for the MLP (the original transformer's "post-norm"). One test fails: `with both parts' output layers at 0, a pre-norm block returns its input unchanged: x + attn(ln1(x)), then + mlp(ln2(x)); no norm after the additions`. Post-norm trains, and was the original transformer's choice, but it normalizes the residual path itself, so deep stacks need a careful warmup to train stably (Xiong and others, [On Layer Normalization in the Transformer Architecture](https://arxiv.org/abs/2002.04745), 2020); pre-norm leaves a clean path from the output back to the embeddings.
-4. **Restart the positions.** In `TinyGPT.forward`, always start the positions at 0, even with a cache. Two tests fail: `token 5 fed alone with the cache: its logits must equal the full pass's at position 5`, and `learned positions, {'temperature': 0}: the cache must not change a single token, even after the sequence passes the block size of 24`. With the cache, the new token is the only input, so starting at 0 gives it the first position's vector, whatever its real place.
+4. **Restart the positions.** In `TinyGPT.forward`, always start the positions at 0, even with a cache. Three tests fail. One says `token 5 fed alone with the cache: its logits must equal the full pass's at position 5`. Another says `learned positions, {'temperature': 0}: the cache must not change a single token, even after the sequence passes the block size of 24`. The third says `learned, {'temperature': 0.8, 'top_k': 5, 'top_p': 0.9, 'seed': 3}, cache True: each step samples the last position's logits with sampling.sample and these settings, from one seeded_random(seed)`. With the cache, the new token is the only input, so starting at 0 gives it the first position's vector, whatever its real place.
 
 ## Check
 

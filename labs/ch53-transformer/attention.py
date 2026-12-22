@@ -4,6 +4,8 @@ Shapes put the sequence second to last and the features last: q, k and v are (..
 code works for one sequence (T, d), a batch (B, T, d), or a batch of heads (B, H, T, d).
 """
 
+import math
+
 import numpy as np
 
 
@@ -25,9 +27,11 @@ def attention(q, k, v, mask=None):
     """Scaled dot-product attention: returns (out, weights).
 
     scores = q @ k's last two axes swapped, divided by sqrt(d), the size of q's last axis: one score
-    per pair of positions, (..., T, T). Where mask is False, set the score to -inf, so that position
-    gets weight 0. weights = softmax of the scores along the last axis: each row sums to 1. out =
-    weights @ v, (..., T, d). mask, when given, is (T, T) and broadcasts over the leading axes.
+    per pair of positions, (..., T, T). Keep q's dtype: divide by math.sqrt(d), a Python float.
+    np.sqrt(d) is a float64 NumPy number, and NumPy 2 makes a float32 array divided by it float64.
+    Where mask is False, set the score to -inf, so that position gets weight 0. weights = softmax of
+    the scores along the last axis: each row sums to 1. out = weights @ v, (..., T, d). mask, when
+    given, is (T, T) and broadcasts over the leading axes.
     """
     raise NotImplementedError("attention: not written yet (Step 1)")
 

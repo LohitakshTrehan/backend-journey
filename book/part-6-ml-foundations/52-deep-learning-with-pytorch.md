@@ -29,6 +29,18 @@ The mlp experiment trained a dense network (3,072 inputs to 512, 256 and 10 unit
 
 With six times the weights, the dense network got about half the test images right at its better rate; the CNN got 87%.
 
+Chapter 51 built the pieces PyTorch packages. The lab's model is written with them:
+
+| Chapter 51's engine | PyTorch |
+| --- | --- |
+| `Tensor`, whose `backward()` fills each input's `.grad` | `torch.Tensor`; a weight made with `requires_grad=True` gets `.grad` from `loss.backward()` |
+| `Linear` and `MLP` | A class that subclasses `nn.Module`: `__init__` calls `super().__init__()` first, then assigns its layers to `self`; `forward(x)` computes the output, and `model(x)` calls it |
+| The list of weights `sgd_step` walks | `model.parameters()`, which finds every layer assigned to `self` |
+| `zero_grad`, `backward()`, then `sgd_step` | `optimizer.zero_grad()`, `loss.backward()`, then `optimizer.step()` |
+| `cross_entropy` | `F.cross_entropy(logits, labels)`: the same fused, stable operation |
+
+A layer assigned before `super().__init__()` raises an error. One kept in a plain Python list isn't found by `parameters()`, so it never trains: use `nn.Sequential` or `nn.ModuleList`.
+
 ## A convolution, step by step
 
 A *kernel* is a small block of weights, one grid for each input channel: a 3-by-3 kernel over a color image has 3 × 3 × 3 = 27 weights. Place it over a patch, multiply each weight by the pixel under it, add them up with a bias, and that's one output number. Slide it one pixel and repeat. A layer has F kernels, called *filters*, and each makes one output *channel*: a map of where its pattern appears. The first layer's filters learn edges and color blobs; later layers combine those into textures, then parts of objects.
@@ -60,7 +72,7 @@ cols = im2col(x, kh, kw, stride, padding)     # (N * OH * OW, C * kh * kw)
 out = cols @ w.reshape(F, -1).T + b           # (N * OH * OW, F), then reshaped to (N, F, OH, OW)
 ```
 
-The backward pass is Chapter 51's rules for a matrix product. The bias's gradient sums the output's gradient over every position; the weights' gradient is `dout.T @ cols`; and the patches' gradient is `dout @ W`. Those patch gradients then go back where their pixels came from, through *col2im*. Where patches overlap, a pixel was used by several of them, so it gets the sum of their gradients: add, never assign, as with Chapter 51's `+=`.
+The backward pass is Chapter 51's rules for a matrix product. The bias's gradient sums the output's gradient over every position; the weights' gradient is `dout.T @ cols`; and the patches' gradient is `dout @ W`, with `W` the filters as an (F, C × k × k) matrix and `dout` the output's gradient as (N × OH × OW, F). Those patch gradients then go back where their pixels came from, through *col2im*. Where patches overlap, a pixel was used by several of them, so it gets the sum of their gradients: add, never assign, as with Chapter 51's `+=`.
 
 The conv experiment ran one layer three ways, on 16 images of 3 by 32 by 32 with 32 filters of 3 by 3 and padding 1, on the sandbox's 4 CPU threads:
 
@@ -199,7 +211,7 @@ The devices experiment timed training steps on each device the sandbox has:
 
 A whole epoch took 33 to 39 seconds in the experiments: the steps' 28, plus loading, augmenting, and the pass over the validation images.
 
-The sandbox has no GPU; your runs fill in the Mac's rows. If a full run takes too long on the Mac, Kaggle's notebooks offer free NVIDIA GPUs within a usage quota (check the current limits in its notebooks documentation): Hard problem 1 runs the lab there.
+The sandbox has no GPU; your runs fill in the Mac's rows. If a full run takes too long on the Mac, Kaggle's notebooks offer free NVIDIA GPUs within a usage quota (check the current limits in its notebooks documentation): Hard problem 1 runs the lab there. Choose the T4 accelerator: PyTorch 2.16's Linux wheels are built for CUDA 13, which no longer supports older GPUs such as the P100. The notebook needs Internet access, a setting of the notebook, to run `uv sync` and `fetch.py`.
 
 ## Checkpoints, resuming and early stopping
 
@@ -215,7 +227,7 @@ A long run will be interrupted: a laptop sleeps, a Kaggle session times out, a c
 
 Randomness needs care too. The lab seeds each epoch from the run's seed and the epoch's number: the shuffle, the augmentation and dropout. Epoch 3 then draws the same numbers whether the run started at epoch 1 or resumed at epoch 3, and the lab's test checks that a run killed in epoch 3 and resumed ends with exactly the weights of a run never stopped.
 
-Two more habits come from Part IV. Save to a temporary file, then rename it over the old checkpoint, so a crash mid-write leaves the last good one whole (Chapter 37's atomic output files). And load with `torch.load(path, weights_only=True)`: a checkpoint is a Python pickle, and unpickling a file from elsewhere can run any code in it; `weights_only` accepts only tensors and plain data.
+Two more habits come from earlier chapters. Save to a temporary file, sync it to the disk, rename it over the old checkpoint, then sync the folder, as Chapter 37's atomic output files did: the lab's complete `write_atomically` does all four. A rename alone survives a crash of the process, but after a power cut the new name could point at data that never reached the disk. And load with `torch.load(path, weights_only=True)`: a checkpoint is a Python pickle, and, as Chapter 18 warned, unpickling a file from elsewhere can run any code in it. `weights_only` accepts only tensors and plain data. It has been `torch.load`'s default since PyTorch 2.6, so the setting to avoid is `weights_only=False`.
 
 *Early stopping* watches the validation loss after each epoch, keeps the weights of the best epoch, and stops after `patience` epochs without improvement: the validation curve tells you when more training only memorizes, as Chapter 50's histogram boosting stopped adding trees. The lab's main run used no patience, since its cosine schedule is fixed in length; it still ends holding its best epoch's weights.
 
@@ -304,7 +316,7 @@ uv run pytest
 - `data.py`: `ImageTensors`' `__len__` and `__getitem__`, `make_loader`, `channel_stats`, `normalize`, `random_crop` and `random_flip`, which you write; loading CIFAR-10, the validation split, the made-up images and `augment`, complete
 - `model.py`: `SmallCNN`, which you write; `conv_block` and `count_parameters`, complete
 - `schedule.py`: `make_optimizer`, `warmup_cosine` and `make_scheduler`, which you write
-- `train.py`: `train_epoch`, `evaluate`, `EarlyStopping`'s methods, `save_checkpoint`, `load_checkpoint` and `fit`, which you write; `Config`, `pick_device` and `epoch_seed`, complete
+- `train.py`: `train_epoch`, `evaluate`, `EarlyStopping`'s methods, `save_checkpoint`, `load_checkpoint` and `fit`, which you write; `Config`, `pick_device`, `epoch_seed` and `write_atomically`, complete
 - `fetch.py` and `experiments.py`: complete
 - five test files: 21 tests in all
 
@@ -395,7 +407,7 @@ The tests check your normalization against torchvision's `ToDtype(scale=True)` a
 
 <details><summary>Hint: a crop per image</summary>
 
-`torch.nn.functional.pad(images, (padding,) * 4)` pads the last two axes. Draw the offsets with `torch.randint(0, 2 * padding + 1, (n, 2), generator=generator)`. A loop that slices each image, `padded[i, :, r:r + h, c:c + w]`, then `torch.stack`, is clear and fast enough at 128 images a batch; the reference gathers all of them at once with index tensors.
+`torch.nn.functional.pad(images, (padding,) * 4)` pads the last two axes. Draw the offsets with `torch.randint(0, 2 * padding + 1, (n, 2), generator=generator)`. A loop that slices each image, `padded[i, :, r:r + h, c:c + w]`, then `torch.stack`, is clear and fast enough at 128 images a batch; take the offsets as Python numbers for it, with `offsets.tolist()`, and leave them on the CPU. The reference gathers all of them at once with index tensors, which it moves to the images' device.
 
 </details>
 
@@ -466,9 +478,11 @@ def fit(model, train, val, config, checkpoint_dir, device="cpu", resume=False, l
     weight_decay), then the scheduler (make_scheduler over config.epochs * batches_per_epoch steps,
     with config.warmup_epochs * batches_per_epoch of warmup, rounded down), where batches_per_epoch =
     len(train labels) // config.batch_size, since training drops the last partial batch; then
-    EarlyStopping(config.patience). With resume, and checkpoint_dir/last.pt there, load it, log
+    EarlyStopping(config.patience). With resume, and checkpoint_dir/last.pt there: if its "config"
+    differs from dataclasses.asdict(config), raise ValueError naming the fields that differ (a
+    resume continues the same run; a changed one would mix two schedules); otherwise load it, log
     `resumed after epoch N` (N the epoch it saved), and continue after that epoch; a run that had
-    already stopped early trains no more.
+    already stopped early trains no more. With resume and no last.pt, start from epoch 1.
 
     For each epoch e, counting from 1: seed = epoch_seed(config.seed, e); call torch.manual_seed(seed)
     (dropout draws from torch's global state); make the training loader with make_loader(...,
@@ -476,9 +490,8 @@ def fit(model, train, val, config, checkpoint_dir, device="cpu", resume=False, l
     augmentation; run train_epoch; then evaluate(model, val loader, device, config), whose loader
     isn't shuffled. Append {"epoch", "lr" (the rate after the epoch), "train_loss", "train_acc",
     "val_loss", "val_acc", "seconds"} to the history, and log a line. If the stopper calls it a new
-    best, save the model's state_dict to checkpoint_dir/best.pt, atomically as save_checkpoint does
-    (a temporary file beside it, then a rename); then save_checkpoint to checkpoint_dir/last.pt; then
-    stop early if stopper.should_stop.
+    best, save the model's state_dict to checkpoint_dir/best.pt with write_atomically; then
+    save_checkpoint to checkpoint_dir/last.pt; then stop early if stopper.should_stop.
 
     At the end, load best.pt's weights into the model, so it holds the epoch with the lowest
     validation loss, not the last one. If the stopper has no best (its best is still infinite: every
@@ -491,7 +504,7 @@ def fit(model, train, val, config, checkpoint_dir, device="cpu", resume=False, l
 uv run pytest
 ```
 
-All 21 tests pass. One stops a run as its third epoch begins, resumes it in a fresh model, and requires exactly the weights of a run that never stopped. Another fakes the validation losses to check that `fit` stops on time and ends holding the best epoch's weights; the last trains on the made-up images and needs 95% accuracy on their true labels.
+All 21 tests pass. One stops a run as its third epoch begins, resumes it in a fresh model, and requires exactly the weights of a run that never stopped; it also resumes into an empty folder, which starts at epoch 1, and refuses to resume a run saved with other settings. The checkpoint test watches `os.fsync`, so a save that skips `write_atomically` fails. Another fakes the validation losses to check that `fit` stops on time and ends holding the best epoch's weights; the last trains on the made-up images and needs 95% accuracy on their true labels.
 
 <details><summary>Hint 1: the order in fit</summary>
 
@@ -518,7 +531,7 @@ uv run python experiments.py train
 ## Break it
 
 1. **Assign instead of add.** In `col2im`, write `xp[...] = cols[:, :, i, j]` instead of `+=`. Two tests fail. The first prints a grid of 4s, 6s and 9s, the number of patches covering each pixel, against the all-1 grid you got: `stride 1, padding 1, kernel 3: each pixel should hold the number of patches covering it`. The second compares your gradient with PyTorch's autograd: `dx, config (2, 3, 7, 6, 4, 3, 3, 1, 1)`. Overlapping patches each feed the same pixel, so their gradients must add; assignment keeps only the last patch's share.
-2. **Step the schedule once per epoch.** In `train_epoch`, move `scheduler.step()` after the loop. Four tests fail, the first with `200 images in batches of 32 with drop_last: 6 batches, 6 scheduler steps; got 1`. A schedule written in steps but stepped once an epoch stays in its warmup for the whole run, so the last test, which checks the rate after every epoch, fails with `the schedule warms up for int(0.7 * 37) = 25 steps and decays to config.final_lr`.
+2. **Step the schedule once per epoch.** In `train_epoch`, move `scheduler.step()` after the loop. Four tests fail, the first with `200 images in batches of 32 with drop_last: 6 batches, 6 scheduler steps; got 1`. A schedule written in steps but stepped once an epoch stays in its warmup for the whole run, so the last test, which checks the rate after the first and last epochs, fails with `the schedule warms up for int(0.7 * 37) = 25 steps and decays to config.final_lr`.
 3. **Score in training mode.** In `evaluate`, leave out `model.eval()`. One test fails: `every batch runs in evaluation mode (model.eval())`. In training mode, batch norm normalizes each batch by its own statistics and updates its running averages with the validation images, and dropout drops units: the score is noisier and lower, as the evalmode experiment measured.
 4. **Forget the epoch's seed.** In `fit`, leave out `torch.manual_seed(seed)`. Two tests fail. The first is `the resumed run's history matches the straight run's, epoch for epoch`, with the first difference at epoch 3, the first epoch after the crash (training loss 0.4531 against 0.4485). The second is `call torch.manual_seed(epoch_seed(config.seed, e)) before each epoch, for dropout: expected [3001, 3002, 3003, 3004], got [0, 0, 0, 0]`. The loader and the augmentation have their own seeded generators, but dropout draws from PyTorch's global one, which the resumed run starts from wherever the new process left it.
 
@@ -566,7 +579,7 @@ The next steps also depend on the optimizer's momentum, a running average of pas
 
 ## Hard problems
 
-**1. Kaggle: a wider network on a GPU.** Run the lab in a Kaggle notebook with a GPU accelerator (upload the lab's files; `pick_device` chooses `"cuda"`), with `SmallCNN(width=64)` (1.15 million weights) for 30 epochs. Run the same on your Mac's MPS if it can finish in an evening, and a few epochs on its CPU. Then make a late submission to Kaggle's [CIFAR-10 - Object Recognition in Images](https://www.kaggle.com/competitions/cifar-10) with your model, reading its data page for the test files' format and size. Done when your write-up has a table of device, seconds per epoch, best validation accuracy and test accuracy, and your leaderboard score.
+**1. Kaggle: a wider network on a GPU.** Run the lab in a Kaggle notebook with the T4 accelerator (upload the lab's files; `pick_device` chooses `"cuda"`), with `SmallCNN(width=64)` (1.15 million weights) for 30 epochs. Run the same on your Mac's MPS if it can finish in an evening, and a few epochs on its CPU. Then make a late submission to Kaggle's [CIFAR-10 - Object Recognition in Images](https://www.kaggle.com/competitions/cifar-10) with your model (it needs a free Kaggle account, and the competition's rules accepted, to download its data), reading its data page for the test files' format and size. Done when your write-up has a table of device, seconds per epoch, best validation accuracy and test accuracy, and your leaderboard score.
 
 **2. Fold batch norm into the convolution.** In evaluation mode, batch norm is a fixed scale and shift per channel, so it can be merged into the convolution before it. Write `fold(conv, bn)`, which returns one `nn.Conv2d` with a bias, and a function that folds every block of a trained `SmallCNN`. Done when the folded model's logits on the test set match the original's within 1e-4, and your write-up gives both models' time for a batch of 512 on your CPU.
 
@@ -580,7 +593,7 @@ With s = γ / sqrt(running\_var + ε), the folded kernel is each output channel'
 
 <details><summary>Answer</summary>
 
-`gradcheck` compares your backward pass with finite differences, as Chapter 48's numeric gradient did, so it needs float64 and small inputs, such as 2 images of 3 by 6 by 6. Save what backward needs with `ctx.save_for_backward` or on `ctx`, and return one gradient per input of `forward`, `None` for the stride and padding. In the sandbox, gradcheck passed, and with the NumPy convolution as the first layer a training step took 246 ms against 90 ms for the plain network: about 2.7 times as long. Both are averages over the first 50 steps, startup included; the devices table's 79 to 80 ms comes from whole epochs. The tensors are copied to arrays and back twice a step, and NumPy's im2col is slower than PyTorch's kernels.
+`gradcheck` compares your backward pass with finite differences, as Chapter 48's numeric gradient did, so it needs float64 and small inputs, such as 2 images of 3 by 6 by 6. Save what backward needs with `ctx.save_for_backward` or on `ctx`, and return one gradient per input of `forward`, `None` for the stride and padding. In the sandbox, gradcheck passed, and with the NumPy convolution as the first layer a training step took 246 ms against 90 ms for the plain network: about 2.7 times as long. Both are averages over the first 50 steps, startup included; the devices table's 79 to 80 ms leaves out the first 10 steps and the augmentation. The tensors are copied to arrays and back twice a step, and NumPy's im2col is slower than PyTorch's kernels.
 
 </details>
 
@@ -596,7 +609,7 @@ The loss stays flat while the rate is too small to matter, falls fastest over a 
 
 <details><summary>Answer</summary>
 
-A strong design embeds images in a worker fed by Chapter 26's `attachment.uploaded` events, as Chapter 36's thumbnails are. It stores the model's name and version with each vector, so vectors from two models are never compared, and rebuilds into a new index beside the old one and swaps it in, as Chapter 35's reindex does. It measures recall@k against a labeled set of query and match pairs, as Chapter 44 did for text. A model trained only on CIFAR-10's 32-by-32 classes would embed photos poorly: use one pretrained on a large, varied set and fine-tuned if needed (transfer learning), and measure before choosing.
+A strong design embeds images in a worker fed by Chapter 36's `attachment.uploaded` events, through Chapter 26's outbox, as Chapter 36's thumbnails are. It stores the model's name and version with each vector, so vectors from two models are never compared, and rebuilds into a new index beside the old one and swaps it in, as Chapter 35's reindex does. It measures recall@k against a labeled set of query and match pairs, as Chapter 44 did for text. A model trained only on CIFAR-10's 32-by-32 classes would embed photos poorly: use one pretrained on a large, varied set and fine-tuned if needed (transfer learning), and measure before choosing.
 
 </details>
 

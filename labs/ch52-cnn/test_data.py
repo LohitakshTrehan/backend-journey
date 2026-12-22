@@ -4,7 +4,10 @@ import torch
 import torch.nn.functional as F
 from torchvision.transforms import v2
 
-from data import ImageTensors, channel_stats, make_loader, normalize, random_crop, random_flip
+import collections
+
+from data import (ImageTensors, augment, channel_stats, make_loader, normalize, random_crop, random_flip,
+                  split_validation)
 
 
 def random_images(n, size=8, seed=0):
@@ -63,10 +66,10 @@ def test_channel_stats_and_normalize():
     images[:, 1] //= 2
     mean, std = channel_stats(images)
     x = images.numpy() / 255
-    assert np.allclose(mean, x.mean(axis=(0, 2, 3)), atol=1e-12), (
+    assert np.allclose(mean, x.mean(axis=(0, 2, 3)), rtol=1e-9, atol=1e-12), (
         f"each channel's mean over every pixel of every image, divided by 255: expected {x.mean(axis=(0, 2, 3))}, "
         f"got {mean}")
-    assert np.allclose(std, x.std(axis=(0, 2, 3)), atol=1e-12), (
+    assert np.allclose(std, x.std(axis=(0, 2, 3)), rtol=1e-9, atol=1e-12), (
         f"each channel's population standard deviation (divide by the count, correction=0): expected "
         f"{x.std(axis=(0, 2, 3))}, got {std}")
     assert all(type(v) is list and len(v) == 3 and all(type(n) is float for n in v) for v in (mean, std)), (
@@ -101,6 +104,10 @@ def test_random_crop():
     offsets = offsets_of(images, out, 2)
     assert len(set(offsets)) == 25, f"every offset from (0, 0) to (4, 4) should turn up in 300 images, got {sorted(set(offsets))}"
     assert len(set(offsets[:8])) > 1, "each image gets its own offset, not one for the whole batch"
+    counts = collections.Counter(offsets)
+    assert max(counts.values()) < 36 and len(set(offsets[-75:])) > 15, (
+        f"every image draws its own offset, each about 12 times in 300, the last images too: got "
+        f"{counts.most_common(2)} most often, and {len(set(offsets[-75:]))} different offsets among the last 75")
     again = random_crop(images, 2, torch.Generator().manual_seed(0))
     assert torch.equal(out, again), "the same generator seed, the same crops"
     assert global_state_unchanged(lambda: random_crop(images, 2, torch.Generator().manual_seed(0))), (
@@ -109,6 +116,14 @@ def test_random_crop():
     assert torch.equal(zero, images) and zero.data_ptr() != images.data_ptr(), (
         "padding 0 leaves every image as it is, in a new tensor: changing the result mustn't change the input")
     runs_on_meta(random_crop, images, 2, torch.Generator().manual_seed(0))
+    a, b = torch.Generator().manual_seed(5), torch.Generator().manual_seed(5)
+    assert torch.equal(augment(images[:64], a, 2), random_flip(random_crop(images[:64], 2, b), b)), (
+        "the complete augment crops with padding, then flips, from one generator")
+    pixels, labels = torch.arange(100).view(100, 1, 1, 1), torch.arange(100)
+    (_, train_labels), (_, val_labels) = split_validation(pixels, labels, n_val=20, seed=0)
+    assert len(val_labels) == 20 and len(train_labels) == 80 and not set(train_labels.tolist()) & set(val_labels.tolist())
+    assert val_labels.tolist() != list(range(20)) and torch.equal(split_validation(pixels, labels, 20, 0)[1][1], val_labels)
+    assert not torch.equal(split_validation(pixels, labels, 20, 1)[1][1], val_labels), "the complete split shuffles by seed"
 
 
 def test_random_flip():
