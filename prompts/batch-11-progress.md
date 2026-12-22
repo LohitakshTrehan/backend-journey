@@ -54,7 +54,7 @@ The session writing batch 11 (`prompts/batch-11.md`) keeps this file current, so
 - [x] Chapter 54: lab, mutants, runs, draft, doc, export, commit (2571aed)
 - [x] Indexes (Part VI page, Start here rows 52 to 54 and "Written so far", READMEs, postprocess, CLAUDE.md, solutions/README.md); links checked
 - [x] Reviews (one technical reviewer per chapter, one reading reviewer), fixes, ERRATA
-- [ ] Final report; propose Part VI's audit
+- [x] Final report; propose Part VI's audit
 
 ## After the chapters (2026-12-22, about 09:00 UTC)
 
