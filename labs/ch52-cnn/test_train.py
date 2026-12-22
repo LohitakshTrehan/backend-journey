@@ -1,4 +1,5 @@
 import copy
+import inspect
 import math
 
 import pytest
@@ -51,8 +52,11 @@ def test_train_epoch_steps_per_batch(monkeypatch):
     monkeypatch.setattr(data, "augment", spy)
     monkeypatch.setattr(train, "augment", spy)
     model.eval()
+    generator = torch.Generator().manual_seed(0)
+    before = generator.get_state()
     loss, acc = train_epoch(model, make_loader(images, labels, 32, shuffle=True, drop_last=True), opt, sched, "cpu",
-                            cfg, torch.Generator().manual_seed(0))
+                            cfg, generator)
+    assert not torch.equal(generator.get_state(), before), "augment with the generator you're given"
     assert model.training, "train_epoch puts the model in training mode"
     assert sched.last_epoch == 6, f"200 images in batches of 32 with drop_last: 6 batches, 6 scheduler steps; got {sched.last_epoch}"
     assert math.isclose(opt.param_groups[0]["lr"], warmup_cosine(6, 60, 10, cfg.peak_lr))
@@ -61,6 +65,17 @@ def test_train_epoch_steps_per_batch(monkeypatch):
     calls.clear()
     train_epoch(model, make_loader(images, labels, 32), opt, sched, "cpu", config(augment=False), torch.Generator())
     assert calls == [], "no augmentation when config.augment is False"
+
+    still = small_model(dropout=0.0)
+    opt = make_optimizer(still, 1e-12)
+    sched = make_scheduler(opt, total_steps=60, warmup_steps=0, peak_lr=1e-12)
+    loss, acc = train_epoch(still, make_loader(images, labels, 32), opt, sched, "cpu", config(augment=False),
+                            torch.Generator())
+    with torch.no_grad():
+        logits = torch.cat([still(normalize(x, MEAN, STD)) for x, _ in make_loader(images, labels, 32)])
+    assert math.isclose(loss, F.cross_entropy(logits, labels).item(), rel_tol=1e-4), (
+        "the epoch's mean loss over all 200 images: weight each batch by its size (the last batch has 8)")
+    assert acc == (logits.argmax(1) == labels).sum().item() / 200
 
     opt = make_optimizer(model, 1e12)
     sched = make_scheduler(opt, total_steps=100, warmup_steps=0, peak_lr=1e12)
@@ -121,6 +136,7 @@ def test_checkpoint_round_trip(tmp_path, monkeypatch):
     images, labels, _ = synthetic(96, seed=4)
     train_epoch(model, make_loader(images, labels, 32), opt, sched, "cpu", cfg, torch.Generator())
     stopper.step(0.7)
+    stopper.step(0.8)
     path = tmp_path / "last.pt"
     save_checkpoint(path, model, opt, sched, stopper, 1, [{"epoch": 1, "val_loss": 0.7}], cfg)
     assert [p.name for p in tmp_path.iterdir()] == ["last.pt"], "no temporary file left behind"
@@ -132,10 +148,15 @@ def test_checkpoint_round_trip(tmp_path, monkeypatch):
     assert epoch == 1 and history == [{"epoch": 1, "val_loss": 0.7}]
     assert same_weights(model, model2)
     assert sched2.last_epoch == sched.last_epoch == 3
-    assert stopper2.best == 0.7
+    assert stopper2.best == 0.7 and stopper2.bad_epochs == 1, "the stopper's best and its count of bad epochs"
     momentum = [opt.state[p]["momentum_buffer"] for p in model.parameters()]
     momentum2 = [opt2.state[p]["momentum_buffer"] for p in model2.parameters()]
     assert all(torch.equal(a, b) for a, b in zip(momentum, momentum2)), "the optimizer's momentum comes back too"
+
+    unsafe = tmp_path / "unsafe.pt"
+    torch.save({**raw, "extra": Config(mean=MEAN, std=STD)}, unsafe)  # a pickled object, not plain data
+    with pytest.raises(Exception, match="(?i)weights_only|unpickl"):
+        load_checkpoint(unsafe, *make_run(cfg))
 
     def broken_save(obj, f, *args, **kwargs):
         with open(f, "wb") as out:
@@ -159,14 +180,30 @@ def test_fit_stops_and_keeps_the_best(tmp_path, monkeypatch):
         return next(script)
 
     monkeypatch.setattr(train, "evaluate", fake_evaluate)
+    seeds = []
+    real_loader = train.make_loader
+
+    def recording_loader(*args, **kwargs):
+        bound = inspect.signature(real_loader).bind(*args, **kwargs)
+        bound.apply_defaults()
+        if bound.arguments["shuffle"]:
+            seeds.append(bound.arguments["seed"])
+        return real_loader(*args, **kwargs)
+
+    monkeypatch.setattr(train, "make_loader", recording_loader)
     model = small_model()
     history = fit(model, TRAIN_SET, VAL_SET, config(epochs=5, patience=2), tmp_path, log=lambda line: None)
+    assert seeds == [train.epoch_seed(0, e) for e in range(1, 5)], "a new shuffle each epoch, seeded from its number"
+    assert math.isclose(history[0]["lr"], warmup_cosine(37, 5 * 37, 18, 0.05)), "the rate after the epoch's last step"
     assert [row["epoch"] for row in history] == [1, 2, 3, 4], "two epochs without a better loss after epoch 2: stop after 4"
     assert [row["val_loss"] for row in history] == [0.9, 0.7, 0.8, 0.75]
     assert set(history[0]) >= {"epoch", "lr", "train_loss", "train_acc", "val_loss", "val_acc", "seconds"}
     assert all(torch.equal(seen[1][k], v) for k, v in model.state_dict().items()), (
         "fit ends holding epoch 2's weights, the best validation loss, not the last epoch's")
-    assert torch.load(tmp_path / "last.pt", weights_only=True)["epoch"] == 4
+    last = torch.load(tmp_path / "last.pt", weights_only=True)
+    assert last["epoch"] == 4
+    assert last["scheduler"]["last_epoch"] == 4 * (1200 // 32), (
+        "4 epochs of 37 full batches: the training loader drops the last partial batch")
 
 
 def test_resume_after_a_crash(tmp_path, monkeypatch):

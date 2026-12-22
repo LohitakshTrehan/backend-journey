@@ -14,6 +14,7 @@ def test_shapes_and_size():
     assert sum(isinstance(m, nn.BatchNorm2d) for m in model.modules()) == 6
     assert sum(isinstance(m, nn.MaxPool2d) for m in model.modules()) == 3
     assert [m.p for m in model.modules() if isinstance(m, nn.Dropout)] == [0.3]
+    assert sum(isinstance(m, nn.AdaptiveAvgPool2d) for m in model.modules()) == 1, "each channel's average, not its maximum"
     x = torch.randn(5, 3, 32, 32)
     assert model.features(x).shape == (5, 32, 4, 4), "three pools halve 32 three times"
     assert model(x).shape == (5, 4)
