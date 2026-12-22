@@ -28,10 +28,10 @@ The session writing batch 12 (`prompts/batch-12.md`) keeps this file current, so
 - [x] Owner's choices
 - [x] `tools/stub_java.py` (with `--through N` for each step's state, and `// learner: before Step K:` for a method a later step changes), `tools/mutate_java.py` (multi-edit mutants, `--jobs`, `--only`)
 - [x] herdtools7 7.59 (`herd7`): `opam` switch `herd` (`eval $(opam env --switch=herd)`), after `apt-get install opam ocaml libgmp-dev`; also installed `qemu-user`, `gcc-aarch64-linux-gnu`, `libc6-dev-arm64-cross`
-- [ ] ARM workflow on `reference-solutions`
-- [ ] AlgoMaster lessons and free sources checked
+- [x] ARM workflow `.github/workflows/part7-arm.yml` on `main` and `reference-solutions`, manual only (`lab`, `repeat` inputs); `tools/arm-test.sh` runs locally on ARM or offers it on x86. Standing approval to run it, sparingly. Chapter 55's reference passed 5 of 5 on it.
+- [x] AlgoMaster LLD lessons for 55 and 56 checked (titles in `<scratchpad>/logs/algo55.txt`); `simple-factory` is a 404
 - [x] Part VII page: tab `714c2538-c8b3` (order `b7`), body `8cc4a578-d4f4`; exported to `book/part-7-low-level-design/README.md` (chapter names plain until each chapter tab exists)
-- [ ] Chapter 55: lab, reference, starter, mutants, ARM run, draft, doc, export, commit
+- [x] Chapter 55: tab `31f94621-23a0` (order `b55` under Part VII), body `11bdc48c-db9a`, design widget `b27ecb54-eb8f` (`book/images/ch55-design.png`); draft `<scratchpad>/drafts/ch55.md`; exported and committed (4f5fd24). Indexes (Start here row 55, Lab setup's Maven row, READMEs, CLAUDE.md) wait for the index step.
 - [ ] Chapter 56: same
 - [ ] Chapter 57: same, plus herd7, jcstress, barrier mutants
 - [ ] Indexes
@@ -40,4 +40,6 @@ The session writing batch 12 (`prompts/batch-12.md`) keeps this file current, so
 
 ## State of the work (update as it moves)
 
-- **Chapter 55:** reference in `<scratchpad>/refsol/solutions/labs/ch55-solid/` (33 tests pass, also twice in random order with Maven 3.10.3 from `<scratchpad>/tools-dl/apache-maven-3.10.3`); starter in `labs/ch55-solid/` from `tools/stub_java.py` (fails 29 of 33). Steps pass 4, 12, 21, 31, 33 (`stub_java.py REF DEST --through N`). Mutants in `<scratchpad>/mutants/ch55.py` (58): all caught but "tax rules after shipping id" (equivalent: shipping can't throw); rerun after the last test change. PIT on the legacy class: the 8 characterization tests kill 45 of 60; all tests kill 58 of 60 (the survivors: the `discount > subtotal` cap's boundary, equivalent, and `today()`, the seam tests replace). Next: the draft and the doc tab.
+- **Other requests done on 2026-12-22:** an all-rights-reserved `LICENSE` (no AI, no Claude) and a README line; the repo is private; DRY, KISS, YAGNI, Demeter, tell-don't-ask and cohesion added to Chapter 55's lesson.
+- **Chapter 55:** reference in `<scratchpad>/refsol/solutions/labs/ch55-solid/` (33 tests pass, also twice in random order with Maven 3.10.3 from `<scratchpad>/tools-dl/apache-maven-3.10.3`); starter in `labs/ch55-solid/` from `tools/stub_java.py` (fails 29 of 33). Steps pass 4, 12, 21, 31, 33 (`stub_java.py REF DEST --through N`). Mutants in `<scratchpad>/mutants/ch55.py` (58): all caught but "tax rules after shipping id" (equivalent: shipping can't throw); rerun after the last test change. PIT on the legacy class: the 8 characterization tests kill 45 of 60; all tests kill 58 of 60 (the survivors: the `discount > subtotal` cap's boundary, equivalent, and `today()`, the seam tests replace). Done.
+- **Chapter 56:** in progress: reference in `<scratchpad>/refsol/solutions/labs/ch56-patterns/` (package `notifications`): channels (strategy) behind a `Channels` factory, an `EventBus` (observer), decorators (retry, rate limit, quiet hours) composed by `Notifier.Builder`, `NotificationRules`; Step 5 is a follow-up test file in `followup/` that the learner copies in (a deduplicating decorator and a webhook channel).
