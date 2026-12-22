@@ -90,7 +90,7 @@ def attention_speed():
     rng = np.random.default_rng(0)
     rows = []
     threads = torch.get_num_threads()
-    torch.set_num_threads(1)  # at 128 positions, more threads mostly add overhead, which hid the square
+    torch.set_num_threads(1)  # one thread, as a learner's first comparison; the chapter quotes four threads too
     for T in (128, 512):
         q, k, v = (rng.standard_normal((32, 4, T, 32)).astype(np.float32) for _ in range(3))
         ours = timed(lambda: attention(q, k, v, causal_mask(T)), 5)

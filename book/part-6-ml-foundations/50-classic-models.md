@@ -86,19 +86,19 @@ for each tree:
     F = F + learning_rate * predict(tree, X)
 ```
 
-The models experiment ran each on the same random 80/20 split:
+The models experiment ran each on the same random 80/20 split; fit seconds are the range over three runs on the sandbox's 4-core CPU:
 
 | Model | Test RMSE | Test MAE | Test R squared | Fit seconds |
 | --- | --- | --- | --- | --- |
 | The training mean | 1.129 | 0.893 | 0.000 | 0.00 |
 | Linear regression | 0.727 | 0.529 | 0.585 | 0.01 |
-| Our tree, depth 8 | 0.644 | 0.445 | 0.674 | 0.17 |
-| Bagging: 200 trees, every feature at every split | 0.502 | 0.325 | 0.802 | 5.22 |
-| Random forest: 200 trees, 2 of the 8 features at each split | 0.490 | 0.327 | 0.812 | 1.67 |
-| Our boosting, 300 trees of depth 3 | 0.484 | 0.330 | 0.816 | 15.42 |
-| scikit-learn's `GradientBoostingRegressor`, the same | 0.484 | 0.330 | 0.816 | 11.51 |
-| `HistGradientBoostingRegressor`, defaults | 0.470 | 0.314 | 0.827 | 0.47 |
-| The same, up to 1,000 rounds with early stopping (172 used) | 0.458 | 0.304 | 0.835 | 0.65 |
+| Our tree, depth 8 | 0.644 | 0.445 | 0.674 | 0.13 |
+| Bagging: 200 trees, every feature at every split | 0.502 | 0.325 | 0.802 | 3.9 to 4.2 |
+| Random forest: 200 trees, 2 of the 8 features at each split | 0.490 | 0.327 | 0.812 | 1.3 to 1.4 |
+| Our boosting, 300 trees of depth 3 | 0.484 | 0.330 | 0.816 | 11.0 to 12.0 |
+| scikit-learn's `GradientBoostingRegressor`, the same | 0.484 | 0.330 | 0.816 | 9.3 to 9.6 |
+| `HistGradientBoostingRegressor`, defaults | 0.470 | 0.314 | 0.827 | 0.24 to 0.25 |
+| The same, up to 1,000 rounds with early stopping (172 used) | 0.458 | 0.304 | 0.835 | 0.32 to 0.49 |
 
 The single trees used `min_samples_leaf=5`, the forests 2, and the boostings 1. scikit-learn's `RandomForestRegressor` considers every feature at every split unless told otherwise, which is plain bagging; `max_features="sqrt"` gives each split 2 of the 8, which scored better and fit three times faster. The lab's boosting matched scikit-learn's to the last digit shown, and was only a little slower: both sort every feature at every node. The histogram version sorts nothing. It buckets each feature into at most 255 bins once, then counts per bin, which made it 20 to 40 times faster here, over several runs. It was also more accurate, with different settings: it grows each tree leaf by leaf, splitting the most useful leaf next, up to 31 leaves, where ours grew 8 leaves level by level. Its `early_stopping` holds out 10% of the training rows and stops adding trees once their error stops falling: the boosting version of Chapter 49's validation set. With more than 10,000 training rows it's on by default, so the defaults row held out 10% too, and used all 100 rounds it was allowed; the second row raised the cap to 1,000. On tables like this one, histogram boosting is the usual first choice; a 2022 study found tree ensembles still beat deep learning on most such tables (Go deeper).
 
@@ -357,7 +357,7 @@ uv run python fetch.py
 uv run python experiments.py all
 ```
 
-`fetch.py` downloads 442 KB from figshare into `data/`, the archive scikit-learn uses, and checks two SHA-256 hashes. The experiments take about two minutes in the cloud machine's sandbox, mostly the two 300-tree boostings, and print this chapter's tables. Expect the same errors and inertias, apart from times, or a difference in the last digit: another machine's math library can add numbers in another order.
+`fetch.py` downloads 442 KB from figshare into `data/`, the archive scikit-learn uses, and checks two SHA-256 hashes. The experiments take about a minute in the cloud machine's sandbox, mostly the two 300-tree boostings, and print this chapter's tables. Expect the same errors and inertias, apart from times, or a difference in the last digit: another machine's math library can add numbers in another order.
 
 ## Break it
 
@@ -430,7 +430,7 @@ The one that matches how the model will be used. If it will price homes in the s
 
 <details><summary>Answer</summary>
 
-Bagging alone helps most: in the sandbox, with `min_samples_leaf=2` and no depth limit, one tree on a bootstrap sample scored 0.732, ten averaged 0.534, and thirty 0.516, against 0.502 for scikit-learn's 200 trees on every feature, and 0.490 with 2 of 8 features at each split. Random feature subsets make the trees disagree more, so averaging cancels more; they matter most when one feature, like income here, would otherwise top every tree. The lab's tree, grown node by node from Python, takes about 3 seconds each on this data, which is why libraries grow trees in compiled code, in parallel.
+Bagging alone helps most: in the sandbox, with `min_samples_leaf=2` and no depth limit, one tree on a bootstrap sample scored 0.732, ten averaged 0.534, and thirty 0.516, against 0.502 for scikit-learn's 200 trees on every feature, and 0.490 with 2 of 8 features at each split. Random feature subsets make the trees disagree more, so averaging cancels more; they matter most when one feature, like income here, would otherwise top every tree. The lab's tree, grown node by node from Python, takes about 1.6 seconds each on this data, which is why libraries grow trees in compiled code, in parallel.
 
 </details>
 

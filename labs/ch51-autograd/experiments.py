@@ -77,7 +77,7 @@ def train_run():
     rows = []
     model = MLP([64, 64, 10], seed=0)
     net = torch_copy(model)
-    # Built once, before timing: PyTorch's first optimizer takes about 1.5 s to import its compiler.
+    # Built once, before timing: PyTorch's first optimizer takes about 1.1 s to import its compiler.
     opt = torch.optim.SGD(net.parameters(), lr=0.1)
     ours_s = theirs_s = 0.0
     for epoch in range(1, 21):

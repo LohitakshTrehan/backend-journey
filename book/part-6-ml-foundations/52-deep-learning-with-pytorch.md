@@ -74,16 +74,16 @@ out = cols @ w.reshape(F, -1).T + b           # (N * OH * OW, F), then reshaped 
 
 The backward pass is Chapter 51's rules for a matrix product. The bias's gradient sums the output's gradient over every position; the weights' gradient is `dout.T @ cols`; and the patches' gradient is `dout @ W`, with `W` the filters as an (F, C × k × k) matrix and `dout` the output's gradient as (N × OH × OW, F). Those patch gradients then go back where their pixels came from, through *col2im*. Where patches overlap, a pixel was used by several of them, so it gets the sum of their gradients: add, never assign, as with Chapter 51's `+=`.
 
-The conv experiment ran one layer three ways, on 16 images of 3 by 32 by 32 with 32 filters of 3 by 3 and padding 1, on the sandbox's 4 CPU threads:
+The conv experiment ran one layer three ways, on 16 images of 3 by 32 by 32 with 32 filters of 3 by 3 and padding 1, on the sandbox's 4 CPU threads; each time is the median of four runs:
 
 | Method | Forward, ms | Backward, ms | Numbers |
 | --- | --- | --- | --- |
-| Loops, one number at a time | 1,608 |  | float64 |
-| im2col and one matrix product | 4.1 | 3.7 | float64 |
-| PyTorch's conv2d | 0.20 | 1.17 | float64 |
-| PyTorch's conv2d | 0.14 | 1.05 | float32 |
+| Loops, one number at a time | 1,685 |  | float64 |
+| im2col and one matrix product | 4.7 | 4.05 | float64 |
+| PyTorch's conv2d | 0.23 | 1.35 | float64 |
+| PyTorch's conv2d | 0.14 | 0.80 | float32 |
 
-The loops are about 400 times slower than im2col, which turns the work into one call to an optimized matrix library. PyTorch is faster again. In float64 on the sandbox's CPU it ran the same im2col and matrix product (`_slow_conv2d_forward`, by PyTorch's profiler), as compiled code; in float32 it called oneDNN, a library that picks among several algorithms per layer, as cuDNN does on an Nvidia GPU. Im2col's price is memory: each pixel is copied into up to k × k rows, nine times for a 3-by-3 kernel.
+The loops are about 350 times slower than im2col, which turns the work into one call to an optimized matrix library. PyTorch is faster again. In float64 on the sandbox's CPU it ran the same im2col and matrix product (`_slow_conv2d_forward`, by PyTorch's profiler), as compiled code; in float32 it called oneDNN, a library that picks among several algorithms per layer, as cuDNN does on an Nvidia GPU. Im2col's price is memory: each pixel is copied into up to k × k rows, nine times for a 3-by-3 kernel.
 
 ## Pooling, and the shape of the network
 
@@ -201,15 +201,15 @@ PyTorch runs the same code on any *device*: `"cpu"`; `"cuda"`, an NVIDIA GPU, as
 
 The M1 shares one memory between CPU and GPU, so `.to("mps")` copies the tensor into the GPU's buffers without crossing a bus to a graphics card: a cheaper copy, but still a copy, and still needed. *Mixed precision* (`torch.autocast(device_type="mps", dtype=torch.float16)`) runs the operations it lists, convolutions and matrix products among them, in 16-bit floats, faster and in half the memory, while keeping the weights and the rest in float32, as Chapter 51's production notes said. Float16 also needs the loss scaled up, or small gradients round to 0: `torch.amp.GradScaler` does that, on the GPU it runs on.
 
-The devices experiment timed training steps on each device the sandbox has:
+The devices experiment timed training steps on each device the sandbox has, over four runs:
 
 | Device | ms per training step | Seconds for an epoch's 351 steps |
 | --- | --- | --- |
-| The sandbox's CPU, 4 threads | 79 to 80 | 28 |
+| The sandbox's CPU, 4 threads | 94 to 103 | 33 to 36 |
 | Your Mac's CPU |  |  |
 | Your Mac's GPU (MPS) |  |  |
 
-A whole epoch took 33 to 39 seconds in the experiments: the steps' 28, plus loading, augmenting, and the pass over the validation images.
+A whole epoch took 35 to 60 seconds in the experiments, 39 at the median: the steps' 33 to 36, plus loading, augmenting, and the pass over the validation images.
 
 The sandbox has no GPU; your runs fill in the Mac's rows. If a full run takes too long on the Mac, Kaggle's notebooks offer free NVIDIA GPUs within a usage quota (check the current limits in its notebooks documentation): Hard problem 1 runs the lab there. Choose the T4 accelerator: PyTorch 2.16's Linux wheels are built for CUDA 13, which no longer supports older GPUs such as the P100. The notebook needs Internet access, a setting of the notebook, to run `uv sync` and `fetch.py`.
 
@@ -526,7 +526,7 @@ uv run python experiments.py look
 uv run python experiments.py train
 ```
 
-`fetch.py` downloads the 170 MB archive through torchvision, which checks its MD5, then checks its SHA-256 too; `data/` is in `.gitignore`. `train` takes about 9 minutes on the sandbox's 4-core CPU, with no GPU; on your Mac, `pick_device` chooses MPS, and its time per epoch goes in your notes. `uv run python experiments.py all` runs every table in this chapter, about an hour on the sandbox; each run keeps its checkpoints in `checkpoints/`, so an interrupted experiment resumes. Your accuracies will differ a little from the chapter's: the runs are seeded, but other hardware and libraries add up numbers in another order.
+`fetch.py` downloads the 170 MB archive through torchvision, which checks its MD5, then checks its SHA-256 too; `data/` is in `.gitignore`. `train` takes about 10 minutes on the sandbox's 4-core CPU, with no GPU; on your Mac, `pick_device` chooses MPS, and its time per epoch goes in your notes. `uv run python experiments.py all` runs every table in this chapter, about an hour on the sandbox; each run keeps its checkpoints in `checkpoints/`, so an interrupted experiment resumes. Your accuracies will differ a little from the chapter's: the runs are seeded, but other hardware and libraries add up numbers in another order.
 
 ## Break it
 
@@ -585,7 +585,7 @@ The next steps also depend on the optimizer's momentum, a running average of pas
 
 <details><summary>Answer</summary>
 
-With s = γ / sqrt(running\_var + ε), the folded kernel is each output channel's kernel times its s, and the folded bias is β - running\_mean × s (plus s times the old bias, if there was one). In the sandbox, folding the trained model's six batch norms changed its test logits by at most 7.6e-06 and picked the same class for every test image, and a batch of 512 took 176 ms instead of 196 on 4 threads. The saving is about 10%, since batch norm is cheap next to the convolutions. Inference engines such as ONNX Runtime make this fold themselves when they optimize a model.
+With s = γ / sqrt(running\_var + ε), the folded kernel is each output channel's kernel times its s, and the folded bias is β - running\_mean × s (plus s times the old bias, if there was one). In the sandbox, folding the trained model's six batch norms changed its test logits by at most 1.1e-05 and picked the same class for all 10,000 test images, and a batch of 512 took 216 ms instead of 252 on 4 threads. The saving is about 14%, since batch norm is cheap next to the convolutions. Inference engines such as ONNX Runtime make this fold themselves when they optimize a model.
 
 </details>
 
@@ -593,7 +593,7 @@ With s = γ / sqrt(running\_var + ε), the folded kernel is each output channel'
 
 <details><summary>Answer</summary>
 
-`gradcheck` compares your backward pass with finite differences, as Chapter 48's numeric gradient did, so it needs float64 and small inputs, such as 2 images of 3 by 6 by 6. Save what backward needs with `ctx.save_for_backward` or on `ctx`, and return one gradient per input of `forward`, `None` for the stride and padding. In the sandbox, gradcheck passed, and with the NumPy convolution as the first layer a training step took 246 ms against 90 ms for the plain network: about 2.7 times as long. Both are averages over the first 50 steps, startup included; the devices table's 79 to 80 ms leaves out the first 10 steps and the augmentation. The tensors are copied to arrays and back twice a step, and NumPy's im2col is slower than PyTorch's kernels.
+`gradcheck` compares your backward pass with finite differences, as Chapter 48's numeric gradient did, so it needs float64 and small inputs, such as 2 images of 3 by 6 by 6. Save what backward needs with `ctx.save_for_backward` or on `ctx`, and return one gradient per input of `forward`, `None` for the stride and padding. In the sandbox, gradcheck passed, and with the NumPy convolution as the first layer a training step took 266 ms against 99 ms for the plain network: about 2.7 times as long. Both are averages over the first 50 steps, startup included; the devices table's 94 to 103 ms leaves out the first 10 steps and the augmentation. The tensors are copied to arrays and back twice a step, and NumPy's im2col is slower than PyTorch's kernels.
 
 </details>
 

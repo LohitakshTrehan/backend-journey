@@ -34,18 +34,18 @@ weights = softmax(Q @ K.T / sqrt(d))    # (T, T): row i says how much position i
 out = weights @ V                       # (T, d)
 ```
 
-The division by sqrt(d) keeps the scores in a usable range: if the entries of q and k have variance 1, their dot product over d numbers has variance d, and large scores make the softmax nearly one-hot, where its gradient is nearly 0. A *causal mask* sets the score of every later position to minus infinity before the softmax, so its weight is exactly 0: position i may look at positions 0 to i, never ahead, so training at every position at once doesn't let a position read the answer it's predicting.
+The division by sqrt(d) keeps the scores in a usable range: if the entries of q and k have variance 1, their dot product over d numbers has variance d, and large scores make the softmax nearly one-hot, where its gradient is nearly 0. A *causal mask* sets the score of every later position to minus infinity before the softmax, so its weight is exactly 0. Position i may look at positions 0 to i, never ahead. That's what lets training predict at every position at once without any position reading its answer.
 
 The scores are a T-by-T matrix for each head, so attention's work and memory grow with the square of the context: 16,384 scores for the lab's 128 positions, and over a billion for 32,768. FlashAttention computes the same result in tiles that fit in a GPU's fastest memory, never storing the whole matrix; PyTorch's `scaled_dot_product_attention`, which the lab's model calls, chooses such a kernel when one is available.
 
-The attention experiment compared the lab's NumPy attention with PyTorch's, on 32 sequences of 4 heads, with PyTorch on one thread:
+The attention experiment compared the lab's NumPy attention with PyTorch's, on 32 sequences of 4 heads, with PyTorch on one thread; times are the range over three runs on the sandbox's 4-core CPU:
 
 | Positions | NumPy, ms | PyTorch, ms | Largest difference |
 | --- | --- | --- | --- |
-| 128 | 40.4 | 3.9 | 5.8e-07 |
-| 512 | 568.3 | 42.4 | 6.3e-07 |
+| 128 | 22.8 to 25.6 | 4.0 to 4.1 | 1.1e-06 |
+| 512 | 312 to 318 | 46.8 to 48.2 | 1.1e-06 |
 
-The two agree to float32's precision. Over three runs, four times the positions cost NumPy 12 to 14 times the time and PyTorch 8 to 11 times: both do 16 times the arithmetic, the square at work, and PyTorch's compiled kernel was 9 to 14 times faster at each size. On four threads PyTorch took about 8 ms at 128 positions, more than on one: at that size, starting the threads costs more than they save. At 512, four threads were faster, about 32 ms.
+The two agree to float32's precision. Four times the positions cost NumPy 12 to 14 times the time and PyTorch 11 to 12 times: both do 16 times the arithmetic, the square at work, and PyTorch's compiled kernel was 6 to 7 times faster at each size. On four threads PyTorch took 1.2 to 1.4 ms at 128 positions and about 14.5 at 512, about three times faster than on one.
 
 ## Many heads
 
@@ -78,11 +78,11 @@ The positions experiment trained the same model three ways, each for 2,000 steps
 | Sinusoidal | 1.499 | 1.619 |
 | None | 1.902 | 1.968 |
 
-The fixed sinusoidal vectors did best in this short run: they need no training, while the learned table must learn its 128 vectors from data. With no positions at all, validation loss was 0.3 higher, though the mask's hint still taught the model some order. One detail mattered more than the choice. The first sinusoidal run added the raw table, whose numbers reach 1, to token embeddings that start near 0.02: position drowned out which token was there, and it reached only 2.207, worse than no positions. The lab divides the table by the square root of the vector size, C = 128, the factor the original transformer used (it multiplied the embeddings by it instead), which brings the table to about 3 times the tokens' starting size instead of 35.
+The fixed sinusoidal vectors did best in this short run: they need no training, while the learned table must learn its 128 vectors from data. With no positions at all, validation loss was 0.3 higher, though the mask's hint still taught the model some order. One detail mattered more than the choice. The first sinusoidal run added the raw table, whose numbers reach 1 and average about 0.7 in size, to token embeddings that start near 0.02: position drowned out which token was there, and it reached only 2.207, worse than no positions. The lab divides the table by the square root of the vector size, C = 128, the factor the original transformer used (it multiplied the embeddings by it instead), which brings the table to about 3 times the tokens' starting size instead of 35.
 
 ## The block
 
-A transformer stacks identical *blocks*. Each has two parts, attention (tokens exchange information) and an MLP (each token thinks on its own: widen to 4C, a GELU, back to C), and each part is wrapped the same way: normalize its input with a *layer norm*, compute, and add the result back to the input.
+A transformer stacks identical *blocks*. Each has two parts: attention, where tokens exchange information, and an MLP, where each token thinks on its own (widen to 4C, a GELU, back to C). Each part is wrapped the same way: normalize its input with a *layer norm*, compute, and add the result back to the input.
 
 ![Each block adds the changes from attention and the MLP to every token vector](../images/ch53-block.png)
 
@@ -149,7 +149,7 @@ It has learned the book's shapes, a numbered problem in bold, numbers with units
 
 ## Generating, and the KV cache
 
-Generation is the loop from Chapter 40: run the model on the tokens so far, take the last position's logits, sample one token with Chapter 40's sampler, append it, repeat. Run naively, each step recomputes every earlier position, though their keys and values haven't changed: the causal mask means position 5's key never depends on later tokens. The *KV cache* keeps each layer's keys and values, so each new step computes the new token's query, key and value only, appends the key and value, and attends over the cache. The output is the same, token by token, up to rounding; the lab's test requires exactly the same tokens with and without it.
+Generation is the loop from Chapter 40: run the model on the tokens so far, take the last position's logits, sample one token with Chapter 40's sampler, append it, repeat. Run naively, each step recomputes every earlier position, though their keys and values haven't changed: the causal mask means position 5's key never depends on later tokens. The *KV cache* keeps each layer's keys and values, so each new step computes the new token's query, key and value only, appends the key and value, and attends over the cache. The output is the same, token by token, up to rounding; the lab's test requires exactly the same tokens with and without it. Timed on the sandbox's 4-core CPU:
 
 | New tokens | Final length | Seconds without the cache | Seconds with it | Speedup | Same tokens |
 | --- | --- | --- | --- | --- | --- |
@@ -225,7 +225,7 @@ Gemma 3 also normalizes more: RMSNorm, a cheaper layer norm, before and after ea
 
 - **The KV cache is the serving bottleneck.** Its memory grows with every user's context, so servers page it in blocks (vLLM's PagedAttention), share it between requests with the same prefix (Chapter 40's cached input tokens), and choose models with fewer key-value heads.
 - **The tokenizer is part of the model.** A model served with a different tokenizer, or a different version of one, reads garbage. Ship them together and test the pair, as the lab's ports are tested against Chapter 40's output.
-- **Long contexts cost in two ways.** Attention's work grows with the square of the context, and the cache with its length, so a prompt twice as long costs more than twice as much to prefill.
+- **Long contexts cost in two ways.** Attention's work grows with the square of the context, and the cache with its length, so a prompt twice as long costs more than twice as much to *prefill*, the pass that reads the prompt before the first new token.
 - **Training runs spike.** Large runs see sudden jumps in loss; gradient clipping (this chapter), warmup and checkpoints (Chapter 52) are the standard defenses, and teams restart from the last good checkpoint with the offending batches skipped.
 - **Perplexity isn't quality.** A lower validation loss means better next-token prediction on that text, not a more useful assistant. Products judge models with task evaluations, as Chapter 44 built.
 - **Evaluation text must stay unseen.** Held-out documents, not held-out windows, and no test questions in the training data (Chapter 45's contamination checks).
@@ -414,7 +414,7 @@ uv run python experiments.py data
 uv run python experiments.py all
 ```
 
-`data` trains the BPE once (2 seconds in the sandbox) and saves its merges in `data/`. `all` runs every table in this chapter, about 50 minutes in the sandbox, of which the character model takes 16; on your Mac the experiments pick MPS, and your times go in your notes. For a shorter first run, set `STEPS=1000`; `DEVICE=cpu` compares the CPU with MPS. If your Mac can't finish in an evening, run the same commands in a free Kaggle GPU notebook, as Hard problem 1 does. Choose the T4 if Kaggle offers a choice: PyTorch 2.16's Linux wheels are built for CUDA 13, which no longer supports older GPUs such as the P100. Losses are seeded but will differ a little from the chapter's, on other hardware and as the book grows.
+`data` trains the BPE once (2 seconds in the sandbox) and saves its merges in `data/`. `all` runs every table in this chapter, about 50 minutes in the sandbox, of which the character model takes 16; on your Mac the experiments pick MPS, and your times go in your notes. For a shorter first run, set `STEPS=1000` (as in `STEPS=1000 uv run python experiments.py chars`); `DEVICE=cpu` compares the CPU with MPS. If your Mac can't finish in an evening, run the same commands in a free Kaggle GPU notebook, as Hard problem 1 does. Choose the T4 if Kaggle offers a choice: PyTorch 2.16's Linux wheels are built for CUDA 13, which no longer supports older GPUs such as the P100. Losses are seeded but will differ a little from the chapter's, on other hardware and as the book grows.
 
 ## Break it
 
@@ -469,7 +469,7 @@ Not by that number: the losses are per token, and a BPE token is about 2.4 chara
 
 **1. Kaggle: a bigger model, longer.** Train a model of 6 blocks, 192 numbers and 6 heads, with a context of 256 (2,741,568 weights with characters), for 20,000 steps on a Kaggle GPU notebook, and the same for as long as your Mac allows. Done when your write-up compares validation bits per character, time per step on each device, and a sample from each at temperature 0.8.
 
-**2. Rotary positions.** Replace the learned position vectors with rotary positions: rotate each pair of a query's and a key's numbers by an angle of position × 10000 \*\* (-2i / D), inside attention, before the dot product. Done when your model trains to within a few hundredths of the learned one's validation loss, and your test shows the score between two tokens depends only on their distance. Past the window, a cache that drops its oldest entries must give the same tokens as one pass over the whole sequence with a banded mask, each token seeing itself and the 127 before it at every layer.
+**2. Rotary positions.** Replace the learned position vectors with rotary positions: rotate each pair of a query's and a key's numbers by an angle of position × 10000 \*\* (-2i / D), inside attention, before the dot product. Done when your model trains to within 0.05 of the learned one's validation loss, and your test shows the score between two tokens depends only on their distance. Past the window, a cache that drops its oldest entries must give the same tokens as one pass over the whole sequence with a banded mask, each token seeing itself and the 127 before it at every layer.
 
 <details><summary>Answer</summary>
 
@@ -487,7 +487,7 @@ With S = q k^T / sqrt(d), P = softmax(S) (masked) and out = P v: dv = P^T dout a
 
 **4. Look inside.** For the trained character model, record each head's attention weights on a sentence from a held-out chapter, and print, for each head, which earlier position it attends to most for each character. Done when your write-up names at least two heads with a clear job, such as "the previous character" or "the last space", with the evidence.
 
-**5. Speculative decoding.** Train a 1-block model as a fast *draft* model. To generate greedily with the 4-block model, let the draft propose 4 tokens, have the big model score all 4 in one pass with its cache, keep the proposed tokens up to the first one the big model would have chosen differently, and take the big model's own token there. Done when your output is token for token the big model's greedy output, and your write-up gives the speedup and the share of draft tokens kept.
+**5. Speculative decoding.** Train a 1-block model as a fast *draft* model. To generate greedily with the 4-block model, let the draft propose 4 tokens. Have the big model score all 4 in one pass with its cache. Keep the proposed tokens up to the first one the big model would have chosen differently, and take the big model's own token there. Done when your output is token for token the big model's greedy output, and your write-up gives the speedup and the share of draft tokens kept.
 
 <details><summary>Answer</summary>
 

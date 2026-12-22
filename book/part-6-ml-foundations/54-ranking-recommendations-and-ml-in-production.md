@@ -140,7 +140,7 @@ Which features does the ranker use? *Permutation importance* shuffles one featur
 | user\_age | 0.0009 |
 | days\_since\_last | -0.0041 |
 
-The movie's popularity carries the most, then its age and the two candidate scores. The user's own features barely matter inside a list: they're the same for every movie in it, so they can reorder it only through how they combine with a movie's features. `days_since_last` scored slightly below zero, so what the ranker learned from it doesn't help order a list. Scored by the AUC pooled over every user's rows (0.693), with every feature shuffled between rows, the user's mean rating came first: pooled, a feature also earns credit for telling apart users who rated many of their candidates from users who rated few, which reorders no single list. Pick the score that matches the decision the model makes.
+The movie's popularity carries the most, then its age and the two candidate scores. The user's own features barely matter inside a list: they're the same for every movie in it, so they can reorder it only through how they combine with a movie's features. `days_since_last` scored slightly below zero, so what the ranker learned from it doesn't help order a list. Scored instead by the AUC pooled over every user's rows (0.693), with every feature shuffled between rows, the user's mean rating came first; the experiment prints that score as its last column. Pooled, a feature also earns credit for telling apart users who rated many of their candidates from users who rated few, which reorders no single list. Pick the score that matches the decision the model makes.
 
 ## Offline metrics, online metrics
 
@@ -311,7 +311,7 @@ def bpr_step(mf, u, i, j, lr, lam):
 uv run pytest test_mf.py
 ```
 
-One test checks your step against a numeric gradient of `bpr_objective` on a batch where one user, and one movie, appear twice; the other needs your factorization to beat popularity for users with history, and to draw its shuffles and negatives from one generator in the order `fit_bpr`'s docstring gives.
+One test checks your step against a numeric gradient of `bpr_objective` on a batch where one user, and one movie, appear twice. The other needs your factorization to beat popularity for users with history, and to draw its shuffles and negatives from one generator in the order `fit_bpr`'s docstring gives.
 
 <details><summary>Hint: a batch where a user appears twice</summary>
 
@@ -452,7 +452,7 @@ uv run python pipeline.py
 uv run python service.py
 ```
 
-`fetch.py` downloads the 4.9 MB archive from GroupLens and checks the SHA-256 of it and of the three data files it keeps, beside its README. The experiments take about 4 minutes on the sandbox's CPU. `pipeline.py` trains on every rating before the test window, saves the models in `artifacts/` and builds `store.db`; `service.py` then answers on port 8054, until you stop it. In a second terminal:
+`fetch.py` downloads the 4.9 MB archive from GroupLens and checks the SHA-256 of it and of the three data files it keeps, beside its README. The experiments take about 6 minutes on the sandbox's CPU. `pipeline.py` trains on every rating before the test window, saves the models in `artifacts/` and builds `store.db`; `service.py` then answers on port 8054, until you stop it. In a second terminal:
 
 ```bash
 curl -s 'localhost:8054/recommendations/42?k=5'
