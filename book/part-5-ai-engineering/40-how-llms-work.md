@@ -482,7 +482,7 @@ Keep each pair's count and the set of words it occurs in. A merge of `a`+`b` int
 
 <details><summary>Answer</summary>
 
-`TextDecoder` already does this: call `decode(bytes, { stream: true })`, and it keeps an incomplete sequence at the end for the next call. Chapter 41 meets the same problem one level up: a network chunk can end in the middle of a UTF-8 character, or of a line of server-sent events.
+`TextDecoder` already does this: make one with `{ ignoreBOM: true }`, as `decode` does, so a text that starts with U+FEFF keeps it, and call `decode(bytes, { stream: true })` for each token. It keeps an incomplete sequence at the end for the next call. Chapter 41 meets the same problem one level up: a network chunk can end in the middle of a UTF-8 character, or of a line of server-sent events.
 
 </details>
 

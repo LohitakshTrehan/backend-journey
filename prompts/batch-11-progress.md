@@ -70,4 +70,4 @@ The session writing batch 11 (`prompts/batch-11.md`) keeps this file current, so
 - Counts: Ch 52 still fails all 21 (steps 3, 5, 9, 11, 14, 21); Ch 53 fails 19 of 22 (6, 9, 15, 19, 22); Ch 54 still fails 24 of 26 (6, 8, 11, 14, 17, 21, 26). References pass in random order, twice.
 - Mutants rerun on the final code: 52: 258, 27 accepted (6 correct controls, 16 equivalent, 3 harmless, 2 GPU-only); 53: 152, 20 accepted (equivalent, harmless, the BOM case, MPS-only); 54: 217 review + 27 fixer, 23 accepted (all equivalent).
 - Reruns on a quiet CPU: Ch 53 attention (PyTorch on one thread), Ch 54 serve (three modes with McNemar), importance (per-user AUC, user features shuffled between users), drift.
-- Open for the owner: Chapter 40's `decode` drops a leading BOM (fix: `new TextDecoder('utf-8', { ignoreBOM: true })`).
+- Done at the owner's request: Chapter 40's `decode` and `tokenText` keep a leading BOM (`ignoreBOM: true`); its round-trip test and Chapter 53's fixture check it.
