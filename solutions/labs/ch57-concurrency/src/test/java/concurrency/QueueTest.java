@@ -1,0 +1,166 @@
+package concurrency;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicReference;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+
+/** Step 1: the bounded blocking queue, alone and under many threads. */
+@Timeout(30)
+class QueueTest {
+
+    @Test
+    void itIsFirstInFirstOutWithAFixedCapacity() throws InterruptedException {
+        BoundedQueue<String> queue = new BoundedQueue<>(3);
+        queue.put("a");
+        queue.put("b");
+        assertTrue(queue.offer("c", Duration.ZERO));
+        assertEquals(3, queue.size());
+        long start = System.nanoTime();
+        assertFalse(queue.offer("d", Duration.ofMillis(100)));
+        long waited = (System.nanoTime() - start) / 1_000_000;
+        assertTrue(waited >= 90 && waited < 2_000, "offer waited " + waited + " ms for a 100 ms timeout");
+        assertEquals("a", queue.take());
+        assertTrue(queue.offer("d", Duration.ZERO));
+        assertEquals(List.of("b", "c", "d"), List.of(queue.take(), queue.poll(Duration.ZERO), queue.take()));
+        start = System.nanoTime();
+        assertNull(queue.poll(Duration.ofMillis(100)));
+        waited = (System.nanoTime() - start) / 1_000_000;
+        assertTrue(waited >= 90 && waited < 2_000, "poll waited " + waited + " ms for a 100 ms timeout");
+        assertThrows(IllegalArgumentException.class, () -> new BoundedQueue<String>(0));
+        assertThrows(NullPointerException.class, () -> queue.put(null));
+        assertEquals(0, queue.size());
+    }
+
+    @Test
+    void putWaitsForRoomAndTakeWaitsForAnItem() throws InterruptedException {
+        BoundedQueue<String> queue = new BoundedQueue<>(1);
+        queue.put("x");
+        Thread putter = Threads.start("putter", () -> {
+            try {
+                queue.put("y");
+            } catch (InterruptedException e) {
+                throw new AssertionError(e);
+            }
+        });
+        Threads.awaitWaiting(putter);
+        assertEquals(1, queue.size());
+        assertEquals("x", queue.take());
+        putter.join(5_000);
+        assertEquals("y", queue.take());
+
+        AtomicReference<String> got = new AtomicReference<>();
+        Thread taker = Threads.start("taker", () -> {
+            try {
+                got.set(queue.take());
+            } catch (InterruptedException e) {
+                throw new AssertionError(e);
+            }
+        });
+        Threads.awaitWaiting(taker);
+        assertNull(got.get());
+        queue.put("z");
+        taker.join(5_000);
+        assertEquals("z", got.get());
+    }
+
+    @Test
+    void anInterruptedWaiterThrowsAndLeavesTheQueueAsItWas() throws InterruptedException {
+        BoundedQueue<String> queue = new BoundedQueue<>(1);
+        AtomicReference<Throwable> thrown = new AtomicReference<>();
+        Thread taker = Threads.start("taker", () -> {
+            try {
+                queue.take();
+            } catch (Throwable e) {
+                thrown.set(e);
+            }
+        });
+        Threads.awaitWaiting(taker);
+        taker.interrupt();
+        taker.join(5_000);
+        assertTrue(thrown.get() instanceof InterruptedException, "take threw " + thrown.get());
+
+        queue.put("full");
+        Thread putter = Threads.start("putter", () -> {
+            try {
+                queue.put("more");
+            } catch (Throwable e) {
+                thrown.set(e);
+            }
+        });
+        Threads.awaitWaiting(putter);
+        putter.interrupt();
+        putter.join(5_000);
+        assertTrue(thrown.get() instanceof InterruptedException, "put threw " + thrown.get());
+        assertEquals(1, queue.size());
+        assertEquals("full", queue.take());
+        assertNull(queue.poll(Duration.ZERO));
+    }
+
+    @Test
+    void manyProducersAndConsumersLoseAndRepeatNothing() throws InterruptedException {
+        int producers = 6;
+        int perProducer = 20_000;
+        BoundedQueue<Long> queue = new BoundedQueue<>(4);
+        ConcurrentLinkedQueue<Throwable> errors = new ConcurrentLinkedQueue<>();
+        List<List<Long>> received = new ArrayList<>();
+        List<Thread> threads = new ArrayList<>();
+        for (int p = 0; p < producers; p++) {
+            long base = p * 1_000_000L;
+            threads.add(Threads.start("producer-" + p, () -> {
+                try {
+                    for (int i = 0; i < perProducer; i++) {
+                        queue.put(base + i);
+                    }
+                } catch (Throwable e) {
+                    errors.add(e);
+                }
+            }));
+        }
+        for (int c = 0; c < producers; c++) {
+            List<Long> mine = new ArrayList<>();
+            received.add(mine);
+            threads.add(Threads.start("consumer-" + c, () -> {
+                try {
+                    for (int i = 0; i < perProducer; i++) {
+                        mine.add(queue.take());
+                    }
+                } catch (Throwable e) {
+                    errors.add(e);
+                }
+            }));
+        }
+        for (Thread thread : threads) {
+            thread.join(20_000);
+            if (thread.isAlive()) {
+                fail(thread.getName() + " is still " + thread.getState() + " after 20 s: a lost wakeup leaves threads waiting with work to do");
+            }
+        }
+        assertTrue(errors.isEmpty(), "errors: " + errors);
+        boolean[] seen = new boolean[producers * perProducer];
+        for (List<Long> mine : received) {
+            long[] last = new long[producers];
+            java.util.Arrays.fill(last, -1);
+            for (long item : mine) {
+                int p = (int) (item / 1_000_000L);
+                int i = (int) (item % 1_000_000L);
+                assertFalse(seen[p * perProducer + i], "item " + item + " was taken twice");
+                seen[p * perProducer + i] = true;
+                assertTrue(i > last[p], "a consumer got producer " + p + "'s items out of order: " + i + " after " + last[p]);
+                last[p] = i;
+            }
+        }
+        assertEquals(0, queue.size());
+    }
+}

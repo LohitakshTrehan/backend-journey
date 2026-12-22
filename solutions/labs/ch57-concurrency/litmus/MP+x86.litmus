@@ -1,0 +1,7 @@
+X86 MP+x86
+"The ring's publish on x86, with plain moves: P0 writes the message, then the tail; P1 reads the tail, then the message."
+{ message=0; tail=0; }
+ P0             | P1             ;
+ MOV [message],$42 | MOV EAX,[tail] ;
+ MOV [tail],$1  | MOV EBX,[message] ;
+exists (1:EAX=1 /\ 1:EBX=0)

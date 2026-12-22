@@ -1,0 +1,13 @@
+AArch64 MP+plain
+"The ring's publish with plain accesses: P0 writes a message, then the tail; P1 reads the tail, then the message."
+{
+uint64_t message; uint64_t tail;
+0:X1=message; 0:X3=tail;
+1:X1=message; 1:X3=tail;
+}
+ P0          | P1          ;
+ MOV X0,#42  | LDR X2,[X3] ;
+ STR X0,[X1] | LDR X4,[X1] ;
+ MOV X2,#1   |             ;
+ STR X2,[X3] |             ;
+exists (1:X2=1 /\ 1:X4=0)

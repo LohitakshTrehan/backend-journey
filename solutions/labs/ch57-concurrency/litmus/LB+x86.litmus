@@ -1,0 +1,7 @@
+X86 LB+x86
+"Slot reuse on x86, with plain moves: P0 reads the slot, then writes the head; P1 reads the head, then writes the slot."
+{ slot=0; head=0; }
+ P0             | P1             ;
+ MOV EAX,[slot] | MOV EBX,[head] ;
+ MOV [head],$1  | MOV [slot],$9  ;
+exists (0:EAX=9 /\ 1:EBX=1)
