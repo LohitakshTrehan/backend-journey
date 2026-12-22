@@ -17,7 +17,7 @@ A transformer predicts the next token by letting every position look back at the
 
 Chapter 40 described a language model from outside: text becomes tokens, the model turns the tokens so far into one logit per token in its vocabulary, and a sampler picks the next one. Training makes that prediction good. Take a window of text, say 128 tokens, and ask the model at every position for the next token: position 0 predicts token 1, position 1 predicts token 2, and so on. The loss is the cross-entropy of those predictions, Chapter 48's loss and the one Chapter 45's fine-tune lowered, averaged over every position of every window in the batch.
 
-A loss in these units has a friendlier form, *perplexity*: e to the loss. A perplexity of 4 means the model is as unsure as if it chose among 4 equally likely tokens at each step. A model that knows nothing guesses uniformly, so its first loss is about ln(vocabulary): ln 119 = 4.8 for the 119 characters of this book. The lab's test checks that a new model starts there.
+A loss in these units has a friendlier form, *perplexity*: e to the loss. A perplexity of 4 means the model is as unsure as if it chose among 4 equally likely tokens at each step. A model that knows nothing guesses uniformly, so its first loss is about ln(vocabulary): ln 125 = 4.8 for the 125 characters of this book. The lab's test checks that a new model starts there.
 
 ## Attention, step by step
 
@@ -74,9 +74,9 @@ The positions experiment trained the same model three ways, each for 2,000 steps
 
 | Position vectors | Training loss after 2,000 steps | Validation loss |
 | --- | --- | --- |
-| Learned | 1.562 | 1.674 |
-| Sinusoidal | 1.499 | 1.619 |
-| None | 1.902 | 1.968 |
+| Learned | 1.583 | 1.663 |
+| Sinusoidal | 1.513 | 1.608 |
+| None | 1.951 | 1.982 |
 
 The fixed sinusoidal vectors did best in this short run: they need no training, while the learned table must learn its 128 vectors from data. With no positions at all, validation loss was 0.3 higher, though the mask's hint still taught the model some order. One detail mattered more than the choice. The first sinusoidal run added the raw table, whose numbers reach 1 and average about 0.7 in size, to token embeddings that start near 0.02: position drowned out which token was there, and it reached only 2.207, worse than no positions. The lab divides the table by the square root of the vector size, C = 128, the factor the original transformer used (it multiplied the embeddings by it instead), which brings the table to about 3 times the tokens' starting size instead of 35.
 
@@ -90,62 +90,64 @@ The additions are the *residual connections* Chapter 51 named: each part adds a 
 
 The lab's model, `TinyGPT`, adds a token embedding and a position vector, runs 4 blocks, normalizes once more, and turns each vector into logits. The output layer reuses the embedding table, transposed (*weight tying*): the same vector that says "this is a `q`" on the way in scores `q` on the way out, and it saves vocabulary × C weights.
 
-| Part | Weights, 119 characters |
+| Part | Weights, 125 characters |
 | --- | --- |
-| Token embeddings (also the output layer) | 15,232 |
+| Token embeddings (also the output layer) | 16,000 |
 | Position vectors (128 positions) | 16,384 |
 | One block: layer norms, attention (Q, K, V and output), MLP | 198,272 |
 | 4 blocks and the final layer norm | 793,344 |
-| Total | 824,960 |
+| Total | 825,728 |
 
 ## Training on this book
 
-The corpus is this book's Markdown, every file under `book/` but ERRATA, as it stood when the experiments ran. Six whole chapters, one from each part (4, 12, 21, 33, 44 and 50), are held out for validation: windows from the same document would overlap and leak, as Chapter 49's repeated messages did.
+The corpus is this book's Markdown, every file under `book/` but ERRATA, as it stood when the experiments ran on 2026-12-22: 62 files, this chapter among them with its earlier numbers. Your book will have grown since (Part VII, corrections), so your character count, weights and losses will differ a little. Six whole chapters, one from each part (4, 12, 21, 33, 44 and 50), are held out for validation: windows from the same document would overlap and leak, as Chapter 49's repeated messages did.
 
 | Split | Documents | Characters | BPE tokens (1,024) | Characters per token |
 | --- | --- | --- | --- | --- |
-| Training | 53 | 1,765,527 | 727,603 | 2.43 |
-| Validation | 6 | 215,914 | 91,802 | 2.35 |
+| Training | 56 | 1,928,016 | 797,470 | 2.42 |
+| Validation | 6 | 216,791 | 92,346 | 2.35 |
 
-The training text has 119 distinct characters, and the validation chapters use no new ones. Chapter 40's BPE, trained on the training text, learned its 768 merges in 2 seconds in Python; its longest tokens are words this book repeats: " connection", "algomaster", " Postgres", " requests", " database".
+The training text has 125 distinct characters, and the validation chapters use no new ones. Chapter 40's BPE, trained on the training text, learned its 768 merges in 2 seconds in Python; its longest tokens are words this book repeats: "algomaster", " Postgres", " requests", " database", " complete".
 
-The lab trains with AdamW, Chapter 52's warmup and cosine schedule (100 steps up to 0.001, then down to 0.0001), and *gradient clipping*: if the gradient's total length passes 1, it's scaled down to 1, so one strange batch can't throw the weights far. Each step reads 32 windows of 128 tokens, so 5,000 steps read about 20 million tokens, about 12 passes over the 1.77 million characters of training text. Dropout of 0.1 slows memorizing. The chars experiment trained on characters:
-
-| Step | Rate | Training loss | Validation loss | Validation bits per character | Minutes |
-| --- | --- | --- | --- | --- | --- |
-| 500 | 0.00099 | 2.257 | 2.295 | 3.311 | 1.6 |
-| 1000 | 0.00093 | 1.833 | 1.907 | 2.752 | 3.1 |
-| 1500 | 0.00083 | 1.604 | 1.707 | 2.463 | 4.7 |
-| 2000 | 0.00071 | 1.493 | 1.611 | 2.324 | 6.3 |
-| 2500 | 0.00056 | 1.422 | 1.548 | 2.233 | 8.0 |
-| 3000 | 0.00042 | 1.374 | 1.508 | 2.175 | 9.5 |
-| 3500 | 0.00029 | 1.340 | 1.481 | 2.136 | 11.0 |
-| 4000 | 0.00019 | 1.316 | 1.461 | 2.108 | 12.6 |
-| 4500 | 0.00012 | 1.300 | 1.447 | 2.088 | 14.1 |
-| 5000 | 0.00010 | 1.290 | 1.439 | 2.076 | 15.6 |
-
-Validation loss is the number to watch: training loss keeps falling as the model memorizes, while validation loss on unseen chapters flattens. Here validation loss fell 0.008 in the last 500 steps, while the gap between the two grew from 0.04 to 0.15. Bits per character makes models with different tokenizers comparable: a model's total loss on the validation text, divided by its characters, in bits. The bpe experiment trained the same model on Chapter 40's byte-level BPE with 1,024 tokens:
+The lab trains with AdamW, Chapter 52's warmup and cosine schedule (100 steps up to 0.001, then down to 0.0001), and *gradient clipping*: if the gradient's total length passes 1, it's scaled down to 1, so one strange batch can't throw the weights far. Each step reads 32 windows of 128 tokens, so 5,000 steps read about 20 million tokens, about 11 passes over the 1.93 million characters of training text. Dropout of 0.1 slows memorizing. The chars experiment trained on characters:
 
 | Step | Rate | Training loss | Validation loss | Validation bits per character | Minutes |
 | --- | --- | --- | --- | --- | --- |
-| 500 | 0.00099 | 3.782 | 3.954 | 2.425 | 1.6 |
-| 1000 | 0.00093 | 3.352 | 3.612 | 2.216 | 3.2 |
-| 1500 | 0.00083 | 3.080 | 3.440 | 2.110 | 4.9 |
-| 2000 | 0.00071 | 2.914 | 3.308 | 2.029 | 6.4 |
-| 2500 | 0.00056 | 2.789 | 3.239 | 1.987 | 8.0 |
-| 3000 | 0.00042 | 2.696 | 3.180 | 1.950 | 9.7 |
-| 3500 | 0.00029 | 2.627 | 3.138 | 1.925 | 11.2 |
-| 4000 | 0.00019 | 2.582 | 3.116 | 1.911 | 12.8 |
-| 4500 | 0.00012 | 2.548 | 3.102 | 1.903 | 14.4 |
-| 5000 | 0.00010 | 2.527 | 3.087 | 1.893 | 15.9 |
+| 500 | 0.00099 | 2.268 | 2.286 | 3.297 | 1.6 |
+| 1000 | 0.00093 | 1.850 | 1.900 | 2.741 | 3.2 |
+| 1500 | 0.00083 | 1.619 | 1.696 | 2.447 | 4.9 |
+| 2000 | 0.00071 | 1.496 | 1.596 | 2.303 | 6.6 |
+| 2500 | 0.00056 | 1.425 | 1.533 | 2.211 | 8.2 |
+| 3000 | 0.00042 | 1.375 | 1.494 | 2.155 | 9.9 |
+| 3500 | 0.00029 | 1.345 | 1.466 | 2.114 | 11.6 |
+| 4000 | 0.00019 | 1.320 | 1.445 | 2.085 | 13.3 |
+| 4500 | 0.00012 | 1.305 | 1.434 | 2.069 | 15.1 |
+| 5000 | 0.00010 | 1.294 | 1.424 | 2.054 | 16.8 |
 
-A BPE token carries about 2.4 characters, so its loss per token is higher, and the column to compare is bits per character: 1.89 against the character model's 2.08, about 9% fewer, in the same time, with 14% more weights (the bigger embedding table). In its 5,000 steps it also read about 2.4 times as much text: about 28 passes over its 727,603 training tokens, against the character model's 12. Its 128-token context also covers about 300 characters, not 128. At temperature 0.8, after the heading "## In production", it wrote:
+Validation loss is the number to watch: training loss keeps falling as the model memorizes, while validation loss on unseen chapters flattens. Here validation loss fell 0.010 in the last 500 steps, while the gap between the two grew from 0.02 to 0.13. Bits per character makes models with different tokenizers comparable: a model's total loss on the validation text, divided by its characters, in bits. The bpe experiment trained the same model on Chapter 40's byte-level BPE with 1,024 tokens:
+
+| Step | Rate | Training loss | Validation loss | Validation bits per character | Minutes |
+| --- | --- | --- | --- | --- | --- |
+| 500 | 0.00099 | 3.844 | 3.966 | 2.438 | 1.8 |
+| 1000 | 0.00093 | 3.409 | 3.615 | 2.222 | 3.6 |
+| 1500 | 0.00083 | 3.151 | 3.427 | 2.106 | 5.4 |
+| 2000 | 0.00071 | 2.985 | 3.309 | 2.033 | 7.2 |
+| 2500 | 0.00056 | 2.875 | 3.228 | 1.984 | 9.0 |
+| 3000 | 0.00042 | 2.783 | 3.177 | 1.953 | 10.9 |
+| 3500 | 0.00029 | 2.720 | 3.134 | 1.926 | 12.6 |
+| 4000 | 0.00019 | 2.675 | 3.101 | 1.906 | 14.4 |
+| 4500 | 0.00012 | 2.643 | 3.082 | 1.894 | 16.2 |
+| 5000 | 0.00010 | 2.623 | 3.067 | 1.885 | 18.0 |
+
+A BPE token carries about 2.4 characters, so its loss per token is higher, and the column to compare is bits per character: 1.89 against the character model's 2.05, about 8% fewer, in about the same time, with 14% more weights (the bigger embedding table). In its 5,000 steps it also read about 2.4 times as much text: about 26 passes over its 797,470 training tokens, against the character model's 11. Its 128-token context also covers about 300 characters, not 128. At temperature 0.8, after the heading "## In production", it wrote:
 
 ```text
-**1. Your production.** Requests, in the optional scales, reconciliations it. It did week 1.10.3 and and 1, 5 and 200 messages.5 ms when dies at about 1,000. The lab holds the new connections took 2.29 ms on the fake 2049? Done when a test shows a read-up comp
+Weeight is a request you stores a contamp. Then rules there in every other frontend, so the result is every limits, and its owner's new node size is the original aborted when there are susted (Ref: DDIA: chapter 12 page 412-46).
+
+The ch. A second in a dataset, the summary
 ```
 
-It has learned the book's shapes, a numbered problem in bold, numbers with units and "Done when", without the meaning.
+It has learned the book's shapes, down to a DDIA citation in the book's own form with a page range that runs backward, without the meaning.
 
 ## Generating, and the KV cache
 
@@ -153,10 +155,10 @@ Generation is the loop from Chapter 40: run the model on the tokens so far, take
 
 | New tokens | Final length | Seconds without the cache | Seconds with it | Speedup | Same tokens |
 | --- | --- | --- | --- | --- | --- |
-| 124 | 128 | 0.16 | 0.08 | 1.9 | yes |
-| 500 | 504 | 0.75 | 0.75 | 1.0 | yes |
+| 124 | 128 | 0.16 | 0.09 | 1.8 | yes |
+| 500 | 504 | 0.88 | 0.87 | 1.0 | yes |
 
-With 124 new tokens the whole text fits in the 128-token context, and the cache halved the time. The saving is modest because this model is small: each full pass is cheap, so fixed costs per step dominate, and the saving grows with the model and the context. With 500 new tokens the cache saved nothing, for a reason the next paragraphs explain. Both ways chose exactly the same tokens.
+With 124 new tokens the whole text fits in the 128-token context, and the cache nearly halved the time. The saving is modest because this model is small: each full pass is cheap, so fixed costs per step dominate, and the saving grows with the model and the context. With 500 new tokens the cache saved nothing, for a reason the next paragraphs explain. Both ways chose exactly the same tokens.
 
 The cache costs memory: two vectors per layer per token. The lab's model needs 4 KiB per token in float32. Gemma 3 1B, by its configuration, would need 26 KiB per token in 16-bit floats if every layer kept every token: about 830 MiB at its full 32,768. But 22 of its 26 layers attend only to the last 512 tokens (*sliding-window attention*; the technical report gives 1,024, the 1B's configuration 512), which brings it to about 140 MiB. That's why the KV cache, not the weights, often limits how many users a GPU can serve at once.
 
@@ -166,51 +168,46 @@ The sampling experiment generated 200 characters from the character model after 
 
 **Temperature 0 (greedy):**
 
-````text
-The lab's `context.mjs`:
-
-```js
-// The same the same of the same of the same of the same of the same of the same of the same of the same of the same of the same of the same of the same of the same of 
-````
+```text
+Write `server.mjs` in `compare.mjs`, `complete` and `complete` and `complete
+- `test/ch42.test.mjs`: `compare.mjs`, `complete.mjs`, `test` and `compare` and `compare` and `compare` and `compare` and `
+```
 
 **Temperature 0.7:**
 
-````text
-The test with `URL` and `redis: then seq-idempotency.mjs`: the app's request and a busy it comments of the write whose time and the record user are complete
-- `allowedheaded` in `server.mjs`:
-
-```bash
-````
+```text
+Warns for a commit seconds and compute is a read through the term time or waiting in the same id a read from tells that start, and the lab user and adds no its already part the caller for a random wri
+```
 
 **Temperature 1.0:**
 
 ```text
-TP writes: gets failed is a query system design or words: runs How long's walk every second on, all questions, a whose tool changes on general a second. It dispation its go vectors server a range awai
+TODP_LIMItRIMED), and 2.42 containives because 102 · Feeds | Webhooks another keys are after it a first compute 2^126 bytes again, the lab user 52% are misses the question's miss the part balance, you
 ```
 
 **Temperature 1.5:**
 
 ```text
-R awritins feed happen is a positior seed are can: you put; ts 19%7.97 pubs, 30,123 so 5.9. Sign 1,35 ms sexts
+T'sts mody if a k, signError; respot sched.Read modwn coursors (paths, over cameHindroad, a noic>
 
-#[Broaddmob Hardleview-clceus</sose/<summary>
+Load's `{}`
 
-V2% object's "time" score", "ADO SYsteyt 
+ throngerBackended`. The betweee that's, for grodes' close-m tobs 68 request, oen thavy
 ```
 
 **Temperature 1.0, top-p 0.9:**
 
 ```text
-The test with `Read` a job contains. The fetch app with the stack three way in a node, and a network clients, `SET STABLE` and `sets`, and the address the lab's app instead the can server balance at 1
+The user with `PORT` after Chapter 8's change data workers, the same request and on the local handler no settle, which the cache, the first wait shape the lab's configuration model server a random wri
 ```
 
-Greedy decoding falls into a loop at once: after "the same", the likeliest next characters lead back to "the same". At 0.7 the model writes real words and the book's Markdown shapes, a list item and a code fence, with no meaning. At 1.0 the words get stranger, and at 1.5 the flattened distribution picks enough rare characters to break words apart. Top-p 0.9 at temperature 1.0 cuts that tail and reads closer to 0.7.
+Greedy decoding soon falls into a loop: after "and `compare`", the likeliest next characters lead back to it. At 0.7 the model writes the book's words (a commit, a read, the lab user), with no meaning. At 1.0 the words get stranger, and at 1.5 the flattened distribution picks enough rare characters to break words apart. Top-p 0.9 at temperature 1.0 cuts that tail and reads closer to 0.7.
 
 ## From this to Gemma
 
 |  | The lab's model | Gemma 3 1B, by its configuration |
 | --- | --- | --- |
-| Vocabulary | 119 characters, or 1,024 BPE tokens | 262,144 tokens |
+| Vocabulary | 125 characters, or 1,024 BPE tokens | 262,144 tokens |
 | Blocks | 4 | 26 |
 | Vector size | 128 | 1,152 |
 | Heads | 4 query, 4 key-value | 4 query, 1 key-value, of 256 each |
@@ -414,7 +411,7 @@ uv run python experiments.py data
 uv run python experiments.py all
 ```
 
-`data` trains the BPE once (2 seconds in the sandbox) and saves its merges in `data/`. `all` runs every table in this chapter, about 50 minutes in the sandbox, of which the character model takes 16; on your Mac the experiments pick MPS, and your times go in your notes. For a shorter first run, set `STEPS=1000` (as in `STEPS=1000 uv run python experiments.py chars`); `DEVICE=cpu` compares the CPU with MPS. If your Mac can't finish in an evening, run the same commands in a free Kaggle GPU notebook, as Hard problem 1 does. Choose the T4 if Kaggle offers a choice: PyTorch 2.16's Linux wheels are built for CUDA 13, which no longer supports older GPUs such as the P100. Losses are seeded but will differ a little from the chapter's, on other hardware and as the book grows.
+`data` trains the BPE once (2 seconds in the sandbox) and saves its merges in `data/`. `all` runs every table in this chapter, about an hour in the sandbox, of which the character model takes 17; on your Mac the experiments pick MPS, and your times go in your notes. For a shorter first run, set `STEPS=1000` (as in `STEPS=1000 uv run python experiments.py chars`); `DEVICE=cpu` compares the CPU with MPS. If your Mac can't finish in an evening, run the same commands in a free Kaggle GPU notebook, as Hard problem 1 does. Choose the T4 if Kaggle offers a choice: PyTorch 2.16's Linux wheels are built for CUDA 13, which no longer supports older GPUs such as the P100. Losses are seeded but will differ a little from the chapter's, on other hardware and as the book grows.
 
 ## Break it
 
@@ -467,7 +464,7 @@ Not by that number: the losses are per token, and a BPE token is about 2.4 chara
 
 ## Hard problems
 
-**1. Kaggle: a bigger model, longer.** Train a model of 6 blocks, 192 numbers and 6 heads, with a context of 256 (2,741,568 weights with characters), for 20,000 steps on a Kaggle GPU notebook, and the same for as long as your Mac allows. Done when your write-up compares validation bits per character, time per step on each device, and a sample from each at temperature 0.8.
+**1. Kaggle: a bigger model, longer.** Train a model of 6 blocks, 192 numbers and 6 heads, with a context of 256 (2,742,720 weights with characters), for 20,000 steps on a Kaggle GPU notebook, and the same for as long as your Mac allows. Done when your write-up compares validation bits per character, time per step on each device, and a sample from each at temperature 0.8.
 
 **2. Rotary positions.** Replace the learned position vectors with rotary positions: rotate each pair of a query's and a key's numbers by an angle of position × 10000 \*\* (-2i / D), inside attention, before the dot product. Done when your model trains to within 0.05 of the learned one's validation loss, and your test shows the score between two tokens depends only on their distance. Past the window, a cache that drops its oldest entries must give the same tokens as one pass over the whole sequence with a banded mask, each token seeing itself and the 127 before it at every layer.
 
