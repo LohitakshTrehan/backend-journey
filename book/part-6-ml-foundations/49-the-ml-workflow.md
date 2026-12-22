@@ -33,7 +33,7 @@ Every *supervised* model, one that learns from examples labeled with the answer,
 
 ## The data
 
-The lab's data is the UCI SMS Spam Collection (Almeida and Hidalgo, 2011, CC BY 4.0): 5,574 text messages, each labeled spam or ham (not spam), gathered mostly from a UK forum where people reported spam and a Singapore university's collection of ordinary texts. `fetch.py` downloads it and checks its SHA-256 hash, and `experiments.py look` describes it:
+The lab's data is the UCI SMS Spam Collection (Almeida and Hidalgo, 2011, CC BY 4.0): 5,574 text messages, each labeled spam or ham (not spam), gathered mostly from a UK forum where people reported spam and a Singapore university's collection of ordinary texts. `fetch.py` downloads it and checks two SHA-256 hashes, the zip's and the file's, and `experiments.py look` describes it:
 
 | Class | Messages | Median characters | Has a digit | Has £ | Says "free" |
 | --- | --- | --- | --- | --- | --- |
@@ -90,7 +90,7 @@ dw = X.T @ (p - y) / n + 2 * lam * w
 db = mean(p - y)                      # the bias isn't penalized
 ```
 
-scikit-learn's `LogisticRegression` minimizes the same loss, written differently. Since version 1.10 its strength is `alpha`, the new name for `1 / C`, and its loss is the sum, not the mean, of the log losses plus `alpha * sum(w ** 2) / 2`; the lab's `sklearn_alpha` converts, `alpha = 2 * lam * n`. On our features, both find the same weights. The table's last row is a separate run, on scikit-learn's own tokenizer, so its features differ a little:
+scikit-learn's `LogisticRegression` minimizes the same loss, written differently. Since version 1.10 its strength is `alpha`, the new name for `1 / C`, and it documents its loss as the mean log loss plus `alpha * sum(w ** 2) / (2 * n)`, for n rows; the lab's `sklearn_alpha` converts, `alpha = 2 * lam * n`. On our features, both find the same weights. The table's last row is a separate run, on scikit-learn's own tokenizer, so its features differ a little. Fit times are from the sandbox's 4-core CPU:
 
 | Model | Fit seconds | Test precision | Test recall | Test F1 |
 | --- | --- | --- | --- | --- |
@@ -170,7 +170,7 @@ The test set is where offline evaluation ends. Shipping a model starts a second 
 
 - **Offline metrics don't measure outcomes.** Test precision counts labeled messages; users feel hidden messages from friends. Pick an online metric before launch, such as "not spam" clicks per thousand users, and a guardrail, such as messages a day per user, that must not fall.
 - **Shadow mode first.** Run the new model on live traffic, log its decisions, act on none, and compare them with the old model's. It finds training-serving skew, such as a tokenizer that lowercases on the server but not in the job that built the training set, before any user sees a mistake.
-- **Then an A/B test.** Give the new model 1% of users, then more, with the old one as control. A small change in a rare event needs many users: telling a false-alarm rate of 0.25% from 0.3% takes about 170,000 messages per side, at the usual 5% significance and 80% power. That count treats messages as independent, and one user's messages aren't: randomize by user, and size the test in users, which takes more. Decide the sample size and the stopping rule before starting, or you'll stop the day the numbers look good: the threshold leak again, in a dashboard.
+- **Then an A/B test.** Give the new model 1% of users, then more, with the old one as control. A small change in a rare event needs many users: telling a false-alarm rate of 0.25% from 0.3% takes about 170,000 messages per side, at the usual settings. Those are a 5% chance of calling a difference real when there is none (*significance*), and an 80% chance of noticing a real one this size (*power*). That count treats messages as independent, and one user's messages aren't: randomize by user, and size the test in users, which takes more. Decide the sample size and the stopping rule before starting, or you'll stop the day the numbers look good: the threshold leak again, in a dashboard.
 - **Labels arrive late, and from the model's own choices.** Spam that was filtered is never reported, and ham in the spam folder is rarely checked. Keep a small random slice of traffic unfiltered, or reviewed by people, so there's unbiased data to retrain and evaluate on.
 - **Spam changes.** Spammers adapt to filters, as Hard problem 4's "fr33" shows. Monitor the share of messages flagged and the distribution of scores each day, and retrain on recent data on a schedule, testing by time. Chapter 54 builds drift monitoring.
 
@@ -203,7 +203,7 @@ uv sync
 uv run pytest
 ```
 
-`uv sync` installs NumPy 2.5.5, scikit-learn 1.10.0 (which brings SciPy 1.18.1) and pytest. The tests use small made-up messages from `data.py` and download nothing; the experiments need the real data, which Step 6 fetches. The starter has these files:
+`uv sync` installs NumPy 2.5.5, scikit-learn 1.10.0, SciPy 1.18.1 (for the sparse matrices) and pytest. The tests use small made-up messages from `data.py` and download nothing; the experiments need the real data, which Step 6 fetches. The starter has these files:
 
 - `split.py`: `normalize`, `bucket`, `split_by_text` and `group_folds`, which you write
 - `features.py`: `Tfidf.fit` and `Tfidf.transform`, which you write; `tokenize`, complete
@@ -213,7 +213,7 @@ uv run pytest
 - `fetch.py`, `data.py` and `experiments.py`: complete
 - five test files: 18 tests in all
 
-All 18 tests fail at the start.
+All 18 tests fail at the start; after Steps 1 to 5, 4, 7, 11, 15 and 18 pass.
 
 ### Step 1: split by text
 
@@ -302,7 +302,7 @@ Write `Tfidf.fit` and `Tfidf.transform` in `features.py`:
 uv run pytest test_features.py
 ```
 
-The tests compare your vocabulary, weights and matrices with scikit-learn's `TfidfVectorizer`, set up with the same tokenizer, to 12 decimal places.
+The tests compare your vocabulary, weights and matrices with scikit-learn's `TfidfVectorizer`, set up with the same tokenizer, to 12 decimal places. Two of the messages are smileys with no words in them, as two real ones are: they still count as messages in n.
 
 <details><summary>Hint 1: counting messages, not words</summary>
 
@@ -437,12 +437,12 @@ uv run python fetch.py
 uv run python experiments.py all
 ```
 
-`fetch.py` downloads a 203 KB zip from UCI and unpacks its 478 KB `SMSSpamCollection` into `data/` (in `.gitignore`), checks two SHA-256 hashes, and stops if they don't match. The experiments take under a minute and print this chapter's tables: the data, the comparison with scikit-learn, the three leaks, the penalty by cross-validation, and the heaviest words and the test mistakes. Your numbers should match the chapter's, apart from times: every split and fold is seeded or hashed.
+`fetch.py` downloads a 203 KB zip from UCI and unpacks its 478 KB `SMSSpamCollection` into `data/` (in `.gitignore`), checks two SHA-256 hashes, and stops if they don't match. The experiments take under a minute and print this chapter's tables: the data, the comparison with scikit-learn, the three leaks, the penalty by cross-validation, and the heaviest words and the test mistakes. Your numbers should match the chapter's, apart from times, or differ in the last digit: every split and fold is seeded or hashed, but another machine's math library can add numbers in another order.
 
 ## Break it
 
 1. **Shuffle rows.** In `split_by_text`, give each row a random bucket, `np.random.default_rng(seed).random(len(texts))`, instead of hashing its text. Three tests fail, two in `test_split.py`: `123 messages have copies on two sides, such as 'free holiday for you! text win to 39897'`, and `a message must keep its side (train) when new messages arrive: hash it, don't shuffle`. The third, in `test_pipeline.py`, says `114 messages are in training and also in validation or test, such as 'thanks for the pizza, it was nice'`.
-2. **Count words, not messages.** In `Tfidf.fit`, update the document frequencies with `tokenize(text)` instead of its `set`. The hand-worked test fails with `idf = ln((1 + n) / (1 + df)) + 1, with df counting messages, not occurrences: got [1.69314718 1.28768207 1.28768207 1.28768207]`: "free" appeared twice in one message and counted as two.
+2. **Count words, not messages.** In `Tfidf.fit`, update the document frequencies with `tokenize(text)` instead of its `set`. Two tests fail. The hand-worked one says `idf = ln((1 + n) / (1 + df)) + 1, with df counting messages, not occurrences: got [1.69314718 1.28768207 1.28768207 1.28768207]`: "free" appeared twice in one message and counted as two. The comparison with scikit-learn fails with `idf, min_df=1`.
 3. **The textbook sigmoid.** Write `sigmoid` as `1 / (1 + np.exp(-z))`. It gives the right numbers, with a warning, but the test turns warnings into errors: `FloatingPointError: overflow encountered in exp`, at z of -1000.
 4. **Ship the leaks.** Run `uv run pytest test_pipeline.py` on the starter's pipeline, after Step 4. Three tests fail. The first says `111 messages are in training and also in validation or test, such as 'thanks for the pizza, it was nice'`. The second, `the vectorizer's vocabulary and weights must come from the training messages alone`. The third, `flipping every test label moved the threshold from 0.8665298975691393 to 0.5: it was tuned on the test set`. The fourth, checking the report's shape, passes: leaks don't crash.
 
@@ -502,7 +502,7 @@ Naive Bayes trains in one pass, by counting, and needs no learning rate. It assu
 
 <details><summary>Answer</summary>
 
-A heavy penalty makes the scores timid: in the sandbox, at 1e-4, messages scored around 0.54 were 82% spam, and those around 0.71 all spam. At 3e-6, fitted with scikit-learn's solver, most messages sat in the end bins, where mean scores of 0.008 and 0.965 met shares of 0.5% and 100%. The three middle bins held only 22 messages between them, too few to measure a share closely. scikit-learn's `CalibratedClassifierCV` fixes timid or overconfident scores with a second, small model fitted on held-out data. Naive Bayes is the opposite case: its scores are overconfident.
+A heavy penalty makes the scores timid: in the sandbox, at 1e-4, messages scored around 0.54 were 82% spam, and those around 0.71 all spam. At 3e-6, fitted with scikit-learn's solver, most messages sat in the end bins, where mean scores of 0.008 and 0.966 met shares of 0.5% and 100%. The three middle bins held only 22 messages between them, too few to measure a share closely. scikit-learn's `CalibratedClassifierCV` fixes timid or overconfident scores with a second, small model fitted on held-out data. Naive Bayes is the opposite case: its scores are overconfident.
 
 </details>
 

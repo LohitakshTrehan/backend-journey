@@ -29,6 +29,7 @@ def test_fit_by_hand():
 
 def test_matches_scikit_learn():
     texts, _ = make_messages(800, seed=11)
+    texts = texts + [":) ", ":-) :-)"]  # two real messages with no word in them: each still counts in n
     later = ["FREE prize, call 12345 now!!", "", "zzz qqq", "see you at the gym", "£500 £500 £500"]
     for min_df in (1, 2, 5):
         ours = Tfidf(min_df=min_df).fit(texts)
