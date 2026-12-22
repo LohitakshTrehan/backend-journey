@@ -155,6 +155,7 @@ The lab adds two folders to the notes app, a migration and a page. In `models/`,
 - **Jordan has no life:** [Long Polling, Websockets, Server Sent Events - Who Wins?](https://www.youtube.com/watch?v=fIwOd4PToAY)
 - **Stanford CS329Z:** lecture 2, "LLMs for Builders" (Chapter 40's), again for its last part, on structured output, constrained decoding and context engineering: [slides](https://web.stanford.edu/class/cs329z/slides/lecture02.pdf), and its video from [the course page](https://cs329z.stanford.edu/).
 - **Free:** the HTML standard's [server-sent events](https://html.spec.whatwg.org/multipage/server-sent-events.html), which `readSse` follows. Ollama's [OpenAI compatibility](https://docs.ollama.com/api/openai-compatibility). Gemini's [libraries](https://aistudio.google.com/docs/libraries), with the `@google/genai` SDK, and its [API key](https://aistudio.google.com/docs/api-key) page on keeping a key safe. nginx's [proxy module](https://nginx.org/en/docs/http/ngx_http_proxy_module.html), on `proxy_buffering` and `X-Accel-Buffering`.
+- **Kaggle:** the [5-Day Gen AI Intensive Course with Google](https://www.kaggle.com/learn-guide/5-day-genai), a free course from Google on generative AI.
 
 ## Lab
 

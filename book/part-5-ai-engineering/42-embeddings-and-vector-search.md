@@ -160,6 +160,7 @@ The lab adds a `vectors/` service to the notes app, beside Chapter 35's `search/
 - **AlgoMaster** AI Engineering: [Scaling Vector Search](https://algomaster.io/learn/ai-engineering/scaling-vector-search) and [Advanced Retrieval Techniques](https://algomaster.io/learn/ai-engineering/advanced-retrieval-techniques).
 - **Papers:** [Efficient and robust approximate nearest neighbor search using Hierarchical Navigable Small World graphs](https://arxiv.org/abs/1603.09320), HNSW's paper, and [Reciprocal Rank Fusion outperforms Condorcet and individual Rank Learning Methods](https://plg.uwaterloo.ca/~gvcormac/cormacksigir09-rrf.pdf), RRF's, with its k = 60.
 - **Free:** Gemini's [embeddings guide](https://aistudio.google.com/docs/embeddings), and Ollama's [Generate embeddings](https://docs.ollama.com/api/embed).
+- **Kaggle:** the [5-Day Gen AI Intensive Course with Google](https://www.kaggle.com/learn-guide/5-day-genai), a free course from Google on generative AI.
 
 ## Lab
 

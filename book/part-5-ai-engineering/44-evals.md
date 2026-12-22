@@ -194,6 +194,7 @@ So on this set, E2B is the smallest model that's good enough. Your laptop's numb
 - **AlgoMaster** AI Engineering: [Agent Evaluation and Testing](https://algomaster.io/learn/ai-engineering/agent-evaluation-and-testing), for Chapter 46's agents.
 - **Papers:** [Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena](https://arxiv.org/abs/2306.05685), on judges' agreement with people and their biases.
 - **Free:** Wikipedia's [Cohen's kappa](https://en.wikipedia.org/wiki/Cohen%27s_kappa) and [Discounted cumulative gain](https://en.wikipedia.org/wiki/Discounted_cumulative_gain), with worked examples; Gemini's [structured output](https://ai.google.dev/gemini-api/docs/structured-output) and Ollama's [Structured Outputs](https://docs.ollama.com/capabilities/structured-outputs), for a judge that can only reply in JSON.
+- **Kaggle:** the [5-Day Gen AI Intensive Course with Google](https://www.kaggle.com/learn-guide/5-day-genai), a free course from Google on generative AI.
 
 ## Lab
 
