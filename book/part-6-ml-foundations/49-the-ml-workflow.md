@@ -14,11 +14,11 @@ You've shipped features behind measurements for years. Machine learning adds one
 | A feature flag at 1%, watched before it ramps | Shadow mode, then an A/B test, before a model takes real actions |
 | Normalizing a URL before using it as a cache key | Normalizing a message before deciding which side of the split it goes on |
 | A form's honeypot field, which bots fill and people don't | A feature: a signal the model can learn from, such as "contains £" |
-| Ignoring a flaky test until it passes | Retrying splits or seeds until the number looks good |
+| Re-running a flaky test until it passes | Retrying splits or seeds until the number looks good |
 
 ## The workflow
 
-Every supervised model goes through the same steps, and each has a way to go wrong:
+Every *supervised* model, one that learns from examples labeled with the answer, goes through the same steps, and each has a way to go wrong:
 
 1. **Frame the problem.** What's predicted, for whom, and what a mistake costs. Here: is a text message spam? Calling a friend's message spam is worse than letting one spam through, so the filter needs high *precision*, the share of flagged messages that really are spam.
 2. **Look at the data** before modeling it: its size, its classes, its copies.
@@ -67,7 +67,7 @@ idf = ln((1 + n) / (1 + df)) + 1      # n training messages; df of them contain 
 value = count_in_message * idf        # then each row is scaled to length 1
 ```
 
-Most entries are zero: a message uses 13 of the 3,120 words in the vocabulary, on average. So the matrix is stored *sparse*, as SciPy's CSR format: only the nonzero values, with their row and column. `X @ w` and `X.T @ r` work on it as on a NumPy array, in time proportional to the nonzeros.
+The vocabulary keeps a word only if at least `min_df` training messages use it: the pipeline's `min_df=2` drops typos and one-off numbers, and cuts the training rows' 6,637 words to 3,120. Most entries are zero: a message uses 13 of the 3,120 words in the vocabulary, on average. So the matrix is stored *sparse*, as SciPy's CSR format: only the nonzero values, each with its column, plus where each row's values start. `X @ w` and `X.T @ r` work on it as on a NumPy array, in time proportional to the nonzeros.
 
 | Features | Example | Pros | Cons |
 | --- | --- | --- | --- |
@@ -90,7 +90,7 @@ dw = X.T @ (p - y) / n + 2 * lam * w
 db = mean(p - y)                      # the bias isn't penalized
 ```
 
-scikit-learn's `LogisticRegression` minimizes the same loss, written differently. Since version 1.10 its strength is `alpha`, the new name for `1 / C`, and its loss is the sum, not the mean, of the log losses plus `alpha * sum(w ** 2) / 2`; the lab's `sklearn_alpha` converts, `alpha = 2 * lam * n`. On the same features, both find the same weights:
+scikit-learn's `LogisticRegression` minimizes the same loss, written differently. Since version 1.10 its strength is `alpha`, the new name for `1 / C`, and its loss is the sum, not the mean, of the log losses plus `alpha * sum(w ** 2) / 2`; the lab's `sklearn_alpha` converts, `alpha = 2 * lam * n`. On our features, both find the same weights. The table's last row is a separate run, on scikit-learn's own tokenizer, so its features differ a little:
 
 | Model | Fit seconds | Test precision | Test recall | Test F1 |
 | --- | --- | --- | --- | --- |
@@ -99,9 +99,9 @@ scikit-learn's `LogisticRegression` minimizes the same loss, written differently
 | From scratch, 8,000 epochs | 2.56 | 97.0% | 80.9% | 88.2% |
 | scikit-learn, its own tokenizer | 0.018 | 95.7% | 81.5% | 88.0% |
 
-After 8,000 epochs the weights were within 5.2e-4 of scikit-learn's, and the probabilities within 6e-5. The library was 70 to 140 times faster: its default solver, L-BFGS, estimates the loss's curvature from recent gradients and takes steps scaled to it, where plain gradient descent takes Chapter 48's careful steps below the edge. The always-ham baseline was 85.0% accurate on this test set, which is why the accuracy column was left out. You write the model from scratch to know what it does; you use the library to iterate.
+After 8,000 epochs the weights were within 5.2e-4 of scikit-learn's, and the probabilities within 6e-5. The library was 70 to 140 times faster: its solver, L-BFGS (what its default, `solver="auto"`, picks here), estimates the loss's curvature from recent gradients and takes steps scaled to it, where plain gradient descent takes Chapter 48's careful steps below the edge. The always-ham baseline was 85.0% accurate on this test set, which is why the accuracy column was left out. You write the model from scratch to know what it does; you use the library to iterate.
 
-The edge from Chapter 48 applies too. Here the curvature is `A.T @ A / n` times the sigmoid's slope, which is a quarter at the start, where every probability is 0.5. For these features that puts the edge at a learning rate of 7.8, and the lab uses 4.
+The edge from Chapter 48 applies too. Here the curvature is `A.T @ A / n`, with `A` the features plus Chapter 48's column of ones, times the sigmoid's slope, which is a quarter at the start, where every probability is 0.5. For these features that puts the edge at a learning rate of 7.8, and the lab uses 4.
 
 ## Measuring a classifier
 
@@ -118,10 +118,10 @@ The *confusion matrix* counts the four outcomes. Every other measure is a ratio 
 | Precision | tp / (tp + fp) | Of what it flags, how much is spam? | False alarms are costly: spam folders, fraud blocks | Flag one sure message and it's 100% |
 | Recall | tp / (tp + fn) | Of the spam, how much is caught? | Misses are costly: disease screening | Flag everything and it's 100% |
 | F1 | 2 p r / (p + r) | One number for both | Comparing models at their own thresholds | Weighs both mistakes the same, which is rarely true |
-| ROC AUC | Area under true positive rate against false positive rate, over every threshold | How well do scores rank spam above ham? | Comparing rankings, before picking a threshold | Looks great on imbalanced data even when precision is poor |
+| ROC AUC | Area under true positive rate (recall) against false positive rate, fp / (fp + tn), the share of ham flagged, over every threshold | How well do scores rank spam above ham? | Comparing rankings, before picking a threshold | Looks great on imbalanced data even when precision is poor |
 | Average precision | Area under precision against recall | Ranking quality, as precision sees it | Rare positive classes | Harder to explain than AUC |
 
-AUC has a plain meaning: the probability that a random spam scores higher than a random ham. The lab's model scored 0.991; its average precision was 0.968.
+AUC has a plain meaning: the probability that a random spam scores higher than a random ham. The pipeline's model, at `lam` 1e-4, scored 0.991; its average precision was 0.968.
 
 ## Choosing a threshold
 
@@ -138,7 +138,7 @@ On the lab's split, the threshold chosen for 98% on validation gave 97.0% precis
 
 ## Cross-validation and the penalty
 
-`lam` is a *hyperparameter*: a setting the training doesn't learn. Too large, and the model can't fit the pattern (*underfitting*, or high *bias*); too small, and it fits the noise of its training rows (*overfitting*, or high *variance*). To choose it without touching the test set, *cross-validation* cuts the training rows into k folds, trains k times, each time validating on a different fold, and averages. The lab's `group_folds` keeps every copy of a message in one fold, as the split does.
+`lam` is a *hyperparameter*: a setting the training doesn't learn. Too large, and the model can't fit the pattern (*underfitting*, or high *bias*, a second meaning of the word, unrelated to the bias weight `b`); too small, and it fits the noise of its training rows (*overfitting*, or high *variance*). To choose it without touching the test set, *cross-validation* cuts the training rows into k folds, trains k times, each time validating on a different fold, and averages. The lab's `group_folds` keeps every copy of a message in one fold, as the split does.
 
 The lambda experiment ran 5 folds for each penalty, with scikit-learn's solver: ours would need tens of thousands of epochs to converge at small penalties, and an unconverged fit is itself a kind of penalty, called *early stopping*.
 
@@ -158,9 +158,9 @@ The loss falls as the penalty shrinks, then rises again below 3e-6: the classic 
 
 The starter's `pipeline.py` is complete, and runs, and leaks the test set into the model three ways. Step 5 finds and fixes them; here's what each one does.
 
-**Copies on both sides.** The starter splits by row, so 110 of its 1,115 test rows have an exact copy in training. With almost no penalty, the model got every one of those right, at a log loss of 0.008, against 98.4% and 0.073 on the test rows it had never seen. With the penalty of 1e-4, the copies were barely easier, 98.2% right against 97.1%, at a higher log loss: the penalty stopped it from memorizing. A leak doesn't always inflate a score, but nothing tells you when it does.
+**Copies on both sides.** The starter splits by row, so 110 of its 1,115 test rows have a copy in training: 108 byte for byte, and 2 more once case and spacing are evened out. With almost no penalty, the model got every one of those right, at a log loss of 0.008, against 98.4% and 0.073 on the test rows it had never seen. With the penalty of 1e-4, the copies were barely easier, 98.2% right against 97.1%, though at a higher log loss than the new rows (0.121 against 0.100): the penalty stopped it from memorizing. A leak doesn't always inflate a score, but nothing tells you when it does.
 
-**Features fitted on every message.** The starter's vectorizer learns its vocabulary from all 5,574 messages: 4,267 words, against about 3,100 from the training rows alone. On this data the effect on test scores was small: over three seeds, precision fell by 0.1 to 2.7 points, recall moved from -2.1 to +3.1, and AUC by less than 0.001. Fitting a scaler or a vocabulary leaks little; anything that uses the labels, such as choosing the words most common in spam, leaks a lot.
+**Features fitted on every message.** The starter's vectorizer learns its vocabulary from all 5,574 messages: 4,267 words, against about 3,100 from the training rows alone. On this data the effect on test scores was small: over three seeds, the leak lowered precision by 0.1 to 2.7 points and moved recall by -2.1 to +3.1, and AUC by less than 0.001. Fitting a scaler or a vocabulary leaks little; anything that uses the labels, such as choosing the words most common in spam, leaks a lot.
 
 **A threshold tuned on the test set.** Choose the threshold for 98% precision on the test rows themselves, and the test reports 98.4% to 99.2%: the target, met by construction. The validated threshold, on the same three seeds, reached 95.0% to 97.0% on test. That gap is what the promise was really worth.
 
@@ -170,7 +170,7 @@ The test set is where offline evaluation ends. Shipping a model starts a second 
 
 - **Offline metrics don't measure outcomes.** Test precision counts labeled messages; users feel hidden messages from friends. Pick an online metric before launch, such as "not spam" clicks per thousand users, and a guardrail, such as messages a day per user, that must not fall.
 - **Shadow mode first.** Run the new model on live traffic, log its decisions, act on none, and compare them with the old model's. It finds training-serving skew, such as a tokenizer that lowercases on the server but not in the job that built the training set, before any user sees a mistake.
-- **Then an A/B test.** Give the new model 1% of users, then more, with the old one as control. A small change in a rare event needs many users: telling a false-alarm rate of 0.25% from 0.3% takes about 170,000 messages per side, at the usual 5% significance and 80% power. Decide the sample size and the stopping rule before starting, or you'll stop the day the numbers look good: the threshold leak again, in a dashboard.
+- **Then an A/B test.** Give the new model 1% of users, then more, with the old one as control. A small change in a rare event needs many users: telling a false-alarm rate of 0.25% from 0.3% takes about 170,000 messages per side, at the usual 5% significance and 80% power. That count treats messages as independent, and one user's messages aren't: randomize by user, and size the test in users, which takes more. Decide the sample size and the stopping rule before starting, or you'll stop the day the numbers look good: the threshold leak again, in a dashboard.
 - **Labels arrive late, and from the model's own choices.** Spam that was filtered is never reported, and ham in the spam folder is rarely checked. Keep a small random slice of traffic unfiltered, or reviewed by people, so there's unbiased data to retrain and evaluate on.
 - **Spam changes.** Spammers adapt to filters, as Hard problem 4's "fr33" shows. Monitor the share of messages flagged and the distribution of scores each day, and retrain on recent data on a schedule, testing by time. Chapter 54 builds drift monitoring.
 
@@ -437,11 +437,11 @@ uv run python fetch.py
 uv run python experiments.py all
 ```
 
-`fetch.py` downloads 203 KB from UCI into `data/` (in `.gitignore`), checks two SHA-256 hashes, and stops if they don't match. The experiments take about 30 seconds and print this chapter's tables: the data, the comparison with scikit-learn, the three leaks, the penalty by cross-validation, and the heaviest words and the test mistakes. Your numbers should match the chapter's, apart from times: every split and fold is seeded or hashed.
+`fetch.py` downloads a 203 KB zip from UCI and unpacks its 478 KB `SMSSpamCollection` into `data/` (in `.gitignore`), checks two SHA-256 hashes, and stops if they don't match. The experiments take about 30 seconds and print this chapter's tables: the data, the comparison with scikit-learn, the three leaks, the penalty by cross-validation, and the heaviest words and the test mistakes. Your numbers should match the chapter's, apart from times: every split and fold is seeded or hashed.
 
 ## Break it
 
-1. **Shuffle rows.** In `split_by_text`, give each row a random bucket, `np.random.default_rng(seed).random(len(texts))`, instead of hashing its text. Two tests fail: `123 messages have copies on two sides, such as 'free holiday for you! text win to 39897'`, and `a message must keep its side (train) when new messages arrive: hash it, don't shuffle`.
+1. **Shuffle rows.** In `split_by_text`, give each row a random bucket, `np.random.default_rng(seed).random(len(texts))`, instead of hashing its text. Three tests fail, two in `test_split.py`: `123 messages have copies on two sides, such as 'free holiday for you! text win to 39897'`, and `a message must keep its side (train) when new messages arrive: hash it, don't shuffle`. The third, in `test_pipeline.py`, says `114 messages are in training and also in validation or test, such as 'thanks for the pizza, it was nice'`.
 2. **Count words, not messages.** In `Tfidf.fit`, update the document frequencies with `tokenize(text)` instead of its `set`. The hand-worked test fails with `idf = ln((1 + n) / (1 + df)) + 1, with df counting messages, not occurrences: got [1.69314718 1.28768207 1.28768207 1.28768207]`: "free" appeared twice in one message and counted as two.
 3. **The textbook sigmoid.** Write `sigmoid` as `1 / (1 + np.exp(-z))`. It gives the right numbers, with a warning, but the test turns warnings into errors: `FloatingPointError: overflow encountered in exp`, at z of -1000.
 4. **Ship the leaks.** Run `uv run pytest test_pipeline.py` on the starter's pipeline, after Step 4. Three tests fail. The first says `111 messages are in training and also in validation or test, such as 'thanks for the pizza, it was nice'`. The second, `the vectorizer's vocabulary and weights must come from the training messages alone`. The third, `flipping every test label moved the threshold from 0.8665298975691393 to 0.5: it was tuned on the test set`. The fourth, checking the report's shape, passes: leaks don't crash.
@@ -494,7 +494,7 @@ That turns the test set into a second validation set, and the 98% it then shows 
 
 <details><summary>Answer</summary>
 
-Naive Bayes trains in one pass, by counting, and needs no learning rate. It assumes the words are independent given the class, which they aren't, so its probabilities pile up near 0 and 1. In the sandbox, scikit-learn's version on the same split reached 97.3% precision and 88.9% recall at its validated threshold (92.9% F1), close to the tuned logistic regression, but an AUC of 0.969 against 0.994: it ranks the borderline messages worse.
+Naive Bayes trains in one pass, by counting, and needs no learning rate. It assumes the words are independent given the class, which they aren't, so its probabilities pile up near 0 and 1. In the sandbox, scikit-learn's version on the same split reached 97.3% precision and 88.9% recall at its validated threshold (92.9% F1), close to the logistic regression tuned by cross-validation (`lam` 3e-6), but an AUC of 0.969 against its 0.994: it ranks the borderline messages worse.
 
 </details>
 
@@ -502,17 +502,17 @@ Naive Bayes trains in one pass, by counting, and needs no learning rate. It assu
 
 <details><summary>Answer</summary>
 
-A heavy penalty makes the scores timid: in the sandbox, at 1e-4, messages scored around 0.54 were 82% spam, and those around 0.71 all spam. At 3e-6 each bin's score matched its share of spam within about 6 points. scikit-learn's `CalibratedClassifierCV` fixes timid or overconfident scores with a second, small model fitted on held-out data. Naive Bayes is the opposite case: its scores are overconfident.
+A heavy penalty makes the scores timid: in the sandbox, at 1e-4, messages scored around 0.54 were 82% spam, and those around 0.71 all spam. At 3e-6, fitted with scikit-learn's solver, most messages sat in the end bins, where mean scores of 0.008 and 0.965 met shares of 0.5% and 100%. The three middle bins held only 22 messages between them, too few to measure a share closely. scikit-learn's `CalibratedClassifierCV` fixes timid or overconfident scores with a second, small model fitted on held-out data. Naive Bayes is the opposite case: its scores are overconfident.
 
 </details>
 
 **3. Kaggle: NLP with Disaster Tweets.** Kaggle's [Natural Language Processing with Disaster Tweets](https://www.kaggle.com/competitions/nlp-getting-started) asks which tweets are about real disasters, scored by F1. It needs a free Kaggle account and accepting the competition's rules to download its data. Run your workflow on it: look for repeated tweets, split by text, fit on training rows, choose the threshold for F1 on validation, and submit. Done when your write-up compares your validation F1 with the leaderboard's score for your submission, and explains the gap.
 
-**4. Spam that misspells.** Copy the test set, and in each spam message replace e with 3, i with 1, o with 0 and a with 4. Compare word features with character n-grams (scikit-learn's `TfidfVectorizer(analyzer="char_wb", ngram_range=(3, 5))`) on the clean and the disguised test sets. Done when your table shows recall on both for both, and your write-up says what a real filter would add.
+**4. Spam that misspells.** Copy the test set, and in each spam message replace e with 3, i with 1, o with 0 and a with 4, in either case. Compare word features with character n-grams (scikit-learn's `TfidfVectorizer(analyzer="char_wb", ngram_range=(3, 5), min_df=2)`) on the clean and the disguised test sets. Done when your table shows recall on both for both, and your write-up says what a real filter would add.
 
 <details><summary>Answer</summary>
 
-Word features fail when the words change: in the sandbox, recall fell from 86% to 28%. Character n-grams kept the pieces with no vowel to swap, such as "txt", "www" and "150p", and fell to 51%, while flagging nothing wrongly. A real filter normalizes look-alike characters before tokenizing, adds signals spammers can't easily change (the sender, links, how many recipients got the same text), and retrains on recent spam.
+Word features fail when the words change: in the sandbox, at `lam` 3e-6 with scikit-learn's solver and each threshold chosen on validation, recall fell from 86% to 28%. Character n-grams kept the pieces with no vowel to swap, such as "txt", "www" and "150p", and fell to 51%, while flagging nothing wrongly. A real filter normalizes look-alike characters before tokenizing, adds signals spammers can't easily change (the sender, links, how many recipients got the same text), and retrains on recent spam.
 
 </details>
 
