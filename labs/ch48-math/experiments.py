@@ -97,11 +97,12 @@ def batches():
         fit = gradient_descent(X, y, lr=lr, epochs=3, batch_size=batch_size, seed=2)
         seconds = (time.perf_counter() - start) / 3
         steps = 1 if batch_size is None else -(-len(y) // batch_size)
-        read = rows_to_within(X, y, best * 1.01, lr, batch_size, 2, limit=1_000_000 if batch_size != 1 else 20_000)
+        limit = 1_000_000 if batch_size != 1 else 20_000
+        read = rows_to_within(X, y, best * 1.01, lr, batch_size, 2, limit=limit)
         gap = 100 * (fit.losses[-1] - best) / best
         rows.append([
             name, lr, f"{steps:,}", f"{seconds:.3f}",
-            f"{read:,}" if read is not None else "not in 20,000",
+            f"{read:,}" if read is not None else f"not in {limit:,}",
             f"{fit.losses[1]:.4f}", f"{fit.losses[3]:.4f} ({gap:.2f}% above)",
         ])
     table(["Way", "lr", "Steps an epoch", "Seconds an epoch", "Rows read to within 1%", "Loss after 1 epoch", "After 3 epochs"], rows)

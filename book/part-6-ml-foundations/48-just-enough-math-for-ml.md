@@ -12,8 +12,8 @@ Part VI is optional. It opens the box Part V treated as given: what a model's we
 | A spring animation with too much stiffness, which overshoots and wobbles, or flies off | A learning rate near its limit, which zigzags, or past it, which diverges |
 | `DOMMatrix.multiply()`, and CSS's `matrix(a, b, c, d, e, f)` | Matrix multiplication, `X @ w` in NumPy: every row of data times the weights at once |
 | A `Float64Array`, a flat run of numbers | A NumPy array: a typed array with a shape, such as 1,000 rows by 3 columns |
-| Mapping data to 0 to 1 before drawing a chart's axis | Scaling each feature to mean 0 and spread 1 before training |
-| A slow, obviously correct version a snapshot test compares against | A numeric derivative that checks a gradient worked out by hand |
+| Mapping data to 0 to 1 before drawing a chart's axis | Scaling each feature to mean 0 and standard deviation 1 before training |
+| A slow, obviously correct reference implementation a test compares against | A numeric derivative that checks a gradient worked out by hand |
 | Sending analytics events in batches of 32 instead of one request each | Mini-batches: a step per 32 examples instead of per example or per whole dataset |
 | Chapter 40's `softmax` over one token's logits | The same softmax over a whole batch, and cross-entropy, the loss that trains it |
 
@@ -74,10 +74,10 @@ slope ≈ (f(x + h) - f(x - h)) / (2 * h)
 | Way | Formula | Error | Pros | Cons |
 | --- | --- | --- | --- | --- |
 | Forward difference | `(f(x + h) - f(x)) / h` | About `h * f''(x) / 2`: with `h` of 1e-5, a relative error near 1e-5 | One extra call per input | Too inaccurate to tell a small mistake from noise |
-| Central difference | `(f(x + h) - f(x - h)) / (2 * h)` | About `h**2 * f'''(x) / 6`: near 1e-10 | Accurate enough to check gradients to 7 digits | Two calls per input: fine for a test, far too slow to train with |
+| Central difference | `(f(x + h) - f(x - h)) / (2 * h)` | About `h**2 * f'''(x) / 6`: with `h` of 1e-5, near 1e-11 | Accurate enough to check gradients to 7 digits | Two calls per input: fine for a test, far too slow to train with |
 | By hand, or by automatic differentiation | The formula itself | Rounding only | One pass gives every partial at once | Can be wrong without any sign, so it needs the numeric check |
 
-`h` can't simply shrink forever. A float64 holds about 16 significant digits, so `f(x + h) - f(x - h)` loses digits as `h` gets small, and at 1e-12 the rounding noise swamps the slope. With central differences, an `h` near 1e-5 balances the two errors. The lab's `numeric_grad` does this for every element of an array, and its `relative_error` compares two gradients: below about 1e-7 they agree, and above 1e-2 one is wrong.
+`h` can't simply shrink forever. A float64 holds about 16 significant digits, so `f(x + h) - f(x - h)` loses digits as `h` gets small. For `sin` at 1, the central difference's relative error was 2e-11 with an `h` of 1e-5, 2e-5 with 1e-12, and 3e-2 with 1e-15, where rounding swamps the slope. With central differences, an `h` near 1e-5 balances the two errors. The lab's `numeric_grad` does this for every element of an array, and its `relative_error` compares two gradients: below about 1e-7 they agree, and above 1e-2 one is wrong.
 
 ## A line through the data
 
@@ -111,7 +111,7 @@ There are three ways to get those weights, and two of them are the same answer c
 
 | Way | Example | Pros | Cons |
 | --- | --- | --- | --- |
-| Normal equations, solved with `np.linalg.solve` | The lab's `fit_closed_form` | Exact in one step; fast while d is small (it builds a d by d matrix) | `A.T @ A` squares the problem's *condition number*, so nearly duplicate features lose about twice as many digits; d of a million means a matrix of a trillion entries |
+| Normal equations, solved with `np.linalg.solve` | The lab's `fit_closed_form` | Exact in one step; fast while d is small (it builds a d by d matrix) | `A.T @ A` squares the problem's *condition number*, how much it magnifies rounding errors, so nearly duplicate features lose about twice as many digits; d of a million means a matrix of a trillion entries |
 | Least squares on `A` itself, `np.linalg.lstsq` | The lab's `fit_lstsq` (complete) | Works from `A` with a singular value decomposition, so it keeps the digits the normal equations lose | Slower per solve; still needs all of `X` in memory |
 | Gradient descent | The lab's `gradient_descent` | Works for any loss with a gradient, on data of any size, a batch at a time; it's how every neural network trains | Many steps, and a learning rate to choose |
 
@@ -177,18 +177,18 @@ The rates experiment ran batch descent at fractions of the edge, on 1,000 rows:
 | 1.01 | Diverged at epoch 350 | Never |
 | 1.10 | Diverged at epoch 38 | Never |
 
-Too small wastes time; near the edge, the loss swings up and down before it falls (at 0.99, it was still 115 after 10 epochs); 1% past the edge looks fine for hundreds of epochs, then blows up. That's the shape Chapter 45's pilot showed, where a rate of 1e-2 took validation loss from 3.56 to 17.7 in 10 steps. For a network, no one computes the eigenvalues: you try rates a factor of 10 apart on a short run, and keep the largest that falls steadily.
+Too small wastes time. Near the edge, the steepest direction overshoots and flips sign every step, shrinking only slowly: the weights zigzag while the loss falls slowly (at 0.99, it was still 115 after 10 epochs). Just past the edge, the loss rose every epoch from the first: at 1.01, by 2 to 4% an epoch, though the lab's guard, a millionfold rise, took 350 epochs to trip. That's the shape Chapter 45's pilot showed, where a rate of 1e-2 took validation loss from 3.56 to 17.7 in 10 steps. For a network, no one computes the eigenvalues: you try rates a factor of 10 apart on a short run, and keep the largest that falls steadily.
 
 ## Scaling the features
 
-Features rarely share a scale: a price in thousands, a rating from 1 to 5. A large feature makes its direction steep, so the edge is set by it, while a small feature's direction is nearly flat and crawls at that edge's tiny rate. The ratio of the largest curvature to the smallest says how badly they disagree. The scaling experiment fitted a price around 2,000 (spread 500) and a feature around 0 (spread 1):
+Features rarely share a scale: a price in thousands, a rating from 1 to 5. A column's *standard deviation* is the typical distance of its values from their mean, its spread. A large feature makes its direction steep, so the edge is set by it, and every other direction crawls at that edge's tiny rate. A feature far from 0 adds a flat direction: a price that always sits near 2,000 is nearly a multiple of the bias's column of ones, so raising the bias while lowering the price's weight barely changes a prediction. The ratio of the largest curvature to the smallest says how badly they disagree. The scaling experiment fitted a price around 2,000 (spread 500) and a feature around 0 (spread 1):
 
 | Features | Edge of divergence | Largest over smallest curvature | Epochs to within 1% of the best |
 | --- | --- | --- | --- |
 | Raw | 2.3e-7 | 7.7e7 | Not in 20,000 |
 | Scaled to mean 0 and spread 1 | 0.96 | 1.09 | 19 |
 
-The same data, refit after subtracting each column's mean and dividing by its standard deviation, went from hopeless to 19 epochs. Scaling changes the weights, not the predictions: the lab's `unscale` turns weights learned on scaled features back into weights for the raw ones, by multiplying out `(x - mean) / std`.
+The same data, refit after subtracting each column's mean and dividing by its standard deviation, went from hopeless to 19 epochs. Each half fixes one problem: subtracting the mean removes the near-copy of the bias, and dividing by the standard deviation evens out the steepness. Either one alone left a ratio of about 250,000 (the mean only) or 351 (the standard deviation only). Scaling changes the weights, not the predictions: the lab's `unscale` turns weights learned on scaled features back into weights for the raw ones, by multiplying out `(x - mean) / std`.
 
 | Scaling | Example | Pros | Cons |
 | --- | --- | --- | --- |
@@ -229,7 +229,7 @@ The gradient of cross-entropy with respect to the logits is one of the cleanest 
 dlogits = (softmax(logits) - one_hot(labels)) / n
 ```
 
-Each row pushes its true class's score up by how much probability was missing, and every other score down by how much it took. A linear classifier computes `logits = X @ W + b`, and the chain rule gives `dW = X.T @ dlogits`, the same shape as the line's gradient. Step 7 trains one on three clusters of points.
+Here `one_hot(labels)` is an array of zeros with a 1 in each row's true class. Each row pushes its true class's score up by how much probability was missing, and every other score down by how much it took. A linear classifier computes `logits = X @ W + b`, and the chain rule gives `dW = X.T @ dlogits`, the same shape as the line's gradient. Step 7 trains one on three clusters of points.
 
 ## From a line to a billion weights
 
@@ -399,7 +399,7 @@ uv run pytest test_linreg.py -k "scale"
 
 <details><summary>Hint: a column of one value</summary>
 
-`np.std` of 200 copies of 0.1 is about 1.4e-17, not 0, because the mean doesn't come out as exactly 0.1. So test for a column of one value with `np.ptp(X, axis=0) == 0` (the max minus the min, which is exactly 0), and `np.where` to pick 1 there.
+In the test, `X.std(axis=0)` on a column of 200 copies of 0.1 gives about 7e-17, not 0, because the column's mean doesn't come out as exactly 0.1. `np.std` of the same 200 values as a 1-D array gives exactly 0: NumPy adds up a 1-D array in pairs, but a table's columns row by row, and the two round differently. So test for a column of one value with `np.ptp(X, axis=0) == 0` (the max minus the min, which is exactly 0), and `np.where` to pick 1 there.
 
 </details>
 
@@ -425,8 +425,9 @@ def gradient_descent(X, y, lr, epochs, batch_size=None, seed=0):
 
     Make one rng = np.random.default_rng(seed) for the whole run. Each epoch, for each batch from
     batches(n, batch_size, rng), take one step: w -= lr * dw and b -= lr * db, with mse_grad on that
-    batch's rows. After each epoch, append mse on all the rows to losses. If that loss isn't finite,
-    or is more than a million times losses[0], raise Diverged(epoch, loss). Returns Fit(w, b, losses).
+    batch's rows. losses starts with mse on all the rows at w = 0, b = 0; after each epoch, counting
+    from 1, append mse on all the rows. If that loss isn't finite, or is more than a million times
+    losses[0], raise Diverged(epoch, loss). Returns Fit(w, b, losses).
     """
     raise NotImplementedError("gradient_descent: not written yet (Step 4)")
 ```
@@ -548,7 +549,7 @@ All 22 tests pass. The last trains on 300 points in three clusters, and needs 95
 uv run python experiments.py all
 ```
 
-It prints five tables in about 10 seconds: the learning rates, the three ways of batching, raw against scaled features, the conditioning table, and softmax done both ways. Copy them into `notes/ch48.md`, and compare each with this chapter's. Your times will differ from the cloud machine's; your losses and epoch counts shouldn't, since every random choice is seeded.
+It prints five tables in about 10 seconds: the learning rates, the three ways of batching, raw against scaled features, the conditioning table, and softmax done both ways. Copy them into `notes/ch48.md`, and compare each with this chapter's. Your times will differ from the cloud machine's; your losses and epoch counts shouldn't, since every random choice is seeded. The conditioning table's errors are pure rounding, so they depend on your machine's math library (the Mac's Accelerate rounds differently): expect the same pattern, not the same digits.
 
 ## Break it
 
@@ -565,7 +566,7 @@ It prints five tables in about 10 seconds: the learning rates, the three ways of
    "
    ```
 
-   It ends with `linreg.Diverged: diverged at epoch 350: loss 1.8e+08; lower the learning rate`: for 349 epochs, nothing looked wrong.
+   It ends with `linreg.Diverged: diverged at epoch 350: loss 1.8e+08; lower the learning rate`. The loss rose every epoch from the first, by 2 to 4%; the guard, a millionfold rise, took 350 epochs to notice. Plot `fit.losses` from a run that stops at 100 epochs, and the climb is plain from the start.
 4. **Skip the scaling.** Fit the scaling experiment's raw features at a rate that's tiny for scaled ones:
 
    ```bash
@@ -585,7 +586,7 @@ It prints five tables in about 10 seconds: the learning rates, the three ways of
 
 <details><summary>Answer</summary>
 
-Two errors pull in opposite directions. The formula's own error shrinks with `h`: about `h` for a one-sided difference and `h` squared for a central one. But float64 keeps about 16 digits, so subtracting two nearly equal outputs loses digits, and that rounding error grows as `h` shrinks, like 1e-16 divided by `h`. With central differences, an `h` near 1e-5 keeps both near 1e-10.
+Two errors pull in opposite directions. The formula's own error shrinks with `h`: about `h` for a one-sided difference and `h` squared for a central one. But float64 keeps about 16 digits, so subtracting two nearly equal outputs loses digits, and that rounding error grows as `h` shrinks, like 1e-16 divided by `h`. With central differences, an `h` near 1e-5 keeps both near 1e-11.
 
 </details>
 
@@ -601,7 +602,7 @@ Forming `A.T @ A` squares the condition number, so features that nearly repeat e
 
 <details><summary>Answer</summary>
 
-Most likely the learning rate is just past the edge for the steepest direction: that direction grows by a small factor each step and only overwhelms the others after hundreds of steps, as the rates experiment's 1.01 did at epoch 350. Lower the rate, by a factor of 2 or 10. Check for unscaled features, which make one direction steep, and for a bad batch, such as a row with a huge value. Clip the gradient's length, and keep checkpoints so the run can resume from before the jump.
+Most likely the learning rate is just past the edge for a steep direction that started with almost none of the error. It grows by a small factor each step, hidden while the other directions shrink, until it overwhelms them: on the rates experiment's data at 1.01 of the edge, a start with almost no error along the steepest direction fell for 227 epochs, then climbed. In a network the curvature also changes as the weights move, so a rate that was safe early can be past the edge later. Lower the rate, by a factor of 2 or 10. Check for unscaled features, which make one direction steep, and for a bad batch, such as a row with a huge value. Clip the gradient's length, and keep checkpoints so the run can resume from before the jump.
 
 </details>
 
@@ -659,7 +660,7 @@ The squared error's gradient grows with the residual, so a target 40 off pulls 4
 
 <details><summary>Answer</summary>
 
-Softmax of `[0, z]` gives class 1 the probability `exp(z) / (1 + exp(z))`, which is `sigmoid(z)`: two-class softmax is the sigmoid, and its cross-entropy is the logistic loss. The gradient with respect to `z` is softmax minus the one-hot label, `p - y`. The trap is `log(sigmoid(z))` at `z` of -800: `sigmoid` rounds to 0, and its log is minus infinity. Write it as `-logaddexp(0, -z)` (NumPy's stable `log(exp(a) + exp(b))`), which is the log-sum-exp trick again.
+Softmax of `[0, z]` gives class 1 the probability `exp(z) / (1 + exp(z))`, which is `sigmoid(z)`: two-class softmax is the sigmoid, and its cross-entropy is the logistic loss. The gradient with respect to `z` is softmax minus the one-hot label, `p - y`. The trap is `log(sigmoid(z))` at `z` of -800: `sigmoid` rounds to 0, and its log is minus infinity. Write it as `-logaddexp(0, -z)` (NumPy's stable `log(exp(a) + exp(b))`), which is the log-sum-exp trick again. The sigmoid itself needs the same care: `1 / (1 + np.exp(-z))` at `z` of -800 computes `exp(800)`, which overflows with a warning, while `np.exp(-np.logaddexp(0, -z))` doesn't.
 
 </details>
 

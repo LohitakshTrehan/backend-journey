@@ -57,9 +57,16 @@ def test_mse_grad_by_hand():
     )
 
 
-def test_closed_form_recovers_the_weights_the_data_was_made_with():
+def test_closed_form_recovers_the_weights_the_data_was_made_with(monkeypatch):
     X, y = make_line(500, W_TRUE, B_TRUE, noise=0.01, seed=2)
-    w, b = fit_closed_form(X, y)
+
+    def refused(*args, **kwargs):
+        raise AssertionError("solve the normal equations with np.linalg.solve: not inv, pinv or lstsq")
+
+    with monkeypatch.context() as m:
+        for name in ("inv", "pinv", "lstsq"):
+            m.setattr(np.linalg, name, refused)
+        w, b = fit_closed_form(X, y)
     assert np.allclose(w, W_TRUE, atol=0.01) and abs(b - B_TRUE) < 0.01, (
         f"expected about {W_TRUE} and {B_TRUE}, got {w} and {b}: is the column of ones there?"
     )
@@ -70,7 +77,10 @@ def test_closed_form_recovers_the_weights_the_data_was_made_with():
 
 def test_scaler_uses_the_statistics_it_is_given():
     rng = np.random.default_rng(3)
-    X = np.column_stack([1000 + 50 * rng.standard_normal(200), rng.standard_normal(200), np.full(200, 0.1)])
+    X = np.column_stack([
+        1000 + 50 * rng.standard_normal(200), rng.standard_normal(200), np.full(200, 0.1),
+        5 + 1e-9 * rng.standard_normal(200),
+    ])
     mean, std = fit_scaler(X)
     Xs = scale(X, mean, std)
     assert np.allclose(Xs[:, :2].mean(axis=0), 0) and np.allclose(Xs[:, :2].std(axis=0), 1), (
@@ -79,9 +89,13 @@ def test_scaler_uses_the_statistics_it_is_given():
     assert np.allclose(std[:2], X[:, :2].std(axis=0)), "the population standard deviation, np.std's default"
     assert std[2] == 1.0 and np.allclose(Xs[:, 2], 0, atol=1e-12), (
         f"a column of one value gets std 1 and scales to zeros, got std {std[2]!r}: "
-        "its computed std is about 1e-17, not exactly 0, so test max == min instead"
+        "its computed std down a column is about 7e-17, not exactly 0, so test max == min instead"
     )
-    later = np.array([[1050.0, 2.0, 0.1]])
+    assert np.isclose(std[3], X[:, 3].std(), rtol=1e-6, atol=0), (
+        f"a column that varies, however little, keeps its own std ({X[:, 3].std():.2e}), got {std[3]!r}: "
+        "only a column of one value (max == min) gets 1"
+    )
+    later = np.array([[1050.0, 2.0, 0.1, 5.0]])
     assert np.allclose(scale(later, mean, std), (later - mean) / std), "new rows use the training statistics"
 
 
@@ -138,6 +152,10 @@ def test_mini_batch_and_stochastic_take_exactly_the_specified_steps(batch_size):
     assert len(fit.losses) == 4 and np.isclose(fit.losses[-1], np.mean((X @ w + b - y) ** 2)), (
         "each epoch's loss is measured on all the rows, not the last batch's"
     )
+    w0, _ = path(X, y, 0.01, 3, batch_size, 0)
+    assert np.allclose(gradient_descent(X, y, lr=0.01, epochs=3, batch_size=batch_size).w, w0, rtol=0, atol=1e-12), (
+        "seed defaults to 0"
+    )
 
 
 def test_noisy_steps_still_get_close():
@@ -167,5 +185,19 @@ def test_max_stable_lr_is_the_edge_of_divergence():
     fit = gradient_descent(X, y, lr=0.95 * edge, epochs=3000)
     w, b = fit_closed_form(X, y)
     assert np.allclose(fit.w, w, atol=1e-3), "at 95% of the edge, batch gradient descent converges"
-    with pytest.raises(Diverged):
+    with pytest.raises(Diverged) as caught:
         gradient_descent(X, y, lr=1.05 * edge, epochs=3000)
+    # The same run, written out: the loss on all rows after each epoch, counting from 1, until it passes
+    # a million times the loss at w = 0, b = 0.
+    w, b, first = np.zeros(3), 0.0, mse(X, y, np.zeros(3), 0.0)
+    for epoch in range(1, 3001):
+        r = X @ w + b - y
+        w, b = w - 1.05 * edge * 2 * X.T @ r / len(y), b - 1.05 * edge * 2 * r.sum() / len(y)
+        loss = mse(X, y, w, b)
+        if not np.isfinite(loss) or loss > 1e6 * first:
+            break
+    assert caught.value.epoch == epoch and np.isclose(caught.value.loss, loss), (
+        f"expected Diverged at epoch {epoch} with loss {loss:.3g}, got epoch {caught.value.epoch} and "
+        f"loss {caught.value.loss:.3g}: check after every epoch, count epochs from 1, and compare with a "
+        "million times losses[0]"
+    )
