@@ -14,3 +14,4 @@ def test_regression_metrics_match_scikit_learn():
     assert np.isclose(r2(y, np.full(200, y.mean())), 0.0), "predicting the mean scores 0"
     assert r2(y, -y) < 0, "worse than the mean is negative"
     assert rmse([1, 2], [1, 4]) == np.sqrt(2) and mae([1, 2], [1, 4]) == 1.0, "lists work too"
+    assert np.isclose(r2([1, 2, 3], [1, 2, 4]), r2_score([1, 2, 3], [1, 2, 4])), "r2 takes lists too"

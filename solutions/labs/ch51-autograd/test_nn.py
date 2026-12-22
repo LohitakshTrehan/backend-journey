@@ -28,6 +28,8 @@ def test_layers_and_the_network():
     out = model(np.random.default_rng(2).standard_normal((10, 4)))
     assert out.shape == (10, 3) and (out.data < 0).any(), "no relu after the last layer: logits can be negative"
     assert len(model.parameters()) == 4
+    rows = np.random.default_rng(2).standard_normal((10, 4))
+    assert np.array_equal(model(Tensor(rows)).data, model(rows).data), "x may be a Tensor or an array"
 
 
 def test_gradients_match_a_pytorch_copy():

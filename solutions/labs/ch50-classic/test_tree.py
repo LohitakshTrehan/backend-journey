@@ -34,6 +34,14 @@ def test_best_split_by_hand():
     assert s is not None and s.threshold == a, (
         f"a / 2 + b / 2 rounds to b here ({a / 2 + b / 2!r}): use a, or b goes left with it"
     )
+    huge = best_split(np.array([[1e308], [1.7e308]]), np.array([0.0, 1.0]))
+    assert huge.threshold == 1e308 / 2 + 1.7e308 / 2, "(a + b) / 2 overflows to inf here: a / 2 + b / 2 doesn't"
+    level = best_split(np.array([[1.0], [2.0], [3.0], [4.0]]), np.array([1.0, 5.0, 5.0, 1.0]))
+    assert level.threshold == 1.5, "1.5 and 3.5 gain the same: a tie keeps the lower threshold"
+    flat = best_split(np.array([[7.0, 1.0], [7.0, 2.0], [7.0, 3.0], [7.0, 4.0]]), y)
+    assert flat is not None and (flat.feature, flat.threshold) == (1, 2.5), (
+        "a feature with one value has no split: skip it and go on to the next"
+    )
 
 
 def test_a_value_at_the_threshold_goes_left():
@@ -58,6 +66,12 @@ def test_regression_tree_matches_scikit_learn(max_depth, min_leaf):
     assert depth_of(ours) == theirs.get_depth() and len(leaves(ours)) == theirs.get_n_leaves()
     assert all(leaf.n >= min_leaf for leaf in leaves(ours)), "every leaf keeps min_samples_leaf rows"
     assert np.allclose(predict(ours, X[:5]), theirs.predict(X[:5])) and predict(ours, X[:0]).shape == (0,)
+    assert ours.n == len(y) and (ours.is_leaf or ours.left.n + ours.right.n == len(y)), "every node counts its rows"
+    tiny = fit_tree(X, y * 1e-6, max_depth=max_depth, min_samples_leaf=min_leaf)
+    tiny_theirs = DecisionTreeRegressor(max_depth=max_depth, min_samples_leaf=min_leaf, random_state=0).fit(X, y * 1e-6)
+    assert len(leaves(tiny)) == tiny_theirs.get_n_leaves(), "targets a million times smaller still split: any gain above 0"
+    same = fit_tree(np.arange(8.0)[:, None], np.full(8, 5.00001))
+    assert same.is_leaf, "every target the same: a leaf, though rounding can give a split a gain of 3e-14"
 
 
 def test_classification_tree_matches_scikit_learn():

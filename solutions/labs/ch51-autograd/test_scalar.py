@@ -52,6 +52,23 @@ def test_a_value_used_twice_gets_both_gradients():
         f"z * z with z = 2x is 4x ** 2, so the gradient is 8x = 24, got {x.grad}: z appears twice in one "
         "operation's inputs, and must still be ordered, and pass its gradient on, once"
     )
+    x = Value(3.0)
+    X = x * x
+    (X * 2 + (X + 1) * 3).backward()
+    assert x.grad == 30.0, (
+        f"2X + 3(X + 1) with X = x * x has gradient 10x = 30, got {x.grad}: X reaches the output by two "
+        "paths of different lengths, and must wait for both"
+    )
+    v = Value(0.5)
+    f = v.tanh() * v.exp() + v.tanh() + v.exp() + v.relu() * 3 + v**3 * v
+    f.backward()
+    tv = torch.tensor(0.5, dtype=torch.float64, requires_grad=True)
+    tf = tv.tanh() * tv.exp() + tv.tanh() + tv.exp() + tv.relu() * 3 + tv**3 * tv
+    tf.backward()
+    assert math.isclose(v.grad, tv.grad.item(), rel_tol=1e-12), (
+        f"one Value feeding tanh, exp, relu, ** and * twice: {v.grad}, PyTorch says {tv.grad.item()}. Every "
+        "operation adds (+=) its local slope times the output's gradient"
+    )
     assert a.grad == 3 * 3 + 6 * 1, (
         f"d = (3a)(a + 1), so dd/da = 3(a + 1) + 3a = 15; got {a.grad}: pass a gradient on only after "
         "every Value made from it has added to it (reverse topological order)"

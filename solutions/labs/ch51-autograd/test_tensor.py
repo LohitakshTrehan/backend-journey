@@ -17,6 +17,8 @@ def test_unbroadcast_sums_back_to_the_input_shape():
     assert unbroadcast(g, ()).shape == () and unbroadcast(g, ()) == g.sum(), "a plain number: everything summed"
     h = np.ones((2, 4, 3))
     assert np.array_equal(unbroadcast(h, (4, 1)), np.full((4, 1), 6.0))
+    assert np.array_equal(unbroadcast(h, (1, 4, 1)), np.full((1, 4, 1), 6.0)), "keep the summed axes, length 1"
+    assert np.array_equal(unbroadcast(g, (1, 1)), [[g.sum()]])
     assert np.array_equal(unbroadcast(g, (4, 3)), g), "same shape: unchanged"
 
 
@@ -33,6 +35,35 @@ def test_operations_match_pytorch():
     for name, ours, theirs in (("A", tA, pA), ("W", tW, pW), ("b", tb, pb), ("c", tc, pc)):
         assert ours.grad.shape == ours.data.shape, f"{name}'s grad has its own shape"
         assert np.allclose(ours.grad, theirs.grad.numpy(), atol=1e-12), f"the gradient of {name} differs from PyTorch's"
+
+    def skip(x, W, V):
+        h = (x @ W).relu()
+        return ((h @ V).relu() + h).sum()
+
+    X, V = rng.standard_normal((5, 3)), rng.standard_normal((3, 3))
+    cases = [
+        ("x @ W + x @ V", lambda x, W, V: (x @ W + x @ V).sum(), (X, V, V.T)),
+        ("x @ W @ W", lambda x, W: (x @ W @ W).sum(), (X, V)),
+        ("a skip connection", skip, (X, V, V.T)),
+        ("(x * x).sum() + x.sum()", lambda x: (x * x).sum() + x.sum(), (X,)),
+        ("x.relu() * x", lambda x: (x.relu() * x).sum(), (X,)),
+        ("b + x @ W, the bias on the left", lambda b, x, W: (b + x @ W).sum(), (b, A, W)),
+        ("c * x, the column on the left", lambda c, x: (c * x).sum(), (c, X)),
+        ("x + 1.0", lambda x: (x + 1.0).sum(), (X,)),
+    ]
+    for name, fn, arrays in cases:
+        ours = [Tensor(a) for a in arrays]
+        fn(*ours).backward()
+        theirs = [t64(a) for a in arrays]
+        fn(*theirs).backward()
+        for i, (o, t) in enumerate(zip(ours, theirs)):
+            assert np.allclose(o.grad, t.grad.numpy(), atol=1e-12), (
+                f"{name}: input {i}'s gradient differs from PyTorch's. Add with +=, unbroadcast both inputs, "
+                "and order the graph so a node runs only after everything made from it"
+            )
+    left = Tensor(A)
+    (left @ W).sum().backward()
+    assert np.allclose(left.grad, np.ones((5, 3)) @ W.T), "an array on the right of @ works too, forward and backward"
 
 
 def test_a_tensor_used_twice_and_a_long_chain():
@@ -73,6 +104,11 @@ def test_cross_entropy_matches_pytorch():
     scaled = Tensor(logits)
     (cross_entropy(scaled, labels) * 3.0).backward()
     assert np.allclose(scaled.grad, 3 * theirs.grad.numpy()), "times the output's gradient"
+    both = Tensor(logits)
+    ((both * both).sum() * 0.01 + cross_entropy(both, labels)).backward()
+    tboth = t64(logits)
+    ((tboth * tboth).sum() * 0.01 + torch.nn.functional.cross_entropy(tboth, torch.tensor(labels))).backward()
+    assert np.allclose(both.grad, tboth.grad.numpy(), atol=1e-9), "the logits used twice: add to their grad"
 
 
 def test_backward_needs_a_single_number():

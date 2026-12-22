@@ -15,6 +15,7 @@ class Value:
     data is the number. grad is d(output)/d(this), filled in by backward(). Each operation makes a
     new Value whose _prev holds its inputs and whose _backward adds this Value's share of the
     gradient to each input's grad. Add with +=, never =: a Value used twice gets gradient from both.
+    An operation's other input may be a Value or a plain number: wrap a number in a Value first.
     """
 
     def __init__(self, data, children=(), op=""):

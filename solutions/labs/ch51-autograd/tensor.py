@@ -32,7 +32,8 @@ def unbroadcast(grad, shape):
 
 class Tensor:
     """An array that remembers where it came from. data is a float64 array; grad is an array of the
-    same shape, d(output)/d(data), filled in by backward()."""
+    same shape, d(output)/d(data), filled in by backward(). An operation's other input may be a
+    Tensor, an array or a plain number: as_tensor wraps the last two."""
 
     def __init__(self, data, parents=(), op=""):
         self.data = np.array(data, dtype=float)

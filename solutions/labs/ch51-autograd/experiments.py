@@ -53,9 +53,9 @@ def torch_copy(model):
     return torch.nn.Sequential(*layers)
 
 
-def train_torch(net, X, y, epochs, lr, batch_size, seed):
+def train_torch(net, X, y, epochs, lr, batch_size, seed, opt=None):
     rng = np.random.default_rng(seed)
-    opt = torch.optim.SGD(net.parameters(), lr=lr)
+    opt = opt or torch.optim.SGD(net.parameters(), lr=lr)
     Xt, yt = torch.tensor(X), torch.tensor(y)
     history = []
     for _ in range(epochs):
@@ -77,13 +77,15 @@ def train_run():
     rows = []
     model = MLP([64, 64, 10], seed=0)
     net = torch_copy(model)
+    # Built once, before timing: PyTorch's first optimizer takes about 1.5 s to import its compiler.
+    opt = torch.optim.SGD(net.parameters(), lr=0.1)
     ours_s = theirs_s = 0.0
     for epoch in range(1, 21):
         t0 = time.perf_counter()
         ours = train(model, Xtr, ytr, epochs=1, lr=0.1, batch_size=32, seed=epoch)
         ours_s += time.perf_counter() - t0
         t0 = time.perf_counter()
-        theirs = train_torch(net, Xtr, ytr, epochs=1, lr=0.1, batch_size=32, seed=epoch)
+        theirs = train_torch(net, Xtr, ytr, epochs=1, lr=0.1, batch_size=32, seed=epoch, opt=opt)
         theirs_s += time.perf_counter() - t0
         if epoch in (1, 2, 5, 10, 20):
             with torch.no_grad():
@@ -123,6 +125,16 @@ def count_values(root):
     return len(seen)
 
 
+def count_tensors(root):
+    seen, stack = set(), [root]
+    while stack:
+        t = stack.pop()
+        if id(t) not in seen:
+            seen.add(id(t))
+            stack.extend(t._parents)
+    return len(seen)
+
+
 def scalars():
     Xtr, ytr, _, _ = digits()
     rng = np.random.default_rng(0)
@@ -141,9 +153,10 @@ def scalars():
         out = cross_entropy(model(Xtr[:32]), ytr[:32])
         out.backward()
     batch = (time.perf_counter() - t0) / 10
+    tensors = count_tensors(out)
     table(["Engine", "Work", "Graph nodes", "Seconds"], [
         ["Value (one number each)", "1 image, forward and backward", f"{nodes:,}", f"{one:.4f}"],
-        ["Tensor (one array each)", "32 images, forward and backward", "11", f"{batch:.5f}"],
+        ["Tensor (one array each)", "32 images, forward and backward", f"{tensors}", f"{batch:.5f}"],
     ])
     print(f"Per image: {one:.4f} s as Values, {batch / 32:.6f} s as Tensors, about {one / (batch / 32):,.0f} times slower.\n")
 
