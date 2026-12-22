@@ -91,6 +91,17 @@ class DecoratorTest {
             assertEquals(Result.Sent.class, notifier.notify(Fakes.message("a" + i, Fakes.ada(), Urgency.NORMAL)).getClass());
         }
         assertEquals(new Result.Dropped("rate limited"), notifier.notify(Fakes.message("a12", Fakes.ada(), Urgency.NORMAL)));
+
+        // One an hour, tried every 10 minutes: the hour's refill arrives in six parts, and must add up to a whole token.
+        Notifier hourly = base().rateLimit(1, Duration.ofHours(1)).build();
+        Recipient cy = new Recipient("cy", "cy@example.com", null, null, Fakes.NEW_YORK);
+        assertEquals(Result.Sent.class, hourly.notify(Fakes.message("h0", cy, Urgency.NORMAL)).getClass());
+        for (int i = 1; i <= 5; i++) {
+            clock.advance(Duration.ofMinutes(10));
+            assertEquals(new Result.Dropped("rate limited"), hourly.notify(Fakes.message("h" + i, cy, Urgency.NORMAL)));
+        }
+        clock.advance(Duration.ofMinutes(10));
+        assertEquals(Result.Sent.class, hourly.notify(Fakes.message("h6", cy, Urgency.NORMAL)).getClass());
     }
 
     @Test
