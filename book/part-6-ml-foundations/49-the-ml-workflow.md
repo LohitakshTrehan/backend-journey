@@ -437,7 +437,7 @@ uv run python fetch.py
 uv run python experiments.py all
 ```
 
-`fetch.py` downloads a 203 KB zip from UCI and unpacks its 478 KB `SMSSpamCollection` into `data/` (in `.gitignore`), checks two SHA-256 hashes, and stops if they don't match. The experiments take about 30 seconds and print this chapter's tables: the data, the comparison with scikit-learn, the three leaks, the penalty by cross-validation, and the heaviest words and the test mistakes. Your numbers should match the chapter's, apart from times: every split and fold is seeded or hashed.
+`fetch.py` downloads a 203 KB zip from UCI and unpacks its 478 KB `SMSSpamCollection` into `data/` (in `.gitignore`), checks two SHA-256 hashes, and stops if they don't match. The experiments take under a minute and print this chapter's tables: the data, the comparison with scikit-learn, the three leaks, the penalty by cross-validation, and the heaviest words and the test mistakes. Your numbers should match the chapter's, apart from times: every split and fold is seeded or hashed.
 
 ## Break it
 

@@ -24,7 +24,7 @@ The session writing batch 10 (`prompts/batch-10.md`) keeps this file current, so
 - [x] Chapter 51: lab, runs, draft, doc, export, commit
 - [x] Part VI page (tab `b6`; its chapter links filled as each chapter was written)
 - [x] Indexes (Start here, READMEs, postprocess, CLAUDE.md, solutions/README.md); Part VI's 116 links checked (98 pages by title, 18 YouTube links by oEmbed)
-- [ ] Reviews (one technical reviewer per chapter, one reading reviewer), fixes, ERRATA
+- [x] Reviews (one technical reviewer per chapter, one reading reviewer), fixes, ERRATA (all four chapters and the Part VI page fixed and pushed)
 - [ ] Final report
 
 ## Doc tabs (created 2026-12-22)

@@ -549,7 +549,7 @@ All 22 tests pass. The last trains on 300 points in three clusters, and needs 95
 uv run python experiments.py all
 ```
 
-It prints five tables in about 10 seconds: the learning rates, the three ways of batching, raw against scaled features, the conditioning table, and softmax done both ways. Copy them into `notes/ch48.md`, and compare each with this chapter's. Your times will differ from the cloud machine's; your losses and epoch counts shouldn't, since every random choice is seeded. The conditioning table's errors are pure rounding, so they depend on your machine's math library (the Mac's Accelerate rounds differently): expect the same pattern, not the same digits.
+It prints five tables in 10 to 15 seconds: the learning rates, the three ways of batching, raw against scaled features, the conditioning table, and softmax done both ways. Copy them into `notes/ch48.md`, and compare each with this chapter's. Your times will differ from the cloud machine's; your losses and epoch counts shouldn't, since every random choice is seeded. The conditioning table's errors are pure rounding, so they depend on your machine's math library (the Mac's Accelerate rounds differently): expect the same pattern, not the same digits.
 
 ## Break it
 
