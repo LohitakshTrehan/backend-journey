@@ -33,6 +33,32 @@ Part VI's labs are in Python 3.12, because the tools of machine learning are: Nu
 
 Two habits matter more than any syntax. First, keep loops out of the arithmetic: NumPy runs `X @ w` in compiled code over the whole array, so one gradient step over 200,000 rows took 8 ms in the lab's experiments, while 200,000 one-row steps from a Python loop took 1.3 seconds. Second, watch shapes. *Broadcasting* lets arrays of different shapes combine: a (1,000, 3) table minus a (3,) row of column means subtracts the means from every row. It's convenient, and it's the most common source of silent bugs, so print `.shape` whenever a result looks odd.
 
+### Python notation, a refresher
+
+Part VI's code uses this notation throughout. Each row gives the nearest JavaScript:
+
+| Python | What it means | Nearest JavaScript |
+| --- | --- | --- |
+| `X @ w` | Matrix multiplication, the same as `np.matmul(X, w)`: each row of `X` times `w`, summed | A loop of dot products |
+| `X.T` | `X` transposed: rows become columns, so shape (n, d) becomes (d, n) | No built-in |
+| `x ** 2` | x to the power 2 | `x ** 2` |
+| `X.shape`, `(3,)` | The array's size along each axis, as a tuple; `(3,)` is a tuple of one number, not a number in parentheses | No built-in |
+| `X[2]`, `X[:, 2]` | Row 2; column 2 of every row (`:` alone means everything along that axis) | `X[2]`, `X.map((r) => r[2])` |
+| `a[1:4]`, `a[:-1]`, `a[-1]` | A slice, from index 1 up to but not including 4; all but the last; the last | `a.slice(1, 4)`, `a.slice(0, -1)`, `a.at(-1)` |
+| `X.sum(axis=0)`, `X.max(axis=-1)` | Sum down each column (axis 0, the rows, is collapsed); largest along each row (axis -1, the last) | `reduce` over rows or within each row |
+| `keepdims=True` | Keep the collapsed axis with length 1, so the result still lines up with `X` for broadcasting | No built-in |
+| `[f(x) for x in xs]` | A list comprehension: a new list from a loop | `xs.map(f)` |
+| `for i, x in enumerate(xs):` | Each element with its index | `xs.forEach((x, i) => ...)` |
+| `lambda v: v[0] * v[1]` | A one-line anonymous function | `(v) => v[0] * v[1]` |
+| `def f(x, h=1e-5):` | A function with a default argument | `function f(x, h = 1e-5)` |
+| `"""..."""` under a `def` | A docstring: the function's documentation, which the lab's steps quote | A JSDoc comment |
+| `f"loss {loss:.3g}"` | An f-string; after the colon, a format: 3 significant digits | `` `loss ${loss.toPrecision(3)}` `` |
+| `class Fit(NamedTuple):` | A small record with named fields: `fit.w`, or unpacked as `w, b, losses = fit` | A frozen object |
+| `with np.errstate(over="ignore"):` | A block that sets something and undoes it when the block ends, even after an error: a *context manager* | `try` and `finally` |
+| `raise ValueError("...")` | Throw an error | `throw new RangeError("...")` |
+| `None`, `True`, `and`, `or`, `not` | No value, true, and the logic operators | `null`, `true`, `&&`, `\|\|`, `!` |
+| `import numpy as np` | Import a module under a short name | `import * as np from 'numpy'` |
+
 ## Derivatives, and how to check one
 
 A *derivative* is a slope: how fast a function's output changes when its input moves a tiny bit. For `f(x) = x**2`, the slope at `x` is `2 * x`: at 3, nudging `x` up by 0.001 raises `f` by about 0.006. A few rules give most derivatives you'll need: the slope of `x**k` is `k * x**(k - 1)`, the slope of a sum is the sum of the slopes, and the *chain rule* says the slope of `f(g(x))` is `f'(g(x)) * g'(x)`. The chain rule is the one machine learning lives on: a model is functions inside functions, and Chapter 51 automates it as backpropagation.
