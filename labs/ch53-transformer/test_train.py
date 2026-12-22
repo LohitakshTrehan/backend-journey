@@ -11,7 +11,7 @@ from model import TinyGPT
 from train import Config, estimate_loss, get_batch, make_optimizer, train, warmup_cosine
 
 
-def test_get_batch(tmp_path):
+def test_get_batch(tmp_path, monkeypatch):
     names = ["01-a.md", "04-b.md", "12-c.md", "21-d.md", "33-e.md", "44-f.md", "50-g.md", "53-h.md", "ERRATA.md"]
     for name in names:
         (tmp_path / name).write_text(f"text of {name}\n", encoding="utf-8")
@@ -24,6 +24,13 @@ def test_get_batch(tmp_path):
         assert f"text of {name}" in train_text and f"text of {name}" not in val_text, f"{name} trains"
     tok = data.CharTokenizer(train_text)
     assert tok.encode("é") == [0] and tok.decode(tok.encode("text")) == "text", "id 0 for a character never seen"
+    monkeypatch.setattr(data, "DATA", tmp_path / "cache")
+    first = data.BPETokenizer("abababab cdcdcdcd " * 3, vocab_size=260)
+    assert first.merges and first.vocab_size == 256 + len(first.merges), "256 bytes plus one token per merge"
+    assert first.decode(first.encode("abab cdcd")) == "abab cdcd"
+    other = data.BPETokenizer("xyxyxyxy zwzwzwzw " * 3, vocab_size=260)
+    assert other.merges != first.merges, "the merges are cached per text: another text trains its own"
+    assert data.BPETokenizer("abababab cdcdcdcd " * 3, vocab_size=260).merges == first.merges
     ids = np.arange(100, 140)
     x, y = get_batch(ids, 8, 500, np.random.default_rng(0))
     assert x.shape == y.shape == (500, 8) and x.dtype == torch.long

@@ -181,9 +181,10 @@ def importance():
     ids = np.unique(row_users)
     first = np.array([np.flatnonzero(row_users == u)[0] for u in ids])
     position = np.searchsorted(ids, row_users)
-    lost = []
+    pooled = roc_auc_score(y, ranker.predict_proba(X)[:, 1])
+    lost, pooled_lost = [], []
     for j in range(X.shape[1]):
-        drops = []
+        drops, pooled_drops = [], []
         for _ in range(5):
             shuffled = X.copy()
             if FEATURES[j] in per_user:
@@ -191,14 +192,17 @@ def importance():
             else:
                 shuffled[:, j] = X[rng.permutation(len(X)), j]
             drops.append(base - per_user_auc(ranker.predict_proba(shuffled)[:, 1], y, row_users)[0])
+            rows = X.copy()  # the pooled score's way: every feature shuffled between rows
+            rows[:, j] = X[rng.permutation(len(X)), j]
+            pooled_drops.append(pooled - roc_auc_score(y, ranker.predict_proba(rows)[:, 1]))
         lost.append(float(np.mean(drops)))
-    pooled = roc_auc_score(y, ranker.predict_proba(X)[:, 1])
+        pooled_lost.append(float(np.mean(pooled_drops)))
     print(f"Test candidates: {len(y):,} rows, {y.mean():.1%} rated. Within each user's candidates the ranker's AUC "
           f"averages {base:.3f}, over the {n} users with both rated and unrated candidates; pooled over every "
           f"user's rows it's {pooled:.3f}.\n")
     print("A user's own features are shuffled between users, a movie's and a pair's between rows.\n")
-    table(["Feature", "Mean per-user AUC lost when shuffled"],
-          [[FEATURES[i], f"{lost[i]:.4f}"] for i in np.argsort(-np.array(lost))])
+    table(["Feature", "Mean per-user AUC lost when shuffled", "Pooled AUC lost, shuffled between rows"],
+          [[FEATURES[i], f"{lost[i]:.4f}", f"{pooled_lost[i]:.4f}"] for i in np.argsort(-np.array(lost))])
 
 
 def free_port():

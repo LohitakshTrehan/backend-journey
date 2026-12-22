@@ -1,4 +1,5 @@
 import copy
+import dataclasses
 import inspect
 import math
 import pathlib
@@ -291,6 +292,8 @@ def test_checkpoint_round_trip(tmp_path, monkeypatch):
     monkeypatch.undo()
     assert load_checkpoint(path, *make_run(cfg))[0] == 1, (
         "a save that fails partway must leave the last good checkpoint whole: write a temporary file, then rename it")
+    left = sorted(p.name for p in tmp_path.iterdir() if p.name not in ("last.pt", "unsafe.pt"))
+    assert not left, f"a failed save removes its temporary file: {left} left behind"
 
 
 def test_fit_stops_and_keeps_the_best(tmp_path, monkeypatch):
@@ -397,6 +400,9 @@ def test_resume_after_a_crash(tmp_path, monkeypatch):
                                        tmp_path / "fresh", resume=True, log=lambda line: None),
                "resuming a run saved with 3 epochs, with 5: compare last.pt's config with dataclasses.asdict(config), "
                "and raise ValueError naming the fields that differ, so two schedules never mix")
+    other = dataclasses.replace(cfg, peak_lr=cfg.peak_lr / 2, batch_size=cfg.batch_size // 2)
+    with pytest.raises(ValueError, match="batch_size, peak_lr"):
+        fit(small_model(), TRAIN_SET, VAL_SET, other, tmp_path / "fresh", resume=True, log=lambda line: None)
     straight = small_model()
     expected = fit(straight, TRAIN_SET, VAL_SET, cfg, tmp_path / "straight", log=lambda line: None)
 

@@ -94,9 +94,9 @@ def test_serving_matches_training(served, monkeypatch):
     with pytest.raises(KeyError):
         recommend_for(conn, art, 99_999, 10, t_test)
     assert not conn.in_transaction, "an unknown user still ends the read transaction"
-    week = t_test + 7 * DAY
-    recommend_for(conn, art, users[0], 10, week)
-    assert np.allclose(art.ranker.calls[-1][0], rows(users[0], week), equal_nan=True, atol=1e-6), (
+    week, warm = t_test + 7 * DAY, next(u for u in users if stage.user_states[u].count)
+    recommend_for(conn, art, warm, 10, week)
+    assert np.allclose(art.ranker.calls[-1][0], rows(warm, week), equal_nan=True, atol=1e-6), (
         "a week later, the features are a week older: build the rows at now, the time of the request")
     for name in ("read_user", "read_items", "seen_items"):
         assert getattr(serve, name) is getattr(store, name)  # the spy below patches both
@@ -242,7 +242,11 @@ def test_it_answers_on_a_real_port(served, saved, trained, monkeypatch):
     assert art.reference == json.loads(json.dumps(pipeline.reference(per_user))), (
         "the drift reference counts each user once, from the user's first row")
     other = dataclasses.replace(stage, mf=dataclasses.replace(stage.mf, P=stage.mf.P + 1))
+    synced, real_fsync = [], pipeline.os.fsync
+    monkeypatch.setattr(pipeline.os, "fsync", lambda fd: (synced.append(fd), real_fsync(fd))[1])
     second = pipeline.save(other, ranker, rows, saved, "test", SMALL)
+    monkeypatch.undo()
+    assert len(synced) >= 10, "save syncs each of the six files, the new folder, and current, each with its folder"
     assert (saved / "current").read_text() == second != first
     assert np.array_equal(load_artifacts(saved).P, stage.mf.P + 1), "load_artifacts loads the set current names"
     for name in (first, second):
