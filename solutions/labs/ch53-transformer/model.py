@@ -1,5 +1,7 @@
 """Chapter 53's tiny decoder-only transformer in PyTorch, with a KV cache for generation."""
 
+import math
+
 import torch
 import torch.nn.functional as F
 from torch import nn
@@ -103,7 +105,10 @@ class TinyGPT(nn.Module):
     layer norm, and a linear layer to one logit per token in the vocabulary.
 
     positions is "learned" (an nn.Embedding of block_size rows), "sinusoidal" (attention.py's fixed
-    vectors, a buffer, not trained) or "none". The output layer shares its weights with the token
+    vectors divided by sqrt(n_embd), a buffer, not trained) or "none". The division keeps the original
+    transformer's balance between token and position (it multiplied the embeddings by sqrt(n_embd)
+    instead): the raw table's numbers reach 1, and token embeddings start near 0.02, so without it
+    the positions drown the tokens. The output layer shares its weights with the token
     embeddings ("weight tying", as GPT-2 and Gemma do). Weights start from a normal distribution with
     standard deviation 0.02, and biases at 0, so the first predictions are close to uniform.
     """
@@ -117,8 +122,8 @@ class TinyGPT(nn.Module):
         if positions == "learned":
             self.pos = nn.Embedding(block_size, n_embd)
         elif positions == "sinusoidal":
-            table = torch.tensor(sinusoidal_positions(block_size, n_embd), dtype=torch.float32)
-            self.register_buffer("pos_table", table, persistent=False)
+            table = sinusoidal_positions(block_size, n_embd) / math.sqrt(n_embd)
+            self.register_buffer("pos_table", torch.tensor(table, dtype=torch.float32), persistent=False)
         elif positions != "none":
             raise ValueError(f"positions must be learned, sinusoidal or none, not {positions!r}")
         self.drop = nn.Dropout(dropout)

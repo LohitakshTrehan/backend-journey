@@ -138,14 +138,14 @@ def sample_text(model, tok, prompt, n, **settings):
 def chars():
     model, tok, _ = run("chars")
     save("chars", model, tok)
-    print("Greedy, from \"## In production\\n\\n\":\n\n```text\n" + sample_text(model, tok, "## In production\n\n", 300, temperature=0) + "\n```\n")
+    print("Greedy, from \"## In production\\n\\n\":\n\n````text\n" + sample_text(model, tok, "## In production\n\n", 300, temperature=0) + "\n````\n")
 
 
 def bpe_run():
     model, tok, _ = run("bpe")
     save("bpe", model, tok)
-    print("At temperature 0.8, from \"## In production\\n\\n\":\n\n```text\n" +
-          sample_text(model, tok, "## In production\n\n", 100, temperature=0.8, seed=1) + "\n```\n")
+    print("At temperature 0.8, from \"## In production\\n\\n\":\n\n````text\n" +
+          sample_text(model, tok, "## In production\n\n", 100, temperature=0.8, seed=1) + "\n````\n")
 
 
 def cache():
@@ -187,7 +187,7 @@ def sampling():
                             ("temperature 1.0", dict(temperature=1.0, seed=1)),
                             ("temperature 1.5", dict(temperature=1.5, seed=1)),
                             ("temperature 1.0, top-p 0.9", dict(temperature=1.0, top_p=0.9, seed=1))]:
-        print(f"**{label}:**\n\n```text\n{sample_text(model, tok, prompt, 200, **settings)}\n```\n")
+        print(f"**{label}:**\n\n````text\n{sample_text(model, tok, prompt, 200, **settings)}\n````\n")
 
 
 EXPERIMENTS = {"data": data, "attention": attention_speed, "chars": chars, "bpe": bpe_run, "cache": cache,

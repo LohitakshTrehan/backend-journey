@@ -188,8 +188,8 @@ def serving(stage_now, path):
     pipeline.save(stage, ranker, rows, path / "artifacts", "experiment")
     users, items = replay(data, t_test)
     db = path / "store.db"
-    if db.exists():
-        db.unlink()
+    for stale in (db, db.with_name("store.db-wal"), db.with_name("store.db-shm")):
+        stale.unlink(missing_ok=True)
     store.create(db, data, users, items, t_test).close()
     clock = {"now": t_test}
     app = create_app(load_artifacts(path / "artifacts"), db, clock=lambda: clock["now"])
