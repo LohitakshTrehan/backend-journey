@@ -14,6 +14,11 @@ def test_numeric_grad_matches_known_derivatives():
     g = numeric_grad(lambda v: np.sin(v[0]) * v[0] ** 3, np.array([0.7]))
     expected = np.cos(0.7) * 0.7**3 + np.sin(0.7) * 3 * 0.7**2
     assert relative_error(g, [expected]) < 1e-8, "d/dx sin(x) x^3 = cos(x) x^3 + 3 sin(x) x^2"
+    g = numeric_grad(lambda v: v[0] ** 3, np.array([1.0]), h=0.1)
+    assert abs(g[0] - 3.01) < 1e-12, (
+        f"with h = 0.1, the central difference of x^3 at 1 is (1.1^3 - 0.9^3) / 0.2 = 3.01, got {g[0]!r}: "
+        "use the h you're given"
+    )
 
 
 def test_numeric_grad_works_element_by_element_on_any_shape():

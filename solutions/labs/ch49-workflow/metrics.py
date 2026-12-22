@@ -1,8 +1,9 @@
 """Judging a classifier (Chapter 49). 86.6% of the messages are ham, so a model that says "ham" to
 everything is 86.6% accurate and catches no spam at all. Precision and recall say what accuracy hides.
 
-y is an array of 0 and 1 labels; pred an array of 0 and 1 predictions; scores an array of floats,
-higher meaning more likely spam. Spam (1) is the positive class.
+y holds 0 and 1 labels; pred 0 and 1 (or False and True) predictions; scores floats, higher meaning
+more likely spam. Each is an array or a list: np.asarray turns a list into an array. Spam (1) is the
+positive class.
 """
 
 import numpy as np

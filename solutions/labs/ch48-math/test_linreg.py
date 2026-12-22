@@ -15,6 +15,7 @@ from linreg import (
     mse_grad,
     scale,
     unscale,
+    with_bias,
 )
 
 W_TRUE = np.array([2.0, -3.0, 0.5])
@@ -61,12 +62,33 @@ def test_closed_form_recovers_the_weights_the_data_was_made_with(monkeypatch):
     X, y = make_line(500, W_TRUE, B_TRUE, noise=0.01, seed=2)
 
     def refused(*args, **kwargs):
-        raise AssertionError("solve the normal equations with np.linalg.solve: not inv, pinv or lstsq")
+        raise AssertionError("solve the normal equations with np.linalg.solve: not inv, pinv, lstsq or matrix_power")
+
+    systems, real_solve = [], np.linalg.solve
+
+    def recording_solve(a, b):
+        systems.append((np.asarray(a, dtype=float), np.asarray(b, dtype=float)))
+        return real_solve(a, b)
 
     with monkeypatch.context() as m:
-        for name in ("inv", "pinv", "lstsq"):
+        for name in ("inv", "pinv", "lstsq", "matrix_power"):
             m.setattr(np.linalg, name, refused)
+        m.setattr(np.linalg, "solve", recording_solve)
         w, b = fit_closed_form(X, y)
+    A = with_bias(X)
+    G, r = A.T @ A, A.T @ y
+
+    def is_normal_equations(a, rhs):
+        # A.T @ A and A.T @ y themselves, or both divided by the number of rows: the same equations
+        return a.shape == G.shape and any(
+            np.allclose(a * k, G, rtol=0, atol=1e-13 * np.abs(G).max())
+            and np.allclose(np.ravel(rhs) * k, r, rtol=0, atol=1e-13 * np.abs(r).max()) for k in (1, len(A)))
+
+    assert any(is_normal_equations(a, rhs) for a, rhs in systems), (
+        "solve the normal equations themselves, np.linalg.solve(A.T @ A, A.T @ y) with A = with_bias(X): "
+        "not a QR or SVD route, and no ridge added for stability. The conditioning experiment measures "
+        "the digits these equations lose"
+    )
     assert np.allclose(w, W_TRUE, atol=0.01) and abs(b - B_TRUE) < 0.01, (
         f"expected about {W_TRUE} and {B_TRUE}, got {w} and {b}: is the column of ones there?"
     )
@@ -79,7 +101,7 @@ def test_scaler_uses_the_statistics_it_is_given():
     rng = np.random.default_rng(3)
     X = np.column_stack([
         1000 + 50 * rng.standard_normal(200), rng.standard_normal(200), np.full(200, 0.1),
-        5 + 1e-9 * rng.standard_normal(200),
+        5 + 1e-9 * rng.standard_normal(200), np.full(200, 2000.3),
     ])
     mean, std = fit_scaler(X)
     Xs = scale(X, mean, std)
@@ -95,7 +117,11 @@ def test_scaler_uses_the_statistics_it_is_given():
         f"a column that varies, however little, keeps its own std ({X[:, 3].std():.2e}), got {std[3]!r}: "
         "only a column of one value (max == min) gets 1"
     )
-    later = np.array([[1050.0, 2.0, 0.1, 5.0]])
+    assert std[4] == 1.0 and np.allclose(Xs[:, 4], 0, atol=1e-9), (
+        f"a column of 200 copies of 2000.3 gets std 1 too, got {std[4]!r}: its computed std is about 7e-12 "
+        "(and 4.5e-13 for the same values as a 1-D array), so no small threshold is safe; test max == min"
+    )
+    later = np.array([[1050.0, 2.0, 0.1, 5.0, 2000.3]])
     assert np.allclose(scale(later, mean, std), (later - mean) / std), "new rows use the training statistics"
 
 

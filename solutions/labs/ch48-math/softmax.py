@@ -2,8 +2,8 @@
 language model trains on.
 
 Chapter 40 wrote softmax for one list of logits in JavaScript. Here it works on a whole batch at once:
-logits is an array whose last axis holds one score per class, so a (n, k) array is n rows of k scores.
-Every row has at least one finite logit.
+logits is an array, or a list that np.asarray turns into one, whose last axis holds one score per
+class, so a (n, k) array is n rows of k scores. Every row has at least one finite logit.
 """
 
 import numpy as np

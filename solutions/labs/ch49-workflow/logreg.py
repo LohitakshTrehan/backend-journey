@@ -67,7 +67,7 @@ def predict_proba(X, model):
 
 
 def sklearn_alpha(lam, n):
-    """scikit-learn 1.10's LogisticRegression minimizes sum(log losses) + alpha * sum(w ** 2) / 2 (its
-    old C is 1 / alpha). Ours, mean(log losses) + lam * sum(w ** 2), times n, is the same when
+    """scikit-learn 1.10's LogisticRegression minimizes mean(log losses) + alpha * sum(w ** 2) / (2 * n),
+    for n rows (its old C is 1 / alpha). Ours, mean(log losses) + lam * sum(w ** 2), is the same when
     alpha = 2 * lam * n. Complete."""
     return 2.0 * lam * n
