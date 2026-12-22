@@ -200,7 +200,7 @@ def mlp():
     train, val, test = datasets()
     make = lambda: nn.Sequential(nn.Flatten(), nn.Linear(3 * 32 * 32, 512), nn.ReLU(), nn.Linear(512, 256), nn.ReLU(),
                                  nn.Dropout(0.2), nn.Linear(256, 10))
-    results = [train_or_diverge("mlp", make, [0.1, 0.02], train, val, test), main_run()]
+    results = [train_or_diverge("mlp", make, [lr], train, val, test) for lr in (0.1, 0.02)] + [main_run()]
     summary([r for r in results if r])
 
 

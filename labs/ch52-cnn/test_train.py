@@ -119,6 +119,8 @@ def test_early_stopping():
     for loss in [1, 2, 3, 4, 5]:
         never.step(loss)
     assert not never.should_stop, "patience None never stops"
+    tie = EarlyStopping(patience=1)
+    assert tie.step(0.5) and not tie.step(0.5) and tie.should_stop, "an equal loss isn't lower: no new best"
     strict = EarlyStopping(patience=1, min_delta=0.01)
     assert strict.step(0.9) and not strict.step(0.895), "an improvement smaller than min_delta doesn't count"
 

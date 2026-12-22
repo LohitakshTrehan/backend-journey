@@ -19,9 +19,28 @@ import re
 import sys
 
 
+def fenced_blocks(text):
+    """The contents of the fenced code blocks in text. A fence is a line of three or more backticks
+    or tildes, with an optional info string; it closes at a line of the same character, at least as
+    many, and nothing else, so a block can hold a shorter fence (a sample that quotes Markdown)."""
+    blocks, lines, i = [], text.split('\n'), 0
+    while i < len(lines):
+        m = re.match(r'^ {0,3}(`{3,}|~{3,})', lines[i])
+        if not m:
+            i += 1
+            continue
+        fence, body, i = m.group(1), [], i + 1
+        while i < len(lines) and not re.fullmatch(r' {0,3}' + re.escape(fence[0]) + '{' + str(len(fence)) + r',}\s*', lines[i]):
+            body.append(lines[i])
+            i += 1
+        blocks.append('\n'.join(body))
+        i += 1
+    return blocks
+
+
 def check(chapter, path):
     text = pathlib.Path(chapter).read_text()
-    blocks = re.findall(r'```[a-z]*\n(.*?)\n```', text, flags=re.S)
+    blocks = fenced_blocks(text)
     src = pathlib.Path(path).read_text().rstrip('\n')
     first = src.split('\n', 1)[0]
     candidates = [b for b in blocks if b.split('\n', 1)[0] == first and len(b) > 0.5 * len(src)]
@@ -39,7 +58,7 @@ SOURCE = {'.mjs', '.js', '.go', '.sql', '.proto', '.sh', '.yaml', '.yml', '.conf
 
 def partial(chapter, paths):
     text = pathlib.Path(chapter).read_text()
-    blocks = re.findall(r'```[a-z]*\n(.*?)\n```', text, flags=re.S)
+    blocks = fenced_blocks(text)
     files = {}
     for path in map(pathlib.Path, paths):
         found = [path] if path.is_file() else sorted(

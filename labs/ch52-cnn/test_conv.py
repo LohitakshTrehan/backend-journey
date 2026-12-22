@@ -23,6 +23,8 @@ def test_out_size():
     assert out_size(4, 5, 1, 1) == 2
     with pytest.raises(ValueError):
         out_size(2, 5)
+    with pytest.raises(ValueError):
+        out_size(2, 3)  # (2 - 3) // 1 + 1 = 0 positions: no room for even one
 
 
 def test_im2col_layout():

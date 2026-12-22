@@ -64,6 +64,9 @@ DIAGRAMS = {
     'Each set decides one thing, and the test set is read once': 'ch49-workflow.png',
     'A depth-2 tree asks only about income, and predicts four price levels': 'ch50-tree.png',
     'Forward computes values; backward sends each gradient back by the chain rule': 'ch51-graph.png',
+    'A convolution is one matrix product: each patch becomes a row': 'ch52-im2col.png',
+    'Each block adds the changes from attention and the MLP to every token vector': 'ch53-block.png',
+    'Three sources propose, the ranker orders, and new ratings keep the features fresh': 'ch54-stages.png',
 }
 
 
@@ -205,6 +208,9 @@ LINKS = {
             ('49 \u00b7 The ML workflow', '49-the-ml-workflow.md'),
             ('50 \u00b7 Classic models', '50-classic-models.md'),
             ('51 \u00b7 Neural networks from scratch', '51-neural-networks-from-scratch.md'),
+            ('52 \u00b7 Deep learning with PyTorch', '52-deep-learning-with-pytorch.md'),
+            ('53 \u00b7 Transformers from the inside', '53-transformers-from-the-inside.md'),
+            ('54 \u00b7 Ranking, recommendations and ML in production', '54-ranking-recommendations-and-ml-in-production.md'),
         ]
     ],
 }
