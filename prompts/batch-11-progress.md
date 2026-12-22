@@ -1,0 +1,37 @@
+# Batch 11 progress
+
+The session writing batch 11 (`prompts/batch-11.md`) keeps this file current, so a restarted session can pick up where it stopped.
+
+## How to resume
+
+1. Read `CLAUDE.md`, `prompts/batch-11.md` and this file.
+2. Python: `/usr/bin/python3.12` and `uv` 0.11 are in the sandbox. A scratch venv with every package: `uv venv -p /usr/bin/python3.12 venv`, then `uv pip install numpy==2.5.5 scikit-learn==1.10.0 pytest==9.2.0 pytest-randomly==5.1.0 pillow fastapi==0.168.4 uvicorn==0.58.0 httpx==0.29.0 onnx==1.24.0 onnxruntime==1.32.0 onnxscript==0.7.2`, then `uv pip install --index-url https://download.pytorch.org/whl/cpu torch==2.16.0` and `uv pip install --no-deps --index-url https://download.pytorch.org/whl/cpu torchvision==0.29.1`, and copy torchvision 0.29.2's `datasets/utils.py` over the installed one (see below).
+3. The `reference-solutions` worktree: `git fetch origin reference-solutions && git worktree add <scratchpad>/refsol reference-solutions`. Batch 11's references go in `solutions/labs/ch52-cnn/` and so on.
+4. The DDIA extract: `pdftotext -layout <the owner's upload> <scratchpad>/ddia/ddia.txt`, then `DDIA_TEXT=... python3 tools/ddia_pages.py toc 10`. Never commit it.
+
+## The owner's choices (2026-12-22)
+
+- **52:** linear warmup then cosine decay in the lab (one-cycle and step decay explained in the lesson); the NumPy convolution has its backward pass (im2col and col2im), checked against PyTorch's autograd.
+- **53:** Chapter 40's BPE and sampler ported to Python as complete code, checked against the JavaScript on the same text; the model is 4 layers, 4 heads, 128 dimensions and a context of 128 (about 0.84M weights by characters, 1.07M with a 1,024-token BPE), 5,000 steps for the chapter's numbers; a 6-layer, 2.8M model trained longer is the Kaggle Hard problem.
+- **54:** matrix factorization by **SGD** (not ALS; the owner chose SGD over the recommendation), two towers in PyTorch in the lab, and scikit-learn's `HistGradientBoostingClassifier` as the ranker.
+
+## Checked in the sandbox on 2026-12-22
+
+- PyPI on 2026-12-22: numpy 2.5.5, torch 2.16.0 (2026-12-17), torchvision 0.29.2 (2026-10-28, `py3-none` wheels on torch's stable ABI, `torch>=2.14.0`, with a macOS arm64 wheel), scikit-learn 1.10.0, pytest 9.2.0, pytest-randomly 5.1.0, fastapi 0.168.4, uvicorn 0.58.0, httpx 0.29.0, pydantic 2.14.4, starlette 1.11.2, onnx 1.24.0, onnxruntime 1.32.0, onnxscript 0.7.2, pillow 13.0.0.
+- **torchvision in the sandbox:** PyPI's Linux x86 wheel of 0.29.2 is the CUDA build (`_C_stable.so` needs `libcudart.so.13`), so with the CPU torch it fails to import (`operator torchvision::nms does not exist`). The CPU index has torchvision only to 0.29.1+cpu, which loads with torch 2.16.0+cpu. The only Python difference from 0.29.2 is `datasets/utils.py`'s `tar.extractall(..., filter="data")`, so the venv runs 0.29.1+cpu with 0.29.2's `datasets/utils.py` copied in. The book pins 0.29.2 from PyPI. ERRATA says so.
+- **CIFAR-10** through `torchvision.datasets.CIFAR10(download=True)`: `https://www.cs.toronto.edu/~kriz/cifar-10-python.tar.gz` (redirects to `cave.cs.toronto.edu`), 170,498,071 bytes, MD5 `c58f30108f718f92721af3b95e74349a` (torchvision's check), SHA-256 `6d958be074577803d12ecdefd02955f39262c83c16fe9348329d7fe0b5c001ce`; about 6 minutes at 0.5 MB/s here. 50,000 training and 10,000 test images, 32 by 32, uint8.
+- **MovieLens 100K:** `https://files.grouplens.org/datasets/movielens/ml-100k.zip`, 4,924,029 bytes, SHA-256 `50d2a982c66986937beb9ffb3aa76efe955bf3d5c6b761f4e3a7cd717c6a3229`; `u.data` `06416e597f82b7342361e41163890c81036900f418ad91315590814211dca490`, `u.item` `553841ebc7de3a0fd0d6b62a204ea30c1e651aacfb2814c7a6584ac52f2c5701`, `u.user` `f120e114da2e8cf314fd28f99417c94ae9ddf1cb6db8ce0e4b5995d40e90e62c`. 100,000 ratings, 943 users, 1,682 movies, 1997-09-20 to 1998-04-22. License: research use, no redistribution, no commercial use without permission, cite Harper and Konstan (2015). GroupLens's server chains to "emSign Root CA - G1", which is in Mozilla's bundle of 2026-12-03 (curl.se) but not in the sandbox's CA bundle: the sandbox downloads with that root added to a copy of `/root/.ccr/ca-bundle.crt` (`SSL_CERT_FILE`, sandbox only).
+- 68% of MovieLens users rated everything within one day (median span 49 minutes). A global time split at the 80th percentile of time (1998-03-07) leaves 301 test users, 109 with history.
+- **Timing (sandbox CPU, 4 cores):** a tiny GPT (4 layers, 4 heads, 128 dims, context 128, batch 32) takes about 74 ms a step (0.84M weights, characters) and 76 ms with a 1,024-token vocabulary; 6 layers, 192 dims, context 256: 418 ms. A CNN of six 3-by-3 conv layers with batch norm at width 32 (289K weights): about 84 ms a batch of 128, about 33 s an epoch; width 64 (1.15M): about 112 s an epoch.
+- **AlgoMaster:** the ML System Design course (`/learn/ml-system-design/...`) has two-tower-architecture, multi-stage-ranking, embedding-based-retrieval, feature-stores, feature-serving, data-and-model-drift-detection, model-monitoring, ab-testing-for-ml, online-evaluation, offline-evaluation, design-product-recommendation-system, design-video-recommendation-system, data-sampling-and-augmentation, loss-functions-and-optimization, hyperparameter-tuning, transfer-learning-and-fine-tuning, distributed-training, model-optimization, embeddings-and-representation-learning; the AI/ML animations (`/animations/ai-ml/...`) have ml-optimizers, ml-regularization, ml-feature-scaling, ai-vision-transformer, ai-self-attention, ai-multi-head-attention, ai-attention-masking, ai-positional-encoding, ai-rope, ai-transformer-block, ai-layer-norm, ai-kv-cache, ai-gpt-generation-loop, ai-bpe, ai-token-sampling, ml-two-tower, ml-multistage-ranking, ml-feature-store, ml-training-serving-skew, ml-data-drift, ml-model-monitoring, ml-shadow-deployment; the AI Engineering course has transformer-architecture, how-llms-generate-text and llm-training-pipeline. No CNN animation. Check every title before citing.
+- **DDIA** chapter 10 sections: "The Output of Batch Workflows" 411-414; chapter 11: "Keeping Systems in Sync" 452-454, "Change Data Capture" 454-457, "Stream Joins" 472-476 (from `tools/ddia_pages.py toc`).
+
+## Steps
+
+- [x] Setup: venv, data, DDIA extract, AlgoMaster, the owner's choices
+- [ ] Chapter 52: lab, mutants, runs, draft, doc, export, commit
+- [ ] Chapter 53: lab, mutants, runs, draft, doc, export, commit
+- [ ] Chapter 54: lab, mutants, runs, draft, doc, export, commit
+- [ ] Indexes (Part VI page, Start here rows 52 to 54 and "Written so far", READMEs, postprocess, CLAUDE.md, solutions/README.md); links checked
+- [ ] Reviews (one technical reviewer per chapter, one reading reviewer), fixes, ERRATA
+- [ ] Final report; propose Part VI's audit
