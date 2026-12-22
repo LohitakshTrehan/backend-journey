@@ -15,6 +15,9 @@ Markers, all in the reference:
 - `// learner: new file (Step N)` on a file's first line: the file is left out of the starter
   (the learner writes it, and the tests must not name it), and every `import` of its class is
   taken out of the files that stay.
+- `// learner: follow-up (Step N)` on a test file's first line: the interviewer's follow-up. The
+  starter has it in `followup/` at the lab's root, outside the build, for the learner to copy in
+  when Step N says so.
 - `// learner: begin (Step N) TEXT` ... `// learner: end`, each on its own line: the lines
   between (fields, a constructor or helpers the learner adds) become one comment,
   `// Step N: TEXT` (TEXT defaults to "add your own fields here.").
@@ -164,6 +167,17 @@ def main():
             rel = os.path.relpath(path, dst)
             text = open(path).read()
             first = text.split("\n", 1)[0]
+            follow_up = re.match(r"\s*// learner: follow-up \(Step (\w+)\)", first)
+            if follow_up:
+                text = text.split("\n", 1)[1]
+                if kept(follow_up.group(1)):
+                    open(path, "w").write(text)
+                else:
+                    os.remove(path)
+                    os.makedirs(os.path.join(dst, "followup"), exist_ok=True)
+                    open(os.path.join(dst, "followup", name), "w").write(text)
+                    report.append(f"{rel}: moved to followup/ (Step {follow_up.group(1)})")
+                    continue
             new_file = re.match(r"\s*// learner: new file \(Step (\w+)\)", first)
             if new_file and kept(new_file.group(1)):
                 text = text.split("\n", 1)[1]
