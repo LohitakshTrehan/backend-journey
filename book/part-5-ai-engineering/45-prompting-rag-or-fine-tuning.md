@@ -611,7 +611,7 @@ When the prompt that works is long, the volume is high, and the behavior is stab
 
 ## Hard problems
 
-**1. A LoRA on Gemma 4 E2B.** Fine-tune `mlx-community/gemma-4-e2b-it-4bit` on the form task, with the same data and settings, and compare it with the 1B fine-tune. Done when your write-up gives both models' scores, their training time and peak memory (Activity Monitor's "Memory" for the Python process), and says whether the bigger model was worth it. On a 16 GB M1 this may not fit with other apps open: close everything, use `--batch-size 1` and `--grad-checkpoint`, and stop if the machine starts swapping.
+**1. A LoRA on Gemma 4 E2B.** Fine-tune `mlx-community/gemma-4-e2b-it-4bit` on the form task, with the same data and settings, and compare it with the 1B fine-tune. Done when your write-up gives both models' scores, their training time and peak memory (Activity Monitor's "Memory" for the Python process), and says whether the bigger model was worth it. On a 16 GB M1 this may not fit with other apps open: close everything, use `--batch-size 1` and `--grad-checkpoint`, and stop if the machine starts swapping. If your M1 can't fit it, run the same LoRA on Hard problem 5's free GPU instead, with Hugging Face's PEFT in a Kaggle or Colab notebook.
 
 <details><summary>Answer</summary>
 
