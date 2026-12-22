@@ -26,6 +26,19 @@ The session writing batch 11 (`prompts/batch-11.md`) keeps this file current, so
 - **AlgoMaster:** the ML System Design course (`/learn/ml-system-design/...`) has two-tower-architecture, multi-stage-ranking, embedding-based-retrieval, feature-stores, feature-serving, data-and-model-drift-detection, model-monitoring, ab-testing-for-ml, online-evaluation, offline-evaluation, design-product-recommendation-system, design-video-recommendation-system, data-sampling-and-augmentation, loss-functions-and-optimization, hyperparameter-tuning, transfer-learning-and-fine-tuning, distributed-training, model-optimization, embeddings-and-representation-learning; the AI/ML animations (`/animations/ai-ml/...`) have ml-optimizers, ml-regularization, ml-feature-scaling, ai-vision-transformer, ai-self-attention, ai-multi-head-attention, ai-attention-masking, ai-positional-encoding, ai-rope, ai-transformer-block, ai-layer-norm, ai-kv-cache, ai-gpt-generation-loop, ai-bpe, ai-token-sampling, ml-two-tower, ml-multistage-ranking, ml-feature-store, ml-training-serving-skew, ml-data-drift, ml-model-monitoring, ml-shadow-deployment; the AI Engineering course has transformer-architecture, how-llms-generate-text and llm-training-pipeline. No CNN animation. Check every title before citing.
 - **DDIA** chapter 10 sections: "The Output of Batch Workflows" 411-414; chapter 11: "Keeping Systems in Sync" 452-454, "Change Data Capture" 454-457, "Stream Joins" 472-476 (from `tools/ddia_pages.py toc`).
 
+## Doc tabs
+
+- Ch 52 tab `54b242ee-7a55` (order `b52` under Part VI), body `40a0c3a0-d345`; pending blocks (session m7ag7wnht1n) `.417` sections 1-2, `.418` 3, `.419` 4 (diagram), `.420` 5-6, `.421` 7, `.422` 8-9, `.423` 10-11, `.424` 12-13, `.425` 14-15, `.426` 16 (Lab), `.427` 17-18, `.428` 19, `.429` 20-21. im2col widget `24d85087-9566` (screenshot in `book/images/ch52-im2col.png`).
+- Drafts: `<scratchpad>/drafts/ch52.md` (`@@TABLE name@@` markers wait for the experiments' tables).
+
+## State of the work (update as it moves)
+
+- References live in the `reference-solutions` worktree (`<scratchpad>/refsol/solutions/labs/ch52-cnn`, `ch53-transformer`, `ch54-recommender`); all three reference suites pass (21, 18 and 27 tests). Ch 52's starter is in `labs/ch52-cnn/` (from `tools/stub_py.py`; `<scratchpad>/steps52.sh` rebuilds each step's state: 0, 3, 5, 9, 11, 14, 21 passing). Ch 53's and 54's starters aren't made yet.
+- Ch 52's experiments run from `<scratchpad>/run52/` (a copy of the reference with `data` linked to `<scratchpad>/data-cifar`), by `runall.sh`, writing `out-<name>.md`. Its first two epochs were slowed by other work: rerun `train` alone at the end (delete `checkpoints/train`), and the `conv` and `devices` experiments too.
+- Ch 52 measured so far (sandbox CPU, 4 threads): main run 15 epochs, test 0.874 (validation 0.880), about 33 s an epoch; no augmentation: train 0.990, test 0.860; constant rate: test 0.822; conv: loops 1,608 ms, im2col 4.1 ms forward and 3.7 backward, PyTorch 0.20 and 1.17 (float64).
+- Ch 54 design: BPR (pairwise SGD) for the factorization; two towers with the logQ correction (without it, warm recall 0.06 against 0.25 on the made-up data) and id dropout for cold users; HGB ranker with `early_stopping=False`; SQLite store in WAL mode, `record_rating` with `BEGIN IMMEDIATE`; PSI with a missing-value bin; FastAPI with `httpx2` for the test client (Starlette 1.11 warns that `httpx` is deprecated). The made-up data has a hidden taste factor, so the factorization beats popularity.
+- Gemma 3 1B's config (`unsloth/gemma-3-1b-it` on Hugging Face): 26 layers, hidden 1,152, MLP 6,912, 4 query heads and 1 key-value head of 256, vocabulary 262,144, context 32,768, RoPE, sliding window 512 on five layers in six. For Ch 53's comparison table.
+
 ## Steps
 
 - [x] Setup: venv, data, DDIA extract, AlgoMaster, the owner's choices
