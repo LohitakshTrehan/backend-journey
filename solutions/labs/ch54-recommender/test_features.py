@@ -1,3 +1,4 @@
+import dataclasses
 import math
 import time
 
@@ -10,6 +11,12 @@ from features import FEATURES, ItemState, UserState, apply_rating, pair_features
 def test_replay_counts_only_the_past():
     data, _, t_test = made_up()
     users, items = replay(data, t_test)
+    for state in items + users:
+        values = dataclasses.asdict(state)
+        plain = all(type(v) is int or type(v) is list and all(type(x) is int for x in v) for v in values.values())
+        kinds = {k: type(v).__name__ + (f" of {type(v[0]).__name__}" if isinstance(v, list) and v else "")
+                 for k, v in values.items()}
+        assert plain, f"states hold Python ints and lists of ints (int(...), .tolist()), not NumPy values: {kinds}"
     before = data.time < t_test
     rule = "replay counts only ratings before until: one at until belongs to the window being predicted"
     assert [s.count for s in items] == np.bincount(data.item[before], minlength=data.n_items + 1).tolist(), rule
@@ -19,6 +26,10 @@ def test_replay_counts_only_the_past():
     assert users[u].rating_sum == data.rating[mine].sum()
     assert users[u].genre_counts == data.genres[data.item[mine]].sum(0).tolist()
     assert users[u].last_time == data.time[mine].max()
+    assert [s.age for s in users] == data.age.tolist() and [s.female for s in users] == data.female.tolist(), (
+        "each user's state starts from data.age and data.female")
+    assert [s.year for s in items] == data.year.tolist() and [s.genres for s in items] == data.genres.tolist(), (
+        "each movie's state starts from data.year and data.genres")
     at = data.time[before].max()
     exactly = replay(data, at)[1]
     assert sum(s.count for s in exactly) < sum(s.count for s in items), "a rating at `until` itself doesn't count"
@@ -35,12 +46,16 @@ def test_apply_rating():
 
 def test_pair_features(monkeypatch):
     now = 893_000_000  # 1998-04-19
-    user = UserState(30, 1, count=4, rating_sum=14, last_time=now - 3 * 86_400, genre_counts=[0, 3, 1] + [0] * 16)
-    item = ItemState(1995, [0, 1, 1] + [0] * 16, count=10, rating_sum=35)
+    # 4 ratings of movies whose genres add up to 6
+    user = UserState(30, 1, count=4, rating_sum=13, last_time=now - 302_400, genre_counts=[0, 3, 1, 2] + [0] * 15)
+    item = ItemState(1995, [0, 1, 1, 0] + [0] * 15, count=8, rating_sum=29)
     got = pair_features(user, item, now, 0.5, 0.25)
     assert len(got) == len(FEATURES)
-    want = [0.5, 0.25, 10, 3.5, 3, 4, 3.5, 1.0, 3.0, 30, 1]
-    assert np.allclose(got, want), dict(zip(FEATURES, got))
+    want = [0.5, 0.25, 8, 3.625, 3, 4, 3.25, 4 / 6, 3.5, 30, 1]
+    hints = {"genre_match": "the user's genre shares, genre_counts over their sum (6 here, not the count, 4)",
+             "days_since_last": "(now - last_time) / DAY, not rounded", "user_mean_rating": "not rounded"}
+    for name, g, w in zip(FEATURES, got, want):
+        assert math.isclose(g, w, rel_tol=1e-9), f"{name}: {g} should be {w}. {hints.get(name, '')}"
     cold = pair_features(UserState(20, 0), ItemState(0, [0] * 19), now, math.nan, 0.1)
     assert math.isnan(cold[0]) and math.isnan(cold[3]) and math.isnan(cold[4]) and math.isnan(cold[6])
     assert math.isnan(cold[7]) and math.isnan(cold[8]), "no ratings: unknown, not 0"

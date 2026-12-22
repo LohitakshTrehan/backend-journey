@@ -11,6 +11,7 @@ ever sees a rating from the window it's judged on (Chapter 49's leaks, in time).
 import dataclasses
 import json
 import math
+import os
 import pathlib
 import pickle
 
@@ -136,21 +137,43 @@ def reference(X):
     return ref
 
 
+def replace_file(target, write):
+    """Writes target's new content beside it (write gets the open file), syncs it to disk, then moves
+    it into place with os.replace, so a reader finds the old file or the new one, never half of one."""
+    target = pathlib.Path(target)
+    building = target.with_name(f".{target.name}.building")
+    try:
+        with open(building, "wb") as f:
+            write(f)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(building, target)
+    finally:
+        building.unlink(missing_ok=True)
+
+
 def save(stage, ranker, ranker_rows, path, version, settings=SETTINGS):
     """Writes the serving artifacts to path: the factors, the towers, the features, the ranker and
-    the drift reference."""
+    the drift reference, each through replace_file, and meta.json last."""
     path = pathlib.Path(path)
     path.mkdir(parents=True, exist_ok=True)
-    np.savez(path / "mf.npz", P=stage.mf.P, Q=stage.mf.Q, b=stage.mf.b, users=np.array(sorted(stage.mf_users)))
-    torch.save({"state": stage.towers.state_dict(), "n_users": stage.data.n_users, "n_items": stage.data.n_items,
-                "known_items": sorted(stage.known_items)}, path / "towers.pt")
-    np.savez(path / "features.npz", ufeat=stage.ufeat, ifeat=stage.ifeat)
-    with open(path / "ranker.pkl", "wb") as f:
-        pickle.dump(ranker, f)
     user_first = np.unique(ranker_rows[2], return_index=True)[1]
-    (path / "reference.json").write_text(json.dumps(reference(ranker_rows[0][user_first])))
-    (path / "meta.json").write_text(json.dumps({"version": version, "trained_until": stage.now,
-                                                "features": FEATURES, "candidates": settings["candidates"]}))
+    ref = reference(ranker_rows[0][user_first])
+    meta = {"version": version, "trained_until": stage.now, "features": FEATURES, "candidates": settings["candidates"]}
+    users = np.array(sorted(stage.mf_users))
+    towers = {"state": stage.towers.state_dict(), "n_users": stage.data.n_users, "n_items": stage.data.n_items,
+              "known_items": sorted(stage.known_items)}
+    replace_file(path / "mf.npz", lambda f: np.savez(f, P=stage.mf.P, Q=stage.mf.Q, b=stage.mf.b, users=users))
+    replace_file(path / "towers.pt", lambda f: torch.save(towers, f))
+    replace_file(path / "features.npz", lambda f: np.savez(f, ufeat=stage.ufeat, ifeat=stage.ifeat))
+    replace_file(path / "ranker.pkl", lambda f: pickle.dump(ranker, f))
+    replace_file(path / "reference.json", lambda f: f.write(json.dumps(ref).encode()))
+    replace_file(path / "meta.json", lambda f: f.write(json.dumps(meta).encode()))
+    folder = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(folder)  # the renames themselves, on disk
+    finally:
+        os.close(folder)
 
 
 if __name__ == "__main__":
@@ -164,7 +187,5 @@ if __name__ == "__main__":
     stage = fit_stage(data, t_test)
     save(stage, ranker, rows, LAB / "artifacts", "movielens-" + str(t_test))
     db = LAB / "store.db"
-    for path in (db, db.with_name("store.db-wal"), db.with_name("store.db-shm")):
-        path.unlink(missing_ok=True)
-    store.create(db, data, stage.user_states, stage.item_states, t_test).close()
+    store.rebuild(db, data, stage.user_states, stage.item_states, t_test)
     print(f"saved {LAB / 'artifacts'} and {db}: models and features as of {t_test}")

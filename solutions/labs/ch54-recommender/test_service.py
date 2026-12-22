@@ -1,16 +1,25 @@
+import dataclasses
+import json
+import math
 import socket
+import sqlite3
 import threading
 import time
 import urllib.request
 
+import numpy as np
 import pytest
 import uvicorn
 from fastapi.testclient import TestClient
 
 import pipeline
+import serve
 import store
-from features import replay
-from serve import load_artifacts, recommend_for
+from conftest import SMALL
+from data import DAY
+from features import FEATURES, replay
+from ranker import build_rows, candidate_lists
+from serve import WATCHED, load_artifacts, recommend_for
 from service import create_app
 
 
@@ -19,44 +28,170 @@ def served(trained, saved, tmp_path):
     data, _, t_test, stage, ranker, rows = trained
     path = saved
     users, items = replay(data, t_test)
-    store.create(tmp_path / "store.db", data, users, items, t_test).close()
+    store.rebuild(tmp_path / "store.db", data, users, items, t_test)
     return data, t_test, stage, ranker, load_artifacts(path), tmp_path / "store.db"
 
 
-def test_serving_matches_training(served):
+class Spy:
+    """The ranker, keeping each X it was given and the probabilities it gave back."""
+
+    def __init__(self, model):
+        self.model, self.calls = model, []
+
+    def predict_proba(self, X):
+        out = self.model.predict_proba(X)
+        self.calls.append((np.array(X, dtype=np.float64), out[:, 1].copy()))
+        return out
+
+
+def watched(state, now):
+    """The WATCHED features of a user's state, as the request log holds them (nan as None)."""
+    values = {"user_count": state.count, "user_mean_rating": state.rating_sum / state.count if state.count else None,
+              "days_since_last": (now - state.last_time) / DAY if state.count else None, "user_age": state.age}
+    return {name: values[name] for name in WATCHED}
+
+
+def test_serving_matches_training(served, monkeypatch):
     data, t_test, stage, ranker, art, db = served
+    art = dataclasses.replace(art, ranker=Spy(art.ranker))
     users = sorted({int(u) for u in data.user[data.time >= t_test]})[:25]
-    offline = pipeline.rank_users(stage, ranker, users, 10, {**pipeline.SETTINGS, "candidates": 30})["ranker"]
+    offline = pipeline.rank_users(stage, ranker, users, 10, {**pipeline.SETTINGS, "candidates": SMALL["candidates"]})
     conn = store.connect(db)
     for u in users:
-        online = [r["item"] for r in recommend_for(conn, art, u, 10, t_test)]
-        assert online == offline[u], f"user {u}: the service and the pipeline ranked differently (training-serving skew)"
-    logged = conn.execute("SELECT COUNT(*) FROM requests").fetchone()[0]
-    assert logged == len(users), "every answer is logged"
+        got = recommend_for(conn, art, u, 10, t_test)
+        online = [r["item"] for r in got]
+        assert online == offline["ranker"][u], (
+            f"user {u}: the service and the pipeline ranked differently (training-serving skew)")
+        assert all(type(r["item"]) is int and type(r["score"]) is float for r in got), (
+            "each item a Python int and each score a Python float (.tolist()), not NumPy values: the service "
+            "sends them as JSON, which has no NumPy integers")
+        assert [r["score"] for r in got] == sorted(art.ranker.calls[-1][1], reverse=True)[:10], (
+            "each score is the ranker's probability for its movie (predict_proba's second column)")
+    logged = conn.execute("SELECT time, user_id, features, items FROM requests ORDER BY id").fetchall()
+    assert len(logged) == len(users), "every answer is logged"
+    for (when, user, features, items), u in zip(logged, users):
+        assert (when, user) == (t_test, u), "each log entry has the request's time (now) and its user"
+        assert json.loads(items) == offline["ranker"][u], "the log holds exactly the movies the answer returned"
+        want, have = watched(store.read_user(conn, u), t_test), json.loads(features)
+        assert set(have) == set(want) and all(
+            have[k] == want[k] if want[k] is None else math.isclose(have[k], want[k]) for k in want), (
+            f"the log holds the user's own WATCHED features at now: {have} should be {want}")
+    three = recommend_for(conn, art, users[0], 3, t_test)
+    assert [r["item"] for r in three] == offline["ranker"][users[0]][:3]
+    assert json.loads(conn.execute("SELECT items FROM requests ORDER BY id DESC").fetchone()[0]) == [
+        r["item"] for r in three], "with k = 3, the log holds the 3 movies returned"
+    with pytest.raises(KeyError):
+        recommend_for(conn, art, 99_999, 10, t_test)
+    assert not conn.in_transaction, "an unknown user still ends the read transaction"
+
+    # A user the models never saw rates a movie live: still unknown to the factors and the towers.
+    cold = next(u for u in range(1, data.n_users + 1) if u not in art.mf_users)
+    movie = int(np.argmax(stage.counts))
+    store.record_rating(conn, cold, movie, 5, t_test - 60)
+    user, items, seen = store.read_user(conn, cold), store.read_items(conn), store.seen_items(conn, cold)
+    live = dataclasses.replace(stage, counts=np.array([it.count for it in items], dtype=np.float64),
+                               user_states={cold: user}, item_states=items, seen={cold: seen})
+    sources, mf_score, tower_score = pipeline.scorers(live, [cold])
+    cands = candidate_lists([cold], sources, live.seen, art.meta["candidates"])
+    want = build_rows(cands, live.user_states, live.item_states, t_test, mf_score, tower_score)[0]
+    recommend_for(conn, art, cold, 10, t_test)
+    X = art.ranker.calls[-1][0]
+    assert np.isnan(X[:, FEATURES.index("mf_score")]).all(), (
+        f"user {cold} rated live, but the factorization never saw them: no factor score (nan). "
+        "art.mf_users says who has factors, not the store's count")
+    assert X.shape == want.shape and np.allclose(X, want, equal_nan=True, atol=1e-6), (
+        f"user {cold}: the ranker's rows differ from the pipeline's for a user the models never saw. The towers "
+        "score them as id 0, from their features, and the candidates come from popularity and the towers")
+
+    # The user, the movies and the seen set come from one moment, even when a rating lands in between.
+    u, reads = users[1], {}
+    unseen = next(i for i in range(1, data.n_items + 1) if i not in store.seen_items(conn, u))
+    real = {name: getattr(store, name) for name in ("read_user", "read_items", "seen_items")}
+
+    def spy(name):
+        def read(c, *args):
+            if name == "read_items" and "written" not in reads:
+                reads["written"] = True
+                writer = sqlite3.connect(db, isolation_level=None, timeout=0.2)
+                try:  # a rating from another connection, between the reads
+                    writer.execute("BEGIN IMMEDIATE")
+                    writer.execute("UPDATE users SET count = count + 1 WHERE user_id = ?", (u,))
+                    writer.execute("INSERT INTO ratings VALUES (?, ?, 4, ?)", (u, unseen, t_test))
+                    writer.execute("COMMIT")
+                except sqlite3.OperationalError:
+                    pass  # the reads hold the write lock: nothing can land between them
+                finally:
+                    writer.close()
+            reads[name] = real[name](c, *args)
+            return reads[name]
+        return read
+
+    for name in real:
+        monkeypatch.setattr(serve, name, spy(name))
+        monkeypatch.setattr(store, name, spy(name))
+    recommend_for(conn, art, u, 10, t_test)
+    assert set(reads) >= set(real), f"read with read_user, read_items and seen_items: only {sorted(reads)}"
+    assert len(reads["seen_items"]) == reads["read_user"].count, (
+        "the user and the movies they've rated were read at different moments: a rating written between the "
+        "reads showed in one and not the other. Read all three inside one transaction (BEGIN ... COMMIT)")
+    assert not conn.in_transaction, "end the read transaction (COMMIT) before returning"
+    conn.close()
 
 
-def test_the_service(served):
+def test_the_service(served, monkeypatch):
     data, t_test, _, _, art, db = served
-    client = TestClient(create_app(art, db, clock=lambda: t_test))
+    now, opened, real_connect = {"t": t_test}, [], store.connect
+
+    def connect(path):
+        opened.append(real_connect(path))
+        return opened[-1]
+
+    monkeypatch.setattr(store, "connect", connect)
+    client = TestClient(create_app(art, db, clock=lambda: now["t"]))
     assert client.get("/health").json()["status"] == "ok"
     u = int(data.user[data.time < t_test][0])
     first = client.get(f"/recommendations/{u}?k=5").json()
     items = [r["item"] for r in first["items"]]
     scores = [r["score"] for r in first["items"]]
     assert len(items) == 5 and scores == sorted(scores, reverse=True)
-    conn = store.connect(db)
+    conn = real_connect(db)
     assert not set(items) & store.seen_items(conn, u), "never recommend what the user has rated"
     count = store.read_user(conn, u).count
     created = client.post("/ratings", json={"user": u, "item": items[0], "rating": 5})
     assert created.status_code == 201 and created.json()["user_count"] == count + 1
     again = [r["item"] for r in client.get(f"/recommendations/{u}?k=5").json()["items"]]
     assert items[0] not in again, "the rating is seen at once: online features"
-    assert client.post("/ratings", json={"user": u, "item": items[0], "rating": 4}).status_code == 409
-    assert client.post("/ratings", json={"user": u, "item": items[1], "rating": 6}).status_code == 422
+    repeat = client.post("/ratings", json={"user": u, "item": items[0], "rating": 4})
+    assert repeat.status_code == 409 and repeat.json()["detail"]["code"] == "already_rated"
+    for stars in (0, 6):
+        assert client.post("/ratings", json={"user": u, "item": items[1], "rating": stars}).status_code == 422
+    for body, code in [({"user": 99_999, "item": items[1], "rating": 4}, "unknown_user"),
+                       ({"user": u, "item": 99_999, "rating": 4}, "unknown_movie")]:
+        answer = client.post("/ratings", json=body)
+        assert (answer.status_code, answer.json()["detail"]["code"]) == (404, code), answer.text
+    timed = client.post("/ratings", json={"user": u, "item": items[1], "rating": 3, "time": t_test - 777})
+    assert timed.status_code == 201
+    assert conn.execute("SELECT rating, time FROM ratings WHERE user_id = ? AND item_id = ?", (u, items[1])).fetchone() == (
+        3, t_test - 777), "a rating sent with a time is stored at that time"
     assert client.get("/recommendations/99999").status_code == 404
+    assert [client.get(f"/recommendations/{u}?k={k}").status_code for k in (0, 1, 100, 101)] == [422, 200, 200, 422]
+    now["t"] = t_test + 3600
+    assert client.get(f"/recommendations/{u}").status_code == 200
     drift = client.get("/drift").json()
     assert set(drift) == {"user_count", "user_mean_rating", "days_since_last", "user_age"}
-    assert drift["user_age"]["n"] == 2
+    assert drift["user_age"]["n"] == 5
+    assert client.get(f"/drift?since={t_test + 1}").json()["user_age"]["n"] == 1, "since: only requests from then on"
+    conn.close()
+    left_open = [c for c in opened if is_open(c)]
+    assert opened and not left_open, f"{len(left_open)} of {len(opened)} requests left their connection open"
+
+
+def is_open(conn):
+    try:
+        conn.execute("SELECT 1")
+        return True
+    except sqlite3.ProgrammingError:
+        return False
 
 
 def free_port():
@@ -65,8 +200,24 @@ def free_port():
         return s.getsockname()[1]
 
 
-def test_it_answers_on_a_real_port(served):
-    _, t_test, _, _, art, db = served
+def test_it_answers_on_a_real_port(served, saved, trained, monkeypatch):
+    _, t_test, stage, ranker, art, db = served
+    files = ["features.npz", "meta.json", "mf.npz", "ranker.pkl", "reference.json", "towers.pt"]
+    pipeline.save(stage, ranker, trained[5], saved, "test", SMALL)  # again, over the first
+    assert sorted(p.name for p in saved.iterdir()) == files, "save leaves no file behind but its six"
+    before = (saved / "ranker.pkl").read_bytes()
+
+    def dies_halfway(obj, f):
+        f.write(before[:100])
+        raise OSError("disk full")
+
+    monkeypatch.setattr(pipeline.pickle, "dump", dies_halfway)
+    with pytest.raises(OSError):
+        pipeline.save(stage, ranker, trained[5], saved, "test", SMALL)
+    monkeypatch.undo()
+    assert (saved / "ranker.pkl").read_bytes() == before, "a save that fails halfway leaves the old file whole"
+    assert sorted(p.name for p in saved.iterdir()) == files, "a failed save leaves no file behind"
+    assert load_artifacts(saved).meta["version"] == "test"
     port = free_port()
     server = uvicorn.Server(uvicorn.Config(create_app(art, db), host="127.0.0.1", port=port, log_level="warning"))
     thread = threading.Thread(target=server.run, daemon=True)

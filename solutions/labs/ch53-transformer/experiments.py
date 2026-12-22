@@ -85,6 +85,8 @@ def timed(fn, repeat=20):
 def attention_speed():
     rng = np.random.default_rng(0)
     rows = []
+    threads = torch.get_num_threads()
+    torch.set_num_threads(1)  # at 128 positions, more threads mostly add overhead, which hid the square
     for T in (128, 512):
         q, k, v = (rng.standard_normal((32, 4, T, 32)).astype(np.float32) for _ in range(3))
         ours = timed(lambda: attention(q, k, v, causal_mask(T)), 5)
@@ -92,7 +94,8 @@ def attention_speed():
         theirs = timed(lambda: F.scaled_dot_product_attention(qt, kt, vt, is_causal=True), 5)
         diff = np.abs(attention(q, k, v, causal_mask(T))[0] - F.scaled_dot_product_attention(qt, kt, vt, is_causal=True).numpy()).max()
         rows.append([T, f"{ours * 1000:.1f}", f"{theirs * 1000:.1f}", f"{diff:.1e}"])
-    print(f"32 sequences, 4 heads of 32 dimensions, float32, {torch.get_num_threads()} threads\n")
+    torch.set_num_threads(threads)
+    print("32 sequences, 4 heads of 32 dimensions, float32, PyTorch on 1 thread\n")
     table(["Positions", "NumPy, ms", "PyTorch, ms", "Largest difference"], rows)
 
 

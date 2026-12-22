@@ -43,8 +43,25 @@ def test_tower_vectors():
     uv = model.user_vectors(torch.tensor([0, 0]), feats)
     assert uv.shape == (2, 8) and torch.allclose(uv.norm(dim=1), torch.ones(2))
     assert not torch.allclose(uv[0], uv[1]), "two unknown users with different features get different vectors"
-    iv = model.item_vectors(torch.tensor([3]), torch.tensor([[0.5, 0.5]]))
-    assert torch.allclose(iv.norm(dim=1), torch.ones(1))
+    same = torch.tensor([[1.0, 0, 0], [1.0, 0, 0]])
+    uv = model.user_vectors(torch.tensor([1, 2]), same)
+    assert not torch.allclose(uv[0], uv[1]), (
+        "two users with the same features and different ids get different vectors: the user tower reads user_emb(ids)")
+    iv = model.item_vectors(torch.tensor([0, 0]), torch.tensor([[0.5, 0.5], [1.0, 0.0]]))
+    assert iv.shape == (2, 8) and torch.allclose(iv.norm(dim=1), torch.ones(2))
+    assert not torch.allclose(iv[0], iv[1]), (
+        "two unknown movies (id 0) with different features get different vectors: the movie tower reads its features")
+    iv = model.item_vectors(torch.tensor([3, 4]), torch.tensor([[0.5, 0.5], [0.5, 0.5]]))
+    assert not torch.allclose(iv[0], iv[1]), (
+        "two movies with the same features and different ids get different vectors: the movie tower reads item_emb(ids)")
+    ids, uf3, if2 = torch.tensor([0, 3, 5]), torch.randn(3, 3), torch.randn(3, 2)
+    want = F.normalize(model.user_mlp(torch.cat([model.user_emb(ids), uf3], dim=1)), dim=-1)
+    assert torch.allclose(model.user_vectors(ids, uf3), want, atol=1e-6), (
+        "user_vectors: user_mlp of user_emb(ids) and feats joined in that order, then F.normalize along the last axis")
+    want = F.normalize(model.item_mlp(torch.cat([model.item_emb(ids), if2], dim=1)), dim=-1)
+    assert torch.allclose(model.item_vectors(ids, if2), want, atol=1e-6), (
+        "item_vectors: item_mlp of item_emb(ids) (the movies' embedding, not the users') and feats joined in that "
+        "order, then F.normalize along the last axis")
 
 
 def test_towers_score_users_they_never_saw():

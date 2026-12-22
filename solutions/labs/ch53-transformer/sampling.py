@@ -2,7 +2,10 @@
 
 Same order as llama.cpp: top-k, then top-p, then temperature, then one draw. seeded_random is the
 same mulberry32 generator, bit for bit, so a seed gives the same draws as in Chapter 40:
-test_ports.py checks both against output saved from the JavaScript.
+test_ports.py checks both against output saved from the JavaScript. Probabilities can differ from
+JavaScript's in the last bit (Python's math.exp and V8's Math.exp round differently), so a draw that
+lands within rounding of a boundary between two tokens could pick the other one; that's rare enough
+that no seeded draw in the tests does.
 """
 
 import math
@@ -14,7 +17,9 @@ def softmax(logits, temperature=1.0):
         raise ValueError("temperature must be above 0: use argmax for 0")
     top = max(logits)
     exps = [math.exp((x - top) / temperature) for x in logits]
-    total = sum(exps)
+    total = 0.0
+    for e in exps:  # left to right, as JavaScript adds; Python's sum() compensates, and can differ
+        total += e
     return [e / total for e in exps]
 
 

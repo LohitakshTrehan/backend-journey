@@ -9,7 +9,9 @@ current.
 
 import json
 import math
+import pathlib
 import sqlite3
+from contextlib import closing
 
 from features import ItemState, UserState, apply_rating
 
@@ -55,6 +57,28 @@ def create(path, data, user_states, item_states, until):
     return conn
 
 
+def rebuild(path, data, user_states, item_states, until):
+    """Replaces the store at path with a new one holding the states, whole. Complete.
+
+    The batch job never writes into the live store row by row. It builds a new file beside path,
+    then copies it into path with SQLite's backup API, in one transaction: a running service reads
+    the old store or the new one, never half of one, and its open connections stay valid. Moving
+    the file into place with os.replace isn't safe here: a connection still open on the old file
+    keeps its write-ahead log at path's name, and SQLite would apply that log to the new file.
+    """
+    path = pathlib.Path(path)
+    building = path.with_name(f".{path.name}.building")
+    leftovers = [building, building.with_name(building.name + "-wal"), building.with_name(building.name + "-shm")]
+    for p in leftovers:
+        p.unlink(missing_ok=True)
+    try:
+        with closing(create(building, data, user_states, item_states, until)) as new, closing(connect(path)) as live:
+            new.backup(live)
+    finally:
+        for p in leftovers:
+            p.unlink(missing_ok=True)
+
+
 def _user(row):
     return UserState(row[0], row[1], row[2], row[3], row[4], json.loads(row[5]))
 
@@ -95,9 +119,11 @@ def record_rating(conn, user_id, item_id, rating, time):
     (UserState, ItemState).
 
     Start with BEGIN IMMEDIATE, which takes SQLite's write lock at once, so two ratings for one user
-    can't both read the old state. Read both states (KeyError if either is unknown); refuse a movie
-    the user already rated with ValueError; call apply_rating; write both rows back and insert the
-    rating; COMMIT. On any error, ROLLBACK and raise it, leaving nothing half-written.
+    can't both read the old state. Then, inside the transaction: read both states (KeyError for a
+    user or a movie the store doesn't know); refuse a movie the user already rated with ValueError;
+    call apply_rating; write both rows back and insert the rating, with its stars and time; COMMIT.
+    On any error, ROLLBACK and raise it, leaving nothing half-written. If the ROLLBACK fails too (a
+    trigger's RAISE(ROLLBACK) has rolled back already), raise the first error, not the ROLLBACK's.
     """
     conn.execute("BEGIN IMMEDIATE")
     try:
@@ -115,7 +141,10 @@ def record_rating(conn, user_id, item_id, rating, time):
         conn.execute("COMMIT")
         return user, item
     except BaseException:
-        conn.execute("ROLLBACK")
+        try:
+            conn.execute("ROLLBACK")
+        except sqlite3.Error:
+            pass  # nothing to roll back, or it can't: the first error is the one to report
         raise
 
 

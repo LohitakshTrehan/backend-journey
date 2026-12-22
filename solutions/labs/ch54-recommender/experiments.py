@@ -14,7 +14,6 @@ Each experiment prints Markdown tables: copy them into notes/ch54.md.
 """
 
 import functools
-import math
 import pathlib
 import socket
 import statistics
@@ -25,7 +24,6 @@ import time
 import httpx2
 import numpy as np
 import uvicorn
-from sklearn.inspection import permutation_importance
 
 import pipeline
 import store
@@ -157,6 +155,15 @@ def rank():
     table(["Method", "Users", "Count", "Recall@10", "nDCG@10", "MRR"], rows)
 
 
+def per_user_auc(scores, y, users):
+    """The mean, over users with both rated and unrated candidates, of the AUC within that user's
+    rows: how well the ranker orders each user's own list, which is what it's for."""
+    from sklearn.metrics import roc_auc_score
+    aucs = [roc_auc_score(y[users == u], scores[users == u]) for u in np.unique(users)
+            if 0 < y[users == u].sum() < (users == u).sum()]
+    return float(np.mean(aucs)), len(aucs)
+
+
 def importance():
     ranker, _, stage = trained()
     data, _, t_test = windows()
@@ -164,14 +171,34 @@ def importance():
     users = sorted(want)
     sources, mf_score, tower_score = pipeline.scorers(stage, users)
     cands = candidate_lists(users, sources, stage.seen, pipeline.SETTINGS["candidates"])
-    X, y, _, _ = build_rows(cands, stage.user_states, stage.item_states, t_test, mf_score, tower_score, want)
-    result = permutation_importance(ranker, X, y, scoring="roc_auc", n_repeats=5, random_state=0)
-    order = np.argsort(-result.importances_mean)
-    base = ranker.predict_proba(X)[:, 1]
+    X, y, row_users, _ = build_rows(cands, stage.user_states, stage.item_states, t_test, mf_score, tower_score, want)
     from sklearn.metrics import roc_auc_score
-    print(f"Test candidates: {len(y):,} rows, {y.mean():.1%} rated; the ranker's AUC on them is {roc_auc_score(y, base):.3f}.\n")
-    table(["Feature", "AUC lost when shuffled"],
-          [[FEATURES[i], f"{result.importances_mean[i]:.4f}"] for i in order])
+    base, n = per_user_auc(ranker.predict_proba(X)[:, 1], y, row_users)
+    rng = np.random.default_rng(0)
+    # A user's own features are the same on every row of their list. Shuffled row by row, they'd
+    # turn into noise inside each list; shuffled between users, each user gets another's values.
+    per_user = {"user_count", "user_mean_rating", "days_since_last", "user_age", "user_female"}
+    ids = np.unique(row_users)
+    first = np.array([np.flatnonzero(row_users == u)[0] for u in ids])
+    position = np.searchsorted(ids, row_users)
+    lost = []
+    for j in range(X.shape[1]):
+        drops = []
+        for _ in range(5):
+            shuffled = X.copy()
+            if FEATURES[j] in per_user:
+                shuffled[:, j] = X[first[rng.permutation(len(ids))], j][position]
+            else:
+                shuffled[:, j] = X[rng.permutation(len(X)), j]
+            drops.append(base - per_user_auc(ranker.predict_proba(shuffled)[:, 1], y, row_users)[0])
+        lost.append(float(np.mean(drops)))
+    pooled = roc_auc_score(y, ranker.predict_proba(X)[:, 1])
+    print(f"Test candidates: {len(y):,} rows, {y.mean():.1%} rated. Within each user's candidates the ranker's AUC "
+          f"averages {base:.3f}, over the {n} users with both rated and unrated candidates; pooled over every "
+          f"user's rows it's {pooled:.3f}.\n")
+    print("A user's own features are shuffled between users, a movie's and a pair's between rows.\n")
+    table(["Feature", "Mean per-user AUC lost when shuffled"],
+          [[FEATURES[i], f"{lost[i]:.4f}"] for i in np.argsort(-np.array(lost))])
 
 
 def free_port():
@@ -188,9 +215,7 @@ def serving(stage_now, path):
     pipeline.save(stage, ranker, rows, path / "artifacts", "experiment")
     users, items = replay(data, t_test)
     db = path / "store.db"
-    for stale in (db, db.with_name("store.db-wal"), db.with_name("store.db-shm")):
-        stale.unlink(missing_ok=True)
-    store.create(db, data, users, items, t_test).close()
+    store.rebuild(db, data, users, items, t_test)
     clock = {"now": t_test}
     app = create_app(load_artifacts(path / "artifacts"), db, clock=lambda: clock["now"])
     port = free_port()
@@ -207,11 +232,15 @@ def serve():
     test = window(data, start=t_test)
     path = LAB / "experiment-serve"
     path.mkdir(exist_ok=True)
-    rows = []
-    for live in (False, True):
+    known = trained()[2].mf_users
+    modes = [("frozen", "Store frozen at the cutoff"),
+             ("seen", "Ratings recorded for the seen filter only, features frozen"),
+             ("live", "Ratings recorded as they arrive")]
+    rows, results = [], {}
+    for mode, label in modes:
         server, thread, url, clock, db = serving(t_test, path)
-        get_ms, post_ms, hits = [], [], {"warm": [], "cold": []}
-        known = trained()[2].mf_users
+        direct = store.connect(db) if mode == "seen" else None
+        get_ms, post_ms, hits = [], [], []
         with httpx2.Client(base_url=url, timeout=10) as client:
             for n, (u, i, r, t) in enumerate(zip(test.user.tolist(), test.item.tolist(), test.rating.tolist(),
                                                  test.time.tolist())):
@@ -220,20 +249,41 @@ def serve():
                     began = time.perf_counter()
                     got = client.get(f"/recommendations/{u}", params={"k": 10}).json()
                     get_ms.append((time.perf_counter() - began) * 1000)
-                    hits["warm" if u in known else "cold"].append(i in {x["item"] for x in got["items"]})
-                if live:
+                    hits.append(("warm" if u in known else "cold", i in {x["item"] for x in got["items"]}))
+                if mode == "live":
                     began = time.perf_counter()
                     client.post("/ratings", json={"user": u, "item": i, "rating": r, "time": t}).raise_for_status()
                     post_ms.append((time.perf_counter() - began) * 1000)
+                elif mode == "seen":
+                    direct.execute("INSERT INTO ratings (user_id, item_id, rating, time) VALUES (?, ?, ?, ?)", (u, i, r, t))
+            psi = client.get("/drift").json()["days_since_last"]["psi"]
+        if direct is not None:
+            direct.close()
         server.should_exit = True
         thread.join(10)
-        rows.append(["Ratings recorded as they arrive" if live else "Store frozen at the cutoff",
-                     len(get_ms), f"{statistics.mean(hits['warm']):.3f}", f"{statistics.mean(hits['cold']):.3f}",
-                     f"{np.percentile(get_ms, 50):.1f} / {np.percentile(get_ms, 95):.1f}",
-                     f"{np.percentile(post_ms, 50):.1f} / {np.percentile(post_ms, 95):.1f}" if post_ms else ""])
+        results[mode] = hits
+        rate = lambda group: [h for g, h in hits if g == group]
+        rows.append([label, len(get_ms)] +
+                    [f"{sum(rate(g))} of {len(rate(g))} ({statistics.mean(rate(g)):.3f})" for g in ("warm", "cold")] +
+                    [f"{np.percentile(get_ms, 50):.1f} / {np.percentile(get_ms, 95):.1f}",
+                     f"{np.percentile(post_ms, 50):.1f} / {np.percentile(post_ms, 95):.1f}" if post_ms else "",
+                     f"{psi:.2f}"])
     print(f"Every 10th of the test window's {len(test.time):,} ratings asks for 10 movies first, at the rating's time; "
           "a hit is when the movie the user then rated is among them.\n")
-    table(["Store", "Requests", "Hit rate, warm users", "Hit rate, cold users", "GET p50 / p95, ms", "POST p50 / p95, ms"], rows)
+    table(["Store", "Requests", "Hits, warm users", "Hits, cold users", "GET p50 / p95, ms", "POST p50 / p95, ms",
+           "PSI of days since the last rating"], rows)
+    from scipy.stats import binomtest
+    print("Requests that hit in one mode and missed in the other (McNemar's exact test, two-sided):\n")
+    pairs = []
+    for a, b in [("frozen", "seen"), ("seen", "live"), ("frozen", "live")]:
+        for group in ("warm", "cold"):
+            x = [h for g, h in results[a] if g == group]
+            y = [h for g, h in results[b] if g == group]
+            gained = sum(1 for p, q in zip(x, y) if q and not p)
+            lost = sum(1 for p, q in zip(x, y) if p and not q)
+            pv = binomtest(gained, gained + lost).pvalue if gained + lost else 1.0
+            pairs.append([f"{a} to {b}", group, gained, lost, f"{pv:.2g}"])
+    table(["Change", "Users", "Hits gained", "Hits lost", "p"], pairs)
 
 
 def drift():

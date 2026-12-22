@@ -29,6 +29,11 @@ def test_attention_matches_pytorch():
             assert np.allclose(weights.sum(-1), 1), "each row of weights sums to 1"
             if causal:
                 assert np.all(np.triu(weights, 1) == 0), "no weight on later positions"
+    q, k = rng.standard_normal((2, 5, 8)), rng.standard_normal((2, 5, 8))
+    v = rng.standard_normal((2, 5, 3))  # values may be narrower than queries and keys
+    out, _ = attention(q, k, v, causal_mask(5))
+    ref = F.scaled_dot_product_attention(*(torch.tensor(a) for a in (q, k, v)), is_causal=True)
+    assert np.allclose(out, ref.numpy(), atol=1e-12), "divide by the square root of the queries' and keys' size"
 
 
 def test_attention_is_causal_and_stable():
@@ -43,6 +48,7 @@ def test_attention_is_causal_and_stable():
     assert not np.allclose(out[4:], out2[4:])
     big, weights = attention(q * 1e4, k, v, causal_mask(6))
     assert np.isfinite(big).all() and np.isfinite(weights).all(), "huge scores don't overflow: subtract the max"
+    assert np.all(np.triu(weights, 1) == 0), "even next to huge scores, a masked position gets weight exactly 0"
 
 
 def test_split_and_merge_heads():
@@ -79,7 +85,7 @@ def test_sinusoidal_positions():
     pe = sinusoidal_positions(50, 16)
     assert pe.shape == (50, 16)
     assert np.allclose(pe[0, 0::2], 0) and np.allclose(pe[0, 1::2], 1), "position 0: sin 0 and cos 0"
-    assert np.isclose(pe[3, 0], np.sin(3)) and np.isclose(pe[3, 1], np.cos(3)), "the fastest pair turns once per position"
+    assert np.isclose(pe[3, 0], np.sin(3)) and np.isclose(pe[3, 1], np.cos(3)), "the fastest pair turns one radian per position"
     assert np.isclose(pe[7, 6], np.sin(7 / 10000 ** (6 / 16)))
     assert np.isclose(pe[7, 7], np.cos(7 / 10000 ** (6 / 16)))
     with pytest.raises(ValueError):

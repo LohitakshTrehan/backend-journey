@@ -52,7 +52,8 @@ class TwoTower(nn.Module):
         return F.normalize(self.user_mlp(torch.cat([self.user_emb(ids), feats], dim=1)), dim=-1)
 
     def item_vectors(self, ids, feats):
-        """The same for movies, with item_emb and item_mlp."""
+        """The same for movies: concatenate item_emb(ids) and feats (B, item_dim), run item_mlp, then
+        F.normalize along the last axis."""
         return F.normalize(self.item_mlp(torch.cat([self.item_emb(ids), feats], dim=1)), dim=-1)
 
 

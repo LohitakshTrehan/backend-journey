@@ -14,7 +14,8 @@ def candidate_lists(users, sources, seen, n=50):
 
     sources is a list of functions, each taking a user and returning an array of every movie's
     score (index 0 included), or None when it can't score that user (as the factorization can't
-    score a user it never saw). seen maps a user to the set of movies they've rated.
+    score a user it never saw). seen maps a user to the set of movies they've rated; leave it
+    unchanged (copy a user's set before adding to it).
     """
     out = {}
     for u in users:
@@ -61,8 +62,9 @@ def fit_ranker(X, y, seed=0):
 
 
 def rerank(scores, row_users, row_items, k):
-    """{user: the k candidate movies with the highest ranker scores, best first}. scores, row_users
-    and row_items are parallel arrays, one entry per row; ties go to the smaller movie id."""
+    """{user: the k candidate movies with the highest ranker scores, best first}, users and movies as
+    Python ints. scores, row_users and row_items are parallel arrays, one entry per row; ties go to
+    the smaller movie id."""
     out = {}
     order = np.lexsort((row_items, -scores, row_users))
     for r in order.tolist():

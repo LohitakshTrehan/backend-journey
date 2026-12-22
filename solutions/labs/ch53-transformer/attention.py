@@ -71,7 +71,7 @@ def sinusoidal_positions(T, C):
     """The original transformer's fixed position vectors: a (T, C) array.
 
     Row pos, column 2i is sin(pos / 10000 ** (2i / C)), and column 2i + 1 is cos of the same angle,
-    so each pair of columns turns at its own speed, from once per position to far slower. Raises
+    so each pair of columns turns at its own speed, from one radian per position to far slower. Raises
     ValueError for an odd C.
     """
     if C % 2:

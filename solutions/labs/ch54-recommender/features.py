@@ -54,9 +54,11 @@ def apply_rating(user, item, rating, time):
 
 
 def replay(data, until):
-    """(users, items): the state of every user and movie (lists indexed by id) after the ratings
-    with time < until, built by calling apply_rating on each in time order. Ratings at until or
-    later must not count: a feature computed at a moment can only know the past."""
+    """(users, items): the state of every user and movie (lists indexed by id, 0 included) after the
+    ratings with time < until, built by calling apply_rating on each in time order. Each state starts
+    from data: a user's age and female, a movie's year and genres, as Python ints and lists (int(...),
+    .tolist()), not NumPy values, since the store saves them as JSON. Ratings at until or later must
+    not count: a feature computed at a moment can only know the past."""
     users = [UserState(int(data.age[u]), int(data.female[u])) for u in range(data.n_users + 1)]
     items = [ItemState(int(data.year[i]), data.genres[i].tolist()) for i in range(data.n_items + 1)]
     for u, i, r, t in zip(data.user.tolist(), data.item.tolist(), data.rating.tolist(), data.time.tolist()):

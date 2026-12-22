@@ -5,7 +5,7 @@ import numpy as np
 
 def cutoff(times, share):
     """The time that puts `share` of the ratings before it: times[int(share * len(times))], for
-    times sorted ascending. A rating at that time or later counts as after it."""
+    times sorted ascending, as a Python int. A rating at that time or later counts as after it."""
     return int(times[int(share * len(times))])
 
 
@@ -20,8 +20,12 @@ def window(data, start=None, end=None):
 
 
 def random_split(data, test_share, seed=0):
-    """(train, test): a random test_share of the ratings, chosen with np.random.default_rng(seed),
-    goes to test, whatever its time. This is the split that leaks the future into training."""
+    """(train, test): a random test_share of the ratings goes to test, whatever its time. This is
+    the split that leaks the future into training.
+
+    Draw one number per rating with rng.random(len(data.time)), rng = np.random.default_rng(seed):
+    a rating goes to test when its number is below test_share. Each part keeps the ratings' order.
+    """
     rng = np.random.default_rng(seed)
     test = rng.random(len(data.time)) < test_share
     return data.subset(~test), data.subset(test)
@@ -49,8 +53,9 @@ def truth(train, test):
 
 
 def top_k(scores, exclude, k):
-    """The k movies with the highest scores, best first, as a list of ids. scores has one entry per
-    movie id, index 0 included: skip movie 0 and every id in exclude. Ties go to the smaller id."""
+    """The k movies with the highest scores, best first, as a list of ids (Python ints). scores has
+    one entry per movie id, index 0 included: skip movie 0 and every id in exclude. Ties go to the
+    smaller id."""
     scores = np.asarray(scores, dtype=np.float64)
     order = np.lexsort((np.arange(len(scores)), -scores))
     out = []
@@ -63,7 +68,8 @@ def top_k(scores, exclude, k):
 
 
 def popularity(train, n_items):
-    """Each movie's number of ratings in train: an array of n_items + 1 counts, index 0 at 0."""
+    """Each movie's number of ratings in train: a float64 array of n_items + 1 counts, index 0 at 0
+    (floats, so a caller can set a count to -inf)."""
     return np.bincount(train.item, minlength=n_items + 1).astype(np.float64)
 
 

@@ -106,13 +106,16 @@ def evaluate(model, loader, device, config):
 class EarlyStopping:
     """Stops training once the validation loss hasn't improved for `patience` epochs in a row.
 
-    step(val_loss) records one epoch and returns True when it's a new best: lower than every earlier
-    loss by more than min_delta. A loss that isn't a number (nan) never improves. should_stop is
-    True once `patience` epochs in a row haven't improved; with patience None it never is.
-    state_dict() and load_state_dict() save and restore best and the count, as plain numbers.
+    step(val_loss) records one epoch and returns True when it's a new best: lower than the best so far
+    by more than min_delta. A loss that isn't a number (nan) never improves. should_stop is True once
+    `patience` epochs in a row haven't improved; with patience None it never is. A patience below 1
+    would stop before the first epoch, so making the stopper with one raises ValueError. state_dict()
+    and load_state_dict() save and restore best and the count, as plain numbers.
     """
 
     def __init__(self, patience=None, min_delta=0.0):
+        if patience is not None and patience < 1:
+            raise ValueError(f"patience must be 1 or more epochs, or None; got {patience}")
         self.patience, self.min_delta = patience, min_delta
         self.best, self.bad_epochs = math.inf, 0
 
@@ -177,12 +180,14 @@ def load_checkpoint(path, model, optimizer, scheduler, stopper, device="cpu"):
 def fit(model, train, val, config, checkpoint_dir, device="cpu", resume=False, log=print):
     """Trains for config.epochs epochs; returns the history, a list with one dict per epoch.
 
-    train and val are (images, labels) pairs. Move the model to device. Build the optimizer
-    (make_optimizer with config.peak_lr, momentum and weight_decay), then the scheduler
-    (make_scheduler over config.epochs * batches_per_epoch steps, with config.warmup_epochs *
-    batches_per_epoch of warmup, rounded down), where batches_per_epoch = len(train labels) //
-    config.batch_size, since training drops the last partial batch; then EarlyStopping(config.patience).
-    With resume, and checkpoint_dir/last.pt there, load it and continue after its epoch.
+    train and val are (images, labels) pairs. Make checkpoint_dir, with any missing parents. Move
+    the model to device. Build the optimizer (make_optimizer with config.peak_lr, momentum and
+    weight_decay), then the scheduler (make_scheduler over config.epochs * batches_per_epoch steps,
+    with config.warmup_epochs * batches_per_epoch of warmup, rounded down), where batches_per_epoch =
+    len(train labels) // config.batch_size, since training drops the last partial batch; then
+    EarlyStopping(config.patience). With resume, and checkpoint_dir/last.pt there, load it, log
+    `resumed after epoch N` (N the epoch it saved), and continue after that epoch; a run that had
+    already stopped early trains no more.
 
     For each epoch e, counting from 1: seed = epoch_seed(config.seed, e); call torch.manual_seed(seed)
     (dropout draws from torch's global state); make the training loader with make_loader(...,
@@ -190,11 +195,13 @@ def fit(model, train, val, config, checkpoint_dir, device="cpu", resume=False, l
     augmentation; run train_epoch; then evaluate(model, val loader, device, config), whose loader
     isn't shuffled. Append {"epoch", "lr" (the rate after the epoch), "train_loss", "train_acc",
     "val_loss", "val_acc", "seconds"} to the history, and log a line. If the stopper calls it a new
-    best, save the model's state_dict to checkpoint_dir/best.pt; then save_checkpoint to
-    checkpoint_dir/last.pt; then stop early if stopper.should_stop.
+    best, save the model's state_dict to checkpoint_dir/best.pt, atomically as save_checkpoint does
+    (a temporary file beside it, then a rename); then save_checkpoint to checkpoint_dir/last.pt; then
+    stop early if stopper.should_stop.
 
     At the end, load best.pt's weights into the model, so it holds the epoch with the lowest
-    validation loss, not the last one.
+    validation loss, not the last one. If the stopper has no best (its best is still infinite: every
+    validation loss was nan), no epoch saved a best.pt: keep the last epoch's weights.
     """
     checkpoint_dir = pathlib.Path(checkpoint_dir)
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
@@ -227,10 +234,13 @@ def fit(model, train, val, config, checkpoint_dir, device="cpu", resume=False, l
         log(f"epoch {epoch}: train loss {train_loss:.3f}, accuracy {train_acc:.3f}; "
             f"validation loss {val_loss:.3f}, accuracy {val_acc:.3f}; {row['seconds']:.1f} s")
         if stopper.step(val_loss):
-            torch.save(model.state_dict(), best)
+            tmp = best.with_name(best.name + ".tmp")
+            torch.save(model.state_dict(), tmp)
+            tmp.replace(best)
         save_checkpoint(last, model, optimizer, scheduler, stopper, epoch, history, config)
         if stopper.should_stop:
             log(f"no improvement for {config.patience} epochs: stopping")
             break
-    model.load_state_dict(torch.load(best, map_location=device, weights_only=True))
+    if math.isfinite(stopper.best):
+        model.load_state_dict(torch.load(best, map_location=device, weights_only=True))
     return history
