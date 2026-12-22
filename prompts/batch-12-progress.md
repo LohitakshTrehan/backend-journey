@@ -14,6 +14,10 @@ The session writing batch 12 (`prompts/batch-12.md`) keeps this file current, so
 - **57:** the lock-free multi-producer queue is a Hard problem; **jcstress runs in the default `mvn test`** (owner's choice, not the recommendation).
 - **ARM workflow:** a push to `reference-solutions` touching a Part VII lab, plus a manual run.
 
+## Promised to the owner (2026-12-22)
+
+- The owner asked about **Fray, VMLens and Lincheck** for Chapter 57. Answer given: none replaces the ARM checks (all three explore interleavings on an idealized memory model). When building Chapter 57's week 1, check each one's Maven Central version, Java 21 support, whether it runs in this sandbox, and how long a run takes; likely Lincheck for the bounded queue's linearizability, Fray to replay the thread pool and the deadlock deterministically, VMLens's data-race detection in a Hard problem or Go deeper. **Bring the results to the owner before wiring any of them into `mvn test`.**
+
 ## Checked in the sandbox on 2026-12-22
 
 - Maven Central: JUnit 5.14.5 (the last 5.x; 6.1.3 is current, same Jupiter API, Java 17 baseline), ArchUnit 1.5.1, jcstress 0.16 (2023, the latest), ASM 9.11.1, PIT 1.31.1 with pitest-junit5-plugin 1.2.3, JMH 1.37, Surefire 3.7.0, compiler plugin 3.16.0 (4.0 is beta), exec plugin 3.8.0.
@@ -22,11 +26,11 @@ The session writing batch 12 (`prompts/batch-12.md`) keeps this file current, so
 ## Checklist
 
 - [x] Owner's choices
-- [ ] `tools/stub_java.py`, `tools/mutate_java.py`
-- [ ] herdtools7 (`herd7`)
+- [x] `tools/stub_java.py` (with `--through N` for each step's state, and `// learner: before Step K:` for a method a later step changes), `tools/mutate_java.py` (multi-edit mutants, `--jobs`, `--only`)
+- [x] herdtools7 7.59 (`herd7`): `opam` switch `herd` (`eval $(opam env --switch=herd)`), after `apt-get install opam ocaml libgmp-dev`; also installed `qemu-user`, `gcc-aarch64-linux-gnu`, `libc6-dev-arm64-cross`
 - [ ] ARM workflow on `reference-solutions`
 - [ ] AlgoMaster lessons and free sources checked
-- [ ] Part VII page (doc tab, export)
+- [x] Part VII page: tab `714c2538-c8b3` (order `b7`), body `8cc4a578-d4f4`; exported to `book/part-7-low-level-design/README.md` (chapter names plain until each chapter tab exists)
 - [ ] Chapter 55: lab, reference, starter, mutants, ARM run, draft, doc, export, commit
 - [ ] Chapter 56: same
 - [ ] Chapter 57: same, plus herd7, jcstress, barrier mutants
@@ -36,4 +40,4 @@ The session writing batch 12 (`prompts/batch-12.md`) keeps this file current, so
 
 ## State of the work (update as it moves)
 
-- Nothing written yet.
+- **Chapter 55:** reference in `<scratchpad>/refsol/solutions/labs/ch55-solid/` (33 tests pass, also twice in random order with Maven 3.10.3 from `<scratchpad>/tools-dl/apache-maven-3.10.3`); starter in `labs/ch55-solid/` from `tools/stub_java.py` (fails 29 of 33). Steps pass 4, 12, 21, 31, 33 (`stub_java.py REF DEST --through N`). Mutants in `<scratchpad>/mutants/ch55.py` (58): all caught but "tax rules after shipping id" (equivalent: shipping can't throw); rerun after the last test change. PIT on the legacy class: the 8 characterization tests kill 45 of 60; all tests kill 58 of 60 (the survivors: the `discount > subtotal` cap's boundary, equivalent, and `today()`, the seam tests replace). Next: the draft and the doc tab.

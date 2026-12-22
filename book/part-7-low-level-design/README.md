@@ -1,0 +1,18 @@
+# Part VII · Low-level design in detail
+
+Part VII is optional. It takes the code design Chapter 14 started in Node and goes all the way, in Java: objects behind interfaces and all five SOLID principles, the design patterns that pay for themselves, and concurrency down to the memory model. Then it practices them as machine-coding builds, the interview round that hands you a short spec and 90 minutes. Part VII runs from week 75 to week 81.
+
+It ends with nine machine-coding builds, each finished in its time and scored by the rubric, and a timed mock interview on a prompt you have never seen.
+
+| Chapter | Estimated hours | Weeks |
+| --- | --- | --- |
+| 55 · Objects, interfaces and SOLID | 6–8 | 75 |
+| 56 · Design patterns that earn their place | 6–8 | 76 |
+| 57 · Concurrency for machine coding | 12–16 | 77–78 |
+| 58 · Machine coding: state machines | 6–8 | 79 |
+| 59 · Machine coding: bookings and money | 6–8 | 80 |
+| 60 · Machine coding: infrastructure classes | 6–8 | 81 |
+
+The labs are standalone Maven projects in `labs/`, one per chapter, in Java 21 with JUnit 5: `mvn test` inside one compiles it and runs its tests. Install Maven when the part begins, as Start here's Lab setup says; Java 21 is already on your Mac from Chapter 22. Chapters 55 to 57 teach, each with a lab in steps, as earlier parts do. Chapters 58 to 60 share one format: a short spec and a small facade the tests drive, 90 minutes to build it, then a second test file with the interviewer's follow-up, a twist a good design absorbs, and a rubric that scores the design as well as the tests.
+
+Chapter 14 already taught interfaces, composition, an LRU cache and a promise task pool, and Part VII builds on them without repeating them. It moves to Java because Java's threads share memory, so Chapter 57 can teach what Node's single thread hides from you: locks, conditions, thread pools and the memory model. Your M1 is an ARM machine, which reorders memory accesses that an x86 laptop never reorders, so Chapter 57 also shows how to write and test code that stays correct on both. Part VII cites no DDIA.
