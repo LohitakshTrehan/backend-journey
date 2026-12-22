@@ -9,7 +9,7 @@ My path from frontend engineer to owning features across the whole stack: backen
 
 ```
 book/            the book, one Markdown file per chapter, plus its diagrams
-labs/            standalone labs, one folder per chapter (Chapters 1, 2, 14, 16 to 25, 29 to 31, 33 to 35, 37, 39, 40 and 48 to 51)
+labs/            standalone labs, one folder per chapter (Chapters 1, 2, 14, 16 to 25, 29 to 31, 33 to 35, 37, 39, 40 and 48 to 54)
 notes-app/       the app that grows from Chapter 3 on: Parts I and II, Chapter 15 (in Go) and Chapters 26 to 28, 32, 35, 36, 38 and 41 to 47
 starters/        files to add to notes-app when you reach Chapters 4 to 13, 15, 26 to 28, 32, 35, 36, 38 and 41 to 47
 notes/           your write-ups (ch01.md, ch02.md, ...) and your L6 work log
@@ -26,7 +26,7 @@ tools/           scripts that export the living book to book/ and check it (you 
 
 ## Progress
 
-Chapters 1 to 51 are written: tick a chapter's box when you finish it. Chapters 52 to 60 (the rest of Part VI, and Part VII) come later; [Start here](book/00-start-here.md) lists them all.
+Chapters 1 to 54 are written: tick a chapter's box when you finish it. Chapters 55 to 60 (Part VII) come later; [Start here](book/00-start-here.md) lists them all.
 
 ## Part I progress
 
@@ -96,3 +96,6 @@ Chapters 1 to 51 are written: tick a chapter's box when you finish it. Chapters 
 - [ ] 49 · The ML workflow: a spam classifier from scratch, honest splits, precision and recall, and planted leaks
 - [ ] 50 · Classic models: a decision tree and gradient boosting from scratch, and k-means
 - [ ] 51 · Neural networks from scratch: an autograd engine, a network on digits, checked against PyTorch
+- [ ] 52 · Deep learning with PyTorch: a convolution by hand, then a CNN on CIFAR-10 with augmentation, a schedule and checkpoints
+- [ ] 53 · Transformers from the inside: attention by hand, then a tiny transformer trained on this book, with a KV cache
+- [ ] 54 · Ranking, recommendations and ML in production: candidates, a ranker, a served model with a feature store, and drift checks

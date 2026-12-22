@@ -64,7 +64,10 @@ This folder is a Markdown snapshot of the living book at https://claude.ai/artif
   49. [The ML workflow: data, features and evaluation](part-6-ml-foundations/49-the-ml-workflow.md)
   50. [Classic models: regression, trees and boosting](part-6-ml-foundations/50-classic-models.md)
   51. [Neural networks from scratch](part-6-ml-foundations/51-neural-networks-from-scratch.md)
+  52. [Deep learning with PyTorch](part-6-ml-foundations/52-deep-learning-with-pytorch.md)
+  53. [Transformers from the inside](part-6-ml-foundations/53-transformers-from-the-inside.md)
+  54. [Ranking, recommendations and ML in production](part-6-ml-foundations/54-ranking-recommendations-and-ml-in-production.md)
 
-Chapters 52 to 60 are not written yet. [Start here](00-start-here.md) lists them all.
+Chapters 55 to 60 (Part VII) are not written yet. [Start here](00-start-here.md) lists them all.
 
 Known gaps and corrections: [ERRATA.md](ERRATA.md).

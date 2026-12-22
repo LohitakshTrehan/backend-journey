@@ -49,9 +49,17 @@ The session writing batch 11 (`prompts/batch-11.md`) keeps this file current, so
 ## Steps
 
 - [x] Setup: venv, data, DDIA extract, AlgoMaster, the owner's choices
-- [ ] Chapter 52: lab, mutants, runs, draft, doc, export, commit
-- [ ] Chapter 53: lab, mutants, runs, draft, doc, export, commit
-- [ ] Chapter 54: lab, mutants, runs, draft, doc, export, commit
-- [ ] Indexes (Part VI page, Start here rows 52 to 54 and "Written so far", READMEs, postprocess, CLAUDE.md, solutions/README.md); links checked
+- [x] Chapter 52: lab, mutants, runs, draft, doc, export, commit (4d6ef61)
+- [x] Chapter 53: lab, mutants, runs, draft, doc, export, commit (42de118)
+- [x] Chapter 54: lab, mutants, runs, draft, doc, export, commit (2571aed)
+- [x] Indexes (Part VI page, Start here rows 52 to 54 and "Written so far", READMEs, postprocess, CLAUDE.md, solutions/README.md); links checked
 - [ ] Reviews (one technical reviewer per chapter, one reading reviewer), fixes, ERRATA
 - [ ] Final report; propose Part VI's audit
+
+## After the chapters (2026-12-22, about 09:00 UTC)
+
+- All three chapters are in the doc, exported, and committed on `main` (4d6ef61, 42de118, 2571aed); references on `reference-solutions` (b963d6c), with `solutions/sandbox-batch11/` holding the Hard problem checks.
+- Counts: Ch 52 fails all 21 (steps 3, 5, 9, 11, 14, 21); Ch 53 fails 17 of 19 (5, 8, 13, 17, 19); Ch 54 fails 24 of 26 (6, 8, 11, 14, 17, 21, 26). Random order twice: all pass.
+- Mutants: 52: 62, 3 accepted at first (2 closed, 1 equivalent); 53: 48, 9 (7 closed, 2 equivalent); 54: 62, 4 (all closed). Lists in `<scratchpad>/mutants/`.
+- Found while writing: Ch 53's raw sinusoidal table drowned the tokens (fixed: divided by sqrt(C)); Ch 54's live store hurts warm users (skew of timing, explained with PSI 6.6 against 0.87); `tools/check_quotes.py` now parses fences by line.
+- Next: reviews (one technical reviewer per chapter, one reading reviewer for the page and the three chapters), then fixes, ERRATA, the final report.
