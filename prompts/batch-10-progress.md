@@ -20,7 +20,7 @@ The session writing batch 10 (`prompts/batch-10.md`) keeps this file current, so
 
 - [x] Chapter 48: lab, runs, draft, doc, export, commit (Start here row 48 and indexes wait for step 4)
 - [x] Chapter 49: lab, runs, draft, doc, export, commit
-- [ ] Chapter 50: lab, runs, draft, doc, export, commit
+- [x] Chapter 50: lab, runs, draft, doc, export, commit
 - [ ] Chapter 51: lab, runs, draft, doc, export, commit
 - [ ] Part VI page (tab `b6`)
 - [ ] Indexes (Start here, READMEs, postprocess, CLAUDE.md)
@@ -33,3 +33,4 @@ The session writing batch 10 (`prompts/batch-10.md`) keeps this file current, so
 - Ch 48 tab `5cd8f4d4-8e44` (order `b48` under Part VI), body `f9f08ee4-f0ff`; pending blocks (session m7ag7wnht1n) `.467` sections 1-2, `.468` 3-4, `.469` 5, `.470` 6, `.471` 7 (diagram), `.472` 8-9, `.473` 10-12, `.474` 13, `.475` 14 (Lab), `.476` 15-16, `.477` 17, `.478` 18-19.
 - Draft and rendered draft: `<scratchpad>/drafts/ch48.md`, `ch48.rendered.md` (render with `tools/render_draft.py` after the starter is in `labs/ch48-math/`).
 - Ch 49 tab `f4f5ec20-6b15` (order `b49`), body `fc8721df-c67e`; pending `.408` 1, `.409` 2 (diagram), `.410` 3-4, `.411` 5, `.412` 6, `.413` 7-8, `.414` 9-10, `.415` 11-12, `.416` 13, `.417` 14 (Lab), `.418` 15-16, `.419` 17, `.420` 18-19. Workflow widget `813d4d35-bf98`. Ch 48's widget `6372cd5a-4347`.
+- Ch 50 tab `7a0239c9-3e1d` (order `b50`), body `b5c1d90e-a485`; pending `.464` 1-2, `.465` 3 (diagram), `.466` 4, `.467` 5-6, `.468` 7, `.469` 8-9, `.470` 10, `.471` 11 (Lab), `.472` 12-13, `.473` 14, `.474` 15-16. Tree widget `4995afb1-e59d`.

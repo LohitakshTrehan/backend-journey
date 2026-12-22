@@ -62,6 +62,7 @@ DIAGRAMS = {
     'Each guard sits where its risk enters': 'ch47-answer-path.png',
     'Past a learning rate of 2, every step lands farther from the bottom': 'ch48-learning-rate.png',
     'Each set decides one thing, and the test set is read once': 'ch49-workflow.png',
+    'A depth-2 tree asks only about income, and predicts four price levels': 'ch50-tree.png',
 }
 
 
@@ -200,6 +201,7 @@ LINKS = {
         (f'| {name} |', f'| [{name}]({file}) |') for name, file in [
             ('48 \u00b7 Just enough math for ML', '48-just-enough-math-for-ml.md'),
             ('49 \u00b7 The ML workflow', '49-the-ml-workflow.md'),
+            ('50 \u00b7 Classic models', '50-classic-models.md'),
         ]
     ],
 }
