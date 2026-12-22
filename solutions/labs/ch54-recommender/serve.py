@@ -35,11 +35,12 @@ class Artifacts:
 
 
 def load_artifacts(path):
-    """Loads a pipeline's artifacts. Complete. The ranker is a pickle: load only files your own
-    pipeline wrote, since unpickling a file from elsewhere can run any code in it (as Chapter 52's
-    weights_only guards against); Hard problem 1 exports the user tower and the ranker to ONNX
-    instead."""
+    """Loads the set of artifacts path/current names (pipeline.save wrote it). Complete. The ranker
+    is a pickle: load only files your own pipeline wrote, since unpickling a file from elsewhere can
+    run any code in it (as Chapter 52's weights_only guards against); Hard problem 1 exports the
+    user tower and the ranker to ONNX instead."""
     path = pathlib.Path(path)
+    path = path / (path / "current").read_text().strip()
     mf = np.load(path / "mf.npz")
     saved = torch.load(path / "towers.pt", weights_only=True)
     feats = np.load(path / "features.npz")

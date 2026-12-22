@@ -9,6 +9,7 @@ that no seeded draw in the tests does.
 """
 
 import math
+import random as _stdlib_random
 
 
 def softmax(logits, temperature=1.0):
@@ -59,7 +60,10 @@ def top_p(logits, p):
 def sample(logits, temperature=1.0, k=0, p=1.0, random=None):
     """One token index from logits. Temperature 0 is greedy (argmax, no draw). Otherwise top-k, then
     top-p, then softmax at the temperature, then one draw from random(), a number in [0, 1): the
-    first token whose running total of probability passes it."""
+    first token whose running total of probability passes it. random defaults to Python's
+    random.random, as JavaScript's to Math.random."""
+    if random is None:
+        random = _stdlib_random.random
     logits = [float(x) for x in logits]
     if temperature == 0:
         return argmax(logits)

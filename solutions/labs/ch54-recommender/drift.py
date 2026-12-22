@@ -53,10 +53,11 @@ def status(value):
 
 def report(reference, served):
     """{feature: {"psi", "status", "n"}} for every feature in reference, from served, a dict of
-    lists of values. Complete."""
+    lists of values; with no values, psi is None (JSON's null: JSON has no nan) and status "no data".
+    Complete."""
     out = {}
     for name, ref in reference.items():
         values = served.get(name, [])
-        value = psi(ref["expected"], proportions(values, np.array(ref["edges"]))) if values else math.nan
+        value = psi(ref["expected"], proportions(values, np.array(ref["edges"]))) if values else None
         out[name] = {"psi": value, "status": status(value) if values else "no data", "n": len(values)}
     return out

@@ -39,12 +39,12 @@ class CausalSelfAttention(nn.Module):
     def forward(self, x, cache=None):
         """x is (B, T, C); returns (B, T, C).
 
-        q, k, v = self.qkv(x) split into its three C-wide parts, each reshaped to heads:
-        (B, n_head, T, C // n_head). Without a cache, run F.scaled_dot_product_attention with
-        is_causal=True. With one (this layer's dict, as in KVCache.layers), put the cached keys and
-        values in front of the new ones (torch.cat on the positions axis), store the result back in
-        the dict, and let new token t, at position cache length + t, see every key up to and
-        including its own: a boolean attn_mask of shape (T, past + T), True where it may look. Use
+        q, k, v = self.qkv(x) split into its three C-wide parts, each reshaped to heads: (B, n_head,
+        T, C // n_head). Without a cache, run F.scaled_dot_product_attention with is_causal=True.
+        With one (this layer's dict, as in KVCache.layers), put the cached keys and values in front
+        of the new ones (torch.cat on the positions axis), store the result back in the dict, and
+        let new token t, at position cache length + t, see every key up to and including its own: a
+        boolean attn_mask of shape (T, past + T), made on x's device, True where it may look. Use
         dropout_p=self.dropout only in training. Merge the heads back to (B, T, C), then apply
         self.proj and self.drop.
         """
@@ -176,14 +176,15 @@ class TinyGPT(nn.Module):
 def generate(model, prompt, max_new_tokens, temperature=1.0, top_k=0, top_p=1.0, seed=0, use_cache=True):
     """Extends prompt, a list of token ids, by max_new_tokens tokens; returns the whole list.
 
-    Use evaluation mode, and draw with sampling.sample from one seeded_random(seed). Each step
-    needs the logits of the last position, with the context cut to the last block_size tokens.
-    Without the cache, run the model on that whole context every step. With it, run the model on
-    the whole context once into a new KVCache, then on just the newest token, while the sequence
-    still fits in block_size; once it doesn't, every step's context starts at a new place, so its
-    positions all change, and each step must start a new cache from the cut context. Both ways
-    choose exactly the same tokens.
+    Use evaluation mode, and put the model back in the mode it was in at the end. Draw with
+    sampling.sample from one seeded_random(seed). Each step needs the logits of the last position,
+    with the context cut to the last block_size tokens. Without the cache, run the model on that
+    whole context every step. With it, run the model on the whole context once into a new KVCache,
+    then on just the newest token, while the sequence still fits in block_size; once it doesn't,
+    every step's context starts at a new place, so its positions all change, and each step must
+    start a new cache from the cut context. Both ways choose exactly the same tokens.
     """
+    was_training = model.training
     model.eval()
     random = seeded_random(seed)
     device = next(model.parameters()).device
@@ -195,4 +196,5 @@ def generate(model, prompt, max_new_tokens, temperature=1.0, top_k=0, top_p=1.0,
             cache = KVCache(model.n_layer) if use_cache else None
             logits, _ = model(torch.tensor([ids[-B:]], device=device), cache=cache)
         ids.append(sample(logits[0, -1].tolist(), temperature, top_k, top_p, random))
+    model.train(was_training)
     return ids

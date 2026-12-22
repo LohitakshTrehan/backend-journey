@@ -9,7 +9,8 @@ against output saved from the JavaScript. Token ids 0 to 255 are the bytes; merg
 import regex
 
 # JavaScript's \s, spelled out: Python's idea of white space differs in a few characters (\x85,
-# \ufeff), and the port must split exactly as bpe.mjs does.
+# \ufeff), and the port must split exactly as bpe.mjs does. (Exactly for characters whose Unicode
+# category both agree on: the regex package's tables can be a Unicode version ahead of Node's.)
 _WS = "\t\n\x0b\x0c\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
 _SPLIT = regex.compile(
     rf" ?[\p{{L}}\p{{M}}]+| ?\p{{N}}{{1,3}}| ?[^{_WS}\p{{L}}\p{{M}}\p{{N}}]+|[{_WS}]+(?![^{_WS}])|[{_WS}]+"
@@ -102,6 +103,10 @@ def vocabulary(merges):
 
 
 def decode(ids, merges, vocab=None):
-    """Text for token ids. A sequence that stops partway through a character decodes it as U+FFFD."""
+    """Text for token ids. A sequence that stops partway through a character decodes it as U+FFFD.
+    An id that isn't a token raises ValueError, as bpe.mjs raises RangeError."""
     vocab = vocab or vocabulary(merges)
+    for i in ids:
+        if not 0 <= i < len(vocab):
+            raise ValueError(f"no token {i}")
     return b"".join(vocab[i] for i in ids).decode("utf-8", errors="replace")

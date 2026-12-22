@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 import torch
 
-from conv import col2im, conv2d, conv2d_backward, im2col, out_size
+from conv import col2im, conv2d, conv2d_backward, conv2d_loops, im2col, out_size
 
 # (N, C, H, W, F, kh, kw, stride, padding): overlapping patches, strides, padding, kernels that
 # aren't square on images that aren't square, and a 1-by-1 kernel.
@@ -12,6 +12,7 @@ CONFIGS = [
     (1, 3, 8, 7, 2, 5, 5, 2, 2),
     (3, 2, 6, 5, 5, 1, 1, 3, 1),
     (2, 1, 5, 9, 2, 2, 4, 1, 0),
+    (2, 2, 6, 6, 3, 3, 2, 1, 1),  # a square image, a kernel that isn't
 ]
 
 
@@ -58,8 +59,10 @@ def test_conv2d_matches_pytorch():
         out, _ = conv2d(x, w, b, s, p)
         ref = torch.nn.functional.conv2d(torch.tensor(x), torch.tensor(w), torch.tensor(b), stride=s, padding=p)
         assert out.shape == tuple(ref.shape), f"config {(N, C, H, W, F, kh, kw, s, p)}"
-        assert np.allclose(out, ref.numpy(), atol=1e-12), f"config {(N, C, H, W, F, kh, kw, s, p)}"
+        assert np.allclose(out, ref.numpy(), rtol=1e-9, atol=1e-12), f"config {(N, C, H, W, F, kh, kw, s, p)}"
         assert np.array_equal(x, before), "conv2d must not change its input"
+        assert np.allclose(conv2d_loops(x, w, b, s, p), ref.numpy(), rtol=1e-9, atol=1e-12), (
+            f"the complete conv2d_loops, which the conv experiment compares yours with: config {(N, C, H, W, F, kh, kw, s, p)}")
 
 
 def test_col2im_adds_where_patches_overlap():
@@ -94,6 +97,6 @@ def test_backward_matches_autograd():
         torch.nn.functional.conv2d(xt, wt, bt, stride=s, padding=p).backward(torch.tensor(dout))
         config = (N, C, H, W, F, kh, kw, s, p)
         assert dx.shape == x.shape and dw.shape == w.shape and db.shape == b.shape, f"config {config}"
-        assert np.allclose(db, bt.grad.numpy(), atol=1e-10), f"db, config {config}"
-        assert np.allclose(dw, wt.grad.numpy(), atol=1e-10), f"dw, config {config}"
-        assert np.allclose(dx, xt.grad.numpy(), atol=1e-10), f"dx, config {config}"
+        assert np.allclose(db, bt.grad.numpy(), rtol=1e-9, atol=1e-10), f"db, config {config}"
+        assert np.allclose(dw, wt.grad.numpy(), rtol=1e-9, atol=1e-10), f"dw, config {config}"
+        assert np.allclose(dx, xt.grad.numpy(), rtol=1e-9, atol=1e-10), f"dx, config {config}"

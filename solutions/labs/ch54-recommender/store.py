@@ -43,6 +43,12 @@ def create(path, data, user_states, item_states, until):
     conn = connect(path)
     conn.executescript(SCHEMA)
     conn.execute("BEGIN")
+    _fill(conn, data, user_states, item_states, until)
+    conn.execute("COMMIT")
+    return conn
+
+
+def _fill(conn, data, user_states, item_states, until):
     conn.executemany("INSERT INTO users VALUES (?, ?, ?, ?, ?, ?, ?)",
                      [(u, s.age, s.female, s.count, s.rating_sum, s.last_time, json.dumps(s.genre_counts))
                       for u, s in enumerate(user_states) if u])
@@ -53,30 +59,51 @@ def create(path, data, user_states, item_states, until):
     conn.executemany("INSERT INTO ratings VALUES (?, ?, ?, ?)",
                      zip(data.user[before].tolist(), data.item[before].tolist(), data.rating[before].tolist(),
                          data.time[before].tolist()))
-    conn.execute("COMMIT")
-    return conn
 
 
 def rebuild(path, data, user_states, item_states, until):
-    """Replaces the store at path with a new one holding the states, whole. Complete.
+    """Brings the store at path up to a new batch, whole, losing nothing the batch never saw.
+    Complete.
 
-    The batch job never writes into the live store row by row. It builds a new file beside path,
-    then copies it into path with SQLite's backup API, in one transaction: a running service reads
-    the old store or the new one, never half of one, and its open connections stay valid. Moving
-    the file into place with os.replace isn't safe here: a connection still open on the old file
-    keeps its write-ahead log at path's name, and SQLite would apply that log to the new file.
+    The batch's states cover the ratings before until. The live store may hold more: ratings
+    recorded since until, which the batch never read, and the request log, the next training set.
+    So, in one BEGIN IMMEDIATE transaction on the live file: keep every rating at or after until;
+    replace the users, movies and ratings with the batch's; apply the kept ratings again, in time
+    order, with features.apply_rating (one the batch already holds, for the same user and movie,
+counts once); leave the request log alone; COMMIT. A running service reads
+    the old store or the new one, never half of one: write-ahead logging keeps each reader on its
+    snapshot. Never build a new file and rename it over path: a connection still open on the old
+    file keeps its write-ahead log at path's name, and SQLite would apply that log to the new file.
     """
     path = pathlib.Path(path)
-    building = path.with_name(f".{path.name}.building")
-    leftovers = [building, building.with_name(building.name + "-wal"), building.with_name(building.name + "-shm")]
-    for p in leftovers:
-        p.unlink(missing_ok=True)
-    try:
-        with closing(create(building, data, user_states, item_states, until)) as new, closing(connect(path)) as live:
-            new.backup(live)
-    finally:
-        for p in leftovers:
-            p.unlink(missing_ok=True)
+    if not path.exists():
+        create(path, data, user_states, item_states, until).close()
+        return
+    with closing(connect(path)) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            later = conn.execute("SELECT user_id, item_id, rating, time FROM ratings WHERE time >= ? "
+                                 "ORDER BY time, rowid", (until,)).fetchall()
+            for table in ("users", "items", "ratings"):
+                conn.execute(f"DELETE FROM {table}")
+            _fill(conn, data, user_states, item_states, until)
+            for user_id, item_id, rating, time in later:
+                added = conn.execute("INSERT INTO ratings VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
+                                     (user_id, item_id, rating, time)).rowcount
+                user, item = read_user(conn, user_id), read_item(conn, item_id)
+                if added and user is not None and item is not None:
+                    apply_rating(user, item, rating, time)
+                    _write_states(conn, user_id, user, item_id, item)
+            conn.execute("COMMIT")
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+
+
+def _write_states(conn, user_id, user, item_id, item):
+    conn.execute("UPDATE users SET count = ?, rating_sum = ?, last_time = ?, genre_counts = ? WHERE user_id = ?",
+                 (user.count, user.rating_sum, user.last_time, json.dumps(user.genre_counts), user_id))
+    conn.execute("UPDATE items SET count = ?, rating_sum = ? WHERE item_id = ?", (item.count, item.rating_sum, item_id))
 
 
 def _user(row):

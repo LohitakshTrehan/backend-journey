@@ -56,6 +56,7 @@ def datasets():
 
 def base_config(train, **kw):
     mean, std = channel_stats(train[0])
+    kw.setdefault("warmup_epochs", min(1.0, EPOCHS / 2))  # EPOCHS=1 still leaves steps after the warmup
     return Config(mean=mean, std=std, epochs=EPOCHS, **kw)
 
 
@@ -208,7 +209,7 @@ def trained():
     train, val, test = datasets()
     model = SmallCNN().to(DEVICE)
     best = CHECKPOINTS / "train" / "best.pt"
-    if not best.exists():
+    if not (CHECKPOINTS / "train" / "result.json").exists():  # written when the run finishes, not partway
         main_run()
     model.load_state_dict(torch.load(best, map_location=DEVICE, weights_only=True))
     return model, base_config(train), test

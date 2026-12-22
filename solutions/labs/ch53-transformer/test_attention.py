@@ -49,6 +49,11 @@ def test_attention_is_causal_and_stable():
     big, weights = attention(q * 1e4, k, v, causal_mask(6))
     assert np.isfinite(big).all() and np.isfinite(weights).all(), "huge scores don't overflow: subtract the max"
     assert np.all(np.triu(weights, 1) == 0), "even next to huge scores, a masked position gets weight exactly 0"
+    q32, k32, v32 = (a.astype(np.float32) for a in (q, k, v))
+    out32, weights32 = attention(q32, k32, v32, causal_mask(6))
+    assert out32.dtype == weights32.dtype == np.float32, (
+        f"float32 in, float32 out, got {out32.dtype}: divide by math.sqrt(d), a Python float; np.sqrt(d) is a "
+        "float64 NumPy number, and NumPy 2 turns a float32 array divided by it into float64")
 
 
 def test_split_and_merge_heads():

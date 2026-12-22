@@ -51,9 +51,12 @@ def create_app(artifacts, store_path, clock=time.time):
 
     @app.post("/ratings", status_code=201)
     def ratings(body: Rating, conn=Depends(connection)):
+        now = int(clock())
+        if body.time is not None and body.time > now:
+            raise HTTPException(422, {"code": "future_time", "detail": "a rating can't come from the future"})
         try:
             user, item = store.record_rating(conn, body.user, body.item, body.rating,
-                                             body.time if body.time is not None else int(clock()))
+                                             body.time if body.time is not None else now)
         except KeyError:
             code = "unknown_user" if store.read_user(conn, body.user) is None else "unknown_movie"
             raise HTTPException(404, {"code": code}) from None

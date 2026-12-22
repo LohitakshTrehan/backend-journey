@@ -10,10 +10,13 @@
     uv run python experiments.py all
 
 chars and bpe train for STEPS steps (default 5,000) on DEVICE (default: the fastest here), and save
-their models in checkpoints/, which cache and sampling load. Each experiment prints Markdown tables:
-copy them into notes/ch53.md.
+their models in checkpoints/, which cache and sampling load. A checkpoint's name holds STEPS and a hash
+of the corpus, so after the book changes they train a new model. Each experiment prints Markdown
+tables: copy them into notes/ch53.md.
 """
 
+import functools
+import hashlib
 import math
 import os
 import pathlib
@@ -45,6 +48,7 @@ def table(header, rows):
     print()
 
 
+@functools.cache
 def corpus(kind):
     train_text, val_text = split_documents(read_book())
     tok = CharTokenizer(train_text) if kind == "chars" else BPETokenizer(train_text, 1024)
@@ -117,15 +121,24 @@ def run(kind, steps=None, **shape):
     return model, tok, history
 
 
+def checkpoint(kind):
+    """The file for a model of this kind trained for STEPS steps on today's corpus. Its name holds a
+    hash of the training token ids, so after the book changes (a new chapter, a new character) or with
+    another STEPS, cache and sampling train a new model instead of loading one that no longer fits."""
+    _, train_ids, *_ = corpus(kind)
+    digest = hashlib.sha256(np.ascontiguousarray(train_ids, dtype=np.int64).tobytes()).hexdigest()[:12]
+    return CHECKPOINTS / f"{kind}-{STEPS}-steps-{digest}.pt"
+
+
 def save(name, model, tok):
     CHECKPOINTS.mkdir(exist_ok=True)
-    torch.save(model.state_dict(), CHECKPOINTS / f"{name}.pt")
+    torch.save(model.state_dict(), checkpoint(name))
 
 
 def load(kind):
     tok, *_ = corpus(kind)
     model = TinyGPT(tok.vocab_size, dropout=0.1, **SHAPE).to(DEVICE)
-    path = CHECKPOINTS / f"{kind}.pt"
+    path = checkpoint(kind)
     if not path.exists():
         model, tok, _ = run(kind)
         save(kind, model, tok)

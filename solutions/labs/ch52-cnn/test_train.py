@@ -234,8 +234,14 @@ def test_checkpoint_round_trip(tmp_path, monkeypatch):
         return real_save(obj, f, *args, **kwargs)
 
     monkeypatch.setattr(torch, "save", recording_save)
+    synced = []
+    real_fsync = train.os.fsync
+    monkeypatch.setattr(train.os, "fsync", lambda fd: (synced.append(fd), real_fsync(fd))[1])
     save_checkpoint(path, model, opt, sched, stopper, 1, [{"epoch": 1, "val_loss": 0.7}], cfg)
     monkeypatch.undo()
+    assert len(synced) >= 2, (
+        "save with write_atomically, which syncs the file and its folder: a rename alone survives a crash, "
+        "not a power cut")
     assert all(pathlib.Path(f).parent == tmp_path for f in written if f is not None), (
         f"write the temporary file beside path, in {tmp_path}, so the rename stays on one file system and is "
         f"atomic: torch.save wrote to {written}")
@@ -377,7 +383,20 @@ def test_fit_stops_and_keeps_the_best(tmp_path, monkeypatch):
 
 
 def test_resume_after_a_crash(tmp_path, monkeypatch):
+    defaults = Config(mean=MEAN, std=STD)
+    assert (defaults.epochs, defaults.batch_size, defaults.peak_lr, defaults.warmup_epochs, defaults.weight_decay,
+            defaults.padding) == (15, 128, 0.1, 1.0, 5e-4, 4), "the complete Config's defaults, as the chapter gives them"
+    assert len({train.epoch_seed(s, e) for s in range(3) for e in range(1, 16)}) == 45, (
+        "every epoch of every seed gets its own seed")
     cfg = config(epochs=3, warmup_epochs=1)
+    first, lines = small_model(), []
+    fresh = fit(first, TRAIN_SET, VAL_SET, cfg, tmp_path / "fresh", resume=True, log=lines.append)
+    assert [r["epoch"] for r in fresh] == [1, 2, 3] and not any("resumed" in line for line in lines), (
+        "resume with no last.pt yet starts at epoch 1")
+    must_raise(ValueError, lambda: fit(small_model(), TRAIN_SET, VAL_SET, config(epochs=5, warmup_epochs=1),
+                                       tmp_path / "fresh", resume=True, log=lambda line: None),
+               "resuming a run saved with 3 epochs, with 5: compare last.pt's config with dataclasses.asdict(config), "
+               "and raise ValueError naming the fields that differ, so two schedules never mix")
     straight = small_model()
     expected = fit(straight, TRAIN_SET, VAL_SET, cfg, tmp_path / "straight", log=lambda line: None)
 

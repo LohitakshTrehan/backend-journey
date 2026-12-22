@@ -181,9 +181,10 @@ def importance():
     ids = np.unique(row_users)
     first = np.array([np.flatnonzero(row_users == u)[0] for u in ids])
     position = np.searchsorted(ids, row_users)
-    lost = []
+    pooled = roc_auc_score(y, ranker.predict_proba(X)[:, 1])
+    lost, pooled_lost = [], []
     for j in range(X.shape[1]):
-        drops = []
+        drops, pooled_drops = [], []
         for _ in range(5):
             shuffled = X.copy()
             if FEATURES[j] in per_user:
@@ -191,14 +192,17 @@ def importance():
             else:
                 shuffled[:, j] = X[rng.permutation(len(X)), j]
             drops.append(base - per_user_auc(ranker.predict_proba(shuffled)[:, 1], y, row_users)[0])
+            rows = X.copy()  # the pooled score's way: every feature shuffled between rows
+            rows[:, j] = X[rng.permutation(len(X)), j]
+            pooled_drops.append(pooled - roc_auc_score(y, ranker.predict_proba(rows)[:, 1]))
         lost.append(float(np.mean(drops)))
-    pooled = roc_auc_score(y, ranker.predict_proba(X)[:, 1])
+        pooled_lost.append(float(np.mean(pooled_drops)))
     print(f"Test candidates: {len(y):,} rows, {y.mean():.1%} rated. Within each user's candidates the ranker's AUC "
           f"averages {base:.3f}, over the {n} users with both rated and unrated candidates; pooled over every "
           f"user's rows it's {pooled:.3f}.\n")
     print("A user's own features are shuffled between users, a movie's and a pair's between rows.\n")
-    table(["Feature", "Mean per-user AUC lost when shuffled"],
-          [[FEATURES[i], f"{lost[i]:.4f}"] for i in np.argsort(-np.array(lost))])
+    table(["Feature", "Mean per-user AUC lost when shuffled", "Pooled AUC lost, shuffled between rows"],
+          [[FEATURES[i], f"{lost[i]:.4f}", f"{pooled_lost[i]:.4f}"] for i in np.argsort(-np.array(lost))])
 
 
 def free_port():
@@ -215,7 +219,9 @@ def serving(stage_now, path):
     pipeline.save(stage, ranker, rows, path / "artifacts", "experiment")
     users, items = replay(data, t_test)
     db = path / "store.db"
-    store.rebuild(db, data, users, items, t_test)
+    for p in (db, db.with_name("store.db-wal"), db.with_name("store.db-shm")):
+        p.unlink(missing_ok=True)  # a fresh store: rebuild would keep the last run's ratings and requests
+    store.create(db, data, users, items, t_test).close()
     clock = {"now": t_test}
     app = create_app(load_artifacts(path / "artifacts"), db, clock=lambda: clock["now"])
     port = free_port()
@@ -293,17 +299,21 @@ def drift():
     rows = []
     young = set(np.flatnonzero(data.age < 25).tolist())
     test = window(data, start=t_test)
-    for name, users in [("Test-window users, in order", test.user.tolist()[::10]),
-                        ("Only users under 25", [u for u in test.user.tolist()[::10] if u in young] * 2)]:
+    requests = list(zip(test.user.tolist(), test.time.tolist()))[::10]
+    for name, chosen in [("Test-window users, in order", requests),
+                         ("Only users under 25", [(u, t) for u, t in requests if u in young] * 2)]:
         server, thread, url, clock, db = serving(t_test, path)
         with httpx2.Client(base_url=url, timeout=10) as client:
-            for u in users:
+            for u, t in chosen:
+                clock["now"] = t  # each request at its rating's own time, as serve's are
                 client.get(f"/recommendations/{u}")
             report = client.get("/drift").json()
         server.should_exit = True
         thread.join(10)
         for feature, r in report.items():
             rows.append([name, feature, r["n"], f"{r['psi']:.3f}", r["status"]])
+    print("Every 10th rating of the test window asks for recommendations at that rating's time, from a store frozen "
+          "at the cutoff.\n")
     table(["Traffic", "Feature", "Requests", "PSI", "Status"], rows)
 
 
