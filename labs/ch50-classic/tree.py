@@ -73,9 +73,11 @@ def leaf_value(y, n_classes):
 def fit_tree(X, y, max_depth=None, min_samples_leaf=1, n_classes=None, depth=0):
     """Grows a tree from these rows and returns its root Node.
 
-    Stop, and make a leaf, when depth has reached max_depth (None means no limit) or best_split
-    finds nothing. Otherwise split, and grow each side with depth + 1. Every node, leaf or not,
-    records leaf_value of its rows and their count.
+    Stop, and make a leaf, when depth has reached max_depth (None means no limit), when every row
+    has the same target, or when best_split finds nothing. (Rounding can give a split of equal
+    targets a tiny gain, such as 3e-14; scikit-learn makes a leaf there too.) Otherwise split, and
+    grow each side with depth + 1. Every node, leaf or not, records leaf_value of its rows and their
+    count.
     """
     raise NotImplementedError("fit_tree: not written yet (Step 3)")
 

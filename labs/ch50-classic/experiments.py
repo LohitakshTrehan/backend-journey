@@ -54,8 +54,9 @@ def look(X, y):
              f"{np.corrcoef(X[:, j], y)[0, 1]:+.2f}"] for j, name in enumerate(FEATURES)]
     rows.append(["MedHouseVal (target)", f"{y.min():.2f}", f"{np.median(y):.2f}", f"{y.max():.5f}", "-"])
     table(["Column", "Min", "Median", "Max", "Correlation with the target"], rows)
-    print(f"{int((y >= 5.0).sum())} block groups ({100 * np.mean(y >= 5.0):.1f}%) sit at the ceiling, 5.00001: "
-          "$500,001 or more was recorded as $500,001.\n")
+    top = int((y == y.max()).sum())
+    print(f"{top} block groups ({100 * top / len(y):.1f}%) sit at the ceiling, {y.max():.5f}: $500,001 or more was "
+          f"recorded as $500,001. {int((y == 5.0).sum())} more are exactly 5.00000.\n")
 
 
 def models(X, y):
@@ -64,7 +65,7 @@ def models(X, y):
 
     def add(name, predictions, seconds):
         rows.append([name, f"{rmse(y[test], predictions):.3f}", f"{mae(y[test], predictions):.3f}",
-                     f"{r2(y[test], predictions):.3f}", f"{seconds:.2f}"])
+                     f"{round(r2(y[test], predictions), 3) + 0.0:.3f}", f"{seconds:.2f}"])
 
     add("The training mean", np.full(len(test), y[train].mean()), 0.0)
     m, s = timed(lambda: LinearRegression().fit(X[train], y[train]))
@@ -75,7 +76,10 @@ def models(X, y):
     m, s = timed(lambda: DecisionTreeRegressor(max_depth=8, min_samples_leaf=5, random_state=0).fit(X[train], y[train]))
     add("scikit-learn's tree, depth 8", m.predict(X[test]), s)
     m, s = timed(lambda: RandomForestRegressor(n_estimators=200, min_samples_leaf=2, n_jobs=-1, random_state=0).fit(X[train], y[train]))
-    add("Random forest, 200 trees (scikit-learn)", m.predict(X[test]), s)
+    add("Bagging: 200 trees on every feature (scikit-learn)", m.predict(X[test]), s)
+    m, s = timed(lambda: RandomForestRegressor(
+        n_estimators=200, max_features="sqrt", min_samples_leaf=2, n_jobs=-1, random_state=0).fit(X[train], y[train]))
+    add("Random forest: 2 of 8 features at each split", m.predict(X[test]), s)
     m, s = timed(lambda: fit_boosting(X[train], y[train], n_trees=300, learning_rate=0.1, max_depth=3))
     add("Our boosting, 300 trees of depth 3", predict_boosting(m, X[test]), s)
     m, s = timed(lambda: GradientBoostingRegressor(n_estimators=300, learning_rate=0.1, max_depth=3, random_state=0).fit(X[train], y[train]))

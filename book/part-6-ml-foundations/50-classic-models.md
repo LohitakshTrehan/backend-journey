@@ -15,7 +15,7 @@ For tables of numbers, the models that win are still trees: one tree is a readab
 
 ## The data, and a baseline first
 
-The lab's data is California housing: 20,640 block groups, the census's smallest areas, from the 1990 census, collected by Pace and Barry in 1997. Each row has 8 features: the median income (`MedInc`, in tens of thousands of dollars), the median house age, average rooms, bedrooms and occupants per household, the population, and the latitude and longitude. The target is the median house value, in hundreds of thousands of dollars. `fetch.py` downloads the same archive scikit-learn's `fetch_california_housing` uses, and checks its SHA-256 hash.
+The lab's data is California housing: 20,640 block groups, the smallest areas for which the census published sample data, from the 1990 census, collected by Pace and Barry in 1997. Each row has 8 features: the median income (`MedInc`, in tens of thousands of dollars), the median house age, average rooms, bedrooms and occupants per household, the population, and the latitude and longitude. The target is the median house value, in hundreds of thousands of dollars. `fetch.py` downloads the same archive scikit-learn's `fetch_california_housing` uses, and checks its SHA-256 hash.
 
 | Column | Min | Median | Max | Correlation with the value |
 | --- | --- | --- | --- | --- |
@@ -26,7 +26,7 @@ The lab's data is California housing: 20,640 block groups, the census's smallest
 | Latitude | 32.54 | 34.26 | 41.95 | -0.14 |
 | Value (target) | 0.15 | 1.80 | 5.00001 |  |
 
-Two oddities matter. Some averages are absurd, such as 1,243 people per household, from block groups with few households, so a feature's maximum can be far from its typical value. And 992 block groups, 4.8%, have a value of exactly 5.00001: every value of $500,001 or more was recorded as $500,001. That's a *censored* target, a ceiling, not a price, and no model trained on it will predict a house worth a million.
+Two oddities matter. Some averages are absurd, such as 1,243 people per household, from block groups with few households, so a feature's maximum can be far from its typical value. And 965 block groups, 4.7%, have a value of exactly 5.00001: every value of $500,001 or more was recorded as $500,001 (27 more sit at exactly 5.0). That's a *censored* target, a ceiling, not a price, and no model trained on it will predict a house worth a million.
 
 Before any model, measure the baselines. Predicting the training mean for every test row gives an RMSE of 1.129, and Chapter 48's linear regression gets 0.727. Anything more complex has to beat those, or it isn't worth its cost.
 
@@ -58,12 +58,12 @@ The depth-2 tree asked only about income, three times: it's the strongest single
 | 6 | 64 | 0.658 | 0.689 |
 | 8 | 244 | 0.567 | 0.648 |
 | 10 | 791 | 0.464 | 0.655 |
-| 15 | 5,679 | 0.211 | 0.712 |
-| No limit (depth 37) | 15,851 | 0.000 | 0.728 |
+| 15 | 5,662 | 0.211 | 0.712 |
+| No limit (depth 37) | 15,800 | 0.000 | 0.728 |
 
 Training error falls forever; test error falls until depth 8, then rises. With no limit, the tree gives almost every training row its own leaf and memorizes it exactly. That's Chapter 49's bias and variance again, in one knob. A depth limit, or a minimum number of rows per leaf, stops the memorizing.
 
-The lab's tree matches scikit-learn's on the tests' data to 10 decimal places. On the housing data, 2 of 20,640 predictions differ: scikit-learn stores features as 32-bit floats, so its thresholds sit a hair away from ours, and a row on the edge lands on the other side.
+The lab's tree matches scikit-learn's on the tests' data to 10 decimal places. On the housing data, the models experiment's depth-8 tree (`min_samples_leaf=5`) differs on 2 of 20,640 predictions: scikit-learn stores features as 32-bit floats, so its thresholds sit a hair away from ours, and a row on the edge lands on the other side. Round the features to 32 bits first, and none differ. Trees with one-row leaves differ more, 46 rows at depth 10: when two splits gain the same, scikit-learn keeps the first in a random order of the features, and ours the lower feature.
 
 ## Many trees: forests and boosting
 
@@ -72,7 +72,7 @@ One tree is unstable: change a few training rows and the top split can change, a
 | Model | How it works | Example | Pros | Cons |
 | --- | --- | --- | --- | --- |
 | One tree | Questions down to a leaf | The depth-2 tree above | Readable; fast; no scaling | High variance deep, high bias shallow |
-| Random forest | Many deep trees, each on a bootstrap sample of the rows (drawn with replacement) and a random subset of features at each split; predictions averaged | `RandomForestRegressor(n_estimators=200)` | Hard to get wrong; little tuning; trees train in parallel | Large to store; averaging can't fix a bias all trees share |
+| Random forest | Many deep trees, each on a bootstrap sample of the rows (drawn with replacement) and a random subset of features at each split; predictions averaged | `RandomForestRegressor(n_estimators=200, max_features="sqrt")` | Hard to get wrong; little tuning; trees train in parallel | Large to store; averaging can't fix a bias all trees share |
 | Gradient boosting | Shallow trees in sequence, each fit to what the sum so far misses | The lab's `fit_boosting`, `GradientBoostingRegressor` | Usually the most accurate on tables | Sequential; needs a learning rate and a stopping point; can overfit |
 | Histogram boosting | Boosting on features bucketed into at most 255 bins | `HistGradientBoostingRegressor`, LightGBM, XGBoost | Tens of times faster on large data; handles missing values | Bucketing loses a little precision |
 | Linear model | A weighted sum | Chapter 48's line | Fast; extrapolates; easy to explain | Misses interactions and curves unless you build them as features |
@@ -91,15 +91,16 @@ The models experiment ran each on the same random 80/20 split:
 | Model | Test RMSE | Test MAE | Test R squared | Fit seconds |
 | --- | --- | --- | --- | --- |
 | The training mean | 1.129 | 0.893 | 0.000 | 0.00 |
-| Linear regression | 0.727 | 0.529 | 0.585 | 0.02 |
-| Our tree, depth 8 | 0.644 | 0.445 | 0.674 | 0.23 |
-| Random forest, 200 trees | 0.502 | 0.325 | 0.802 | 5.48 |
-| Our boosting, 300 trees of depth 3 | 0.484 | 0.330 | 0.816 | 16.04 |
-| scikit-learn's `GradientBoostingRegressor`, the same | 0.484 | 0.330 | 0.816 | 12.71 |
-| `HistGradientBoostingRegressor`, defaults | 0.470 | 0.314 | 0.827 | 0.32 |
-| The same, up to 1,000 rounds with early stopping (172 used) | 0.458 | 0.304 | 0.835 | 0.41 |
+| Linear regression | 0.727 | 0.529 | 0.585 | 0.01 |
+| Our tree, depth 8 | 0.644 | 0.445 | 0.674 | 0.17 |
+| Bagging: 200 trees, every feature at every split | 0.502 | 0.325 | 0.802 | 5.22 |
+| Random forest: 200 trees, 2 of the 8 features at each split | 0.490 | 0.327 | 0.812 | 1.67 |
+| Our boosting, 300 trees of depth 3 | 0.484 | 0.330 | 0.816 | 15.42 |
+| scikit-learn's `GradientBoostingRegressor`, the same | 0.484 | 0.330 | 0.816 | 11.51 |
+| `HistGradientBoostingRegressor`, defaults | 0.470 | 0.314 | 0.827 | 0.47 |
+| The same, up to 1,000 rounds with early stopping (172 used) | 0.458 | 0.304 | 0.835 | 0.65 |
 
-The lab's boosting matched scikit-learn's to the last digit shown, and was only a little slower: both sort every feature at every node. The histogram version sorts nothing. It buckets each feature into at most 255 bins once, then counts per bin, which made it 40 to 50 times faster here. It was also more accurate, with different settings: it grows each tree leaf by leaf, splitting the most useful leaf next, up to 31 leaves, where ours grew 8 leaves level by level. Its `early_stopping` holds out 10% of the training rows and stops adding trees once their error stops falling: the boosting version of Chapter 49's validation set. On tables like this one, histogram boosting is the usual first choice; a 2022 study found tree ensembles still beat deep learning on most such tables (Go deeper).
+The trees used `min_samples_leaf=5`, the forests 2. scikit-learn's `RandomForestRegressor` considers every feature at every split unless told otherwise, which is plain bagging; `max_features="sqrt"` gives each split 2 of the 8, which scored better and fit three times faster. The lab's boosting matched scikit-learn's to the last digit shown, and was only a little slower: both sort every feature at every node. The histogram version sorts nothing. It buckets each feature into at most 255 bins once, then counts per bin, which made it 20 to 40 times faster here, over several runs. It was also more accurate, with different settings: it grows each tree leaf by leaf, splitting the most useful leaf next, up to 31 leaves, where ours grew 8 leaves level by level. Its `early_stopping` holds out 10% of the training rows and stops adding trees once their error stops falling: the boosting version of Chapter 49's validation set. With more than 10,000 training rows it's on by default, so the defaults row held out 10% too, and used all 100 rounds it was allowed; the second row raised the cap to 1,000. On tables like this one, histogram boosting is the usual first choice; a 2022 study found tree ensembles still beat deep learning on most such tables (Go deeper).
 
 ## Which features matter
 
@@ -113,14 +114,15 @@ A model that matters gets asked "why?" Two common answers disagree. *Impurity im
 | Longitude | 0.085 | 0.333 |
 | HouseAge | 0.053 | 0.069 |
 | AveRooms | 0.044 | 0.022 |
+| AveBedrms | 0.028 | 0.010 |
 | Population | 0.028 | 0.011 |
 | Noise (random) | 0.018 | -0.000 |
 
-Impurity importance gave the random column 0.018, about as much as Population: deep trees split on noise to fit training rows, and get credit for it. Permutation importance, on held-out rows, gave the noise nothing. It also ranked location far higher: shuffle latitude and the model loses 0.43 of R squared. Two traps remain in both kinds. Correlated features share the credit (in Hard problem 5, a near-copy of MedInc cuts its permutation importance from 0.80 to 0.13), and importance says what the model uses, not what causes prices.
+Impurity importance gave the random column 0.018, two thirds of what Population and AveBedrms got: deep trees split on noise to fit training rows, and get credit for it. Permutation importance, on held-out rows, gave the noise nothing. It also ranked location far higher: shuffle latitude and the model loses 0.43 of R squared. Two traps remain in both kinds. Correlated features share the credit (in Hard problem 5, a near-copy of MedInc cuts its permutation importance from about 0.8 to about 0.15), and importance says what the model uses, not what causes prices.
 
 ## A random split can still leak
 
-Neighboring block groups are alike. With a random split, almost every test row has neighbors in training, so the model can rely on location like a lookup table. Holding out whole areas, cells of half a degree of latitude by half a degree of longitude, tests what a model would do somewhere new:
+Neighboring block groups are alike. With a random split, almost every test row has neighbors in training, so the model can rely on location like a lookup table. Holding out whole areas, cells of half a degree of latitude by half a degree of longitude, tests what a model would do somewhere new. The geography experiment did both with `HistGradientBoostingRegressor` and its defaults:
 
 | Seed | Test set | Test RMSE | Test R squared |
 | --- | --- | --- | --- |
@@ -131,11 +133,11 @@ Neighboring block groups are alike. With a random split, almost every test row h
 | 2 | Random rows | 0.459 | 0.838 |
 | 2 | Whole areas held out | 0.493 | 0.770 |
 
-New areas were harder every time. This is Chapter 49's copies, in space: when rows are related, by user, by time or by place, split by the relation, or the test set flatters the model.
+New areas were harder every time. R squared also depends on how spread out each test set's prices are, so it can rise between seeds while the error does too. This is Chapter 49's copies, in space: when rows are related, by user, by time or by place, split by the relation, or the test set flatters the model.
 
 ## Clustering with k-means
 
-Everything so far learned from labels. *Clustering* finds groups without them. k-means picks k centers, assigns every row to its nearest center, moves each center to the mean of its rows, and repeats until no row changes center. It lowers the *inertia*, the total squared distance from rows to their centers, at every step, so it always stops, but only at a local minimum that depends on the start. *k-means++* starts well: the first center is a random row, and each next one is drawn with probability proportional to its squared distance from the nearest center so far, so the centers spread out. Running several starts and keeping the lowest inertia does the rest.
+Everything so far learned from labels: *supervised* learning. *Clustering* finds groups without them, which is *unsupervised* learning. k-means picks k centers, assigns every row to its nearest center, moves each center to the mean of its rows, and repeats until no row changes center. It lowers the *inertia*, the total squared distance from rows to their centers, at every step, so it always stops, but only at a local minimum that depends on the start. *k-means++* starts well: the first center is a random row, and each next one is drawn with probability proportional to its squared distance from the nearest center so far, so the centers spread out. Running several starts and keeping the lowest inertia does the rest.
 
 The clusters experiment ran it on each block group's latitude and longitude:
 
@@ -149,7 +151,7 @@ The clusters experiment ran it on each block group's latitude and longitude:
 | 8 | 6,044 | 6,047 |
 | 10 | 4,783 | 4,785 |
 
-Inertia always falls as k grows, so the lowest is no guide. The *elbow*, where adding a center stops paying much, is one; a number of groups a product can use is another. With 5, k-means found Los Angeles (8,973 block groups, centered at 34.02, -118.14), the Bay Area (6,765), San Diego (2,174), the Central Valley (1,716) and the north (1,012), with mean values of 2.31, 2.25, 1.78, 1.11 and 0.95, though it never saw a price. On all 8 features scaled to mean 0 and spread 1, the same algorithm put one block group in a cluster of its own, the one with 1,243 people per household: squared distance lets one outlier claim a center.
+The two agree up to k of 6. Above that, scikit-learn's k-means++ draws 2 + ln k candidates for each new center and keeps the one that lowers inertia most, so its starts, and sometimes its result, differ. Inertia always falls as k grows, so the lowest is no guide. The *elbow*, where adding a center stops paying much, is one; a number of groups a product can use is another. With 5, k-means found Los Angeles (8,973 block groups, centered at 34.02, -118.14), the Bay Area (6,765), San Diego (2,174), the Central Valley (1,716) and the north (1,012), with mean values of 2.31, 2.25, 1.78, 1.11 and 0.95, though it never saw a price. With k of 4 on all 8 features, scaled to mean 0 and spread 1, the same algorithm put one block group in a cluster of its own, the one with 1,243 people per household: squared distance lets one outlier claim a center.
 
 | Method | Example | Pros | Cons |
 | --- | --- | --- | --- |
@@ -160,9 +162,9 @@ Inertia always falls as k grows, so the lowest is no guide. The *elbow*, where a
 
 ## In production
 
-- **Trees serve fast, and big.** A prediction walks a few dozen nodes per tree, cheap enough for a request path, but 300 trees of 31 leaves is a file to version and load. Many teams export them to a portable format such as ONNX (Chapter 54's Hard problem).
+- **Trees serve fast, and big.** A prediction walks one path per tree, a handful of nodes, cheap enough for a request path, but 300 trees of 31 leaves is a file to version and load. Many teams export them to a portable format such as ONNX (Chapter 54's Hard problem).
 - **The same features, the same way.** "Average rooms per household" must be computed at serving time exactly as in training, from the same source and with the same handling of a household count of zero: training-serving skew again.
-- **Trees don't extrapolate.** A tree predicts the mean of some training leaf, so it can't predict above the highest value it saw: here, never above $500,001. A linear model extrapolates, often badly. Know which you have when inputs drift past the training range.
+- **Trees don't extrapolate.** A tree predicts the mean of some training leaf, so it can't predict above the highest value it saw: here, never above $500,001, and neither can a forest, which averages trees. Boosting adds trees' outputs, so it can overshoot a little, but it can't follow a trend past the data either. A linear model extrapolates, often badly. Know which you have when inputs drift past the training range.
 - **Watch the inputs.** Incomes rise every year, so a model trained on old data meets values it never saw, and its accuracy decays without any error. Monitor each feature's distribution against training, which Chapter 54 builds, and retrain on a schedule.
 - **Explanations.** A single tree is its own explanation. For a forest or boosted trees, permutation importance explains the model as a whole; per-prediction explanations, such as SHAP values, explain one decision, which regulated products often need.
 
@@ -266,9 +268,11 @@ Write `fit_tree` and `predict`:
 def fit_tree(X, y, max_depth=None, min_samples_leaf=1, n_classes=None, depth=0):
     """Grows a tree from these rows and returns its root Node.
 
-    Stop, and make a leaf, when depth has reached max_depth (None means no limit) or best_split
-    finds nothing. Otherwise split, and grow each side with depth + 1. Every node, leaf or not,
-    records leaf_value of its rows and their count.
+    Stop, and make a leaf, when depth has reached max_depth (None means no limit), when every row
+    has the same target, or when best_split finds nothing. (Rounding can give a split of equal
+    targets a tiny gain, such as 3e-14; scikit-learn makes a leaf there too.) Otherwise split, and
+    grow each side with depth + 1. Every node, leaf or not, records leaf_value of its rows and their
+    count.
     """
     raise NotImplementedError("fit_tree: not written yet (Step 3)")
 ```
@@ -400,7 +404,7 @@ The tree kept splitting until nearly every training row had its own leaf, so it 
 
 <details><summary>Answer</summary>
 
-A forest averages many deep trees, each trained on a bootstrap sample and random features, so their separate overfitting largely cancels: it lowers variance. Boosting adds shallow, high-bias trees in sequence, each fitting what the sum still misses: it lowers bias, and needs a learning rate and early stopping to keep from overfitting in turn. That's why forests are hard to get wrong, and boosting usually scores best once tuned.
+A forest averages many deep trees, each trained on a bootstrap sample and, with `max_features`, random features, so their separate overfitting largely cancels: it lowers variance. Boosting adds shallow, high-bias trees in sequence, each fitting what the sum still misses: it lowers bias, and needs a learning rate and early stopping to keep from overfitting in turn. That's why forests are hard to get wrong, and boosting usually scores best once tuned.
 
 </details>
 
@@ -426,11 +430,11 @@ The one that matches how the model will be used. If it will price homes in the s
 
 <details><summary>Answer</summary>
 
-Bagging alone helps most: in the sandbox, with `min_samples_leaf=2` and no depth limit, one tree on a bootstrap sample scored 0.732, ten averaged 0.534, and thirty 0.516, against 0.502 for scikit-learn's 200 trees. Random feature subsets make the trees disagree more, so averaging cancels more; they matter most when one feature, like income here, would otherwise top every tree. A pure-Python tree takes about 3 seconds each on this data, which is why libraries grow trees in compiled code, in parallel.
+Bagging alone helps most: in the sandbox, with `min_samples_leaf=2` and no depth limit, one tree on a bootstrap sample scored 0.732, ten averaged 0.534, and thirty 0.516, against 0.502 for scikit-learn's 200 trees on every feature, and 0.490 with 2 of 8 features at each split. Random feature subsets make the trees disagree more, so averaging cancels more; they matter most when one feature, like income here, would otherwise top every tree. A pure-Python tree takes about 3 seconds each on this data, which is why libraries grow trees in compiled code, in parallel.
 
 </details>
 
-**2. Kaggle: House Prices.** Kaggle's [House Prices - Advanced Regression Techniques](https://www.kaggle.com/competitions/house-prices-advanced-regression-techniques) has 79 features per house, many of them categories and many missing. It needs a free Kaggle account to download. Read its evaluation page for the metric, then train `HistGradientBoostingRegressor` with its categorical support and early stopping, using cross-validation to choose the learning rate and number of leaves, and submit. Done when your write-up compares your cross-validated score with your leaderboard score, and lists the five features your permutation importance ranks highest.
+**2. Kaggle: House Prices.** Kaggle's [House Prices - Advanced Regression Techniques](https://www.kaggle.com/competitions/house-prices-advanced-regression-techniques) has 79 features per house, many of them categories and many missing. It needs a free Kaggle account, and the competition's rules accepted, to download. `HistGradientBoostingRegressor`'s categorical support reads pandas' category columns, so `uv add pandas` first. Read its evaluation page for the metric, then train `HistGradientBoostingRegressor` with its categorical support and early stopping, using cross-validation to choose the learning rate and number of leaves, and submit. Done when your write-up compares your cross-validated score with your leaderboard score, and lists the five features your permutation importance ranks highest.
 
 **3. Histogram splits.** Make your boosting fast: bucket each feature into at most 255 bins by its training quantiles, once; then in `best_split`, count each bin's rows and sum of residuals with `np.bincount`, and take running sums over bins instead of sorted rows. Done when 300 trees train at least 10 times faster than your exact version, with test RMSE within 0.01 of it.
 
@@ -452,7 +456,7 @@ Validation error falls quickly, flattens, then creeps up as later trees fit nois
 
 <details><summary>Answer</summary>
 
-The copy steals credit. In the sandbox, `MedInc`'s permutation importance fell from 0.804 alone to 0.129, with the copy at 0.29: shuffling one copy hurts little, because the model leans on the other. Impurity importance split too, 0.20 and 0.33. Shuffle correlated features together, as a group, and report the group's importance; or drop all but one before reading importances.
+The copy steals credit. In the sandbox, `MedInc`'s permutation importance fell from about 0.80 alone to 0.13 to 0.16, with the copy at 0.25 to 0.29: shuffling one copy hurts little, because the model leans on the other. Impurity importance split too, to about 0.2 and 0.3. The exact numbers move with the noise in the copy and the seeds. Shuffle correlated features together, as a group, and report the group's importance; or drop all but one before reading importances.
 
 </details>
 

@@ -8,7 +8,7 @@ A neural network is layers of weighted sums with a bend between them, and traini
 | --- | --- |
 | A computed value in a reactive framework, which knows the values it was derived from | A node in the computation graph, which remembers its inputs and the operation that combined them |
 | A bundler ordering modules so each comes after what it imports | A topological sort: every value after the values it was computed from |
-| An event bubbling from its target up through every ancestor | A gradient flowing from the loss back through every value that led to it |
+| An event bubbling from its target up through every ancestor | A gradient flowing from the loss back through every value that led to it, adding up where paths meet |
 | A CSS transform chain, `scale()` then `rotate()` then `translate()` | Layers composed: each one's output is the next one's input |
 | A `Float32Array` of an image's pixels | A tensor: a batch of 8-by-8 digits is an array of shape (32, 64) |
 | A benchmark against a trusted library | Every gradient checked against PyTorch's |
@@ -23,8 +23,8 @@ The activation is what makes depth worth anything. Two linear layers in a row ar
 | --- | --- | --- | --- |
 | ReLU | `max(0, x)` | Cheap; its slope is 1 wherever it's active, so gradients pass through deep networks; the default | A neuron whose input is always negative never learns again (a "dead" ReLU) |
 | tanh | `tanh(x)`, from -1 to 1 | Smooth; centered on 0 | Flat at both ends, where its slope is near 0, so gradients fade |
-| Sigmoid | `1 / (1 + exp(-x))`, from 0 to 1 | A probability; Chapter 49's last step | As tanh, and not centered on 0; rarely used inside networks |
-| GELU | `x` times the chance a standard normal is below `x` | Smooth ReLU; what transformers such as Gemma use | A little more arithmetic |
+| Sigmoid | `1 / (1 + exp(-x))`, from 0 to 1 | A probability; Chapter 49's last step | As tanh, and not centered on 0; rare between layers, though common as a gate (LSTMs, SiLU) |
+| GELU | `x` times the chance a standard normal is below `x` | Smooth ReLU; what transformers use, Gemma in a gated form (GeGLU) | A little more arithmetic |
 
 ## The chain rule as a graph
 
@@ -42,10 +42,10 @@ A `Value` per number is far too slow for a network. The scalars experiment pushe
 
 | Engine | Work | Nodes in the graph | Seconds |
 | --- | --- | --- | --- |
-| `Value`, one per number | 1 image, forward and backward | 7,289 | 0.19 |
-| `Tensor`, one per array | 32 images, forward and backward | 11 | 0.00016 |
+| `Value`, one per number | 1 image, forward and backward | 7,289 | 0.11 to 0.20 |
+| `Tensor`, one per array | 32 images, forward and backward | 11 | 0.00016 to 0.00029 |
 
-That's about 38,000 times slower per image as numbers. The lab's `Tensor` keeps the same graph, with one node per array operation, and lets NumPy do the arithmetic. Each operation's backward rule becomes a matrix rule:
+That's 20,000 to 38,000 times slower per image as numbers, over five runs. The lab's `Tensor` keeps the same graph, with one node per array operation, and lets NumPy do the arithmetic. Each operation's backward rule becomes a matrix rule:
 
 ```python
 out = A @ B          # (n, d) @ (d, k) gives (n, k)
@@ -57,7 +57,7 @@ Each gradient has the shape of its input, which is the easiest way to remember w
 
 ## Training a network
 
-The lab's `MLP` stacks `Linear` layers with ReLU between them, and `train` is Chapter 48's loop: shuffle each epoch, cut mini-batches, zero the gradients, compute the loss, call `backward()`, and step every weight against its gradient. The data is scikit-learn's handwritten digits, 1,797 images of 8 by 8 pixels, bundled with the library: 1,400 to train, 397 to test.
+The lab's `MLP` stacks `Linear` layers with ReLU between them, and `train` is Chapter 48's loop: shuffle each epoch, cut mini-batches, zero the gradients, compute the loss, call `backward()`, and step every weight against its gradient. The data is scikit-learn's handwritten digits, 1,797 images of 8 by 8 pixels from 0 to 16, bundled with the library: 1,400 to train, 397 to test. The lab divides every pixel by 16, so inputs run from 0 to 1.
 
 The train experiment ran a 64-64-10 network with the lab's engine and with a PyTorch copy that started from the same weights and saw the same batches:
 
@@ -69,7 +69,7 @@ The train experiment ran a 64-64-10 network with the lab's engine and with a PyT
 | 10 | 0.1723 | 0.1723 | 0.966 | 0.972 | 0.972 |
 | 20 | 0.1022 | 0.1022 | 0.982 | 0.972 | 0.972 |
 
-The two agreed to every digit shown, because they compute the same thing. On this tiny network, the lab's engine took 0.27 seconds for 20 epochs and PyTorch 2.50 on the CPU: each PyTorch operation carries a fixed overhead, which a few small matrices can't hide. On a network a thousand times larger, or on a GPU, PyTorch's tuned kernels win by far more than that.
+The two agreed to every digit shown, because they compute the same thing. On this tiny network, the lab's engine took 0.22 to 0.30 seconds for 20 epochs, and PyTorch 0.7 to 1.1 on the sandbox's 4 cores, or 0.38 on one thread. Each PyTorch operation carries a fixed overhead, which a few small matrices can't hide, and its threads cost more than they save. (The timing leaves out PyTorch's first optimizer, which takes about 1.4 seconds to load its compiler.) On a network a thousand times larger, or on a GPU, PyTorch's tuned kernels win by far more than that.
 
 | Tool | Example | Pros | Cons |
 | --- | --- | --- | --- |
@@ -88,7 +88,7 @@ Where training starts matters as much as how it steps. The init experiment train
 | Tiny: spread 0.01 | 2.303 | 2.298 | 0.249 |
 | He: spread `sqrt(2 / inputs)` | 1.633 | 0.068 | 0.975 |
 
-All zeros never learned: every hidden neuron computes the same thing, so every one gets the same gradient, and with ReLU at 0 that gradient is 0. They stay identical forever, so random starts are needed to break the symmetry. Tiny weights broke it but crawled: each layer shrinks the signal, so little reaches the output and little gradient comes back. *He initialization* draws each layer's weights with spread `sqrt(2 / inputs)`, which keeps a ReLU layer's outputs about as large as its inputs; *Xavier initialization*, `sqrt(1 / inputs)` or a close variant, does the same for tanh.
+All zeros never learned: every hidden neuron computes the same thing, so every one gets the same gradient, and with ReLU at 0 that gradient is 0. They stay identical forever, so random starts are needed to break the symmetry. Tiny weights broke it but crawled: each layer shrinks the signal, so little reaches the output and little gradient comes back. *He initialization* draws each layer's weights with spread `sqrt(2 / inputs)`, which keeps a ReLU layer's outputs about as large as its inputs; *Xavier* (Glorot) *initialization*, `sqrt(2 / (inputs + outputs))`, does the same for tanh, as does LeCun's `sqrt(1 / inputs)`, which the depth table uses.
 
 The depth experiment measured why, on a 10-layer network before any training:
 
@@ -101,7 +101,7 @@ The depth experiment measured why, on a 10-layer network before any training:
 
 With a fixed small spread, the outputs shrank a thousandfold or more by layer 9, and the gradient reaching layer 1 was 1,600 to 30,000 times smaller than at layer 9: the *vanishing gradient*, which makes early layers learn last, or never. Scaled starts kept both steady. Very deep networks add more help: normalization layers that rescale each layer's outputs, and *residual connections*, which add a layer's input to its output so the gradient has a path around it. Chapter 53's transformer uses both.
 
-The learning rate still has Chapter 48's edge:
+The learning rate still has Chapter 48's edge. The rates experiment trained a 64-64-10 network for 15 epochs at each rate:
 
 | Learning rate | Loss, epoch 1 | Loss, epoch 15 | Test accuracy |
 | --- | --- | --- | --- |
@@ -112,11 +112,11 @@ The learning rate still has Chapter 48's edge:
 | 2.0 | 2.590 | 2.320 | 0.093 |
 | 5.0 | 5.018 | 2.352 | 0.096 |
 
-Too small crawls; too large lands at chance, 10% for ten digits. The big steps killed the ReLUs: after training at 2.0, one of the 64 hidden units still fired on any test image, and at 5.0, none, so no gradient could reach the first layer again.
+Too small crawls; too large lands at chance, 10% for ten digits. The big steps killed the ReLUs: after training at 2.0, no hidden unit fired on any training image (one of the 64 fired on a few test images), and at 5.0 none fired at all, so no gradient could reach the first layer again.
 
 ## In production
 
-- **Numbers have fewer digits.** The lab uses float64 so its gradients match PyTorch's to 12 places. Real training uses float32, and often bfloat16 for speed and memory, which can overflow or round small updates away; mixed precision keeps a float32 copy of the weights and scales the loss to avoid it. A loss of `nan` is the usual symptom, so training jobs check for it every step, as Chapter 48's `Diverged` did.
+- **Numbers have fewer digits.** The lab uses float64 so its gradients match PyTorch's to 12 places. Real training uses float32, and often 16-bit floats for speed and memory. The bfloat16 format keeps float32's range but only 2 or 3 significant digits, so small updates round away: mixed precision keeps a float32 copy of the weights. The float16 format keeps more digits but a small range, so tiny gradients become 0: training scales the loss up to keep them. A loss of `nan` is the usual symptom, so training jobs check for it every step, as Chapter 48's `Diverged` did.
 - **Runs aren't exactly repeatable on GPUs.** Some GPU operations add in a different order each time, so the same seed gives slightly different weights. Record seeds and versions anyway, and judge changes by more than one run.
 - **Checkpoints.** Save the weights, the optimizer's state and the data position every so often, so a crash or a preempted machine costs minutes, not days.
 - **Serving.** A trained MLP is a few matrix products. Export it to a portable format (ONNX), or ship the weights as JSON and run the forward pass anywhere, including the browser (Hard problem 5); Chapter 54 serves one from a small Python service, and from Node as a Hard problem.
@@ -191,13 +191,14 @@ Write the seven methods in `scalar.py`. Two set the pattern:
 uv run pytest test_scalar.py
 ```
 
-The tests compute the same expressions with your `Value` and with PyTorch, in 64-bit floats, and compare every gradient.
+The tests check your gradients against values worked out by hand and against PyTorch's, in 64-bit floats.
 
 <details><summary>Hint 1: one operation</summary>
 
-Each operation makes the output, then defines a small function that knows how to send the output's gradient back, and stores it on the output:
+Each operation wraps a plain number in a `Value` (so `2 * x` works), makes the output, then defines a small function that knows how to send the output's gradient back, and stores it on the output:
 
 ```python
+other = other if isinstance(other, Value) else Value(other)
 out = Value(self.data * other.data, (self, other), "*")
 
 def _backward():
@@ -308,7 +309,7 @@ They take about 10 seconds in the sandbox and print this chapter's tables. Expec
 ## Break it
 
 1. **Overwrite instead of add.** In `Value.__mul__`, write `self.grad = other.data * out.grad` (and the same for `other`). Two tests fail: `d(a * a)/da = 2a = 6, got 3.0: add to grad with +=, don't overwrite it`, and `y = -20.0, dy/dx = 32.0; PyTorch says -20.0, 46.0`.
-2. **Recurse.** Build the topological order with a recursive function that visits each input, then appends the value. Every scalar test passes but one: `RecursionError: maximum recursion depth exceeded`, on a chain of 5,000 additions. Python stops at 1,000 nested calls, and a long training graph is far deeper than any test.
+2. **Recurse.** Build the topological order with a recursive function that visits each input, then appends the value. Every scalar test passes but one: `RecursionError: maximum recursion depth exceeded`, on a chain of 5,000 additions. Python stops at 1,000 nested calls, and graphs built in loops, such as a long sum or a sequence model unrolled over its steps, pass that easily.
 3. **Forget broadcasting.** In `Tensor.__add__`, add `out.grad` to each input's gradient directly, without `unbroadcast`. The test fails inside NumPy: `ValueError: non-broadcastable output operand with shape (5,1) doesn't match the broadcast shape (5,3)`. A bias's gradient must be summed over the batch.
 4. **Start from zeros.** Run `uv run python experiments.py init`. The network that starts with every weight at 0 ends at loss 2.303 and 9.3% test accuracy: the loss of guessing, and a guess's accuracy. No error is raised: a symmetric start fails silently.
 
@@ -346,17 +347,17 @@ Every hidden neuron starts identical, so they all compute the same output and re
 
 </details>
 
-**5. On this network, the lab's engine trained ten times faster than PyTorch. Should you write your own engine for production?**
+**5. On this network, the lab's engine trained about three times faster than PyTorch. Should you write your own engine for production?**
 
 <details><summary>Answer</summary>
 
-No. The gap is fixed overhead per operation, which dominates when the matrices are tiny; on real models PyTorch's kernels, GPU support, optimizers, mixed precision and tooling win by orders of magnitude, and they're tested by far more people. Writing the engine is for understanding: once you have, `loss.backward()` is no longer magic, and you can debug it when it goes wrong.
+No. The gap is fixed overhead per operation, and threads that don't pay for themselves, which dominate when the matrices are tiny; on real models PyTorch's kernels, GPU support, optimizers, mixed precision and tooling win by orders of magnitude, and they're tested by far more people. Writing the engine is for understanding: once you have, `loss.backward()` is no longer magic, and you can debug it when it goes wrong.
 
 </details>
 
 ## Hard problems
 
-**1. Adam.** Add Adam to `nn.py`: running averages of each weight's gradient (rate 0.9) and squared gradient (0.999), corrected for starting at 0, and a step of `lr * m / (sqrt(v) + 1e-8)`. Done when your table shows, for SGD and for Adam at two learning rates, the first epoch reaching 95% test accuracy and the final accuracy after 15.
+**1. Adam.** Add Adam to `nn.py`: running averages of each weight's gradient (rate 0.9) and squared gradient (0.999), corrected for starting at 0, and a step of `lr * m / (sqrt(v) + 1e-8)`. Train each from the same starting weights with one rng (seed 0) across 15 epochs, and measure test accuracy after each epoch. Done when your table shows, for SGD and for Adam at two learning rates, the first epoch reaching 95% test accuracy and the final accuracy.
 
 <details><summary>Answer</summary>
 
@@ -370,7 +371,7 @@ Adam scales each weight's step by its own gradient history, so weights with smal
 
 <details><summary>Answer</summary>
 
-Built from pieces, the backward pass runs through `exp`, `sum` and `log` separately, and is slower and uses more memory for the intermediate arrays. Subtracting the row's maximum keeps the forward pass finite; treat the maximum as a constant, with no gradient, since shifting every logit equally changes nothing. Without the shift, `exp(1000)` is infinite and the loss is `nan`. The fused version computes `(softmax - one_hot) / n` directly, which is why frameworks provide it.
+Built from pieces, the backward pass runs through `exp`, `sum` and `log` separately, and is slower and uses more memory for the intermediate arrays. Subtracting the row's maximum keeps the forward pass finite; treat the maximum as a constant, with no gradient, since shifting every logit equally changes nothing. Without the shift, `exp(1000)` is infinite: the loss is `inf`, and the softmax, infinity over infinity, is `nan`, so every gradient is too. The fused version computes `(softmax - one_hot) / n` directly, which is why frameworks provide it.
 
 </details>
 
@@ -394,11 +395,11 @@ Every framework does this, generated from each operation's local rule, which is 
 
 </details>
 
-**5. Your network in the browser.** Export your trained 64-32-10 network's weights as JSON, and write its forward pass in JavaScript: two matrix products, a ReLU and an argmax. Add an 8-by-8 canvas to draw on, scaled to the dataset's 0-to-16 pixel values. Done when the browser's predictions match Python's on every test image, and your write-up says how big the model file is.
+**5. Your network in the browser.** Train a 64-32-10 network with your engine, `MLP([64, 32, 10])`, export its weights as JSON, and write its forward pass in JavaScript: two matrix products, a ReLU and an argmax. Add an 8-by-8 canvas to draw on, with each pixel from 0 to 16, then divided by 16 as in training. Done when the browser picks the same digit as Python on every test image, and your write-up says how big the model file is.
 
 <details><summary>Answer</summary>
 
-The forward pass is about 20 lines of JavaScript, and a 64-32-10 network has 64 × 32 + 32 + 32 × 10 + 10 = 2,410 weights, about 50 KB as JSON: smaller than many images. JavaScript's numbers are float64, like NumPy's, so the predictions match exactly. Drawn digits look different from the dataset's scanned ones (thickness, centering), so expect worse accuracy on your drawings: a small taste of the training-serving skew Chapter 54 monitors.
+The forward pass is about 20 lines of JavaScript, and a 64-32-10 network has 64 × 32 + 32 + 32 × 10 + 10 = 2,410 weights, about 50 KB as JSON: smaller than many images. JavaScript's numbers are float64, like NumPy's, so the scores agree to the last few bits (the two add in different orders) and the chosen digits match. Forget the division by 16, and they won't: Chapter 48's training-serving skew in one line. Drawn digits look different from the dataset's scanned ones (thickness, centering), so expect worse accuracy on your drawings: a small taste of the training-serving skew Chapter 54 monitors.
 
 </details>
 

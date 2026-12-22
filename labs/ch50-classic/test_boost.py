@@ -30,3 +30,6 @@ def test_each_tree_fits_what_is_left():
     for tree in model.trees[:3]:
         F = F + 0.5 * predict(tree, X)
     assert np.isclose(model.losses[3], np.mean((y - F) ** 2)), "losses[t] is the error after t trees"
+    default = fit_boosting(X, y, n_trees=3, max_depth=1)
+    explicit = fit_boosting(X, y, n_trees=3, learning_rate=0.1, max_depth=1)
+    assert np.allclose(predict_boosting(default, X), predict_boosting(explicit, X)), "learning_rate defaults to 0.1"
