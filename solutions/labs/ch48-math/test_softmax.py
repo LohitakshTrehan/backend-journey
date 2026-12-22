@@ -32,6 +32,8 @@ def test_logsumexp_never_overflows():
     assert logsumexp(rows, keepdims=True).shape == (3, 1), "keepdims keeps the axis, length 1"
     cols = logsumexp(np.array([[0.0, 5.0], [0.0, 5.0]]), axis=0)
     assert np.allclose(cols, [math.log(2), 5 + math.log(2)]), "axis=0 works down the columns"
+    one = logsumexp(np.array([[0.0, 0.0]]))
+    assert one.shape == (1,), f"a batch of one row gives one value, shape (1,), not {one.shape}: drop only the summed axis"
 
 
 def test_softmax_matches_chapter_40_on_whole_rows():
@@ -50,6 +52,8 @@ def test_softmax_matches_chapter_40_on_whole_rows():
     with pytest.raises(ValueError):
         softmax(np.array([1.0, 2.0]), temperature=-1)
     assert np.allclose(softmax([1, 2]), [0.26894, 0.73106], atol=1e-5), "a list of ints works too"
+    cols = softmax(np.array([[1.0, 0.0], [3.0, 0.0]]), axis=0)
+    assert np.allclose(cols, [[0.11920, 0.5], [0.88080, 0.5]], atol=1e-5), "axis=0 normalizes each column"
 
 
 def test_log_softmax_is_exact_where_softmax_rounds_to_zero():
@@ -58,6 +62,8 @@ def test_log_softmax_is_exact_where_softmax_rounds_to_zero():
     assert np.allclose(out, [0.0, -1000.0])
     rows = log_softmax(np.array([[1.0, 2.0], [3.0, 3.0]]))
     assert np.allclose(rows, np.log([[0.26894142, 0.73105858], [0.5, 0.5]])), "row by row"
+    cols = log_softmax(np.array([[1.0, 0.0], [3.0, 0.0]]), axis=0)
+    assert np.allclose(cols, np.log([[0.11920292, 0.5], [0.88079708, 0.5]])), "axis=0 works down the columns"
 
 
 def test_cross_entropy_is_the_surprise_at_the_true_class():
@@ -70,6 +76,11 @@ def test_cross_entropy_is_the_surprise_at_the_true_class():
     assert np.isclose(cross_entropy(logits, np.array([0, 2])), expected), "the mean of -log p(true class)"
     worst = cross_entropy(np.array([[1000.0, 0.0]]), np.array([1]))
     assert np.isclose(worst, 1000.0), f"a confident wrong answer costs 1000, not inf or nan; got {worst}"
+    masked = cross_entropy(np.array([[0.0, -np.inf, 1.0]]), np.array([0]))
+    assert np.isclose(masked, math.log(1 + math.e)), (
+        f"a class switched off with -inf must not make the loss nan (got {masked}): pick the true class's "
+        "log_softmax with logp[np.arange(n), labels] instead of multiplying by a one-hot row (0 * -inf is nan)"
+    )
 
 
 def test_cross_entropy_grad_matches_the_numeric_one():
@@ -98,8 +109,8 @@ def test_softmax_loss_grad_follows_the_chain_rule():
 
 def test_fit_softmax_separates_three_clusters():
     X, y = make_blobs(100, [[0, 3], [3, -2], [-3, -2]], spread=1.0, seed=15)
-    W, b, losses = fit_softmax(X, y, k=3, lr=0.5, epochs=200)
-    assert len(losses) == 201, "one loss before each step, and one after the last"
+    W, b, losses = fit_softmax(X, y, k=3)
+    assert len(losses) == 201, "the defaults are lr=0.5 and epochs=200; " "one loss before each step, and one after the last"
     assert np.isclose(losses[0], math.log(3)), "from zeros, every class gets 1/3"
     assert all(a > c for a, c in zip(losses, losses[1:])), "the loss falls every step"
     assert accuracy(X, y, W, b) >= 0.95, f"accuracy {accuracy(X, y, W, b):.2f}"

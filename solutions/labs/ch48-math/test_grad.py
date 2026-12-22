@@ -29,9 +29,10 @@ def test_numeric_grad_works_element_by_element_on_any_shape():
     expected[1, 2] += M[0, 0]
     assert relative_error(g, expected) < 1e-8, f"wrong gradient for a 2-by-3 input:\n{g}"
 
-    g = numeric_grad(lambda v: v[0] * v[1], [1, 2])
-    assert relative_error(g, [2.0, 1.0]) < 1e-8, (
-        f"an integer input must be copied to floats first: x[i] + h rounds back to x[i] in an int array (got {g})"
+    g = numeric_grad(lambda v: v[0] * v[1] / 3, [3, 4])
+    assert g.dtype == float and relative_error(g, [4 / 3, 1.0]) < 1e-8, (
+        f"an integer input must be copied to floats first, and the gradient is a float array: "
+        f"x[i] + h rounds back to x[i] in an int array, and an int gradient drops 4/3's fraction (got {g!r})"
     )
 
 

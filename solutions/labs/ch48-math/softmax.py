@@ -42,8 +42,8 @@ def cross_entropy(logits, labels):
     """The mean, over rows, of -log(the probability the row gave its true class).
 
     logits has shape (n, k); labels holds n class numbers. Use log_softmax: a row whose true class
-    scored 1,000 below another has probability exp(-1000), which rounds to 0, so log(softmax) would
-    give inf; log_softmax gives 1000. Returns a float.
+    scored 1,000 below another has probability exp(-1000), which rounds to 0, so log(softmax) gives
+    -inf and the loss inf; log_softmax gives -1000, and the loss 1000. Returns a float.
     """
     n = len(labels)
     return float(-np.mean(log_softmax(logits)[np.arange(n), labels]))

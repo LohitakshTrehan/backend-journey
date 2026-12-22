@@ -114,8 +114,9 @@ def gradient_descent(X, y, lr, epochs, batch_size=None, seed=0):
 
     Make one rng = np.random.default_rng(seed) for the whole run. Each epoch, for each batch from
     batches(n, batch_size, rng), take one step: w -= lr * dw and b -= lr * db, with mse_grad on that
-    batch's rows. After each epoch, append mse on all the rows to losses. If that loss isn't finite,
-    or is more than a million times losses[0], raise Diverged(epoch, loss). Returns Fit(w, b, losses).
+    batch's rows. losses starts with mse on all the rows at w = 0, b = 0; after each epoch, counting
+    from 1, append mse on all the rows. If that loss isn't finite, or is more than a million times
+    losses[0], raise Diverged(epoch, loss). Returns Fit(w, b, losses).
     """
     n, d = X.shape
     w = np.zeros(d)
