@@ -59,6 +59,14 @@ def test_a_value_used_twice_gets_both_gradients():
         f"2X + 3(X + 1) with X = x * x has gradient 10x = 30, got {x.grad}: X reaches the output by two "
         "paths of different lengths, and must wait for both"
     )
+    x = Value(3.0)
+    c = x * x
+    (c + c * 2).backward()
+    assert x.grad == 18.0, (
+        f"c + 2c with c = x * x has gradient 6x = 18, got {x.grad}: c feeds the output directly and through "
+        "c * 2, so it must wait for c * 2. Mark a value seen when you visit it, not when you put it on the stack"
+    )
+    assert (5 - Value(2.0)).data == 3.0, "5 - v is 5 minus v, not v minus 5"
     v = Value(0.5)
     f = v.tanh() * v.exp() + v.tanh() + v.exp() + v.relu() * 3 + v**3 * v
     f.backward()

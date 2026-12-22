@@ -52,6 +52,10 @@ def test_a_value_at_the_threshold_goes_left():
     b = np.nextafter(a, 2.0)
     tree = fit_tree(np.array([[a], [b]]), np.array([0.0, 1.0]))
     assert predict(tree, np.array([[a], [b]])).tolist() == [0.0, 1.0], "two neighboring floats, split apart"
+    close = fit_tree(np.array([[0.0], [1.0]]), np.array([5.0, 5.00001]))
+    assert len(leaves(close)) == 2, "5.0 and 5.00001 are different targets: only targets exactly equal make a leaf"
+    root = fit_tree(X, np.array([1.0, 1.0, 5.0, 5.0]))
+    assert root.value == 3.0 and root.n == 4, "every node, leaf or not, records leaf_value of its rows and their count"
 
 
 @pytest.mark.parametrize("max_depth,min_leaf", [(1, 1), (3, 1), (5, 4), (None, 10)])

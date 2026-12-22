@@ -28,6 +28,10 @@ def test_layers_and_the_network():
     out = model(np.random.default_rng(2).standard_normal((10, 4)))
     assert out.shape == (10, 3) and (out.data < 0).any(), "no relu after the last layer: logits can be negative"
     assert len(model.parameters()) == 4
+    wide = Linear(400, 300, np.random.default_rng(3))
+    assert abs(wide.W.data.std() / np.sqrt(2 / 400) - 1) < 0.03 and not wide.b.data.any(), (
+        "He initialization: W's spread is sqrt(2 / n_in), and b starts at 0"
+    )
     rows = np.random.default_rng(2).standard_normal((10, 4))
     assert np.array_equal(model(Tensor(rows)).data, model(rows).data), "x may be a Tensor or an array"
 

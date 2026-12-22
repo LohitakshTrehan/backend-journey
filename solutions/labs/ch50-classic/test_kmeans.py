@@ -60,3 +60,9 @@ def test_an_empty_cluster_keeps_its_center():
     assert np.allclose(alone.centers.ravel(), [0.5, 10.0]), "a center with one row moves onto it"
     best = kmeans(make_blobs(n_samples=200, centers=3, random_state=11)[0], 3, seed=0, n_init=5)
     assert best.centers.shape == (3, 2)
+    X = make_blobs(n_samples=300, centers=8, cluster_std=2.0, random_state=12)[0]
+    rng = np.random.default_rng(0)
+    runs = [lloyd(X, kmeans_plus_plus(X, 5, rng)) for _ in range(5)]
+    assert np.isclose(kmeans(X, 5, seed=0, n_init=5).inertia, min(run.inertia for run in runs)), (
+        "kmeans keeps the run with the lowest inertia, from one rng shared by every run"
+    )

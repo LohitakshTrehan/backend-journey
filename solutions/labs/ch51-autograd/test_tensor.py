@@ -47,6 +47,7 @@ def test_operations_match_pytorch():
         ("a skip connection", skip, (X, V, V.T)),
         ("(x * x).sum() + x.sum()", lambda x: (x * x).sum() + x.sum(), (X,)),
         ("x.relu() * x", lambda x: (x.relu() * x).sum(), (X,)),
+        ("x.tanh() * x", lambda x: (x.tanh() * x).sum(), (X,)),
         ("b + x @ W, the bias on the left", lambda b, x, W: (b + x @ W).sum(), (b, A, W)),
         ("c * x, the column on the left", lambda c, x: (c * x).sum(), (c, X)),
         ("x + 1.0", lambda x: (x + 1.0).sum(), (X,)),
@@ -76,6 +77,13 @@ def test_a_tensor_used_twice_and_a_long_chain():
     assert np.array_equal(w.grad, [24.0, 48.0]), (
         f"3 * sum((2w) ** 2) has gradient 24w, got {w.grad}: order z once though it's used twice, and "
         "sum passes on the gradient it receives, not 1"
+    )
+    x = Tensor([1.0, 2.0])
+    c = x * x
+    (c + c * 2.0).sum().backward()
+    assert np.array_equal(x.grad, [6.0, 12.0]), (
+        f"c + 2c with c = x * x has gradient 6x, got {x.grad}: c feeds the output directly and through c * 2, "
+        "so it must wait for c * 2. Mark a tensor seen when you visit it, not when you put it on the stack"
     )
     r = Tensor([[-1.0, 0.0, 2.0]])
     r.relu().sum().backward()
