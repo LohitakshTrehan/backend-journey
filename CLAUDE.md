@@ -327,11 +327,12 @@ The owner found these in a list of free resources for building agents, and asked
 - **LangChain's RAG From Scratch**: its video playlist (https://www.youtube.com/playlist?list=PLfaIDFEXuae2LXbO1_PKyVJiQ23ZztA0x, oEmbed "RAG From Scratch") for Chapter 43's Go deeper. Its notebooks (https://github.com/langchain-ai/rag-from-scratch) were archived on 2026-12-14 and show no license: cite the videos.
 - **LangChain's Agents From Scratch** (https://github.com/langchain-ai/agents-from-scratch; MIT; archived 2026-12-17): an email assistant with human approval and memory, on LangGraph, with OpenAI and LangSmith keys. At most Chapter 47's Go deeper, labeled archived.
 
-## Pending for the owner (as of 2026-12-18)
+## Pending for the owner (as of 2026-12-22)
 
 - **Delete 16 old branches** (this connection can't): `claude/ai-after-part-4`, `claude/amazing-hypatia-3xok35`, `claude/blissful-noether-wez5jk`, `claude/busy-wright-fzx36u`, `claude/chapters-6-7`, `claude/docker-notes`, `claude/inspiring-bardeen-wu6bin`, `claude/lab-paths`, `claude/memory-update`, `claude/part2-prep`, `claude/project-brief`, `claude/sharp-cerf-43lo7j`, plus `claude/sleepy-galileo-fefm5u`, `claude/intelligent-franklin-4w9f2h` and `claude/loving-heisenberg-pzzkbl` (batches 5, 6 and 7, fully merged) once their sessions end, and `claude/optimistic-thompson-33296j` (batch 8 and batch 9's plan, fully merged) and `claude/beautiful-cori-yuav6j` (batch 9, fully merged) once their sessions end. Five are ancestors of `main`, so git calls them merged. The other seven, all from 2026-12-15, share no history with `main`, whose history starts at 0731632 on 2026-12-16, but their work (Chapters 6 and 7, Part V's place, the Docker notes, the sync script, the brief and ERRATA) is in it. Keep `main` and `reference-solutions`.
 - **Before 2027-01-04:** run Start here's Lab setup and Chapter 1's lab on the Mac. Nothing in the book has run on one.
 - **Each new session:** upload the DDIA first-edition PDF.
+- **Part V, when you reach it (early 2028):** nothing needs writing or fixing; what's left can only run on the Mac or with a Gemini key, as ERRATA's "Not yet verified" lists. On the Mac: Ollama and the models (Chapter 40), transformers.js and the re-ranker (43), and MLX's LoRA on the 4-bit Gemma 3 1B (45), each recording your own numbers. With a free AI Studio key: the first live Gemini calls (the adapter in 41, the embedder in 42, the judge in 44, the hosted fallback in 47). In Chrome: Gemini Nano (40 and 47). In a real MCP host such as Claude Desktop: Chapter 46's server. Your own work in the chapters: 20 to 30 eval questions and 30 to 50 labeled answers (44), your MLX fine-tune (45), and the real design doc, kept at work (47).
 
 ## Repo layout and sync
 
