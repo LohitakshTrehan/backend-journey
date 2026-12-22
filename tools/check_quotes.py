@@ -34,7 +34,7 @@ def check(chapter, path):
     return ok
 
 
-SOURCE = {'.mjs', '.js', '.go', '.sql', '.proto', '.sh', '.yaml', '.yml', '.conf', '.json', '.md', ''}
+SOURCE = {'.mjs', '.js', '.go', '.sql', '.proto', '.sh', '.yaml', '.yml', '.conf', '.json', '.md', '.py', '.toml', ''}
 
 
 def partial(chapter, paths):

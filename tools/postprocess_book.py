@@ -60,6 +60,7 @@ DIAGRAMS = {
     'LoRA learns the change to W': 'ch45-lora.png',
     'The agent asks until the model answers': 'ch46-agent-loop.png',
     'Each guard sits where its risk enters': 'ch47-answer-path.png',
+    'Past a learning rate of 2, every step lands farther from the bottom': 'ch48-learning-rate.png',
 }
 
 
@@ -99,6 +100,20 @@ def diagrams(text, dest):
         return m.group(0)
 
     return re.sub(r'^\*(?:Diagram|Chart): (.+)\*$', swap, text, flags=re.M)
+
+
+def widget_text(text):
+    """Drops the block of widget labels the export puts beside a diagram's placeholder (found
+    2026-12-22): every line of it but the last ends in a backslash. The labels are in the image."""
+    blocks = text.split('\n\n')
+    keep = []
+    for i, block in enumerate(blocks):
+        lines = block.split('\n')
+        near = any(re.match(r'^\*(?:Diagram|Chart): .+\*$', b) for b in blocks[max(0, i - 1):i + 2] if b is not block)
+        if near and len(lines) >= 2 and all(l.endswith('\\') for l in lines[:-1]) and not lines[0].startswith(('|', '`', '-', '<')):
+            continue
+        keep.append(block)
+    return '\n\n'.join(keep)
 
 
 # Plain-text tab names the export leaves behind -> relative links, by destination file name.
@@ -180,6 +195,11 @@ LINKS = {
             ('47 \u00b7 Shipping AI features', '47-shipping-ai-features.md'),
         ]
     ],
+    'part-6-ml-foundations/README.md': [
+        (f'| {name} |', f'| [{name}]({file}) |') for name, file in [
+            ('48 \u00b7 Just enough math for ML', '48-just-enough-math-for-ml.md'),
+        ]
+    ],
 }
 
 
@@ -193,7 +213,7 @@ def links(text, dest):
 
 def main(src, dest):
     dest = pathlib.Path(dest).resolve()
-    text = links(diagrams(toggles(pathlib.Path(src).read_text()), dest), dest)
+    text = links(diagrams(widget_text(toggles(pathlib.Path(src).read_text())), dest), dest)
     dest.write_text(text.rstrip('\n') + '\n')
 
 
