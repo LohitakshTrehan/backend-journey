@@ -9,7 +9,7 @@ My path from frontend engineer to owning features across the whole stack: backen
 
 ```
 book/            the book, one Markdown file per chapter, plus its diagrams
-labs/            standalone labs, one folder per chapter (Chapters 1, 2, 14, 16 to 25, 29 to 31, 33 to 35, 37, 39 and 40)
+labs/            standalone labs, one folder per chapter (Chapters 1, 2, 14, 16 to 25, 29 to 31, 33 to 35, 37, 39, 40 and 48 to 51)
 notes-app/       the app that grows from Chapter 3 on: Parts I and II, Chapter 15 (in Go) and Chapters 26 to 28, 32, 35, 36, 38 and 41 to 47
 starters/        files to add to notes-app when you reach Chapters 4 to 13, 15, 26 to 28, 32, 35, 36, 38 and 41 to 47
 notes/           your write-ups (ch01.md, ch02.md, ...) and your L6 work log
@@ -19,14 +19,14 @@ tools/           scripts that export the living book to book/ and check it (you 
 ## How to work a chapter
 
 1. Read the chapter in the book, with its **Read alongside** list.
-2. Do the lab in its folder. Run the tests until they pass: `node --test` in `labs/...`, `npm test` in `notes-app/`, or `go test ./...` in a Go lab.
+2. Do the lab in its folder. Run the tests until they pass: `node --test` in `labs/...`, `npm test` in `notes-app/`, `go test ./...` in a Go lab, or `uv run pytest` in a Python lab.
 3. Do the **Break it** steps and answer the **Check** questions.
 4. Write `notes/chNN.md`, and add an entry to `notes/work-log.md` for the **At work** task.
 5. Push to a branch named after the chapter (for example `ch03`) and open a pull request. Ask Claude to review it.
 
 ## Progress
 
-Chapters 1 to 47 are written: tick a chapter's box when you finish it. Chapters 48 to 60 (Parts VI and VII) come later; [Start here](book/00-start-here.md) lists them all.
+Chapters 1 to 51 are written: tick a chapter's box when you finish it. Chapters 52 to 60 (the rest of Part VI, and Part VII) come later; [Start here](book/00-start-here.md) lists them all.
 
 ## Part I progress
 
@@ -89,3 +89,10 @@ Chapters 1 to 47 are written: tick a chapter's box when you finish it. Chapters 
 - [ ] 45 · Prompting, RAG or fine-tuning? Five ways on the book's questions, and a LoRA fine-tune distilled from a bigger model
 - [ ] 46 · Tool use and agents: an agent loop with approval, an injection test, agent evals and an MCP server
 - [ ] 47 · Shipping AI features: redaction, grounding, fallbacks, a kill switch, spans, the browser, and the pitch
+
+## Part VI progress (optional)
+
+- [ ] 48 · Just enough math for ML: gradients by hand, least squares and gradient descent, softmax and cross-entropy
+- [ ] 49 · The ML workflow: a spam classifier from scratch, honest splits, precision and recall, and planted leaks
+- [ ] 50 · Classic models: a decision tree and gradient boosting from scratch, and k-means
+- [ ] 51 · Neural networks from scratch: an autograd engine, a network on digits, checked against PyTorch

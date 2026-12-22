@@ -51,7 +51,7 @@ The book has 60 chapters in seven parts. Part V, AI engineering, comes after Par
 **Tabs, in order:**
 
 1. Start here: this tab
-2. One tab per part, with its chapters nested under it. Written so far: [Part I · Behind the API](part-1-behind-the-api/README.md) (1 to 5), [Part II · Backend toolkit](part-2-backend-toolkit/README.md) (6 to 14), [Part III · How systems scale](part-3-how-systems-scale/README.md) (15 to 24), [Part IV · System design](part-4-system-design/README.md) (25 to 39) and [Part V · AI engineering](part-5-ai-engineering/README.md) (40 to 47).
+2. One tab per part, with its chapters nested under it. Written so far: [Part I · Behind the API](part-1-behind-the-api/README.md) (1 to 5), [Part II · Backend toolkit](part-2-backend-toolkit/README.md) (6 to 14), [Part III · How systems scale](part-3-how-systems-scale/README.md) (15 to 24) and [Part IV · System design](part-4-system-design/README.md) (25 to 39). Also written: [Part V · AI engineering](part-5-ai-engineering/README.md) (40 to 47) and [Part VI · ML foundations](part-6-ml-foundations/README.md) (48 to 51).
 
 | # | Part | Chapter | Lab | Read alongside | Status |
 | --- | --- | --- | --- | --- | --- |
@@ -102,10 +102,10 @@ The book has 60 chapters in seven parts. Part V, AI engineering, comes after Par
 | 45 | V | Prompting, RAG or fine-tuning? | Compare a prompt, a long prompt, RAG and a LoRA fine-tune on two tasks: answering from the book, and turning a note into JSON | DDIA ch. 12, page 490-494; AlgoMaster AI Engineering: What is RAG?, Anatomy of an Effective Prompt | Not started |
 | 46 | V | Tool use and agents | An agent that calls your notes API, and an MCP server for the same tools | DDIA ch. 7, page 242-246, ch. 12, page 516-520; AlgoMaster AI Engineering: What are AI Agents?, What is MCP? | Not started |
 | 47 | V | Shipping AI features | Guardrails, grounding, fallbacks, a staged rollout and streaming UX; pitch one for your product | DDIA ch. 12, page 536-543; AlgoMaster AI Engineering: Structured Output from LLMs, Defending Against Prompt Injection | Not started |
-| 48 | VI, optional | Just enough math for ML | Gradient descent fitting a line, in NumPy | 3Blue1Brown, Essence of Linear Algebra; AlgoMaster ML: Mathematical Foundations | Not started |
-| 49 | VI, optional | The ML workflow: data, features and evaluation | A spam classifier in scikit-learn, judged by precision and recall | [Google ML Crash Course](https://developers.google.com/machine-learning/crash-course); AlgoMaster ML: Core ML Concepts | Not started |
-| 50 | VI, optional | Classic models: regression, trees and boosting | House prices with gradient boosting; clustering with k-means | AlgoMaster ML: Supervised Learning, Unsupervised Learning | Not started |
-| 51 | VI, optional | Neural networks from scratch | Build a tiny autograd engine and train a small network with it | Andrej Karpathy, Neural Networks: Zero to Hero; AlgoMaster Deep Learning: Foundations | Not started |
+| 48 | VI, optional | Just enough math for ML | Gradients by hand, checked numerically; least squares in closed form and by batch, mini-batch and stochastic gradient descent; softmax and cross-entropy, in NumPy | 3Blue1Brown, Essence of Linear Algebra; AlgoMaster Python: NumPy Basics; AlgoMaster animations: Gradient Descent | Not started |
+| 49 | VI, optional | The ML workflow: data, features and evaluation | A spam classifier: TF-IDF and logistic regression from scratch, then scikit-learn, judged by precision and recall, with planted leaks to find | [Google ML Crash Course](https://developers.google.com/machine-learning/crash-course); AlgoMaster ML System Design: Offline Model Evaluation and Data Leakage, ML Metrics | Not started |
+| 50 | VI, optional | Classic models: regression, trees and boosting | A decision tree and gradient boosting from scratch on California house prices, against scikit-learn; k-means from scratch | Google's Decision Forests course; AlgoMaster ML System Design: Common ML Algorithms and When to Use Each, Ensembles | Not started |
+| 51 | VI, optional | Neural networks from scratch | An autograd engine on numbers, then on arrays; a small network trained on handwritten digits, checked against PyTorch | Andrej Karpathy, Neural Networks: Zero to Hero; AlgoMaster animations: Neural Network, Backpropagation | Not started |
 | 52 | VI, optional | Deep learning with PyTorch | An image classifier with a CNN, data augmentation and a learning-rate schedule | AlgoMaster Deep Learning: Optimization & Training, Practical Deep Learning | Not started |
 | 53 | VI, optional | Transformers from the inside | Train a tiny character-level transformer | AlgoMaster Deep Learning: Deep Architectures | Not started |
 | 54 | VI, optional | Ranking, recommendations and ML in production | A movie recommender with serving and drift monitoring | [Rules of ML](https://developers.google.com/machine-learning/guides/rules-of-ml); AlgoMaster ML: ML Engineering & Tools | Not started |
@@ -135,7 +135,7 @@ Labs run on a personal laptop under a personal GitHub account, not on a corp mac
 
 On Linux, use your package manager's packages of the same names.
 
-**The labs repo** is [LohitakshTrehan/backend-journey](https://github.com/LohitakshTrehan/backend-journey). Every starter file and test in the labs is already there: `labs/` for the standalone labs (Chapters 1, 2, 14, 16 to 25, 29 to 31, 33 to 35, 37, 39 and 40), `notes-app/` from Chapter 3 on, and `starters/` for the files each later chapter adds. The book itself is in `book/` as Markdown. Work each chapter on its own branch, write `notes/chNN.md`, then push and open a pull request. Claude pulls it, runs the tests and reviews your code.
+**The labs repo** is [LohitakshTrehan/backend-journey](https://github.com/LohitakshTrehan/backend-journey). Every starter file and test in the labs is already there: `labs/` for the standalone labs (Chapters 1, 2, 14, 16 to 25, 29 to 31, 33 to 35, 37, 39, 40 and 48 to 51), `notes-app/` from Chapter 3 on, and `starters/` for the files each later chapter adds. The book itself is in `book/` as Markdown. Work each chapter on its own branch, write `notes/chNN.md`, then push and open a pull request. Claude pulls it, runs the tests and reviews your code.
 
 ## Companions
 

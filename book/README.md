@@ -59,7 +59,12 @@ This folder is a Markdown snapshot of the living book at https://claude.ai/artif
   45. [Prompting, RAG or fine-tuning?](part-5-ai-engineering/45-prompting-rag-or-fine-tuning.md)
   46. [Tool use and agents](part-5-ai-engineering/46-tool-use-and-agents.md)
   47. [Shipping AI features](part-5-ai-engineering/47-shipping-ai-features.md)
+- [Part VI · ML foundations](part-6-ml-foundations/README.md) (optional)
+  48. [Just enough math for ML: gradients, least squares and softmax](part-6-ml-foundations/48-just-enough-math-for-ml.md)
+  49. [The ML workflow: data, features and evaluation](part-6-ml-foundations/49-the-ml-workflow.md)
+  50. [Classic models: regression, trees and boosting](part-6-ml-foundations/50-classic-models.md)
+  51. [Neural networks from scratch](part-6-ml-foundations/51-neural-networks-from-scratch.md)
 
-Chapters 48 to 60 are not written yet. [Start here](00-start-here.md) lists them all.
+Chapters 52 to 60 are not written yet. [Start here](00-start-here.md) lists them all.
 
 Known gaps and corrections: [ERRATA.md](ERRATA.md).
