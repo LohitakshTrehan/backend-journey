@@ -1,0 +1,72 @@
+# Part VII's reference solutions on real ARM (arm64 Linux), as the owner's M1 is ARM.
+# x86 never reorders two loads or two stores; ARM may, so code with a missing barrier can pass
+# on an x86 laptop and fail on a Mac. This runs each Part VII lab's reference tests many times,
+# and, where a lab has an arm-mutants.py, the wrong implementations that drop a barrier or a
+# lock, reporting which the tests catch. Runs on a push here that touches a Part VII lab, or
+# from the Actions tab ("Run workflow").
+name: Part VII on ARM
+
+on:
+  push:
+    branches: [reference-solutions]
+    paths:
+      - 'solutions/labs/ch55-*/**'
+      - 'solutions/labs/ch56-*/**'
+      - 'solutions/labs/ch57-*/**'
+      - 'solutions/labs/ch58-*/**'
+      - 'solutions/labs/ch59-*/**'
+      - 'solutions/labs/ch60-*/**'
+      - 'tools/mutate_java.py'
+      - '.github/workflows/part7-arm.yml'
+  workflow_dispatch:
+    inputs:
+      repeat:
+        description: 'How many times to run each suite'
+        default: '5'
+
+permissions:
+  contents: read
+
+jobs:
+  arm:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        lab: [ch55-solid]
+    env:
+      REPEAT: ${{ inputs.repeat || '5' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: The machine
+        run: |
+          uname -m
+          nproc
+          java -version
+          mvn -v
+      - name: The reference's tests, ${{ env.REPEAT }} times
+        working-directory: solutions/labs/${{ matrix.lab }}
+        run: |
+          for i in $(seq 1 "$REPEAT"); do
+            if ! mvn -B -q test; then
+              echo "::error::${{ matrix.lab }} failed on run $i"
+              exit 1
+            fi
+            grep -h "Tests run" target/surefire-reports/*.txt | awk -F'[ ,]+' -v run="$i" \
+              '{r+=$3; f+=$5; e+=$7} END {print "run " run ": " r " tests, " f+e " failed"}' | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+      - name: Wrong implementations
+        working-directory: solutions/labs/${{ matrix.lab }}
+        run: |
+          if [ ! -f arm-mutants.py ]; then
+            echo "no arm-mutants.py in ${{ matrix.lab }}"
+            exit 0
+          fi
+          python3 ../../../tools/mutate_java.py . arm-mutants.py --work "$RUNNER_TEMP/mutants" | tee mutants.txt
+          { echo '```'; cat mutants.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
