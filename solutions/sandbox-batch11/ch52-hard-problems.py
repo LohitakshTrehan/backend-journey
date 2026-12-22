@@ -38,14 +38,17 @@ def timed(fn, n=10):
 if which == "fold":
     model = SmallCNN(); model.load_state_dict(torch.load('checkpoints/train/best.pt', weights_only=True)); model.eval()
     f = folded(model)
-    x = normalize(test[0][:512], mean, std)
+    xs = normalize(test[0], mean, std)  # every test image, in batches of 512
     with torch.no_grad():
-        a, b = model(x), f(x)
-        diff = (a - b).abs().max().item()
-        same = (a.argmax(1) == b.argmax(1)).float().mean().item()
+        diff, same = 0.0, 0
+        for i in range(0, len(xs), 512):
+            a, b = model(xs[i:i + 512]), f(xs[i:i + 512])
+            diff = max(diff, (a - b).abs().max().item())
+            same += (a.argmax(1) == b.argmax(1)).sum().item()
+        x = xs[:512]
         for _ in range(3): model(x); f(x)
         ta, tb = timed(lambda: model(x)), timed(lambda: f(x))
-    print(f"max logit difference {diff:.2e}; same top class {same:.4f}; batch of 512: {ta*1000:.0f} ms against {tb*1000:.0f} ms folded ({torch.get_num_threads()} threads)")
+    print(f"over {len(xs):,} test images: max logit difference {diff:.2e}; same top class for {same:,}; batch of 512: {ta*1000:.0f} ms against {tb*1000:.0f} ms folded ({torch.get_num_threads()} threads)")
 
 if which == "autograd":
     class NumpyConv(torch.autograd.Function):
