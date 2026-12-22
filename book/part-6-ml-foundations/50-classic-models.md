@@ -15,7 +15,7 @@ For tables of numbers, the models that win are still trees: one tree is a readab
 
 ## The data, and a baseline first
 
-The lab's data is California housing: 20,640 block groups, the smallest areas for which the census published sample data, from the 1990 census, collected by Pace and Barry in 1997. Each row has 8 features: the median income (`MedInc`, in tens of thousands of dollars), the median house age, average rooms, bedrooms and occupants per household, the population, and the latitude and longitude. The target is the median house value, in hundreds of thousands of dollars. `fetch.py` downloads the same archive scikit-learn's `fetch_california_housing` uses, and checks its SHA-256 hash.
+The lab's data is California housing: 20,640 block groups, the smallest areas for which the census published sample data, from the 1990 census, assembled by Pace and Barry and published in 1997. Each row has 8 features: the median income (`MedInc`, in tens of thousands of dollars), the median house age, average rooms, bedrooms and occupants per household, the population, and the latitude and longitude. The target is the median house value, in hundreds of thousands of dollars. `fetch.py` downloads the same archive scikit-learn's `fetch_california_housing` uses, and checks two SHA-256 hashes, the archive's and the data file's.
 
 | Column | Min | Median | Max | Correlation with the value |
 | --- | --- | --- | --- | --- |
@@ -48,7 +48,7 @@ Sort the rows by a feature once, and running sums give every threshold's gain in
 
 ![A depth-2 tree asks only about income, and predicts four price levels](../images/ch50-tree.png)
 
-The depth-2 tree asked only about income, three times: it's the strongest single signal. Deeper trees keep splitting until each leaf is small, and that's where they go wrong:
+The depth-2 tree asked only about income, three times: it's the strongest single signal. Deeper trees keep splitting until each leaf is small, and that's where they go wrong. The depth experiment lets a leaf hold one row, so its depth-8 tree differs a little from the models experiment's, whose leaves need 5:
 
 | `max_depth` | Leaves | Training RMSE | Test RMSE |
 | --- | --- | --- | --- |
@@ -100,11 +100,11 @@ The models experiment ran each on the same random 80/20 split:
 | `HistGradientBoostingRegressor`, defaults | 0.470 | 0.314 | 0.827 | 0.47 |
 | The same, up to 1,000 rounds with early stopping (172 used) | 0.458 | 0.304 | 0.835 | 0.65 |
 
-The trees used `min_samples_leaf=5`, the forests 2. scikit-learn's `RandomForestRegressor` considers every feature at every split unless told otherwise, which is plain bagging; `max_features="sqrt"` gives each split 2 of the 8, which scored better and fit three times faster. The lab's boosting matched scikit-learn's to the last digit shown, and was only a little slower: both sort every feature at every node. The histogram version sorts nothing. It buckets each feature into at most 255 bins once, then counts per bin, which made it 20 to 40 times faster here, over several runs. It was also more accurate, with different settings: it grows each tree leaf by leaf, splitting the most useful leaf next, up to 31 leaves, where ours grew 8 leaves level by level. Its `early_stopping` holds out 10% of the training rows and stops adding trees once their error stops falling: the boosting version of Chapter 49's validation set. With more than 10,000 training rows it's on by default, so the defaults row held out 10% too, and used all 100 rounds it was allowed; the second row raised the cap to 1,000. On tables like this one, histogram boosting is the usual first choice; a 2022 study found tree ensembles still beat deep learning on most such tables (Go deeper).
+The single trees used `min_samples_leaf=5`, the forests 2, and the boostings 1. scikit-learn's `RandomForestRegressor` considers every feature at every split unless told otherwise, which is plain bagging; `max_features="sqrt"` gives each split 2 of the 8, which scored better and fit three times faster. The lab's boosting matched scikit-learn's to the last digit shown, and was only a little slower: both sort every feature at every node. The histogram version sorts nothing. It buckets each feature into at most 255 bins once, then counts per bin, which made it 20 to 40 times faster here, over several runs. It was also more accurate, with different settings: it grows each tree leaf by leaf, splitting the most useful leaf next, up to 31 leaves, where ours grew 8 leaves level by level. Its `early_stopping` holds out 10% of the training rows and stops adding trees once their error stops falling: the boosting version of Chapter 49's validation set. With more than 10,000 training rows it's on by default, so the defaults row held out 10% too, and used all 100 rounds it was allowed; the second row raised the cap to 1,000. On tables like this one, histogram boosting is the usual first choice; a 2022 study found tree ensembles still beat deep learning on most such tables (Go deeper).
 
 ## Which features matter
 
-A model that matters gets asked "why?" Two common answers disagree. *Impurity importance* adds up how much each feature's splits lowered the error during training. *Permutation importance* shuffles one feature's column in the test set and measures how much worse the model gets. The importance experiment trained a random forest with a ninth column of random numbers:
+A model that matters gets asked "why?" Two common answers disagree. *Impurity importance* adds up how much each feature's splits lowered the error during training. *Permutation importance* shuffles one feature's column in the test set and measures how much worse the model gets. The importance experiment trained 200 trees with scikit-learn's `RandomForestRegressor` at its defaults (every feature at every split, so bagging, with one-row leaves allowed), plus a ninth column of random numbers:
 
 | Feature | Impurity importance (training) | Permutation importance (test R squared lost) |
 | --- | --- | --- |
@@ -151,7 +151,7 @@ The clusters experiment ran it on each block group's latitude and longitude:
 | 8 | 6,044 | 6,047 |
 | 10 | 4,783 | 4,785 |
 
-The two agree up to k of 6. Above that, scikit-learn's k-means++ draws 2 + ln k candidates for each new center and keeps the one that lowers inertia most, so its starts, and sometimes its result, differ. Inertia always falls as k grows, so the lowest is no guide. The *elbow*, where adding a center stops paying much, is one; a number of groups a product can use is another. With 5, k-means found Los Angeles (8,973 block groups, centered at 34.02, -118.14), the Bay Area (6,765), San Diego (2,174), the Central Valley (1,716) and the north (1,012), with mean values of 2.31, 2.25, 1.78, 1.11 and 0.95, though it never saw a price. With k of 4 on all 8 features, scaled to mean 0 and spread 1, the same algorithm put one block group in a cluster of its own, the one with 1,243 people per household: squared distance lets one outlier claim a center.
+The two agree up to k of 6. Above that, scikit-learn's k-means++ draws 2 + int(ln k) candidates for each new center and keeps the one that lowers inertia most, so its starts, and sometimes its result, differ. Inertia always falls as k grows, so the lowest is no guide. The *elbow*, where adding a center stops paying much, is one; a number of groups a product can use is another. With 5, k-means found five regions, named here by their biggest cities, though the borders are rough. They are Los Angeles (8,973 block groups, centered at 34.02, -118.14), the Bay Area with Sacramento (6,765), San Diego with the inland desert (2,174), the Central Valley (1,716) and the north (1,012). Their mean values were 2.31, 2.25, 1.78, 1.11 and 0.95, though it never saw a price. With k of 4 on all 8 features, scaled to mean 0 and spread 1, the same algorithm put one block group in a cluster of its own, the one with 1,243 people per household: squared distance lets one outlier claim a center.
 
 | Method | Example | Pros | Cons |
 | --- | --- | --- | --- |
@@ -162,7 +162,7 @@ The two agree up to k of 6. Above that, scikit-learn's k-means++ draws 2 + ln k 
 
 ## In production
 
-- **Trees serve fast, and big.** A prediction walks one path per tree, a handful of nodes, cheap enough for a request path, but 300 trees of 31 leaves is a file to version and load. Many teams export them to a portable format such as ONNX (Chapter 54's Hard problem).
+- **Trees serve fast, and big.** A prediction walks one path per tree, a handful of nodes, cheap enough for a request path, but a few hundred trees of up to 31 leaves is a file to version and load. Many teams export them to a portable format such as ONNX (Chapter 54's Hard problem 1).
 - **The same features, the same way.** "Average rooms per household" must be computed at serving time exactly as in training, from the same source and with the same handling of a household count of zero: training-serving skew again.
 - **Trees don't extrapolate.** A tree predicts the mean of some training leaf, so it can't predict above the highest value it saw: here, never above $500,001, and neither can a forest, which averages trees. Boosting adds trees' outputs, so it can overshoot a little, but it can't follow a trend past the data either. A linear model extrapolates, often badly. Know which you have when inputs drift past the training range.
 - **Watch the inputs.** Incomes rise every year, so a model trained on old data meets values it never saw, and its accuracy decays without any error. Monitor each feature's distribution against training, which Chapter 54 builds, and retrain on a schedule.
@@ -198,7 +198,7 @@ uv sync
 uv run pytest
 ```
 
-The tests use scikit-learn's generated data (`make_friedman1`, `make_classification`, `make_blobs`) and download nothing. The starter has these files:
+`uv sync` installs NumPy 2.5.5, scikit-learn 1.10.0 and pytest. The tests use scikit-learn's generated data (`make_friedman1`, `make_classification`, `make_blobs`) and download nothing. The starter has these files:
 
 - `metrics.py`: `rmse`, `mae` and `r2`, which you write
 - `tree.py`: `gini`, `best_split`, `fit_tree` and `predict`, which you write; `Node`, `Split`, `leaf_value`, `depth_of` and `leaves`, complete
@@ -207,7 +207,7 @@ The tests use scikit-learn's generated data (`make_friedman1`, `make_classificat
 - `fetch.py`, `data.py` and `experiments.py`: complete
 - four test files: 15 tests in all
 
-All 15 tests fail at the start.
+All 15 tests fail at the start; after Steps 1 to 5, 1, 3, 9, 11 and 15 pass.
 
 ### Step 1: regression metrics
 
@@ -269,10 +269,10 @@ def fit_tree(X, y, max_depth=None, min_samples_leaf=1, n_classes=None, depth=0):
     """Grows a tree from these rows and returns its root Node.
 
     Stop, and make a leaf, when depth has reached max_depth (None means no limit), when every row
-    has the same target, or when best_split finds nothing. (Rounding can give a split of equal
-    targets a tiny gain, such as 3e-14; scikit-learn makes a leaf there too.) Otherwise split, and
-    grow each side with depth + 1. Every node, leaf or not, records leaf_value of its rows and their
-    count.
+    has exactly the same target (5.0 and 5.00001 differ), or when best_split finds nothing.
+    (Rounding can give a split of equal targets a tiny gain, such as 3e-14, so check the targets
+    themselves.) Otherwise split, and grow each side with depth + 1. Every node, leaf or not,
+    records leaf_value of its rows and their count.
     """
     raise NotImplementedError("fit_tree: not written yet (Step 3)")
 ```
@@ -357,7 +357,7 @@ uv run python fetch.py
 uv run python experiments.py all
 ```
 
-`fetch.py` downloads 442 KB from figshare into `data/`, the archive scikit-learn uses, and checks two SHA-256 hashes. The experiments take about two minutes in the cloud machine's sandbox, mostly the two 300-tree boostings, and print this chapter's tables. Expect the same errors and inertias, apart from times.
+`fetch.py` downloads 442 KB from figshare into `data/`, the archive scikit-learn uses, and checks two SHA-256 hashes. The experiments take about two minutes in the cloud machine's sandbox, mostly the two 300-tree boostings, and print this chapter's tables. Expect the same errors and inertias, apart from times, or a difference in the last digit: another machine's math library can add numbers in another order.
 
 ## Break it
 
@@ -408,7 +408,7 @@ A forest averages many deep trees, each trained on a bootstrap sample and, with 
 
 </details>
 
-**4. Impurity importance gave a column of random numbers about as much credit as Population. Why, and what would you report instead?**
+**4. Impurity importance gave a column of random numbers two thirds of the credit Population got. Why, and what would you report instead?**
 
 <details><summary>Answer</summary>
 
@@ -430,7 +430,7 @@ The one that matches how the model will be used. If it will price homes in the s
 
 <details><summary>Answer</summary>
 
-Bagging alone helps most: in the sandbox, with `min_samples_leaf=2` and no depth limit, one tree on a bootstrap sample scored 0.732, ten averaged 0.534, and thirty 0.516, against 0.502 for scikit-learn's 200 trees on every feature, and 0.490 with 2 of 8 features at each split. Random feature subsets make the trees disagree more, so averaging cancels more; they matter most when one feature, like income here, would otherwise top every tree. A pure-Python tree takes about 3 seconds each on this data, which is why libraries grow trees in compiled code, in parallel.
+Bagging alone helps most: in the sandbox, with `min_samples_leaf=2` and no depth limit, one tree on a bootstrap sample scored 0.732, ten averaged 0.534, and thirty 0.516, against 0.502 for scikit-learn's 200 trees on every feature, and 0.490 with 2 of 8 features at each split. Random feature subsets make the trees disagree more, so averaging cancels more; they matter most when one feature, like income here, would otherwise top every tree. The lab's tree, grown node by node from Python, takes about 3 seconds each on this data, which is why libraries grow trees in compiled code, in parallel.
 
 </details>
 

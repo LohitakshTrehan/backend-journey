@@ -18,6 +18,7 @@ def test_boosting_matches_scikit_learn():
     )
     staged = list(theirs.staged_predict(test))
     assert np.allclose(predict_boosting(ours, test, n_trees=10), staged[9], atol=1e-9), "the first 10 trees alone"
+    assert np.allclose(predict_boosting(ours, test, n_trees=0), np.mean(y)), "no trees: the mean everywhere"
 
 
 def test_each_tree_fits_what_is_left():

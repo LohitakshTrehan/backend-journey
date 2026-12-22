@@ -45,7 +45,7 @@ A `Value` per number is far too slow for a network. The scalars experiment pushe
 | `Value`, one per number | 1 image, forward and backward | 7,289 | 0.11 to 0.20 |
 | `Tensor`, one per array | 32 images, forward and backward | 11 | 0.00016 to 0.00029 |
 
-That's 20,000 to 38,000 times slower per image as numbers, over five runs. The lab's `Tensor` keeps the same graph, with one node per array operation, and lets NumPy do the arithmetic. Each operation's backward rule becomes a matrix rule:
+Per image, one `Value` per number was 20,000 to 38,000 times slower, over five runs. The lab's `Tensor` keeps the same graph, with one node per array operation, and lets NumPy do the arithmetic. Each operation's backward rule becomes a matrix rule:
 
 ```python
 out = A @ B          # (n, d) @ (d, k) gives (n, k)
@@ -74,7 +74,7 @@ The two agreed to every digit shown, because they compute the same thing. On thi
 | Tool | Example | Pros | Cons |
 | --- | --- | --- | --- |
 | Your own engine | The lab's `Tensor` | You know every line; nothing hidden | A handful of operations; CPU only; slow on big models |
-| PyTorch | `torch.nn`, `loss.backward()` | The research and industry default; GPUs, Apple's MPS, every layer and optimizer | A large install; eager by default, though `torch.compile` speeds it up |
+| PyTorch | `torch.nn`, `loss.backward()` | The research and industry default; GPUs, Apple's MPS, every layer and optimizer | A large install; runs each operation as it's called (eager) by default, though `torch.compile` speeds it up |
 | JAX | `jax.grad(loss)(params)` | Gradients of plain functions; compiles to accelerators | Functional style takes adjusting; smaller ecosystem |
 | TensorFlow.js or ONNX Runtime Web | A model running in the browser | Inference on the user's device, no server | Training there is limited; models must be small |
 
@@ -88,7 +88,7 @@ Where training starts matters as much as how it steps. The init experiment train
 | Tiny: spread 0.01 | 2.303 | 2.298 | 0.249 |
 | He: spread `sqrt(2 / inputs)` | 1.633 | 0.068 | 0.975 |
 
-All zeros never learned: every hidden neuron computes the same thing, so every one gets the same gradient, and with ReLU at 0 that gradient is 0. They stay identical forever, so random starts are needed to break the symmetry. Tiny weights broke it but crawled: each layer shrinks the signal, so little reaches the output and little gradient comes back. *He initialization* draws each layer's weights with spread `sqrt(2 / inputs)`, which keeps a ReLU layer's outputs about as large as its inputs; *Xavier* (Glorot) *initialization*, `sqrt(2 / (inputs + outputs))`, does the same for tanh, as does LeCun's `sqrt(1 / inputs)`, which the depth table uses.
+All zeros never learned: every hidden neuron computes the same thing, so every one gets the same gradient, and with ReLU at 0 that gradient is 0. They stay identical forever, so random starts are needed to break the symmetry. Tiny weights broke it but crawled: each layer shrinks the signal, so little reaches the output and little gradient comes back. *He initialization* draws each layer's weights with spread `sqrt(2 / inputs)`, which keeps a ReLU layer's outputs about as large as its inputs. For tanh, *Xavier* (Glorot) *initialization*, `sqrt(2 / (inputs + outputs))`, does the same, as does LeCun's `sqrt(1 / inputs)`, which the depth table uses.
 
 The depth experiment measured why, on a 10-layer network before any training:
 
@@ -162,7 +162,7 @@ uv run pytest
 - `experiments.py`: complete
 - three test files: 13 tests in all
 
-All 13 tests fail at the start.
+All 13 tests fail at the start; after Steps 1 to 4, 4, 8, 9 and 13 pass.
 
 ### Step 1: a Value
 
@@ -304,13 +304,13 @@ All 13 tests pass. One copies your network's weights into PyTorch and compares t
 uv run python experiments.py all
 ```
 
-They take about 10 seconds in the sandbox and print this chapter's tables. Expect the same losses and accuracies, which are seeded; your times will differ, and on Apple silicon PyTorch may be faster than in the sandbox.
+They take about 10 seconds in the sandbox and print this chapter's tables. Expect the same losses and accuracies, which are seeded, or a difference in the last digit, since another machine's math library can add numbers in another order; your times will differ, and on Apple silicon PyTorch may be faster than in the sandbox.
 
 ## Break it
 
 1. **Overwrite instead of add.** In `Value.__mul__`, write `self.grad = other.data * out.grad` (and the same for `other`). Two tests fail: `d(a * a)/da = 2a = 6, got 3.0: add to grad with +=, don't overwrite it`, and `y = -20.0, dy/dx = 32.0; PyTorch says -20.0, 46.0`.
 2. **Recurse.** Build the topological order with a recursive function that visits each input, then appends the value. Every scalar test passes but one: `RecursionError: maximum recursion depth exceeded`, on a chain of 5,000 additions. Python stops at 1,000 nested calls, and graphs built in loops, such as a long sum or a sequence model unrolled over its steps, pass that easily.
-3. **Forget broadcasting.** In `Tensor.__add__`, add `out.grad` to each input's gradient directly, without `unbroadcast`. The test fails inside NumPy: `ValueError: non-broadcastable output operand with shape (5,1) doesn't match the broadcast shape (5,3)`. A bias's gradient must be summed over the batch.
+3. **Forget broadcasting.** In `Tensor.__add__`, add `out.grad` to each input's gradient directly, without `unbroadcast`. Four tests fail inside NumPy, every one whose graph adds a bias or a column of numbers. `test_tensor.py`'s says `ValueError: non-broadcastable output operand with shape (5,1) doesn't match the broadcast shape (5,3)`; the three in `test_nn.py` show the network's shapes, such as (3,) against (16,3). A bias's gradient must be summed over the batch.
 4. **Start from zeros.** Run `uv run python experiments.py init`. The network that starts with every weight at 0 ends at loss 2.303 and 9.3% test accuracy: the loss of guessing, and a guess's accuracy. No error is raised: a symmetric start fails silently.
 
 ## Check
@@ -361,17 +361,17 @@ No. The gap is fixed overhead per operation, and threads that don't pay for them
 
 <details><summary>Answer</summary>
 
-Adam scales each weight's step by its own gradient history, so weights with small, steady gradients still move. In the sandbox, on the 64-64-10 network, SGD at 0.1 first reached 95% at epoch 5 and ended at 97.7%; Adam at 0.001 took until epoch 8 and ended at 97.2%; Adam at 0.01 reached it at epoch 2 and ended at 98.0%. SGD's epoch 4 got 377 of 397 right, 94.96%, which prints as 0.950 at three decimals: compare counts, not rounded shares. Adam's default rate, 0.001, is often too cautious for a small network; a short sweep of learning rates matters with any optimizer.
+Adam scales each weight's step by its own gradient history, so weights with small, steady gradients still move. In the sandbox, on the 64-64-10 network, SGD at 0.1 first reached 95% at epoch 5 and ended at 97.7%; Adam at 0.001 took until epoch 8 and ended at 97.2%; Adam at 0.01 reached it at epoch 2 and ended at 98.0%. SGD's epoch 4 got 377 of 397 right, 94.96%, which prints as 0.950 at three decimals: compare counts, not rounded shares. (The train experiment draws its batches differently, seeding each epoch by its number, so its epoch 5 isn't this run's.) Adam's default rate, 0.001, is often too cautious for a small network; a short sweep of learning rates matters with any optimizer.
 
 </details>
 
-**2. Kaggle: Digit Recognizer.** Kaggle's [Digit Recognizer](https://www.kaggle.com/competitions/digit-recognizer) is MNIST: 28-by-28 digits, 784 pixels each. It needs a free Kaggle account to download. Train a 784-128-10 network with your engine, then the same in PyTorch, and submit. Done when your write-up compares your validation accuracy, your leaderboard score and both engines' training times; a CPU is enough for a network this size.
+**2. Kaggle: Digit Recognizer.** Kaggle's [Digit Recognizer](https://www.kaggle.com/competitions/digit-recognizer) is MNIST: 28-by-28 digits, 784 pixels each. It needs a free Kaggle account, and the competition's rules accepted, to download its data. Train a 784-128-10 network with your engine, then the same in PyTorch, and submit. Done when your write-up compares your validation accuracy, your leaderboard score and both engines' training times; a CPU is enough for a network this size.
 
 **3. Softmax from pieces.** Add `exp`, `log`, `max` along an axis and `sum` along an axis to `Tensor`, build cross-entropy from them, and check it against your fused version. Done when both give the same loss and gradients on moderate logits, and your write-up explains what happens to each at logits of 1,000.
 
 <details><summary>Answer</summary>
 
-Built from pieces, the backward pass runs through `exp`, `sum` and `log` separately, and is slower and uses more memory for the intermediate arrays. Subtracting the row's maximum keeps the forward pass finite; treat the maximum as a constant, with no gradient, since shifting every logit equally changes nothing. Without the shift, `exp(1000)` is infinite: the loss is `inf`, and the softmax, infinity over infinity, is `nan`, so every gradient is too. The fused version computes `(softmax - one_hot) / n` directly, which is why frameworks provide it.
+Built from pieces, the backward pass runs through `exp`, `sum` and `log` separately, and is slower and uses more memory for the intermediate arrays. Subtracting the row's maximum keeps the forward pass finite; treat the maximum as a constant, with no gradient, since shifting every logit equally changes nothing. Without the shift, `exp(1000)` is infinite: the loss is `inf`, and the softmax, infinity over infinity, is `nan`. So are that row's logit gradients, and every weight's gradient below them, which adds over the rows. The fused version computes `(softmax - one_hot) / n` directly, which is why frameworks provide it.
 
 </details>
 
