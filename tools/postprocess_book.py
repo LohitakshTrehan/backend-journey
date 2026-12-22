@@ -63,6 +63,7 @@ DIAGRAMS = {
     'Past a learning rate of 2, every step lands farther from the bottom': 'ch48-learning-rate.png',
     'Each set decides one thing, and the test set is read once': 'ch49-workflow.png',
     'A depth-2 tree asks only about income, and predicts four price levels': 'ch50-tree.png',
+    'Forward computes values; backward sends each gradient back by the chain rule': 'ch51-graph.png',
 }
 
 
@@ -202,6 +203,7 @@ LINKS = {
             ('48 \u00b7 Just enough math for ML', '48-just-enough-math-for-ml.md'),
             ('49 \u00b7 The ML workflow', '49-the-ml-workflow.md'),
             ('50 \u00b7 Classic models', '50-classic-models.md'),
+            ('51 \u00b7 Neural networks from scratch', '51-neural-networks-from-scratch.md'),
         ]
     ],
 }

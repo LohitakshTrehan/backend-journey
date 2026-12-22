@@ -1,0 +1,417 @@
+# 51 · Neural networks from scratch
+
+A neural network is layers of weighted sums with a bend between them, and training it is Chapter 48's gradient descent, with every gradient found by one mechanical walk backward through the computation. You'll build that walk, automatic differentiation, twice, on single numbers and then on whole arrays, train a network to read handwritten digits with it, and check every gradient against PyTorch's.
+
+## You already know the other end
+
+| On the frontend | In a neural network |
+| --- | --- |
+| A computed value in a reactive framework, which knows the values it was derived from | A node in the computation graph, which remembers its inputs and the operation that combined them |
+| A bundler ordering modules so each comes after what it imports | A topological sort: every value after the values it was computed from |
+| An event bubbling from its target up through every ancestor | A gradient flowing from the loss back through every value that led to it |
+| A CSS transform chain, `scale()` then `rotate()` then `translate()` | Layers composed: each one's output is the next one's input |
+| A `Float32Array` of an image's pixels | A tensor: a batch of 8-by-8 digits is an array of shape (32, 64) |
+| A benchmark against a trusted library | Every gradient checked against PyTorch's |
+
+## Neurons and layers
+
+A *neuron* computes a weighted sum of its inputs plus a bias, then passes it through an *activation*, a simple bend such as ReLU, `max(0, x)`. A *layer* is many neurons reading the same inputs, which is one matrix product: for a batch `X` of shape (n, inputs) and weights `W` of shape (inputs, outputs), the layer computes `X @ W + b`. A *multilayer perceptron* (MLP) stacks layers, with an activation between each pair.
+
+The activation is what makes depth worth anything. Two linear layers in a row are one linear layer, `(X @ W1) @ W2 = X @ (W1 @ W2)`, so without a bend, a hundred layers can only draw a straight boundary. With ReLU between them, each layer can fold the space, and the network can fit curves and corners.
+
+| Activation | Formula | Pros | Cons |
+| --- | --- | --- | --- |
+| ReLU | `max(0, x)` | Cheap; its slope is 1 wherever it's active, so gradients pass through deep networks; the default | A neuron whose input is always negative never learns again (a "dead" ReLU) |
+| tanh | `tanh(x)`, from -1 to 1 | Smooth; centered on 0 | Flat at both ends, where its slope is near 0, so gradients fade |
+| Sigmoid | `1 / (1 + exp(-x))`, from 0 to 1 | A probability; Chapter 49's last step | As tanh, and not centered on 0; rarely used inside networks |
+| GELU | `x` times the chance a standard normal is below `x` | Smooth ReLU; what transformers such as Gemma use | A little more arithmetic |
+
+## The chain rule as a graph
+
+To train, you need the loss's gradient with respect to every weight. Working it out by hand, as Chapter 48 did for a line, doesn't scale to a network. *Automatic differentiation* does it mechanically. As the forward pass computes each value, it records the operation and its inputs, building a *computation graph*. The backward pass then walks the graph from the loss to the inputs, applying the chain rule at each node. An input's gradient is the output's gradient times the operation's *local* derivative, which each operation knows about itself: for `a * b`, the local derivative with respect to `a` is `b`.
+
+![Forward computes values; backward sends each gradient back by the chain rule](../images/ch51-graph.png)
+
+Two rules make it correct. First, order: a value may pass its gradient on only after every value made from it has added its share, so the walk goes in reverse *topological order*, the order a bundler uses for modules, reversed. Second, accumulation: a value used twice, such as `a` in `a * a`, gets gradient from both uses, so each operation adds to its inputs' gradients with `+=`, never `=`. The lab's `Value` does this for single numbers, in about 100 lines; it's the idea behind Andrej Karpathy's micrograd, written from scratch.
+
+This is *reverse mode*: one backward pass gives the gradient of one output with respect to every input. *Forward mode* carries derivatives along with values, and needs a pass per input. A network has one loss and millions of weights, so reverse mode wins by a factor of millions. Backpropagation is reverse-mode automatic differentiation applied to a network.
+
+## From numbers to arrays
+
+A `Value` per number is far too slow for a network. The scalars experiment pushed one 8-by-8 digit through a 64-32-10 network both ways:
+
+| Engine | Work | Nodes in the graph | Seconds |
+| --- | --- | --- | --- |
+| `Value`, one per number | 1 image, forward and backward | 7,289 | 0.19 |
+| `Tensor`, one per array | 32 images, forward and backward | 11 | 0.00016 |
+
+That's about 38,000 times slower per image as numbers. The lab's `Tensor` keeps the same graph, with one node per array operation, and lets NumPy do the arithmetic. Each operation's backward rule becomes a matrix rule:
+
+```python
+out = A @ B          # (n, d) @ (d, k) gives (n, k)
+dA = dout @ B.T      # (n, k) @ (k, d): A's shape
+dB = A.T @ dout      # (d, n) @ (n, k): B's shape
+```
+
+Each gradient has the shape of its input, which is the easiest way to remember where the transposes go. Broadcasting adds one more rule. Adding a bias of shape (k,) to a batch of shape (n, k) uses the bias once per row, so its gradient is the output's gradient summed over the rows: the lab's `unbroadcast` sums a gradient back down to its input's shape. The loss is Chapter 48's cross-entropy, written as a single operation whose backward rule is `(softmax - one_hot) / n`: faster than building it from `exp`, `sum` and `log`, and stable for any logits.
+
+## Training a network
+
+The lab's `MLP` stacks `Linear` layers with ReLU between them, and `train` is Chapter 48's loop: shuffle each epoch, cut mini-batches, zero the gradients, compute the loss, call `backward()`, and step every weight against its gradient. The data is scikit-learn's handwritten digits, 1,797 images of 8 by 8 pixels, bundled with the library: 1,400 to train, 397 to test.
+
+The train experiment ran a 64-64-10 network with the lab's engine and with a PyTorch copy that started from the same weights and saw the same batches:
+
+| Epoch | Our loss | PyTorch's loss | Our training accuracy | Our test accuracy | PyTorch's test accuracy |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 1.7149 | 1.7149 | 0.824 | 0.834 | 0.834 |
+| 2 | 0.8632 | 0.8632 | 0.884 | 0.887 | 0.887 |
+| 5 | 0.3126 | 0.3126 | 0.943 | 0.947 | 0.947 |
+| 10 | 0.1723 | 0.1723 | 0.966 | 0.972 | 0.972 |
+| 20 | 0.1022 | 0.1022 | 0.982 | 0.972 | 0.972 |
+
+The two agreed to every digit shown, because they compute the same thing. On this tiny network, the lab's engine took 0.27 seconds for 20 epochs and PyTorch 2.50 on the CPU: each PyTorch operation carries a fixed overhead, which a few small matrices can't hide. On a network a thousand times larger, or on a GPU, PyTorch's tuned kernels win by far more than that.
+
+| Tool | Example | Pros | Cons |
+| --- | --- | --- | --- |
+| Your own engine | The lab's `Tensor` | You know every line; nothing hidden | A handful of operations; CPU only; slow on big models |
+| PyTorch | `torch.nn`, `loss.backward()` | The research and industry default; GPUs, Apple's MPS, every layer and optimizer | A large install; eager by default, though `torch.compile` speeds it up |
+| JAX | `jax.grad(loss)(params)` | Gradients of plain functions; compiles to accelerators | Functional style takes adjusting; smaller ecosystem |
+| TensorFlow.js or ONNX Runtime Web | A model running in the browser | Inference on the user's device, no server | Training there is limited; models must be small |
+
+## Starting weights and the learning rate
+
+Where training starts matters as much as how it steps. The init experiment trained a 64-64-64-10 network three times, changing only the starting weights:
+
+| Starting weights | Loss, epoch 1 | Loss, epoch 15 | Test accuracy |
+| --- | --- | --- | --- |
+| All zeros | 2.304 | 2.303 | 0.093 |
+| Tiny: spread 0.01 | 2.303 | 2.298 | 0.249 |
+| He: spread `sqrt(2 / inputs)` | 1.633 | 0.068 | 0.975 |
+
+All zeros never learned: every hidden neuron computes the same thing, so every one gets the same gradient, and with ReLU at 0 that gradient is 0. They stay identical forever, so random starts are needed to break the symmetry. Tiny weights broke it but crawled: each layer shrinks the signal, so little reaches the output and little gradient comes back. *He initialization* draws each layer's weights with spread `sqrt(2 / inputs)`, which keeps a ReLU layer's outputs about as large as its inputs; *Xavier initialization*, `sqrt(1 / inputs)` or a close variant, does the same for tanh.
+
+The depth experiment measured why, on a 10-layer network before any training:
+
+| Activation and starting spread | Output spread, layer 1 | Layer 9 | Gradient, layer 1 | Layer 9 |
+| --- | --- | --- | --- | --- |
+| tanh, 0.05 | 1.9e-1 | 1.2e-4 | 1.5e-5 | 2.4e-2 |
+| tanh, `sqrt(1 / inputs)` | 4.1e-1 | 2.0e-1 | 3.1e-2 | 6.1e-2 |
+| ReLU, 0.05 | 1.2e-1 | 2.6e-6 | 8.2e-7 | 2.4e-2 |
+| ReLU, `sqrt(2 / inputs)` (He) | 4.1e-1 | 2.2e-1 | 7.3e-2 | 8.7e-2 |
+
+With a fixed small spread, the outputs shrank a thousandfold or more by layer 9, and the gradient reaching layer 1 was 1,600 to 30,000 times smaller than at layer 9: the *vanishing gradient*, which makes early layers learn last, or never. Scaled starts kept both steady. Very deep networks add more help: normalization layers that rescale each layer's outputs, and *residual connections*, which add a layer's input to its output so the gradient has a path around it. Chapter 53's transformer uses both.
+
+The learning rate still has Chapter 48's edge:
+
+| Learning rate | Loss, epoch 1 | Loss, epoch 15 | Test accuracy |
+| --- | --- | --- | --- |
+| 0.001 | 2.448 | 2.083 | 0.292 |
+| 0.01 | 2.302 | 0.833 | 0.899 |
+| 0.1 | 1.712 | 0.131 | 0.977 |
+| 0.5 | 0.970 | 0.034 | 0.975 |
+| 2.0 | 2.590 | 2.320 | 0.093 |
+| 5.0 | 5.018 | 2.352 | 0.096 |
+
+Too small crawls; too large lands at chance, 10% for ten digits. The big steps killed the ReLUs: after training at 2.0, one of the 64 hidden units still fired on any test image, and at 5.0, none, so no gradient could reach the first layer again.
+
+## In production
+
+- **Numbers have fewer digits.** The lab uses float64 so its gradients match PyTorch's to 12 places. Real training uses float32, and often bfloat16 for speed and memory, which can overflow or round small updates away; mixed precision keeps a float32 copy of the weights and scales the loss to avoid it. A loss of `nan` is the usual symptom, so training jobs check for it every step, as Chapter 48's `Diverged` did.
+- **Runs aren't exactly repeatable on GPUs.** Some GPU operations add in a different order each time, so the same seed gives slightly different weights. Record seeds and versions anyway, and judge changes by more than one run.
+- **Checkpoints.** Save the weights, the optimizer's state and the data position every so often, so a crash or a preempted machine costs minutes, not days.
+- **Serving.** A trained MLP is a few matrix products. Export it to a portable format (ONNX), or ship the weights as JSON and run the forward pass anywhere, including the browser (Hard problem 5); Chapter 54 serves one from a small Python service, and from Node as a Hard problem.
+- **Monitoring.** Watch the inputs' distribution, as Chapter 50 said for trees, and the outputs' confidence: a digit model shown photographs will still answer, confidently and wrongly.
+
+## What the lab builds
+
+The lab is `labs/ch51-autograd/`, in Python with NumPy, scikit-learn (for its digits) and PyTorch (to check your gradients). You write a `Value` with its operations and backward pass, a `Tensor` with broadcasting, matrix products and a fused cross-entropy, then layers, a network and its training loop; five experiments print this chapter's tables. It's two weeks, 12 to 16 hours: Steps 1 and 2 in the first, and Steps 3 to 5 and a Hard problem in the second.
+
+## Read alongside
+
+**Core, this week:**
+
+- **Andrej Karpathy:** [The spelled-out intro to neural networks and backpropagation: building micrograd](https://www.youtube.com/watch?v=VMj-3S1tku0), the video this lab's first step parallels, from his [Neural Networks: Zero to Hero](https://karpathy.ai/zero-to-hero.html) series.
+- **3Blue1Brown:** [But what is a neural network?](https://www.youtube.com/watch?v=aircAruvnKk), [Backpropagation, intuitively](https://www.youtube.com/watch?v=Ilg3gGewQ5U) and [Backpropagation calculus](https://www.youtube.com/watch?v=tIeHLnjs5U8).
+- **Google's Machine Learning Crash Course:** [Neural networks](https://developers.google.com/machine-learning/crash-course/neural-networks), with [Activation functions](https://developers.google.com/machine-learning/crash-course/neural-networks/activation-functions) and [Training using backpropagation](https://developers.google.com/machine-learning/crash-course/neural-networks/backpropagation).
+- **AlgoMaster:** the animations of a [Neural Network](https://algomaster.io/animations/ai-ml/ml-neural-network), [Backpropagation](https://algomaster.io/animations/ai-ml/ml-backpropagation), [Activation Functions](https://algomaster.io/animations/ai-ml/ml-activation-functions) and the [Vanishing Gradient](https://algomaster.io/animations/ai-ml/ml-vanishing-gradient).
+
+**Go deeper:**
+
+- **PyTorch:** [A Gentle Introduction to torch.autograd](https://docs.pytorch.org/tutorials/beginner/blitz/autograd_tutorial.html) and [Autograd mechanics](https://docs.pytorch.org/docs/stable/notes/autograd.html); and uv's guide, [Using uv with PyTorch](https://docs.astral.sh/uv/guides/integration/pytorch/).
+- **Karpathy:** [Building makemore Part 4: Becoming a Backprop Ninja](https://www.youtube.com/watch?v=q8SA3rM6ckI), which writes a network's backward pass by hand (Hard problem 4).
+- **Stanford's CS231n notes:** [Backpropagation, intuitions](https://cs231n.github.io/optimization-2/) and [Setting up the data and the model](https://cs231n.github.io/neural-networks-2/), on initialization.
+- **Free books:** *Deep Learning* (Goodfellow, Bengio and Courville), chapter 6, [Deep Feedforward Networks](https://www.deeplearningbook.org/contents/mlp.html).
+- **Papers:** Glorot and Bengio, [Understanding the difficulty of training deep feedforward neural networks](https://proceedings.mlr.press/v9/glorot10a.html) (2010), and He and others, [Delving Deep into Rectifiers](https://arxiv.org/abs/1502.01852) (2015), where the two initializations come from.
+- **The data:** scikit-learn's [`load_digits`](https://scikit-learn.org/stable/modules/generated/sklearn.datasets.load_digits.html), from UCI's [Optical Recognition of Handwritten Digits](https://archive.ics.uci.edu/dataset/80/optical+recognition+of+handwritten+digits).
+
+## Lab
+
+The lab is in `labs/ch51-autograd/`:
+
+```bash
+cd labs/ch51-autograd
+uv sync
+uv run pytest
+```
+
+`uv sync` installs NumPy, scikit-learn and PyTorch 2.16.0 from PyPI; on a Mac with Apple silicon, that build also runs on its GPU through MPS, which Chapter 52 uses. The tests download nothing: the digits ship inside scikit-learn. The starter has these files:
+
+- `scalar.py`: `Value`'s `__add__`, `__mul__`, `__pow__`, `tanh`, `exp`, `relu` and `backward`, which you write; the rest of its operators, complete
+- `tensor.py`: `unbroadcast`, `Tensor`'s `__add__`, `__mul__`, `__matmul__`, `relu`, `sum` and `backward`, and `cross_entropy`, which you write; `tanh`, `mean` and the rest, complete
+- `nn.py`: `Linear.__call__`, `MLP.__call__`, `sgd_step` and `train`, which you write; the layers' setup, `zero_grad` and `accuracy`, complete
+- `experiments.py`: complete
+- three test files: 13 tests in all
+
+All 13 tests fail at the start.
+
+### Step 1: a Value
+
+Write the seven methods in `scalar.py`. Two set the pattern:
+
+```python
+    def __mul__(self, other):
+        """self * other. Each input gets the output's gradient times the other input's value."""
+        raise NotImplementedError("__mul__: not written yet (Step 1)")
+```
+
+```python
+    def backward(self):
+        """Fills in grad for every Value this one depends on.
+
+        Order the graph topologically, inputs before the Values made from them, with each Value
+        once even when it's used many times. Set this Value's grad to 1, then call _backward on each
+        Value in reverse order, so a Value passes its gradient on only after every Value made from
+        it has added to it. Don't recurse: a chain of thousands of operations would pass Python's
+        recursion limit. Use your own stack.
+        """
+        raise NotImplementedError("backward: not written yet (Step 1)")
+```
+
+```bash
+uv run pytest test_scalar.py
+```
+
+The tests compute the same expressions with your `Value` and with PyTorch, in 64-bit floats, and compare every gradient.
+
+<details><summary>Hint 1: one operation</summary>
+
+Each operation makes the output, then defines a small function that knows how to send the output's gradient back, and stores it on the output:
+
+```python
+out = Value(self.data * other.data, (self, other), "*")
+
+def _backward():
+    self.grad += other.data * out.grad
+    other.grad += self.data * out.grad
+
+out._backward = _backward
+return out
+```
+
+The function reads `out.grad` when it runs, during the backward pass, not when it's defined.
+
+</details>
+
+<details><summary>Hint 2: a topological order without recursion</summary>
+
+Keep a stack of pairs, (value, done). Pop one: if done, append the value to the order; if it's been seen, skip it; otherwise mark it seen, push (value, True), then push each input not yet seen as (input, False). Every input is appended before the value that used it. `id(v)` is a safe key for the seen set.
+
+</details>
+
+### Step 2: a Tensor
+
+Write `unbroadcast` and `Tensor`'s six methods in `tensor.py`:
+
+```python
+def unbroadcast(grad, shape):
+    """Sums grad down to shape, undoing NumPy's broadcasting.
+
+    Adding a bias of shape (k,) to a batch of shape (n, k) uses the bias once per row, so its
+    gradient is the sum over the rows. In general: sum over the leading axes grad has and shape
+    doesn't, then, keeping dimensions, over every axis where shape has length 1 and grad doesn't.
+    Returns an array of exactly shape.
+    """
+    raise NotImplementedError("unbroadcast: not written yet (Step 2)")
+```
+
+```python
+    def __matmul__(self, other):
+        """self @ other, for two 2-D arrays: (n, d) @ (d, k) gives (n, k). For out = A @ B, the
+        gradients are dA = dout @ B.T and dB = A.T @ dout: each has its input's shape."""
+        raise NotImplementedError("__matmul__: not written yet (Step 2)")
+```
+
+```bash
+uv run pytest test_tensor.py -k "not cross_entropy"
+```
+
+One test builds `((A @ W + b).relu() * c - c * 0.5).sum()` with a bias of shape (3,) and a column of shape (5, 1), and compares all four gradients with PyTorch's.
+
+<details><summary>Hint: undoing broadcasting</summary>
+
+Broadcasting can add axes at the front and stretch axes of length 1. Undo the first with `while grad.ndim > len(shape): grad = grad.sum(axis=0)`, then the second by summing, with `keepdims=True`, every axis where `shape` has a 1 and `grad` doesn't. End with `grad.reshape(shape)`, which also turns a sum of everything into shape ().
+
+</details>
+
+### Step 3: the loss
+
+Write `cross_entropy`:
+
+```python
+def cross_entropy(logits, labels):
+    """Chapter 48's cross-entropy as one Tensor operation: logits (n, k), labels n class numbers.
+
+    Forward: the mean of -log_softmax(logits)[row, label], computed with the max subtracted so it
+    never overflows. Backward: the logits get (softmax(logits) - one_hot(labels)) / n, times the
+    output's gradient. Doing it as one operation is faster and more stable than building it from
+    exp, sum and log.
+    """
+    raise NotImplementedError("cross_entropy: not written yet (Step 3)")
+```
+
+```bash
+uv run pytest test_tensor.py
+```
+
+The test puts 1000 into one row's logits, so a softmax without the max subtracted overflows.
+
+### Step 4: a network that learns
+
+Write `Linear.__call__`, `MLP.__call__`, `sgd_step` and `train` in `nn.py`:
+
+```python
+def train(model, X, y, epochs=20, lr=0.1, batch_size=32, seed=0):
+    """Trains with mini-batch gradient descent, as in Chapter 48.
+
+    Make one rng = np.random.default_rng(seed). Each epoch, take order = rng.permutation(len(X)) and
+    cut it into consecutive batches of batch_size (the last may be shorter). For each batch: zero
+    the gradients, compute loss = cross_entropy(model(X[rows]), y[rows]), call loss.backward(), and
+    take sgd_step. Returns a list with each epoch's mean batch loss.
+    """
+    raise NotImplementedError("train: not written yet (Step 4)")
+```
+
+```bash
+uv run pytest
+```
+
+All 13 tests pass. One copies your network's weights into PyTorch and compares the gradients of every layer; another trains both for two epochs on the same batches and compares the weights; the last trains on the digits and needs 93% test accuracy.
+
+### Step 5: the experiments
+
+```bash
+uv run python experiments.py all
+```
+
+They take about 10 seconds in the sandbox and print this chapter's tables. Expect the same losses and accuracies, which are seeded; your times will differ, and on Apple silicon PyTorch may be faster than in the sandbox.
+
+## Break it
+
+1. **Overwrite instead of add.** In `Value.__mul__`, write `self.grad = other.data * out.grad` (and the same for `other`). Two tests fail: `d(a * a)/da = 2a = 6, got 3.0: add to grad with +=, don't overwrite it`, and `y = -20.0, dy/dx = 32.0; PyTorch says -20.0, 46.0`.
+2. **Recurse.** Build the topological order with a recursive function that visits each input, then appends the value. Every scalar test passes but one: `RecursionError: maximum recursion depth exceeded`, on a chain of 5,000 additions. Python stops at 1,000 nested calls, and a long training graph is far deeper than any test.
+3. **Forget broadcasting.** In `Tensor.__add__`, add `out.grad` to each input's gradient directly, without `unbroadcast`. The test fails inside NumPy: `ValueError: non-broadcastable output operand with shape (5,1) doesn't match the broadcast shape (5,3)`. A bias's gradient must be summed over the batch.
+4. **Start from zeros.** Run `uv run python experiments.py init`. The network that starts with every weight at 0 ends at loss 2.303 and 9.3% test accuracy: the loss of guessing, and a guess's accuracy. No error is raised: a symmetric start fails silently.
+
+## Check
+
+**1. Why does a network need an activation between its layers?**
+
+<details><summary>Answer</summary>
+
+Without one, a stack of linear layers is a single linear layer, since `(X @ W1) @ W2 = X @ (W1 @ W2)`: it can only draw straight boundaries, however deep. A bend such as ReLU lets each layer fold the space, so the stack can fit curves, corners and combinations of features.
+
+</details>
+
+**2. In backward, why must a value wait until every value computed from it has run its `_backward`?**
+
+<details><summary>Answer</summary>
+
+A value's gradient is the sum of the contributions from everything that used it. If it passed its gradient on early, its inputs would get only part of it, and the later contributions would never reach them. Reverse topological order guarantees every user of a value is processed before the value itself.
+
+</details>
+
+**3. What's the gradient of `A @ B` with respect to `A`, and how can you remember where the transpose goes?**
+
+<details><summary>Answer</summary>
+
+`dA = dout @ B.T`, and `dB = A.T @ dout`. Each gradient has its input's shape: `A` is (n, d), `dout` is (n, k) and `B` is (d, k), so the only product that gives (n, d) from `dout` and `B` is `dout @ B.T`. Shapes are the check that catches most mistakes.
+
+</details>
+
+**4. A network starting with all weights at zero stays at 9.3% accuracy. Why doesn't training fix it?**
+
+<details><summary>Answer</summary>
+
+Every hidden neuron starts identical, so they all compute the same output and receive the same gradient, and they stay identical however long you train: the network has one neuron per layer in effect. With ReLU and zero weights, the hidden outputs are 0, so the gradients reaching the weights are 0 as well, and only the last bias moves, toward predicting the commonest digit. Random starts break the symmetry; He's scale keeps the signal from shrinking.
+
+</details>
+
+**5. On this network, the lab's engine trained ten times faster than PyTorch. Should you write your own engine for production?**
+
+<details><summary>Answer</summary>
+
+No. The gap is fixed overhead per operation, which dominates when the matrices are tiny; on real models PyTorch's kernels, GPU support, optimizers, mixed precision and tooling win by orders of magnitude, and they're tested by far more people. Writing the engine is for understanding: once you have, `loss.backward()` is no longer magic, and you can debug it when it goes wrong.
+
+</details>
+
+## Hard problems
+
+**1. Adam.** Add Adam to `nn.py`: running averages of each weight's gradient (rate 0.9) and squared gradient (0.999), corrected for starting at 0, and a step of `lr * m / (sqrt(v) + 1e-8)`. Done when your table shows, for SGD and for Adam at two learning rates, the first epoch reaching 95% test accuracy and the final accuracy after 15.
+
+<details><summary>Answer</summary>
+
+Adam scales each weight's step by its own gradient history, so weights with small, steady gradients still move. In the sandbox, on the 64-64-10 network, SGD at 0.1 first reached 95% at epoch 5 and ended at 97.7%; Adam at 0.001 took until epoch 8 and ended at 97.2%; Adam at 0.01 reached it at epoch 2 and ended at 98.0%. Adam's default rate, 0.001, is often too cautious for a small network; a short sweep of learning rates matters with any optimizer.
+
+</details>
+
+**2. Kaggle: Digit Recognizer.** Kaggle's [Digit Recognizer](https://www.kaggle.com/competitions/digit-recognizer) is MNIST: 28-by-28 digits, 784 pixels each. It needs a free Kaggle account to download. Train a 784-128-10 network with your engine, then the same in PyTorch, and submit. Done when your write-up compares your validation accuracy, your leaderboard score and both engines' training times; a CPU is enough for a network this size.
+
+**3. Softmax from pieces.** Add `exp`, `log`, `max` along an axis and `sum` along an axis to `Tensor`, build cross-entropy from them, and check it against your fused version. Done when both give the same loss and gradients on moderate logits, and your write-up explains what happens to each at logits of 1,000.
+
+<details><summary>Answer</summary>
+
+Built from pieces, the backward pass runs through `exp`, `sum` and `log` separately, and is slower and uses more memory for the intermediate arrays. Subtracting the row's maximum keeps the forward pass finite; treat the maximum as a constant, with no gradient, since shifting every logit equally changes nothing. Without the shift, `exp(1000)` is infinite and the loss is `nan`. The fused version computes `(softmax - one_hot) / n` directly, which is why frameworks provide it.
+
+</details>
+
+**4. Backpropagation by hand.** Write the 64-64-10 network's backward pass yourself in NumPy, without any engine: from the loss, through the last layer, the ReLU and the first layer, to all four gradients. Done when a test shows yours equal to your `Tensor` engine's to 12 decimal places on a batch.
+
+<details><summary>Answer</summary>
+
+With `pre = X @ W1 + b1`, `h = relu(pre)` and `logits = h @ W2 + b2`, it's seven lines:
+
+```python
+dlogits = (softmax(logits) - one_hot(y)) / n
+dW2 = h.T @ dlogits
+db2 = dlogits.sum(axis=0)
+dh = dlogits @ W2.T
+dpre = dh * (pre > 0)
+dW1 = X.T @ dpre
+db1 = dpre.sum(axis=0)
+```
+
+Every framework does this, generated from each operation's local rule, which is why engineers who've done it once read framework errors about shapes far faster.
+
+</details>
+
+**5. Your network in the browser.** Export your trained 64-32-10 network's weights as JSON, and write its forward pass in JavaScript: two matrix products, a ReLU and an argmax. Add an 8-by-8 canvas to draw on, scaled to the dataset's 0-to-16 pixel values. Done when the browser's predictions match Python's on every test image, and your write-up says how big the model file is.
+
+<details><summary>Answer</summary>
+
+The forward pass is about 20 lines of JavaScript, and a 64-32-10 network has 64 × 32 + 32 + 32 × 10 + 10 = 2,410 weights, about 50 KB as JSON: smaller than many images. JavaScript's numbers are float64, like NumPy's, so the predictions match exactly. Drawn digits look different from the dataset's scanned ones (thickness, centering), so expect worse accuracy on your drawings: a small taste of the training-serving skew Chapter 54 monitors.
+
+</details>
+
+## Write-up
+
+In `notes/ch51.md`, write three things. First, how backward works, in your own words: the graph, local derivatives, reverse topological order and `+=`. Second, your experiment tables, with one sentence under each on what surprised you. Third, one place in a codebase you know where something is computed from a graph of dependencies, and how it decides the order.
+
+## At work
+
+Find a neural network in your product or in a tool your team uses: a ranking model, an embedding model, an on-device model.
+
+1. Find its size (layers or parameters) and where it runs: a server, a GPU, the phone or the browser.
+2. Find what number format it's served in (float32, float16, int8), and whether that was measured against the training format.
+3. Find how a new version ships: who checks it, against which data.
+
+Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find a model shipped without any comparison against the one it replaced, raise it through your team's usual channel, never in this public repo.
