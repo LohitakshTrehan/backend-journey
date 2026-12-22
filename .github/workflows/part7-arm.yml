@@ -1,23 +1,15 @@
 # Part VII's reference solutions on real ARM (arm64 Linux), as the owner's M1 is ARM.
 # x86 never reorders two loads or two stores; ARM may, so code with a missing barrier can pass
-# on an x86 laptop and fail on a Mac. This runs each Part VII lab's reference tests many times,
-# and, where a lab has an arm-mutants.py, the wrong implementations that drop a barrier or a
-# lock, reporting which the tests catch. Runs on a push here that touches a Part VII lab, or
-# from the Actions tab ("Run workflow").
+# on an x86 laptop and fail on a Mac. This runs each Part VII lab's reference tests several
+# times, and, where a lab has an arm-mutants.py, the wrong implementations that drop a barrier
+# or a lock, reporting which the tests catch.
+#
+# Manual only: the repo is private, so GitHub's arm64 runners draw on the plan's monthly
+# allowance, and the owner's own Mac is the ARM check. Start it from the Actions tab
+# ("Run workflow") when an extra ARM run is wanted; nothing runs on a push.
 name: Part VII on ARM
 
 on:
-  push:
-    branches: [reference-solutions]
-    paths:
-      - 'solutions/labs/ch55-*/**'
-      - 'solutions/labs/ch56-*/**'
-      - 'solutions/labs/ch57-*/**'
-      - 'solutions/labs/ch58-*/**'
-      - 'solutions/labs/ch59-*/**'
-      - 'solutions/labs/ch60-*/**'
-      - 'tools/mutate_java.py'
-      - '.github/workflows/part7-arm.yml'
   workflow_dispatch:
     inputs:
       repeat:
