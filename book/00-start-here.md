@@ -2,7 +2,7 @@
 
 Dec 15, 2026 · @Lohitaksh Trehan
 
-This book turns an experienced frontend engineer into someone who can own a feature across the whole stack: backend, distributed systems, system design and AI. It runs about 60 weeks at 6 to 8 hours a week, plus 20 optional weeks of machine learning foundations and low-level design, and every chapter ends in code you wrote and a note you can explain.
+This book turns an experienced frontend engineer into someone who can own a feature across the whole stack: backend, distributed systems, system design and AI. It runs about 60 weeks at 6 to 8 hours a week, plus 21 optional weeks of machine learning foundations and low-level design, and every chapter ends in code you wrote and a note you can explain.
 
 ## How to use this book
 
@@ -30,7 +30,7 @@ Each part ends in a milestone you can demonstrate. The At work row turns each pa
 
 ## Timeline
 
-At 6 to 8 hours a week, the core plan takes 60 weeks, the optional ML part 14 more, and the optional low-level design part 6 more. Dates assume you start on Monday Jan 4, 2027. Ask Claude to shift them for a different start date.
+At 6 to 8 hours a week, the core plan takes 60 weeks, the optional ML part 14 more, and the optional low-level design part 7 more. Dates assume you start on Monday Jan 4, 2027. Ask Claude to shift them for a different start date.
 
 | Part | Chapters | Weeks | Hours in total | Finish by |
 | --- | --- | --- | --- | --- |
@@ -40,13 +40,13 @@ At 6 to 8 hours a week, the core plan takes 60 weeks, the optional ML part 14 mo
 | IV · System design | 25–39 | 26–49 | 149–193 | Dec 12, 2027 |
 | V · AI engineering | 40–47 | 50–60 | 70–90 | Feb 27, 2028 |
 | VI · ML foundations, optional | 48–54 | 61–74 | 84–112 | Jun 4, 2028 |
-| VII · Low-level design, optional | 55–60 | 75–80 | 36–48 | Jul 16, 2028 |
+| VII · Low-level design, optional | 55–60 | 75–81 | 42–56 | Jul 23, 2028 |
 
 Expect launches, on-call weeks and holidays to cost a few weeks a year. If you fall behind, drop a stretch goal before you drop a write-up.
 
 ## Contents and progress
 
-The book has 60 chapters in seven parts. Part V, AI engineering, comes after Part IV. Part VI, machine learning foundations, is optional and runs from week 61 to week 74. Part VII, low-level design in detail, is optional too and runs from week 75 to week 80. Each chapter gets its own tab when you reach it, and lists its own readings from DDIA, AlgoMaster and free sources. Update the Status column as you go.
+The book has 60 chapters in seven parts. Part V, AI engineering, comes after Part IV. Part VI, machine learning foundations, is optional and runs from week 61 to week 74. Part VII, low-level design in detail, is optional too and runs from week 75 to week 81. Each chapter gets its own tab when you reach it, and lists its own readings from DDIA, AlgoMaster and free sources. Update the Status column as you go.
 
 **Tabs, in order:**
 
