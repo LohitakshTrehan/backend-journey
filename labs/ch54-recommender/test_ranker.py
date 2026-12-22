@@ -9,12 +9,13 @@ from split import window
 
 
 def test_candidate_lists():
-    a = np.array([0, 5, 4, 3, 2, 1.0])   # prefers 1, 2, 3
-    b = np.array([0, 1, 2, 3, 4, 5.0])   # prefers 5, 4, 3
-    sources = [lambda u: a, lambda u: None if u == 7 else b]
+    a = np.array([0, 7, 6, 5, 4, 3, 2, 1.0])               # prefers 1, 2, 3
+    b = np.array([0, 1, 2, 3, 4, 5, 6, 7.0])               # prefers 7, 6, 5
+    c = np.array([0, 0.1, 0.2, 0.9, 0.5, 0.6, 0.8, 0.3])   # prefers 3, 6, 5, 4
+    sources = [lambda u: a, lambda u: None if u == 7 else b, lambda u: c]
     got = candidate_lists([6, 7], sources, {6: {1}}, n=2)
-    assert got[6] == [2, 3, 5, 4], "the best 2 of each source in turn, skipping what was seen or already given"
-    assert got[7] == [1, 2], "a source that can't score the user is skipped"
+    assert got[6] == [2, 3, 7, 6, 5, 4], "the best 2 of each source in turn, skipping what was seen or already given"
+    assert got[7] == [1, 2, 3, 6], "a source that can't score the user is skipped, and the sources after it still count"
 
 
 def test_build_rows_and_rerank():

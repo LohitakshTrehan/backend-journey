@@ -73,12 +73,13 @@ def in_batch_loss(user_vecs, item_vecs, item_ids, temperature=0.1, log_q=None):
 
 
 def fit_towers(train, ufeat, ifeat, n_users, n_items, epochs=10, batch_size=256, lr=3e-3, temperature=0.1,
-               id_dropout=0.1, seed=0):
+               id_dropout=0.1, seed=0, correct=True):
     """Trains a TwoTower on train's ratings with Adam; returns (model, history). Complete.
 
     Each batch swaps each user and movie id for 0 with probability id_dropout (so the unknown rows
     learn), then minimizes in_batch_loss, with the logQ correction from each movie's share of the
-    training ratings. history holds each epoch's mean loss.
+    training ratings (unless correct is False, for the experiment that compares). history holds each
+    epoch's mean loss.
     """
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
@@ -99,7 +100,7 @@ def fit_towers(train, ufeat, ifeat, n_users, n_items, epochs=10, batch_size=256,
             keep_i = torch.from_numpy(rng.random(len(rows)) >= id_dropout)
             uv = model.user_vectors(torch.where(keep_u, u, 0), uf[u])
             iv = model.item_vectors(torch.where(keep_i, i, 0), itf[i])
-            loss = in_batch_loss(uv, iv, i, temperature, log_q)
+            loss = in_batch_loss(uv, iv, i, temperature, log_q if correct else None)
             opt.zero_grad()
             loss.backward()
             opt.step()

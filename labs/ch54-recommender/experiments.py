@@ -2,6 +2,7 @@
 
     uv run python experiments.py look        # the data, its sessions, and the three time windows
     uv run python experiments.py leak        # a random split against a split by time
+    uv run python experiments.py towers      # two towers with and without the logQ correction
     uv run python experiments.py candidates  # how many of the test movies each source's candidates hold
     uv run python experiments.py rank        # every method, for users with and without history
     uv run python experiments.py importance  # which features the ranker leans on
@@ -35,6 +36,7 @@ from ranker import build_rows, candidate_lists
 from serve import load_artifacts
 from service import create_app
 from split import cutoff, random_split, recommend_popular, seen, top_k, truth, window
+from towers import fit_towers, item_features, tower_scores, user_features
 
 LAB = pathlib.Path(__file__).resolve().parent
 
@@ -106,6 +108,26 @@ def leak():
     table(["Split", "Test users", "With history", "Popularity recall@10", "Factorization recall@10"], rows)
 
 
+def towers():
+    data, _, t_test = windows()
+    train, test = window(data, end=t_test), window(data, start=t_test)
+    want = truth(train, test)
+    known, before = set(train.user.tolist()), seen(train)
+    uf, itf = user_features(data), item_features(data)
+    top100 = set(np.argsort(-np.bincount(train.item, minlength=data.n_items + 1), kind="stable")[:100].tolist())
+    rows = []
+    for correct in (False, True):
+        model, _ = fit_towers(train, uf, itf, data.n_users, data.n_items, epochs=pipeline.SETTINGS["tower_epochs"],
+                              correct=correct)
+        users = sorted(want)
+        scores = tower_scores(model, users, known, uf, itf, set(train.item.tolist()))
+        recs = {u: top_k(scores[k], before.get(u, set()), 10) for k, u in enumerate(users)}
+        popular_share = np.mean([np.mean([i in top100 for i in recs[u]]) for u in users])
+        out = [score(recs, {u: want[u] for u in users if (u in known) == warm})["recall@10"] for warm in (True, False)]
+        rows.append(["With logQ" if correct else "Without", f"{out[0]:.3f}", f"{out[1]:.3f}", f"{popular_share:.0%}"])
+    table(["Two towers", "Recall@10, warm users", "Recall@10, cold users", "Recommendations among the 100 most-rated"], rows)
+
+
 def candidates():
     _, _, stage = trained()
     data, _, t_test = windows()
@@ -166,8 +188,8 @@ def serving(stage_now, path):
     pipeline.save(stage, ranker, rows, path / "artifacts", "experiment")
     users, items = replay(data, t_test)
     db = path / "store.db"
-    if db.exists():
-        db.unlink()
+    for stale in (db, db.with_name("store.db-wal"), db.with_name("store.db-shm")):
+        stale.unlink(missing_ok=True)
     store.create(db, data, users, items, t_test).close()
     clock = {"now": t_test}
     app = create_app(load_artifacts(path / "artifacts"), db, clock=lambda: clock["now"])
@@ -235,7 +257,7 @@ def drift():
     table(["Traffic", "Feature", "Requests", "PSI", "Status"], rows)
 
 
-EXPERIMENTS = {"look": look, "leak": leak, "candidates": candidates, "rank": rank, "importance": importance,
+EXPERIMENTS = {"look": look, "leak": leak, "towers": towers, "candidates": candidates, "rank": rank, "importance": importance,
                "serve": serve, "drift": drift}
 
 if __name__ == "__main__":

@@ -1,5 +1,7 @@
 """Chapter 54's batch pipeline: train every model as of a moment, then rank, evaluate and save. Complete.
 
+    uv run python pipeline.py   # trains on MovieLens before the test window; writes artifacts/ and store.db
+
 Time runs in three windows. Models that make candidates train on ratings before t_label; the ranker
 learns which candidates users went on to rate in [t_label, t_test); then everything but the ranker
 retrains on the ratings before t_test, and the test is what users rated from t_test on. No model
@@ -20,7 +22,9 @@ from mf import fit_bpr
 from ranker import build_rows, candidate_lists, fit_ranker, rerank
 from metrics import score
 from split import popularity, seen, top_k, truth, window
-from towers import TwoTower, fit_towers, item_features, tower_scores, user_features
+from towers import fit_towers, item_features, tower_scores, user_features
+
+LAB = pathlib.Path(__file__).resolve().parent
 
 
 @dataclasses.dataclass
@@ -147,3 +151,20 @@ def save(stage, ranker, ranker_rows, path, version, settings=SETTINGS):
     (path / "reference.json").write_text(json.dumps(reference(ranker_rows[0][user_first])))
     (path / "meta.json").write_text(json.dumps({"version": version, "trained_until": stage.now,
                                                 "features": FEATURES, "candidates": settings["candidates"]}))
+
+
+if __name__ == "__main__":
+    import store
+    from data import load_movielens
+    from split import cutoff
+
+    data = load_movielens()
+    t_label, t_test = cutoff(data.time, 0.6), cutoff(data.time, 0.8)
+    ranker, rows = train_ranker(data, t_label, t_test)
+    stage = fit_stage(data, t_test)
+    save(stage, ranker, rows, LAB / "artifacts", "movielens-" + str(t_test))
+    db = LAB / "store.db"
+    for path in (db, db.with_name("store.db-wal"), db.with_name("store.db-shm")):
+        path.unlink(missing_ok=True)
+    store.create(db, data, stage.user_states, stage.item_states, t_test).close()
+    print(f"saved {LAB / 'artifacts'} and {db}: models and features as of {t_test}")

@@ -2,5 +2,8 @@
 .pytest_cache/
 data/
 artifacts/
+experiment-*/
 *.db
+*.db-wal
+*.db-shm
 __pycache__/

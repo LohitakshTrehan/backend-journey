@@ -1,4 +1,5 @@
 import math
+import time
 
 import numpy as np
 
@@ -10,8 +11,9 @@ def test_replay_counts_only_the_past():
     data, _, t_test = made_up()
     users, items = replay(data, t_test)
     before = data.time < t_test
-    assert [s.count for s in items] == np.bincount(data.item[before], minlength=data.n_items + 1).tolist()
-    assert [s.count for s in users] == np.bincount(data.user[before], minlength=data.n_users + 1).tolist()
+    rule = "replay counts only ratings before until: one at until belongs to the window being predicted"
+    assert [s.count for s in items] == np.bincount(data.item[before], minlength=data.n_items + 1).tolist(), rule
+    assert [s.count for s in users] == np.bincount(data.user[before], minlength=data.n_users + 1).tolist(), rule
     u = int(data.user[0])
     mine = before & (data.user == u)
     assert users[u].rating_sum == data.rating[mine].sum()
@@ -31,7 +33,7 @@ def test_apply_rating():
     assert (item.count, item.rating_sum) == (1, 4)
 
 
-def test_pair_features():
+def test_pair_features(monkeypatch):
     now = 893_000_000  # 1998-04-19
     user = UserState(30, 1, count=4, rating_sum=14, last_time=now - 3 * 86_400, genre_counts=[0, 3, 1] + [0] * 16)
     item = ItemState(1995, [0, 1, 1] + [0] * 16, count=10, rating_sum=35)
@@ -43,3 +45,11 @@ def test_pair_features():
     assert math.isnan(cold[0]) and math.isnan(cold[3]) and math.isnan(cold[4]) and math.isnan(cold[6])
     assert math.isnan(cold[7]) and math.isnan(cold[8]), "no ratings: unknown, not 0"
     assert cold[5] == 0 and cold[2] == 0
+    monkeypatch.setenv("TZ", "Pacific/Kiritimati")  # 14 hours ahead of UTC
+    time.tzset()
+    try:
+        late = pair_features(user, item, 915_145_200, 0.5, 0.25)  # 1998-12-31 23:00 UTC, already 1999 there
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+    assert late[FEATURES.index("item_age_years")] == 3, "the year of now in UTC, whatever the machine's time zone"
