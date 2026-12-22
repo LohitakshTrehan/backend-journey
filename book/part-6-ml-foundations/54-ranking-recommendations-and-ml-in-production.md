@@ -258,7 +258,7 @@ uv sync
 uv run pytest
 ```
 
-`uv sync` installs NumPy, scikit-learn 1.10.0, SciPy 1.18.1 (the serve experiment’s statistical test), PyTorch 2.16.0, FastAPI 0.168.4 with uvicorn 0.58.0, and `httpx2`, which FastAPI's test client uses (Starlette 1.11 deprecated the older `httpx` for it). The tests download nothing: they use made-up ratings shaped like MovieLens, from `data.synthetic`, with users who come back in later sessions, tastes that lean by age and sex, and a hidden taste only the ratings reveal. The starter has these files:
+`uv sync` installs NumPy, scikit-learn 1.10.0, SciPy 1.18.1 (the serve experiment's statistical test), PyTorch 2.16.0, FastAPI 0.168.4 with uvicorn 0.58.0, and `httpx2`, which FastAPI's test client uses (Starlette 1.11 deprecated the older `httpx` for it). The tests download nothing: they use made-up ratings shaped like MovieLens, from `data.synthetic`, with users who come back in later sessions, tastes that lean by age and sex, and a hidden taste only the ratings reveal. The starter has these files:
 
 - `split.py`: `cutoff`, `random_split`, `truth`, `top_k` and `popularity`, which you write; `window`, `seen` and `recommend_popular`, complete
 - `mf.py`: `bpr_step` and `fit_bpr`, which you write; `MF`, `sigmoid` and `bpr_objective`, complete
