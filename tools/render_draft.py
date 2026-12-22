@@ -19,7 +19,8 @@ import sys
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 LANG = {'.mjs': 'js', '.js': 'js', '.go': 'go', '.sql': 'sql', '.yaml': 'yaml', '.yml': 'yaml',
-        '.proto': 'protobuf', '.sh': 'bash', '.json': 'json', '.py': 'python', '.conf': 'nginx'}
+        '.proto': 'protobuf', '.sh': 'bash', '.json': 'json', '.py': 'python', '.conf': 'nginx',
+        '.java': 'java', '.xml': 'xml', '.properties': 'properties'}
 
 
 def quote(spec):

@@ -99,3 +99,7 @@ Chapters 1 to 54 are written: tick a chapter's box when you finish it. Chapters 
 - [ ] 52 · Deep learning with PyTorch: a convolution by hand, then a CNN on CIFAR-10 with augmentation, a schedule and checkpoints
 - [ ] 53 · Transformers from the inside: attention by hand, then a tiny transformer trained on this book, with a KV cache
 - [ ] 54 · Ranking, recommendations and ML in production: candidates, a ranker, a served model with a feature store, and drift checks
+
+## License
+
+All rights reserved, with no AI training and no use by Anthropic or its products: see [LICENSE](LICENSE). The book and its labs are for their author's own use.
