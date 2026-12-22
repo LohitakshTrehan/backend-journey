@@ -1,0 +1,75 @@
+package notifications;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import java.time.ZoneId;
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+
+import notifications.Fakes.Envelope;
+import notifications.Fakes.FakeGateway;
+
+/** Step 1: each channel is a strategy for reaching a person, made by the Channels factory. */
+class ChannelTest {
+
+    private static final Recipient ADA = Fakes.ada();
+
+    @Test
+    void emailSendsTheTitleAndBody() {
+        FakeGateway gateway = new FakeGateway();
+        Channel email = Channels.email(gateway);
+        assertEquals("email", email.name());
+        assertEquals(new Result.Sent("email", "gw-1"),
+            email.send(new Message("m1", ADA, "Your export is ready", "Download it within 7 days.", Urgency.NORMAL)));
+        assertEquals(List.of(new Envelope("ada@example.com", "Your export is ready", "Download it within 7 days.")),
+            gateway.sent);
+    }
+
+    @Test
+    void smsJoinsTitleAndBodyAndCutsAt160() {
+        FakeGateway gateway = new FakeGateway();
+        Channel sms = Channels.sms(gateway);
+        assertEquals("sms", sms.name());
+        sms.send(new Message("m1", ADA, "Hi", "short", Urgency.NORMAL));
+        String fits = "x".repeat(156);
+        sms.send(new Message("m2", ADA, "Hi", fits, Urgency.NORMAL));
+        sms.send(new Message("m3", ADA, "Hi", fits + "y", Urgency.NORMAL));
+        assertEquals(new Envelope("+15550100", "", "Hi: short"), gateway.sent.get(0));
+        assertEquals("Hi: " + fits, gateway.sent.get(1).body());
+        assertEquals(160, gateway.sent.get(2).body().length());
+        assertEquals("Hi: " + "x".repeat(153) + "...", gateway.sent.get(2).body());
+    }
+
+    @Test
+    void pushCutsTheTitleAt50() {
+        FakeGateway gateway = new FakeGateway();
+        Channel push = Channels.push(gateway);
+        assertEquals("push", push.name());
+        push.send(new Message("m1", ADA, "t".repeat(50), "body", Urgency.NORMAL));
+        push.send(new Message("m2", ADA, "t".repeat(51), "b".repeat(300), Urgency.NORMAL));
+        assertEquals(new Envelope("device-ada", "t".repeat(50), "body"), gateway.sent.get(0));
+        assertEquals(new Envelope("device-ada", "t".repeat(47) + "...", "b".repeat(300)), gateway.sent.get(1));
+    }
+
+    @Test
+    void aMissingAddressIsDroppedWithoutCallingTheGateway() {
+        FakeGateway gateway = new FakeGateway();
+        Recipient nobody = new Recipient("cy", " ", null, "", ZoneId.of("UTC"));
+        Message message = new Message("m1", nobody, "t", "b", Urgency.URGENT);
+        assertEquals(new Result.Dropped("no email address"), Channels.email(gateway).send(message));
+        assertEquals(new Result.Dropped("no sms address"), Channels.sms(gateway).send(message));
+        assertEquals(new Result.Dropped("no push address"), Channels.push(gateway).send(message));
+        assertEquals(0, gateway.calls);
+    }
+
+    @Test
+    void gatewayErrorsBecomeFailures() {
+        FakeGateway gateway = new FakeGateway().then("fail", "reject");
+        Channel email = Channels.email(gateway);
+        Message message = new Message("m1", ADA, "t", "b", Urgency.NORMAL);
+        assertEquals(new Result.Failed("503 from provider", true), email.send(message));
+        assertEquals(new Result.Failed("invalid address", false), email.send(message));
+        assertEquals(new Result.Sent("email", "gw-1"), email.send(message));
+    }
+}

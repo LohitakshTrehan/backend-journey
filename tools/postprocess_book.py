@@ -68,6 +68,7 @@ DIAGRAMS = {
     'Each block adds the changes from attention and the MLP to every token vector': 'ch53-block.png',
     'Three sources propose, the ranker orders, and new ratings keep the features fresh': 'ch54-stages.png',
     'Every dependency points at an interface, and only Shop names the classes': 'ch55-design.png',
+    'A message passes through each decorator from the outside in, then its channel': 'ch56-chain.png',
 }
 
 
@@ -217,6 +218,7 @@ LINKS = {
     'part-7-low-level-design/README.md': [
         (f'| {name} |', f'| [{name}]({file}) |') for name, file in [
             ('55 \u00b7 Objects, interfaces and SOLID', '55-objects-interfaces-and-solid.md'),
+            ('56 \u00b7 Design patterns that earn their place', '56-design-patterns-that-earn-their-place.md'),
         ]
     ],
 }
