@@ -1,0 +1,63 @@
+"""Attention from scratch in NumPy (Chapter 53).
+
+Shapes put the sequence second to last and the features last: q, k and v are (..., T, d), so the same
+code works for one sequence (T, d), a batch (B, T, d), or a batch of heads (B, H, T, d).
+"""
+
+import numpy as np
+
+
+def softmax(x, axis=-1):
+    """Chapter 48's stable softmax along an axis. Complete. A row of all -inf would be nan; a causal
+    mask never makes one, since every position may look at itself."""
+    shifted = x - x.max(axis=axis, keepdims=True)
+    e = np.exp(shifted)
+    return e / e.sum(axis=axis, keepdims=True)
+
+
+def causal_mask(T):
+    """A (T, T) array of booleans: True where position i may look at position j, which is j <= i.
+    Each position sees itself and everything before it, never what comes after."""
+    raise NotImplementedError("causal_mask: not written yet (Step 1)")
+
+
+def attention(q, k, v, mask=None):
+    """Scaled dot-product attention: returns (out, weights).
+
+    scores = q @ k's last two axes swapped, divided by sqrt(d), the size of q's last axis: one score
+    per pair of positions, (..., T, T). Where mask is False, set the score to -inf, so that position
+    gets weight 0. weights = softmax of the scores along the last axis: each row sums to 1. out =
+    weights @ v, (..., T, d). mask, when given, is (T, T) and broadcasts over the leading axes.
+    """
+    raise NotImplementedError("attention: not written yet (Step 1)")
+
+
+def split_heads(x, n_heads):
+    """(..., T, C) to (..., n_heads, T, C // n_heads): head h gets features h * D to (h + 1) * D - 1,
+    with D = C // n_heads. Raises ValueError unless n_heads divides C."""
+    raise NotImplementedError("split_heads: not written yet (Step 2)")
+
+
+def merge_heads(x):
+    """The reverse of split_heads: (..., n_heads, T, D) to (..., T, n_heads * D)."""
+    raise NotImplementedError("merge_heads: not written yet (Step 2)")
+
+
+def multi_head_attention(x, w_qkv, w_out, n_heads, causal=True):
+    """Multi-head self-attention over x, (..., T, C), with no biases.
+
+    qkv = x @ w_qkv, (..., T, 3C); q, k and v are its first, second and third C columns. Split each
+    into n_heads heads with split_heads, run attention on every head at once (with causal_mask(T)
+    when causal), merge the heads back with merge_heads, and return that @ w_out, (..., T, C).
+    """
+    raise NotImplementedError("multi_head_attention: not written yet (Step 2)")
+
+
+def sinusoidal_positions(T, C):
+    """The original transformer's fixed position vectors: a (T, C) array.
+
+    Row pos, column 2i is sin(pos / 10000 ** (2i / C)), and column 2i + 1 is cos of the same angle,
+    so each pair of columns turns at its own speed, from once per position to far slower. Raises
+    ValueError for an odd C.
+    """
+    raise NotImplementedError("sinusoidal_positions: not written yet (Step 2)")

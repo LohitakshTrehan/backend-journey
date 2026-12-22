@@ -1,0 +1,55 @@
+"""Drift monitoring by the population stability index (Chapter 54).
+
+Training saves each watched feature's bins and the share of training values in each; the service
+compares the share of served values in the same bins. A missing value (nan, as for a user with no
+ratings) has a bin of its own, so a surge of new users shows up too.
+"""
+
+import math
+
+import numpy as np
+
+WATCH, ACT = 0.1, 0.25
+
+
+def quantile_edges(values, bins=10):
+    """The inner edges that cut the non-missing values into `bins` bins of about equal counts:
+    the quantiles at 1/bins, 2/bins, ... (bins - 1)/bins, with repeats removed. Complete."""
+    present = np.asarray(values, dtype=np.float64)
+    present = present[~np.isnan(present)]
+    if len(present) == 0:
+        return np.array([])
+    return np.unique(np.quantile(present, np.arange(1, bins) / bins))
+
+
+def proportions(values, edges):
+    """The share of values in each of len(edges) + 2 bins, as an array that sums to 1.
+
+    Bin b, for b from 0 to len(edges), holds the values v with edges[b - 1] <= v < edges[b] (the
+    first bin has no lower edge, the last none above): np.searchsorted(edges, v, side="right").
+    The extra last bin holds the missing values (nan). An empty list gives all zeros.
+    """
+    raise NotImplementedError("proportions: not written yet (Step 6)")
+
+
+def psi(expected, actual, eps=1e-4):
+    """The population stability index: the sum over bins of (a - e) * ln(a / e), with a share of 0
+    raised to eps first, so an empty bin can't divide by zero or take the log of 0. 0 means the
+    same distribution; it grows as they part."""
+    raise NotImplementedError("psi: not written yet (Step 6)")
+
+
+def status(value):
+    """"ok" below 0.1, "watch" from 0.1, "act" from 0.25: the usual rules of thumb. Complete."""
+    return "ok" if value < WATCH else "watch" if value < ACT else "act"
+
+
+def report(reference, served):
+    """{feature: {"psi", "status", "n"}} for every feature in reference, from served, a dict of
+    lists of values. Complete."""
+    out = {}
+    for name, ref in reference.items():
+        values = served.get(name, [])
+        value = psi(ref["expected"], proportions(values, np.array(ref["edges"]))) if values else math.nan
+        out[name] = {"psi": value, "status": status(value) if values else "no data", "n": len(values)}
+    return out

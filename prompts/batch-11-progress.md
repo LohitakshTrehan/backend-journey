@@ -29,7 +29,9 @@ The session writing batch 11 (`prompts/batch-11.md`) keeps this file current, so
 ## Doc tabs
 
 - Ch 52 tab `54b242ee-7a55` (order `b52` under Part VI), body `40a0c3a0-d345`; pending blocks (session m7ag7wnht1n) `.417` sections 1-2, `.418` 3, `.419` 4 (diagram), `.420` 5-6, `.421` 7, `.422` 8-9, `.423` 10-11, `.424` 12-13, `.425` 14-15, `.426` 16 (Lab), `.427` 17-18, `.428` 19, `.429` 20-21. im2col widget `24d85087-9566` (screenshot in `book/images/ch52-im2col.png`).
-- Drafts: `<scratchpad>/drafts/ch52.md` (`@@TABLE name@@` markers wait for the experiments' tables).
+- Ch 53 tab `18721a51-4d25` (order `b53`), body `f0c66430-5b4a`; pending `.425` sections 1-2, `.426` 3, `.427` 4-5, `.428` 6 (diagram), `.429` 7, `.430` 8, `.431` 9-10, `.432` 11-12, `.433` 13 (Lab), `.434` 14-15, `.435` 16, `.436` 17-18. Block widget `395de415-cef7` (`book/images/ch53-block.png`).
+- Ch 52 doc sections filled so far: 3 (`.418`), 4 (`.419`, with the diagram), 5-6 (`.420`), 7 (`.421`), 8-9 (`.422`), 14-15 (`.425`), 20-21 (`.429`). Left: 1-2 (`.417`, the MLP table: rerun the MLP at 0.02 too), 10-11 (`.423`, devices), 12-13 (`.424`, the quiet main run), 16 (`.426`, times), 17-18 (`.427`, Break it), 19 (`.428`, Hard problem runs).
+- Drafts: `<scratchpad>/drafts/ch52.md`, `ch53.md`, `ch54.md`; `<scratchpad>/queue2.sh` runs Ch 52's quiet rerun, then Ch 53's and Ch 54's experiments (outputs in `run52/out-*-quiet.md`, `r53/labs/ch53-transformer/out-all.md`, `run54/out-all.md`) (`@@TABLE name@@` markers wait for the experiments' tables).
 
 ## State of the work (update as it moves)
 

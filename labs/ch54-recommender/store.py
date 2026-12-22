@@ -1,0 +1,121 @@
+"""Chapter 54's feature store: the users' and movies' running state in SQLite, kept fresh as ratings
+arrive, and a log of what the service answered.
+
+The batch pipeline fills it once, by replaying history (features.replay); after that, each new
+rating updates it through record_rating, which calls the same features.apply_rating. That's the
+derived data of DDIA's chapters 10 and 11: a batch job builds it, and a stream of events keeps it
+current.
+"""
+
+import json
+import math
+import sqlite3
+
+from features import ItemState, UserState, apply_rating
+
+SCHEMA = """
+CREATE TABLE users (user_id INTEGER PRIMARY KEY, age INTEGER, female INTEGER, count INTEGER, rating_sum INTEGER,
+                    last_time INTEGER, genre_counts TEXT);
+CREATE TABLE items (item_id INTEGER PRIMARY KEY, title TEXT, year INTEGER, genres TEXT, count INTEGER,
+                    rating_sum INTEGER);
+CREATE TABLE ratings (user_id INTEGER, item_id INTEGER, rating INTEGER, time INTEGER,
+                      PRIMARY KEY (user_id, item_id));
+CREATE TABLE requests (id INTEGER PRIMARY KEY, time INTEGER, user_id INTEGER, features TEXT, items TEXT);
+"""
+
+
+def connect(path):
+    """A connection in autocommit mode: transactions are explicit, with BEGIN. It may be used from
+    another thread than the one that opened it, as FastAPI does with its dependencies. Write-ahead
+    logging lets readers go on while a rating is written, and synchronous NORMAL syncs the log at
+    checkpoints, not at every commit: a crash can lose the last commits, never corrupt the file.
+    Complete."""
+    conn = sqlite3.connect(path, isolation_level=None, timeout=10, check_same_thread=False)
+    conn.execute("PRAGMA journal_mode = WAL")
+    conn.execute("PRAGMA synchronous = NORMAL")
+    return conn
+
+
+def create(path, data, user_states, item_states, until):
+    """A new store at path holding the states and every rating before until. Complete."""
+    conn = connect(path)
+    conn.executescript(SCHEMA)
+    conn.execute("BEGIN")
+    conn.executemany("INSERT INTO users VALUES (?, ?, ?, ?, ?, ?, ?)",
+                     [(u, s.age, s.female, s.count, s.rating_sum, s.last_time, json.dumps(s.genre_counts))
+                      for u, s in enumerate(user_states) if u])
+    conn.executemany("INSERT INTO items VALUES (?, ?, ?, ?, ?, ?)",
+                     [(i, data.titles[i], s.year, json.dumps(s.genres), s.count, s.rating_sum)
+                      for i, s in enumerate(item_states) if i])
+    before = data.time < until
+    conn.executemany("INSERT INTO ratings VALUES (?, ?, ?, ?)",
+                     zip(data.user[before].tolist(), data.item[before].tolist(), data.rating[before].tolist(),
+                         data.time[before].tolist()))
+    conn.execute("COMMIT")
+    return conn
+
+
+def _user(row):
+    return UserState(row[0], row[1], row[2], row[3], row[4], json.loads(row[5]))
+
+
+def _item(row):
+    return ItemState(row[0], json.loads(row[1]), row[2], row[3])
+
+
+def read_user(conn, user_id):
+    """The user's UserState, or None for a user the store doesn't know. Complete."""
+    row = conn.execute("SELECT age, female, count, rating_sum, last_time, genre_counts FROM users WHERE user_id = ?",
+                       (user_id,)).fetchone()
+    return _user(row) if row else None
+
+
+def read_item(conn, item_id):
+    """The movie's ItemState, or None. Complete."""
+    row = conn.execute("SELECT year, genres, count, rating_sum FROM items WHERE item_id = ?", (item_id,)).fetchone()
+    return _item(row) if row else None
+
+
+def read_items(conn):
+    """Every movie's ItemState, as a list indexed by id (index 0 a placeholder). Complete."""
+    rows = conn.execute("SELECT item_id, year, genres, count, rating_sum FROM items ORDER BY item_id").fetchall()
+    out = [ItemState(0, [0] * 19)] * (rows[-1][0] + 1 if rows else 1)
+    for row in rows:
+        out[row[0]] = _item(row[1:])
+    return out
+
+
+def seen_items(conn, user_id):
+    """The set of movies the user has rated. Complete."""
+    return {r[0] for r in conn.execute("SELECT item_id FROM ratings WHERE user_id = ?", (user_id,))}
+
+
+def record_rating(conn, user_id, item_id, rating, time):
+    """Stores one new rating and updates both states, all in one transaction; returns the new
+    (UserState, ItemState).
+
+    Start with BEGIN IMMEDIATE, which takes SQLite's write lock at once, so two ratings for one user
+    can't both read the old state. Read both states (KeyError if either is unknown); refuse a movie
+    the user already rated with ValueError; call apply_rating; write both rows back and insert the
+    rating; COMMIT. On any error, ROLLBACK and raise it, leaving nothing half-written.
+    """
+    raise NotImplementedError("record_rating: not written yet (Step 7)")
+
+
+def log_request(conn, time, user_id, features, items):
+    """Appends one answer to the request log; nan becomes null. Complete."""
+    clean = {k: (None if isinstance(v, float) and math.isnan(v) else v) for k, v in features.items()}
+    conn.execute("INSERT INTO requests (time, user_id, features, items) VALUES (?, ?, ?, ?)",
+                 (time, user_id, json.dumps(clean), json.dumps(items)))
+
+
+def served_values(conn, names, since=None):
+    """{feature: list of logged values} over the request log, null back to nan. Complete."""
+    rows = conn.execute("SELECT features FROM requests WHERE time >= ?", (since or 0,)).fetchall()
+    out = {name: [] for name in names}
+    for (text,) in rows:
+        values = json.loads(text)
+        for name in names:
+            v = values.get(name)
+            out[name].append(math.nan if v is None else v)
+    return out
