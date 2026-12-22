@@ -6,7 +6,9 @@
 // order they were learned: merges[i] makes token 256 + i.
 
 const encoder = new TextEncoder();
-const decoder = new TextDecoder(); // invalid bytes become U+FFFD instead of throwing
+// Invalid bytes become U+FFFD instead of throwing. ignoreBOM keeps a U+FEFF at the start of the
+// text: by default TextDecoder drops it, as a byte order mark, and the round trip would lose it.
+const decoder = new TextDecoder('utf-8', { ignoreBOM: true });
 
 // Splits text into the pieces training and encoding work on, so no token ever spans two of them: a
 // word with the space before it, a run of up to three digits, a run of punctuation, or white space.
@@ -120,7 +122,7 @@ export function decode(ids, merges, vocab = vocabulary(merges)) {
 // character as its byte values.
 export function tokenText(id, vocab) {
   const bytes = vocab[id];
-  const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+  const text = new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes);
   if (text.includes('\uFFFD')) return `<${[...bytes].map((b) => b.toString(16).padStart(2, '0')).join(' ')}>`;
   return text.replaceAll(' ', '·').replaceAll('\n', '\\n');
 }

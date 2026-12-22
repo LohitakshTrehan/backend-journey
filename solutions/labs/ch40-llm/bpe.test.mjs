@@ -51,6 +51,7 @@ test('any text survives encode then decode, and a trained tokenizer uses fewer t
     '数据库 is a database 🚀🔥',
     'tabs\tand\n\nnew lines   and  spaces ',
     'Order 1234567 cost $89.50',
+    '\uFEFFa text that starts with U+FEFF, which a default TextDecoder drops',
     '',
   ];
   for (const text of texts) {

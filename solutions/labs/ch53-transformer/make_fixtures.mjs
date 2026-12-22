@@ -54,7 +54,9 @@ small.merges = train(small.text, { vocabSize: small.vocabSize }); // stops once 
 // JavaScript's \s and Python's differ: \x1c to \x1f and \x85 are whitespace only to Python, \ufeff only
 // to JavaScript. A BOM inside the text is fine; a leading one is dropped by TextDecoder (see ERRATA).
 const spaces = ['x\x1cy \x1dz\x1e\x1fw', 'one\x85two  three', 'a\ufeffb \u2003 c\u3000d', 'tab\t\tand\u00a0nbsp\r\n end  ',
-  'a \ufeffb', 'x \x85y', 'p\x85\x85q', 'hi!\ufeff yo', 'hi!\x85 yo'];
+  'a \ufeffb', 'x \x85y', 'p\x85\x85q', 'hi!\ufeff yo', 'hi!\x85 yo',
+  // A text that starts with U+FEFF: Chapter 40's decode keeps it (TextDecoder's ignoreBOM).
+  '\ufeffa byte order mark first', '\ufeff\ufeffx'];
 const spaceSplits = spaces.map(splitWords);
 const spaceEncoded = spaces.map((t) => encode(t, merges));
 const spaceDecoded = spaceEncoded.map((ids) => decode(ids, merges));
