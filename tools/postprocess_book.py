@@ -67,6 +67,7 @@ DIAGRAMS = {
     'A convolution is one matrix product: each patch becomes a row': 'ch52-im2col.png',
     'Each block adds the changes from attention and the MLP to every token vector': 'ch53-block.png',
     'Three sources propose, the ranker orders, and new ratings keep the features fresh': 'ch54-stages.png',
+    'Every dependency points at an interface, and only Shop names the classes': 'ch55-design.png',
 }
 
 
@@ -211,6 +212,11 @@ LINKS = {
             ('52 \u00b7 Deep learning with PyTorch', '52-deep-learning-with-pytorch.md'),
             ('53 \u00b7 Transformers from the inside', '53-transformers-from-the-inside.md'),
             ('54 \u00b7 Ranking, recommendations and ML in production', '54-ranking-recommendations-and-ml-in-production.md'),
+        ]
+    ],
+    'part-7-low-level-design/README.md': [
+        (f'| {name} |', f'| [{name}]({file}) |') for name, file in [
+            ('55 \u00b7 Objects, interfaces and SOLID', '55-objects-interfaces-and-solid.md'),
         ]
     ],
 }

@@ -6,7 +6,7 @@ It ends with nine machine-coding builds, each finished in its time and scored by
 
 | Chapter | Estimated hours | Weeks |
 | --- | --- | --- |
-| 55 · Objects, interfaces and SOLID | 6–8 | 75 |
+| [55 · Objects, interfaces and SOLID](55-objects-interfaces-and-solid.md) | 6–8 | 75 |
 | 56 · Design patterns that earn their place | 6–8 | 76 |
 | 57 · Concurrency for machine coding | 12–16 | 77–78 |
 | 58 · Machine coding: state machines | 6–8 | 79 |
