@@ -90,16 +90,16 @@ dw = X.T @ (p - y) / n + 2 * lam * w
 db = mean(p - y)                      # the bias isn't penalized
 ```
 
-scikit-learn's `LogisticRegression` minimizes the same loss, written differently. Since version 1.10 its strength is `alpha`, the new name for `1 / C`, and it documents its loss as the mean log loss plus `alpha * sum(w ** 2) / (2 * n)`, for n rows; the lab's `sklearn_alpha` converts, `alpha = 2 * lam * n`. On our features, both find the same weights. The table's last row is a separate run, on scikit-learn's own tokenizer, so its features differ a little. Fit times are from the sandbox's 4-core CPU:
+scikit-learn's `LogisticRegression` minimizes the same loss, written differently. Since version 1.10 its strength is `alpha`, the new name for `1 / C`, and it documents its loss as the mean log loss plus `alpha * sum(w ** 2) / (2 * n)`, for n rows; the lab's `sklearn_alpha` converts, `alpha = 2 * lam * n`. On our features, both find the same weights. The table's last row is a separate run, on scikit-learn's own tokenizer, so its features differ a little. Fit times are from the sandbox's 4-core CPU, the range over three runs:
 
 | Model | Fit seconds | Test precision | Test recall | Test F1 |
 | --- | --- | --- | --- | --- |
 | Always "ham" | - | 0% | 0% | 0% |
-| From scratch, `lam` 1e-4, 4,000 epochs | 1.25 | 97.0% | 80.9% | 88.2% |
-| From scratch, 8,000 epochs | 2.56 | 97.0% | 80.9% | 88.2% |
-| scikit-learn, its own tokenizer | 0.018 | 95.7% | 81.5% | 88.0% |
+| From scratch, `lam` 1e-4, 4,000 epochs | 1.02 to 1.06 | 97.0% | 80.9% | 88.2% |
+| From scratch, 8,000 epochs | 1.98 to 2.18 | 97.0% | 80.9% | 88.2% |
+| scikit-learn, its own tokenizer | 0.013 to 0.016 | 95.7% | 81.5% | 88.0% |
 
-After 8,000 epochs the weights were within 5.2e-4 of scikit-learn's, and the probabilities within 6e-5. The library was 70 to 140 times faster: its solver, L-BFGS (what its default, `solver="auto"`, picks here), estimates the loss's curvature from recent gradients and takes steps scaled to it, where plain gradient descent takes Chapter 48's careful steps below the edge. The always-ham baseline was 85.0% accurate on this test set, which is why the accuracy column was left out. You write the model from scratch to know what it does; you use the library to iterate.
+After 8,000 epochs the weights were within 5.2e-4 of scikit-learn's, and the probabilities within 6e-5. The library was about 65 to 150 times faster: its solver, L-BFGS (what its default, `solver="auto"`, picks here), estimates the loss's curvature from recent gradients and takes steps scaled to it, where plain gradient descent takes Chapter 48's careful steps below the edge. The always-ham baseline was 85.0% accurate on this test set, which is why the accuracy column was left out. You write the model from scratch to know what it does; you use the library to iterate.
 
 The edge from Chapter 48 applies too. Here the curvature is `A.T @ A / n`, with `A` the features plus Chapter 48's column of ones, times the sigmoid's slope, which is a quarter at the start, where every probability is 0.5. For these features that puts the edge at a learning rate of 7.8, and the lab uses 4.
 

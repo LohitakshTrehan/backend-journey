@@ -171,11 +171,11 @@ The serve experiment ran the service on a real port and replayed the test window
 
 | Store | Requests | Hits, warm users | Hits, cold users | GET p50 / p95, ms | POST p50 / p95, ms | PSI of days since the last rating |
 | --- | --- | --- | --- | --- | --- | --- |
-| Frozen at the cutoff | 2,001 | 21 of 292 (0.072) | 84 of 1,709 (0.049) | 20.2 / 27.1 |  | 0.87 |
-| Seen filter updated, features frozen | 2,001 | 22 of 292 (0.075) | 113 of 1,709 (0.066) | 18.0 / 24.7 |  | 0.87 |
-| Ratings recorded as they arrive | 2,001 | 17 of 292 (0.058) | 95 of 1,709 (0.056) | 19.1 / 23.6 | 2.7 / 4.0 | 6.58 |
+| Frozen at the cutoff | 2,001 | 21 of 292 (0.072) | 84 of 1,709 (0.049) | 20.0 / 22.1 |  | 0.87 |
+| Seen filter updated, features frozen | 2,001 | 22 of 292 (0.075) | 113 of 1,709 (0.066) | 19.3 / 21.1 |  | 0.87 |
+| Ratings recorded as they arrive | 2,001 | 17 of 292 (0.058) | 95 of 1,709 (0.056) | 22.0 / 29.1 | 3.6 / 4.9 | 6.58 |
 
-A request took about 18 to 20 ms at the median on the sandbox's CPU, and recording a rating about 3 ms. Every request hit or missed in each run, so two runs compare request by request. *McNemar's exact test* counts the requests that hit in one run and missed in the other, and asks how likely so lopsided a split would be if neither run were better. That chance is the table's p; below 0.05 is the usual bar for calling a difference real. The test treats requests as independent, but one user's requests come in bunches (the 1,709 cold requests came from 191 users), so each p is smaller than it should be:
+A request took about 19 to 22 ms at the median on the sandbox's CPU, and recording a rating about 4 ms. Every request hit or missed in each run, so two runs compare request by request. *McNemar's exact test* counts the requests that hit in one run and missed in the other, and asks how likely so lopsided a split would be if neither run were better. That chance is the table's p; below 0.05 is the usual bar for calling a difference real. The test treats requests as independent, but one user's requests come in bunches (the 1,709 cold requests came from 191 users), so each p is smaller than it should be:
 
 | Change | Users | Hits gained | Hits lost | p |
 | --- | --- | --- | --- | --- |
@@ -188,26 +188,26 @@ A request took about 18 to 20 ms at the median on the sandbox's CPU, and recordi
 
 Only one change is clearly real. Updating the seen filter gave cold users 29 more hits and cost none: they rate dozens of movies in one sitting, and a frozen store kept spending slots on movies they had just rated. Fresh features on top of it gained 46 hits and lost 69, too few either way to tell from chance (p = 0.27 for warm users, 0.092 for cold). The live store's 0.058 for warm users against the frozen store's 0.072 looks like harm, but it's 5 hits gained and 9 lost (p = 0.42).
 
-Fresh features still carry a risk, and the drift check shows it. With ratings recorded live, `days_since_last` scored a PSI of 6.6 against training, where the frozen store scored 0.87. The ranker's training rows hold each user's state at the start of the label window, while live, a warm user's state is mid-session: rated a minute ago, a value the training rows rarely showed. One function computes the features in both places, so the code can't disagree, but the moment it's applied can. The fix is to train on features taken at the moment of each request, which a log of served features provides (Hard problem 5).
+Fresh features still carry a risk, and the drift check shows it. With ratings recorded live, `days_since_last` scored a PSI of 6.6 against training, where the frozen store scored 0.87. Most of the shift is newcomers. In training, 58% of users had no rating before the label window, so their value was missing, and 4% had rated within the last 15 hours. Live, 1,709 of the 2,001 requests came from users new at the cutoff, who had nearly always rated within the hour: 98% of the live requests fell in that lowest bin, and 1% were missing. Those two bins give 5.2 of the 6.6. One function computes the features in both places, so the code can't disagree, but the moment it's applied can. The fix is to train on features taken at the moment of each request, which a log of served features provides (Hard problem 5).
 
 ## Watching for drift
 
 A model trained on 1998's users keeps answering when its users change, with no error. *Drift monitoring* compares the distribution of what the service sees with what it trained on. The *population stability index* (PSI) cuts a feature's training values into ten bins of about equal counts (fewer when values repeat), plus one for missing values. For each bin, with a the served values' share and e the training share, it adds up (a - e) × ln(a / e). A share below 0.0001 counts as 0.0001, or the log of 0 would be infinite, so above about 1, PSI mostly counts empty bins. Common rules of thumb: under 0.1, stable; 0.1 to 0.25, watch; over 0.25, act (retrain, or find the bug).
 
-The drift experiment sent the test window's requests to a service with a frozen store, then only those from users under 25, each sent twice, and read `GET /drift`:
+The drift experiment sent the serve experiment's 2,001 requests, each at its rating's time, to a service with a frozen store, then only those from users under 25, each sent twice, and read `GET /drift`:
 
 | Traffic | Feature | Requests | PSI | Status |
 | --- | --- | --- | --- | --- |
 | Test-window users, in order | user\_count | 2,001 | 0.375 | act |
 | Test-window users, in order | user\_mean\_rating | 2,001 | 0.469 | act |
-| Test-window users, in order | days\_since\_last | 2,001 | 0.567 | act |
+| Test-window users, in order | days\_since\_last | 2,001 | 0.872 | act |
 | Test-window users, in order | user\_age | 2,001 | 0.230 | watch |
 | Only users under 25 | user\_count | 640 | 0.280 | act |
 | Only users under 25 | user\_mean\_rating | 640 | 0.376 | act |
-| Only users under 25 | days\_since\_last | 640 | 0.499 | act |
+| Only users under 25 | days\_since\_last | 640 | 1.016 | act |
 | Only users under 25 | user\_age | 640 | 5.308 | act |
 
-Even ordinary traffic scored "act" on three features, and the reasons are real. Most requests come from newcomers, who rate dozens of movies in one sitting: 85% of requests had no rating history, against 58% of the training users (the reference keeps one value per user). And the warm users' last ratings were further back by then, a median of 17 days against 9. A drift alarm says the inputs moved, not whether the model got worse, so teams tune thresholds on their own history and pair them with outcome metrics. The young-users traffic moved `user_age` from 0.23 to 5.3, a shift the other features barely show.
+Even ordinary traffic scored "act" on three features, and the reasons are real. Most requests come from newcomers, who rate dozens of movies in one sitting: 85% of requests had no rating history, against 58% of the training users (the reference keeps one value per user). And the warm users' last ratings were further back at their requests, a median of 49 days against 9: the test window alone is 47 days long. A drift alarm says the inputs moved, not whether the model got worse, so teams tune thresholds on their own history and pair them with outcome metrics. The young-users traffic moved `user_age` from 0.23 to 5.3, a shift the other features barely show.
 
 | Check | Watches | Catches | Misses |
 | --- | --- | --- | --- |
@@ -517,7 +517,7 @@ The serving code, before the users. A sudden, huge shift in one feature is more 
 
 <details><summary>Answer</summary>
 
-Wrap the towers in a module whose `forward(ids, feats)` returns `user_vectors(ids, feats)`, and export it with a dynamic batch size. PyTorch 2.16's exporter needs the `onnx` and `onnxscript` packages (`uv add onnx onnxscript`), and writes the weights to a separate `.onnx.data` file unless you pass `external_data=False`. In Node, map an id the towers never saw to 0, as `tower_scores` does, and pass the ids as `int64` in a `BigInt64Array`. In the sandbox, the user tower exported to a 157 KB file, and the movie vectors, with every user's features and the list of users the towers know, to 1.3 MB of JSON. `onnxruntime-node` 1.31.1 returned the same 50 movies, in the same order, as Python for 10 warm and 10 cold users, and 100 requests over local HTTP took 1.2 ms at the median and 3.2 ms at the 95th percentile. The ranker exported with skl2onnx's `to_onnx` (`uv add skl2onnx`; turn its `zipmap` option off to get plain probabilities) to a 106,742-byte file, but its scores differed from scikit-learn's by up to 0.069, and 10% of users' top 10s changed order. ONNX's tree ensemble reads float32, and scikit-learn scoring the same rows rounded to float32 gave the same differences: a tree splits at a threshold between two float64 values, and rounding can move a value across it. Training the ranker on features rounded to float32 fixed it, with differences of at most 0.00000012. A float64 export wouldn't load in onnxruntime 1.32 (Python's package), whose tree ensemble only returns float32.
+Wrap the towers in a module whose `forward(ids, feats)` returns `user_vectors(ids, feats)`, and export it with a dynamic batch size. PyTorch 2.16's exporter needs the `onnx` and `onnxscript` packages (`uv add onnx onnxscript`), and writes the weights to a separate `.onnx.data` file unless you pass `external_data=False`. In Node, map an id the towers never saw to 0, as `tower_scores` does, and pass the ids as `int64` in a `BigInt64Array`. In the sandbox, the user tower exported to a 157 KB file, and the movie vectors, with every user's features and the list of users the towers know, to 1.3 MB of JSON. `onnxruntime-node` 1.31.1 returned the same 50 movies, in the same order, as Python for 10 warm and 10 cold users, and 100 requests over local HTTP took 1.3 ms at the median and 3.6 ms at the 95th percentile. The ranker exported with skl2onnx's `to_onnx` (`uv add skl2onnx`; turn its `zipmap` option off to get plain probabilities) to a 106,742-byte file, but its scores differed from scikit-learn's by up to 0.028 on the test candidates; no user's top 10 changed in the sandbox, though nothing promises that. ONNX's tree ensemble reads float32, and scikit-learn scoring the same rows rounded to float32 agreed with ONNX within 0.00000013: a tree splits at a threshold between two float64 values, and rounding can move a value across it. So round the features to float32 before either model sees them, the training rows included. Training on rounded features alone cut the largest difference only to 0.0022, because the test rows still differ from their rounded copies. A float64 export wouldn't load in onnxruntime 1.32 (Python's package), whose tree ensemble only returns float32.
 
 </details>
 

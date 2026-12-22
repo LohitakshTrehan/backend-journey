@@ -31,7 +31,7 @@ Part VI's labs are in Python 3.12, because the tools of machine learning are: Nu
 | `rows.map((r) => r[2])` | `X[:, 2]`: column 2 of every row |
 | `throw new Error(...)` | `raise ValueError(...)` |
 
-Two habits matter more than any syntax. First, keep loops out of the arithmetic: NumPy runs `X @ w` in compiled code over the whole array, so one gradient step over 200,000 rows took 8 ms in the lab's experiments, while 200,000 one-row steps from a Python loop took 1.3 seconds. Second, watch shapes. *Broadcasting* lets arrays of different shapes combine: a (1,000, 3) table minus a (3,) row of column means subtracts the means from every row. It's convenient, and it's the most common source of silent bugs, so print `.shape` whenever a result looks odd.
+Two habits matter more than any syntax. First, keep loops out of the arithmetic: NumPy runs `X @ w` in compiled code over the whole array, so one gradient step over 200,000 rows took about 6 ms in the lab's experiments, while 200,000 one-row steps from a Python loop took 1.4 to 1.6 seconds. Second, watch shapes. *Broadcasting* lets arrays of different shapes combine: a (1,000, 3) table minus a (3,) row of column means subtracts the means from every row. It's convenient, and it's the most common source of silent bugs, so print `.shape` whenever a result looks odd.
 
 ### Python notation, a refresher
 
@@ -150,15 +150,15 @@ b = b - lr * db
 
 Each epoch, shuffle the rows and cut them into batches, so every row is used once and the order differs each time. Without shuffling, data sorted by date or by label sends a run of similar batches, and the weights swing toward whatever the last run favored.
 
-The lab's batches experiment ran all three on 200,000 rows of 10 features, on this book's 4-core cloud machine:
+The lab's batches experiment ran all three on 200,000 rows of 10 features, on this book's 4-core cloud machine; each epoch's time is the range over three runs:
 
 | Way | lr | Steps an epoch | Seconds an epoch | Rows read to get within 1% of the best loss | Loss after 3 epochs |
 | --- | --- | --- | --- | --- | --- |
-| Batch | 0.5 | 1 | 0.008 | 200,000 | 0.9979, the best |
-| Mini-batch of 64 | 0.05 | 3,125 | 0.041 | 2,304 | 1.0064, 0.86% above |
-| Stochastic | 0.001 | 200,000 | 1.297 | 2,124 | 1.0076, 0.98% above |
+| Batch | 0.5 | 1 | 0.006 | 200,000 | 0.9979, the best |
+| Mini-batch of 64 | 0.05 | 3,125 | 0.035 to 0.038 | 2,304 | 1.0064, 0.86% above |
+| Stochastic | 0.001 | 200,000 | 1.40 to 1.61 | 2,124 | 1.0076, 0.98% above |
 
-The noisy ways got within 1% after reading about 1% of the data: the rows repeat each other's lesson, and a step every 64 rows learns it sooner than a step every 200,000. But at a fixed learning rate they then bounce around the bottom instead of settling, because each batch's gradient points a little off. Shrinking the learning rate as training goes on, a *schedule*, lets them settle (Hard problem 2). On this small, clean problem, where a whole pass takes 8 ms, batch descent wins outright; on a network with millions of weights and a dataset that doesn't fit in memory, mini-batches are the only option, and Chapter 45's fine-tune used batches of 4.
+The noisy ways got within 1% after reading about 1% of the data: the rows repeat each other's lesson, and a step every 64 rows learns it sooner than a step every 200,000. But at a fixed learning rate they then bounce around the bottom instead of settling, because each batch's gradient points a little off. Shrinking the learning rate as training goes on, a *schedule*, lets them settle (Hard problem 2). On this small, clean problem, where a whole pass takes 6 ms, batch descent wins outright; on a network with millions of weights and a dataset that doesn't fit in memory, mini-batches are the only option, and Chapter 45's fine-tune used batches of 4.
 
 ## The learning rate, and the edge of divergence
 
@@ -552,7 +552,7 @@ All 22 tests pass. The last trains on 300 points in three clusters, and needs 95
 uv run python experiments.py all
 ```
 
-It prints five tables in 10 to 15 seconds: the learning rates, the three ways of batching, raw against scaled features, the conditioning table, and softmax done both ways. Copy them into `notes/ch48.md`, and compare each with this chapter's. Your times will differ from the cloud machine's; your losses and epoch counts shouldn't, since every random choice is seeded. The conditioning table's errors are pure rounding, so they depend on your machine's math library (the Mac's Accelerate rounds differently): expect the same pattern, not the same digits.
+It prints seven tables in about 8 seconds: the learning rates, the three ways of batching, raw against scaled features, the conditioning table, softmax done both ways, and softmax's temperature. Copy them into `notes/ch48.md`, and compare each with this chapter's. Your times will differ from the cloud machine's; your losses and epoch counts shouldn't, since every random choice is seeded. The conditioning table's errors are pure rounding, so they depend on your machine's math library (the Mac's Accelerate rounds differently): expect the same pattern, not the same digits.
 
 ## Break it
 

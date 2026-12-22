@@ -174,7 +174,7 @@ def importance():
     X, y, row_users, _ = build_rows(cands, stage.user_states, stage.item_states, t_test, mf_score, tower_score, want)
     from sklearn.metrics import roc_auc_score
     base, n = per_user_auc(ranker.predict_proba(X)[:, 1], y, row_users)
-    rng = np.random.default_rng(0)
+    rng, pooled_rng = np.random.default_rng(0), np.random.default_rng(1)  # one stream each, so neither moves the other
     # A user's own features are the same on every row of their list. Shuffled row by row, they'd
     # turn into noise inside each list; shuffled between users, each user gets another's values.
     per_user = {"user_count", "user_mean_rating", "days_since_last", "user_age", "user_female"}
@@ -193,7 +193,7 @@ def importance():
                 shuffled[:, j] = X[rng.permutation(len(X)), j]
             drops.append(base - per_user_auc(ranker.predict_proba(shuffled)[:, 1], y, row_users)[0])
             rows = X.copy()  # the pooled score's way: every feature shuffled between rows
-            rows[:, j] = X[rng.permutation(len(X)), j]
+            rows[:, j] = X[pooled_rng.permutation(len(X)), j]
             pooled_drops.append(pooled - roc_auc_score(y, ranker.predict_proba(rows)[:, 1]))
         lost.append(float(np.mean(drops)))
         pooled_lost.append(float(np.mean(pooled_drops)))

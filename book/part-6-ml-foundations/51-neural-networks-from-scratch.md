@@ -42,10 +42,10 @@ A `Value` per number is far too slow for a network. The scalars experiment pushe
 
 | Engine | Work | Nodes in the graph | Seconds |
 | --- | --- | --- | --- |
-| `Value`, one per number | 1 image, forward and backward | 7,289 | 0.11 to 0.20 |
-| `Tensor`, one per array | 32 images, forward and backward | 11 | 0.00016 to 0.00029 |
+| `Value`, one per number | 1 image, forward and backward | 7,289 | 0.099 to 0.116 |
+| `Tensor`, one per array | 32 images, forward and backward | 11 | 0.00015 to 0.00026 |
 
-Per image, one `Value` per number was 20,000 to 38,000 times slower, over five runs. The lab's `Tensor` keeps the same graph, with one node per array operation, and lets NumPy do the arithmetic. Each operation's backward rule becomes a matrix rule:
+Per image, one `Value` per number was 14,000 to 21,000 times slower, over five runs. The lab's `Tensor` keeps the same graph, with one node per array operation, and lets NumPy do the arithmetic. Each operation's backward rule becomes a matrix rule:
 
 ```python
 out = A @ B          # (n, d) @ (d, k) gives (n, k)
@@ -69,7 +69,7 @@ The train experiment ran a 64-64-10 network with the lab's engine and with a PyT
 | 10 | 0.1723 | 0.1723 | 0.966 | 0.972 | 0.972 |
 | 20 | 0.1022 | 0.1022 | 0.982 | 0.972 | 0.972 |
 
-The two agreed to every digit shown, because they compute the same thing. On this tiny network, the lab's engine took 0.22 to 0.30 seconds for 20 epochs, and PyTorch 0.7 to 1.1 on the sandbox's 4 cores, or 0.38 on one thread. Each PyTorch operation carries a fixed overhead, which a few small matrices can't hide, and its threads cost more than they save. (The timing leaves out PyTorch's first optimizer, which takes about 1.4 seconds to load its compiler.) On a network a thousand times larger, or on a GPU, PyTorch's tuned kernels win by far more than that.
+The two agreed to every digit shown, because they compute the same thing. On this tiny network, the lab's engine took 0.17 to 0.24 seconds for 20 epochs, and PyTorch 0.61 to 0.71 on the sandbox's 4 cores, or 0.24 to 0.26 on one thread, over three runs each. Each PyTorch operation carries a fixed overhead, which a few small matrices can't hide, and its threads cost more than they save. (The timing leaves out PyTorch's first optimizer, which takes about 1.1 seconds to load its compiler.) On a network a thousand times larger, or on a GPU, PyTorch's tuned kernels win by far more than that.
 
 | Tool | Example | Pros | Cons |
 | --- | --- | --- | --- |
@@ -304,7 +304,7 @@ All 13 tests pass. One copies your network's weights into PyTorch and compares t
 uv run python experiments.py all
 ```
 
-They take about 10 seconds in the sandbox and print this chapter's tables. Expect the same losses and accuracies, which are seeded, or a difference in the last digit, since another machine's math library can add numbers in another order; your times will differ, and on Apple silicon PyTorch may be faster than in the sandbox.
+They take about 6 seconds in the sandbox and print this chapter's tables. Expect the same losses and accuracies, which are seeded, or a difference in the last digit, since another machine's math library can add numbers in another order; your times will differ, and on Apple silicon PyTorch may be faster than in the sandbox.
 
 ## Break it
 
