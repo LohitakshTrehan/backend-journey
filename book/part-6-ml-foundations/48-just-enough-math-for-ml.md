@@ -27,7 +27,7 @@ Part VI's labs are in Python 3.12, because the tools of machine learning are: Nu
 | `const a = [1, 2, 3]` | `a = np.array([1.0, 2.0, 3.0])`, with `a.shape == (3,)` |
 | `a.map((x) => x * 2)` | `a * 2`: arithmetic applies to every element, with no loop |
 | `a.reduce((s, x) => s + x, 0)` | `a.sum()`, or `X.sum(axis=0)` for each column of a table |
-| A loop of dot products over rows | `X @ w`: matrix times vector, in compiled code |
+| A loop of dot products over rows | `X @ w`: matrix times vector, in compiled code; `@` is Python's matrix-multiplication operator, the same as `np.matmul` |
 | `rows.map((r) => r[2])` | `X[:, 2]`: column 2 of every row |
 | `throw new Error(...)` | `raise ValueError(...)` |
 
