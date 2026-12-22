@@ -2,7 +2,10 @@ import math
 
 import pytest
 import torch
+import torch.nn.functional as F
 
+import model as model_module
+from attention import sinusoidal_positions
 from model import Block, CausalSelfAttention, TinyGPT
 
 
@@ -48,6 +51,9 @@ def test_the_model():
     assert sum(p.numel() for p in TinyGPT(100, positions="sinusoidal").parameters()) == 822_528 - 128 * 128
     with pytest.raises(ValueError):
         TinyGPT(100, positions="rotary")
+    table = TinyGPT(100, positions="sinusoidal").pos_table
+    assert torch.allclose(table, torch.tensor(sinusoidal_positions(128, 128), dtype=torch.float32) / math.sqrt(128)), (
+        "the sinusoidal table is divided by sqrt(n_embd), so it doesn't drown the token embeddings")
     torch.manual_seed(2)
     model = TinyGPT(vocab_size=30, block_size=16, n_layer=2, n_head=2, n_embd=16).eval()
     idx = torch.randint(0, 30, (1, 10))
@@ -68,12 +74,45 @@ def test_the_model():
         model(torch.zeros(1, 17, dtype=torch.long))
 
 
+def test_dropout_where_it_belongs(monkeypatch):
+    torch.manual_seed(5)
+    model = TinyGPT(vocab_size=30, block_size=16, n_layer=2, n_head=2, n_embd=16, dropout=0.3)
+    idx = torch.randint(0, 30, (2, 9))
+    calls = {name: [] for name, m in model.named_modules() if isinstance(m, torch.nn.Dropout)}
+    for name, m in model.named_modules():
+        if isinstance(m, torch.nn.Dropout):
+            m.register_forward_hook(lambda mod, inputs, out, name=name: calls[name].append(inputs[0].detach()))
+    rates = []
+    real_sdpa = F.scaled_dot_product_attention
+
+    def recording(*args, **kwargs):
+        rates.append(kwargs.get("dropout_p", 0.0))
+        return real_sdpa(*args, **kwargs)
+
+    monkeypatch.setattr(model_module.F, "scaled_dot_product_attention", recording)
+    model.train()
+    model(idx)
+    assert rates == [0.3, 0.3], "in training, attention drops weights with dropout_p=dropout"
+    assert all(len(seen) == 1 for seen in calls.values()), (
+        f"each dropout runs once a pass: after the embeddings, attention's proj and the MLP; got {[len(v) for v in calls.values()]}")
+    with torch.no_grad():
+        embedded = model.tok(idx) + model.pos(torch.arange(9))
+    assert torch.allclose(calls["drop"][0], embedded), "dropout comes after the position vectors are added"
+    rates.clear()
+    model.eval()
+    model(idx)
+    assert rates == [0.0, 0.0], "in evaluation mode, dropout_p is 0"
+
+
 def test_the_first_loss_is_a_uniform_guess():
     torch.manual_seed(3)
     model = TinyGPT(vocab_size=200, block_size=32, n_layer=2, n_head=2, n_embd=32)
     idx = torch.randint(0, 200, (8, 32))
-    logits, loss = model(idx, targets=torch.roll(idx, -1, 1))
+    targets = torch.roll(idx, -1, 1)
+    logits, loss = model(idx, targets=targets)
     assert logits.shape == (8, 32, 200)
+    assert torch.allclose(loss, F.cross_entropy(logits.reshape(-1, 200), targets.reshape(-1))), (
+        "the mean cross-entropy of every position's logits against its own target: targets come shifted already")
     assert abs(loss.item() - math.log(200)) < 0.1, (
         f"a fresh model should be close to a uniform guess, ln(200) = {math.log(200):.3f}; got {loss.item():.3f}")
     _, none = model(idx)

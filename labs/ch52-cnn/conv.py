@@ -20,9 +20,9 @@ def im2col(x, kh, kw, stride=1, padding=0):
     """Unfolds every patch the kernel covers into one row, so a convolution becomes one matrix product.
 
     x is (N, C, H, W); pad H and W with zeros on both sides first. Returns cols of shape
-    (N * OH * OW, C * kh * kw). Row n * OH * OW + oh * OW + ow holds the patch under output position
-    (oh, ow) of image n; column c * kh * kw + i * kw + j holds padded x[n, c, oh * stride + i,
-    ow * stride + j]. That column order matches w.reshape(F, C * kh * kw).
+    (N * OH * OW, C * kh * kw), in x's dtype. Row n * OH * OW + oh * OW + ow holds the patch under
+    output position (oh, ow) of image n; column c * kh * kw + i * kw + j holds padded x[n, c,
+    oh * stride + i, ow * stride + j]. That column order matches w.reshape(F, C * kh * kw).
     """
     raise NotImplementedError("im2col: not written yet (Step 1)")
 
@@ -42,7 +42,7 @@ def col2im(cols, x_shape, kh, kw, stride=1, padding=0):
 
     cols is (N * OH * OW, C * kh * kw) in im2col's layout. Patches overlap when stride < kernel, so
     a pixel inside several patches gets the sum of all their values: add, never assign. Work on a
-    padded array of zeros, then cut the padding off. Returns an array of x_shape.
+    padded array of zeros, then cut the padding off. Returns an array of x_shape, in cols's dtype.
     """
     raise NotImplementedError("col2im: not written yet (Step 2)")
 

@@ -33,9 +33,9 @@ def proportions(values, edges):
 
 
 def psi(expected, actual, eps=1e-4):
-    """The population stability index: the sum over bins of (a - e) * ln(a / e), with a share of 0
-    raised to eps first, so an empty bin can't divide by zero or take the log of 0. 0 means the
-    same distribution; it grows as they part."""
+    """The population stability index: the sum over bins of (a - e) * ln(a / e), with every share
+    below eps (0 included) raised to eps first, in both lists, so an empty bin can't divide by zero
+    or take the log of 0. 0 means the same distribution; it grows as they part."""
     raise NotImplementedError("psi: not written yet (Step 6)")
 
 

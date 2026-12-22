@@ -52,7 +52,8 @@ class TwoTower(nn.Module):
         raise NotImplementedError("user_vectors: not written yet (Step 3)")
 
     def item_vectors(self, ids, feats):
-        """The same for movies, with item_emb and item_mlp."""
+        """The same for movies: concatenate item_emb(ids) and feats (B, item_dim), run item_mlp, then
+        F.normalize along the last axis."""
         raise NotImplementedError("item_vectors: not written yet (Step 3)")
 
 

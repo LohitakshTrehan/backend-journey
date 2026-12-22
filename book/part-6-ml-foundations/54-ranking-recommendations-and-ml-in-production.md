@@ -40,7 +40,7 @@ The random split made the factorization look 2.7 times as good as the honest spl
 
 ## Two stages: candidates, then ranking
 
-A production recommender can't run its best model on every item for every request when the catalog holds millions of items. So it works in stages. Cheap *candidate sources* each propose a few hundred items; a *ranker* scores the candidates with many features; the top few are shown. The lab has three candidate sources, 50 movies each, and a ranker over their union:
+A production recommender can't run its best model on every item for every request when the catalog holds millions of items. So it works in stages. Cheap *candidate sources* each propose a few hundred items; a *ranker* scores the candidates with many features; the top few are shown. The lab has three candidate sources, 50 movies each, and a ranker over their union; each source skips movies an earlier one already proposed, so a warm user gets 150 different candidates:
 
 ![Three sources propose, the ranker orders, and new ratings keep the features fresh](../images/ch54-stages.png)
 
@@ -49,7 +49,7 @@ A production recommender can't run its best model on every item for every reques
 | Popularity | How many ratings the movie has | No model; works for anyone; hard to beat | The same list for everyone |
 | Matrix factorization | A user vector times a movie vector, learned from who rated what | Finds tastes no feature names | Knows only users and movies it trained on |
 | Two towers | A user network's vector times a movie network's, from ids and features | Scores cold users and new movies from their features; used at YouTube's scale | More to train and serve |
-| Co-occurrence ("watched together") | How often the movie is rated with the user's recent movies | Simple, explainable | Sparse for small catalogs |
+| Co-occurrence ("watched together") | How often the movie is rated with the user's recent movies | Simple, explainable | Sparse for new and rarely rated movies |
 | Content (genres, text embeddings) | Similarity to what the user liked | No ratings needed | Recommends more of the same |
 
 ## Matrix factorization by gradient descent
@@ -66,17 +66,17 @@ The lab uses the third, *Bayesian personalized ranking* (BPR). For a user u, a m
 
 ## Two towers, and users with no history
 
-The two-tower model replaces the lookup tables with two small networks. The user tower reads an embedding of the user's id joined to their features (age band, sex, occupation); the movie tower reads the movie's id embedding joined to its genres and release year. Each outputs a vector of length 1, and the score is their dot product. Two tricks make it serve cold users and new movies:
+The two-tower model replaces the lookup tables with two small networks. The user tower reads an embedding of the user's id joined to their features (age band, sex, occupation); the movie tower reads the movie's id embedding joined to its genres and release year. Each outputs a vector of length 1, and the score is their dot product. Two tricks make it work: unknown ids let it score cold users and new movies, and a correction keeps in-batch training from burying popular movies:
 
 - **Unknown ids.** Id 0 means "unknown". During training, a tenth of the ids are replaced with 0 at random, so the 0 embedding learns what an average user looks like, and the features carry the rest. A user the model never saw is scored from their features alone.
-- **In-batch negatives, corrected.** For a batch of (user, movie) pairs, each user's own movie is the right answer and the batch's other movies are wrong ones: a softmax over the batch, cheap since the vectors are already computed. But popular movies turn up as wrong answers far more often than rare ones, so the model learns to rank them too low. The *logQ correction*, from the YouTube two-towers paper, subtracts each movie's log share of the training data from its column's scores during training. The towers experiment trained them both ways on MovieLens:
+- **In-batch negatives, corrected.** For a batch of (user, movie) pairs, each user's own movie is the right answer and the batch's other movies are wrong ones: a softmax over the batch, cheap since the vectors are already computed. But popular movies turn up as wrong answers far more often than rare ones, so the model learns to rank them too low. The *logQ correction*, from sampled softmax and applied to two towers in YouTube's paper (Go deeper), subtracts each movie's log share of the training data from its column's scores during training. The towers experiment trained them both ways on MovieLens:
 
 | Two towers | Recall@10, warm users | Recall@10, cold users | Recommendations among the 100 most-rated |
 | --- | --- | --- | --- |
 | Without | 0.017 | 0.004 | 2% |
 | With logQ | 0.065 | 0.062 | 83% |
 
-Without the correction, the towers learned to keep popular movies out: 2% of their recommendations were among the 100 most-rated, and recall fell to a quarter for warm users and nearly to 0 for cold ones. With it, cold users, scored from their features through the unknown id, got 0.062, close to warm users' 0.065.
+Without the correction, the towers learned to keep popular movies out: 2% of their recommendations were among the 100 most-rated, and recall fell to a quarter for warm users and nearly to 0 for cold ones. With it, cold users, scored from their features through the unknown id, got 0.062, close to warm users' 0.065, though popularity alone gets cold users 0.076 (the rank table below).
 
 Serving two towers at scale precomputes every movie's vector, stores them in a vector index (Chapter 42's HNSW), and at request time computes only the user's vector and finds its nearest movies.
 
@@ -84,7 +84,7 @@ Serving two towers at scale precomputes every movie's vector, stores them in a v
 
 The ranker sees eleven features for each user and candidate: both candidate scores, the movie's rating count and mean rating, its age, the user's rating count, mean rating, genre match and days since their last rating, and the user's age and sex. A missing value (a cold user has no mean rating) stays missing; gradient boosting handles it.
 
-Every feature must be computed *as of* the moment of the request it describes. A ranker trained on features that peek past that moment (a movie's count including next week's ratings) scores well offline and fails in service, the leak again. The lab computes features one way: `apply_rating` updates a user's and a movie's running totals for one rating, `replay` applies every rating before a time, and the service calls the same `apply_rating` as each new rating arrives. One definition, so the code in training and serving can't drift apart (the serve experiment shows what still can), and a test replays the test window through the service and requires the same states as a batch replay. Which version of a user's state a request sees is the time-dependence of joins (Ref: DDIA: chapter 11 page 472-476).
+Every feature must be computed *as of* the moment of the request it describes. A ranker trained on features that peek past that moment (a movie's count including next week's ratings) scores well offline and fails in service, the leak again. The lab computes features one way: `apply_rating` updates a user's and a movie's running totals for one rating, `replay` applies every rating before a time, and the service calls the same `apply_rating` as each new rating arrives. One definition, so the code in training and serving can't drift apart (the serve experiment shows what still can), and a test replays the test window through `record_rating` and requires the same states as a batch replay. Joining a request with a user's state gives a different answer depending on which version of the state it meets, so the join must pick the state as of the request (Ref: DDIA: chapter 11 page 475-476).
 
 ## The ranker
 
@@ -122,25 +122,25 @@ The rank experiment scored each method's top 10 for the test window's users:
 | Ranker | Warm | 109 | 0.111 | 0.202 | 0.347 |
 | Ranker | Cold | 192 | 0.070 | 0.428 | 0.628 |
 
-The ranker beat every source on recall over all users, 0.085 against 0.063 to 0.073, and by the most for warm users: 0.111 against at best 0.069. For cold users the factorization falls back to popularity, hence the same numbers, and the ranker, with only the movies' features, the tower score and the user's age and sex to go on, did a little worse than popularity, 0.070 against 0.076. A production system would serve popularity to brand-new users until they've rated a few movies, a decision these per-group numbers support and an average would hide.
+The ranker beat every source on recall over all users, 0.085 against 0.063 to 0.073, and by the most for warm users: 0.111 against at best 0.069. Cold users' nDCG and MRR look high because they rated many movies in the window, a median of 57.5, so a hit near the top is easy, while their recall@10 can't pass about 0.23; compare groups by the same yardstick. For cold users the factorization falls back to popularity, hence the same numbers, and the ranker, with only the movies' features, the tower score and the user's age and sex to go on, did a little worse than popularity, 0.070 against 0.076. A production system would serve popularity to brand-new users until they've rated a few movies, a decision these per-group numbers support and an average would hide.
 
-Which features does the ranker use? *Permutation importance* shuffles one feature's column among the test candidates (35,550 rows, 17.6% of them rated) and measures how far the ranker's AUC, 0.693, falls:
+Which features does the ranker use? *Permutation importance* shuffles one feature's values and measures how far a score falls. The ranker's job is to order each user's candidates, so the score is the AUC within each user's list, averaged over the 289 users whose lists hold both rated and unrated movies: 0.667. A user's own features are the same on every row of their list, so they're shuffled between users; a movie's, and a pair's, between rows. Each was shuffled five times among the test candidates (35,550 rows, 17.6% of them rated):
 
-| Feature | AUC lost when shuffled |
+| Feature | Mean AUC lost within a user's list, shuffled |
 | --- | --- |
-| user\_mean\_rating | 0.0306 |
-| item\_count | 0.0285 |
-| days\_since\_last | 0.0067 |
-| tower\_score | 0.0058 |
-| item\_age\_years | 0.0041 |
-| mf\_score | 0.0018 |
-| item\_mean\_rating | 0.0017 |
-| genre\_match | 0.0016 |
-| user\_count | -0.0011 |
-| user\_female | -0.0035 |
-| user\_age | -0.0082 |
+| item\_count | 0.0843 |
+| item\_age\_years | 0.0452 |
+| tower\_score | 0.0310 |
+| mf\_score | 0.0173 |
+| genre\_match | 0.0097 |
+| item\_mean\_rating | 0.0040 |
+| user\_count | 0.0019 |
+| user\_mean\_rating | 0.0013 |
+| user\_female | 0.0010 |
+| user\_age | 0.0009 |
+| days\_since\_last | -0.0041 |
 
-The user's mean rating and the movie's popularity carry the most; the candidate scores add less. Three features scored below zero: shuffled, they did slightly better, a sign the ranker fits noise in them; a retrain without them would tell whether to drop them.
+The movie's popularity carries the most, then its age and the two candidate scores. The user's own features barely matter inside a list: they're the same for every movie in it, so they can reorder it only through how they combine with a movie's features. `days_since_last` scored slightly below zero, so what the ranker learned from it doesn't help order a list. Scored by the AUC pooled over every user's rows (0.693), with every feature shuffled between rows, the user's mean rating came first: pooled, a feature also earns credit for telling apart users who rated many of their candidates from users who rated few, which reorders no single list. Pick the score that matches the decision the model makes.
 
 ## Offline metrics, online metrics
 
@@ -157,9 +157,9 @@ An A/B test also needs *guardrails*: metrics that mustn't get worse while the ta
 
 ## Serving: a feature store and a service
 
-DDIA's chapter 10 describes recommendation systems as batch jobs whose output is a database that a web application queries by user id. It also warns against writing that output record by record into the live database: build a brand-new one in the batch job, and switch to it once it's whole (Ref: DDIA: chapter 10 page 411-414). The lab's pipeline does that: it saves the models and builds a fresh SQLite file, `store.db`, with every user's and movie's state.
+Many recommenders are batch jobs whose output is a database that the web application queries by user id. Writing that output into the live database a record at a time is slow, and a job that fails halfway leaves it half-updated. Instead, the job builds a brand-new database, and the service switches to it once it's whole, and can switch back (Ref: DDIA: chapter 10 page 411-414). The lab's pipeline does that: it saves the models and builds a fresh SQLite file with every user's and movie's state beside the old `store.db`, then copies it in with SQLite's backup API, in one transaction. A running service reads the old store or the new one, never half of each. Renaming the new file over the old one, the usual atomic swap, isn't safe for SQLite. A connection still open on the old file keeps its write-ahead log under the same name, and in the sandbox SQLite applied that log to the new file, bringing the old store back.
 
-Then the stream takes over. Each new rating arrives at `POST /ratings`, which updates the user's and the movie's state and records the rating, in one transaction (Ref: DDIA: chapter 11 page 465-468). Doing all three in one transaction in one database avoids the race DDIA describes for *dual writes*, two systems updated separately and disagreeing after a crash (Ref: DDIA: chapter 11 page 452-454). `GET /recommendations/{user}` reads the user's current state, so a movie rated a second ago is no longer recommended.
+From then on, each new rating updates the store as it arrives. `POST /ratings` updates the user's and the movie's state, so the store stays a *materialized view* of every rating so far: a stored query result that each new event keeps current (Ref: DDIA: chapter 11 page 467). It records the rating in the same transaction. Doing all three in one transaction in one database avoids Chapter 26's dual-write problem: two systems written separately disagree when a crash lands between the writes, or when two writers' updates reach them in different orders (Ref: DDIA: chapter 11 page 452-453). `GET /recommendations/{user}` reads the user's current state, so a movie rated a second ago is no longer recommended.
 
 | Freshness | Example | Pros | Cons |
 | --- | --- | --- | --- |
@@ -167,20 +167,34 @@ Then the stream takes over. Each new rating arrives at `POST /ratings`, which up
 | Batch plus stream (the lab) | Nightly models; features updated per event | Fresh where it matters; models stay batch | Two paths to keep identical (one function covers the code, not the timing) |
 | Online learning | The model itself updates per event | Adapts in minutes | Hard to test, roll back and debug; feedback loops tighten |
 
-The serve experiment ran the service on a real port and replayed the test window in time order: every tenth rating first asks for 10 movies, at the rating's own time, and counts a hit when the movie the user then rated is among them.
+The serve experiment ran the service on a real port and replayed the test window in time order: every tenth rating first asks for 10 movies, at the rating's own time, and counts a hit when the movie the user then rated is among them. It ran three ways: with the store frozen at the cutoff; with each rating recorded only among the movies the user has seen, so the seen filter knows it while every feature stays as it was; and with each rating sent to `POST /ratings`, as in service.
 
-| Store | Requests | Hit rate, warm users | Hit rate, cold users | GET p50 / p95, ms | POST p50 / p95, ms |
-| --- | --- | --- | --- | --- | --- |
-| Frozen at the cutoff | 2,001 | 0.072 | 0.049 | 18.0 / 21.3 |  |
-| Ratings recorded as they arrive | 2,001 | 0.058 | 0.056 | 19.2 / 24.0 | 2.7 / 4.1 |
+| Store | Requests | Hits, warm users | Hits, cold users | GET p50 / p95, ms | POST p50 / p95, ms | PSI of days since the last rating |
+| --- | --- | --- | --- | --- | --- | --- |
+| Frozen at the cutoff | 2,001 | 21 of 292 (0.072) | 84 of 1,709 (0.049) | 20.2 / 27.1 |  | 0.87 |
+| Seen filter updated, features frozen | 2,001 | 22 of 292 (0.075) | 113 of 1,709 (0.066) | 18.0 / 24.7 |  | 0.87 |
+| Ratings recorded as they arrive | 2,001 | 17 of 292 (0.058) | 95 of 1,709 (0.056) | 19.1 / 23.6 | 2.7 / 4.0 | 6.58 |
 
-A request took about 18 to 19 ms at the median on the sandbox's CPU, and recording a rating about 3 ms. Fresher features helped cold users, from 0.049 to 0.056, as their first ratings arrived. They hurt warm users, from 0.072 to 0.058, and the cause is skew of another kind. The ranker's training rows hold each user's state at the start of the label window, and it learned what such states predict. Live, a warm user's state is mid-session: rated a minute ago, with counts and means the training rows rarely showed. The service's drift check measured it: with ratings recorded live, `days_since_last` scored a PSI of 6.6 against training, where the frozen store scored 0.87. One function computes the features in both places, so the code can't disagree, but the moment it's applied can. The fix is to train on features taken at the moment of each request, which a log of served features provides (Hard problem 5).
+A request took about 18 to 20 ms at the median on the sandbox's CPU, and recording a rating about 3 ms. Every request hit or missed in each run, so two runs compare request by request. *McNemar's exact test* counts the requests that hit in one run and missed in the other, and asks how likely so lopsided a split would be if neither run were better:
+
+| Change | Users | Hits gained | Hits lost | p |
+| --- | --- | --- | --- | --- |
+| Frozen to seen filter | warm | 1 | 0 | 1 |
+| Frozen to seen filter | cold | 29 | 0 | 0.000000004 |
+| Seen filter to live | warm | 4 | 9 | 0.27 |
+| Seen filter to live | cold | 42 | 60 | 0.092 |
+| Frozen to live | warm | 5 | 9 | 0.42 |
+| Frozen to live | cold | 54 | 43 | 0.31 |
+
+Only one change is clearly real. Updating the seen filter gave cold users 29 more hits and cost none: they rate dozens of movies in one sitting, and a frozen store kept spending slots on movies they had just rated. Fresh features on top of it gained 46 hits and lost 69, too few either way to tell from chance (p = 0.27 for warm users, 0.092 for cold). The live store's 0.058 for warm users against the frozen store's 0.072 looks like harm, but it's 5 hits gained and 9 lost (p = 0.42).
+
+Fresh features still carry a risk, and the drift check shows it. With ratings recorded live, `days_since_last` scored a PSI of 6.6 against training, where the frozen store scored 0.87. The ranker's training rows hold each user's state at the start of the label window, while live, a warm user's state is mid-session: rated a minute ago, a value the training rows rarely showed. One function computes the features in both places, so the code can't disagree, but the moment it's applied can. The fix is to train on features taken at the moment of each request, which a log of served features provides (Hard problem 5).
 
 ## Watching for drift
 
-A model trained on 1998's users keeps answering when its users change, with no error. *Drift monitoring* compares the distribution of what the service sees with what it trained on. The *population stability index* (PSI) cuts a feature's training values into ten bins of equal counts, plus one for missing values, and for the served values' shares a in each bin against the training shares e, adds up (a - e) × ln(a / e). Common rules of thumb: under 0.1, stable; 0.1 to 0.25, watch; over 0.25, act (retrain, or find the bug).
+A model trained on 1998's users keeps answering when its users change, with no error. *Drift monitoring* compares the distribution of what the service sees with what it trained on. The *population stability index* (PSI) cuts a feature's training values into ten bins of about equal counts (fewer when values repeat), plus one for missing values, and for the served values' shares a in each bin against the training shares e, adds up (a - e) × ln(a / e). A share of 0 counts as 0.0001, or the log would be infinite, so above about 1, PSI mostly counts empty bins. Common rules of thumb: under 0.1, stable; 0.1 to 0.25, watch; over 0.25, act (retrain, or find the bug).
 
-The drift experiment sent the test window's requests to a service with a frozen store, then only those from users under 25, and read `GET /drift`:
+The drift experiment sent the test window's requests to a service with a frozen store, then only those from users under 25, each sent twice, and read `GET /drift`:
 
 | Traffic | Feature | Requests | PSI | Status |
 | --- | --- | --- | --- | --- |
@@ -193,7 +207,7 @@ The drift experiment sent the test window's requests to a service with a frozen 
 | Only users under 25 | days\_since\_last | 640 | 0.499 | act |
 | Only users under 25 | user\_age | 640 | 5.308 | act |
 
-Even ordinary traffic scored "act" on three features, and the reasons are real. Most requests come from newcomers, who rate dozens of movies in one sitting: 85% of requests had no rating history, against 48% of the training rows. And the warm users' last ratings were further back by then, a median of 17 days against 9. A drift alarm says the inputs moved, not whether the model got worse, so teams tune thresholds on their own history and pair them with outcome metrics. The young-users traffic moved `user_age` from 0.23 to 5.3, a shift the other features barely show.
+Even ordinary traffic scored "act" on three features, and the reasons are real. Most requests come from newcomers, who rate dozens of movies in one sitting: 85% of requests had no rating history, against 58% of the training users (the reference keeps one value per user). And the warm users' last ratings were further back by then, a median of 17 days against 9. A drift alarm says the inputs moved, not whether the model got worse, so teams tune thresholds on their own history and pair them with outcome metrics. The young-users traffic moved `user_age` from 0.23 to 5.3, a shift the other features barely show.
 
 | Check | Watches | Catches | Misses |
 | --- | --- | --- | --- |
@@ -204,11 +218,11 @@ Even ordinary traffic scored "act" on three features, and the reasons are real. 
 
 ## In production
 
-- **Log what you served.** Store each request's features and the items shown, then join them with what users did next: that's the next training set, with exactly the features the model saw (a stream-stream join, Ref: DDIA: chapter 11 page 472-476). Recomputing features later for training is how skew creeps in.
+- **Log what you served.** Store each request's features and the items shown, then join them with what users did next: that's the next training set, with exactly the features the model saw. That's a stream-stream join: two event streams, here requests and ratings, matched by user and movie within a time window (Ref: DDIA: chapter 11 page 473). Recomputing features later for training is how skew creeps in.
 - **Feedback loops.** A recommender's training data is what it showed. Movies it never shows never get ratings, so it never learns they're good. Teams reserve a little traffic for exploration (random or uncertain items) and correct for *position bias*: an item in slot 1 is clicked more because it's in slot 1.
 - **Cold start, three ways.** New users get features and popularity; new items get their content features and a guaranteed share of exposure; new products get a curated list until data arrives.
 - **Retrain on a schedule, and version everything.** The models, the candidate counts, the feature code and the drift reference ship together, under one version the service reports (`GET /health`), so an answer can be traced to what produced it, and rolled back.
-- **The ranker file is code.** The lab saves its ranker with pickle, and unpickling a file can run anything in it, as Chapter 52's `weights_only` guarded against. Production exports models to a format that holds no code, such as ONNX: Hard problem 1 exports the user tower that way and serves it from Node.
+- **The ranker file is code.** The lab saves its ranker with pickle, and unpickling a file can run anything in it, as Chapter 52's `weights_only` guarded against. Production exports models to a format that holds no code, such as ONNX: Hard problem 1 exports the user tower and the ranker that way, and serves the tower from Node.
 - **Privacy.** Viewing history is personal data. Keep the request log as long as training needs and no longer, and let users see and clear their history.
 
 ## What the lab builds
@@ -219,7 +233,7 @@ The lab is `labs/ch54-recommender/`, in Python with NumPy, PyTorch, scikit-learn
 
 **Core, this week:**
 
-- **DDIA:** chapter 10, "The Output of Batch Workflows", page 411-414: search indexes and key-value stores built by batch jobs, and why the output is a new database, not writes into the live one. Chapter 11: "Keeping Systems in Sync", page 452-454 (dual writes); "Uses of Stream Processing", page 465-468 (materialized views kept current); and "Stream Joins", page 472-476 (the three kinds of join, and the time-dependence of joins).
+- **DDIA:** chapter 10, "The Output of Batch Workflows", page 411-414: search indexes and key-value stores built by batch jobs, and why the output is a new database, not writes into the live one. Chapter 11: "Keeping Systems in Sync", page 452-453 (dual writes); "Uses of Stream Processing", page 465-468 (materialized views kept current); and "Stream Joins", page 472-476 (the three kinds of join, and the time-dependence of joins).
 - **Google's [Recommendation Systems](https://developers.google.com/machine-learning/recommendation) course:** [Candidate generation overview](https://developers.google.com/machine-learning/recommendation/overview/candidate-generation), [Matrix factorization](https://developers.google.com/machine-learning/recommendation/collaborative/matrix), [Deep neural network models](https://developers.google.com/machine-learning/recommendation/dnn/softmax), [Scoring](https://developers.google.com/machine-learning/recommendation/dnn/scoring) and [Re-ranking](https://developers.google.com/machine-learning/recommendation/dnn/re-ranking).
 - **[Rules of Machine Learning](https://developers.google.com/machine-learning/guides/rules-of-ml)** (Martin Zinkevich), Google's lessons from production ML: log features at serving time, watch for skew, keep the first model simple.
 - **AlgoMaster:** ML System Design's [Multi-Stage Ranking](https://algomaster.io/learn/ml-system-design/multi-stage-ranking), [Two-Tower Model](https://algomaster.io/learn/ml-system-design/two-tower-architecture), [Feature Stores](https://algomaster.io/learn/ml-system-design/feature-stores), [Data Drift Detection: PSI and KS Test](https://algomaster.io/learn/ml-system-design/data-and-model-drift-detection) and [Online Evaluation: Shadow Mode, Interleaving](https://algomaster.io/learn/ml-system-design/online-evaluation); and the [Multistage Ranking](https://algomaster.io/animations/ai-ml/ml-multistage-ranking), [Two Tower](https://algomaster.io/animations/ai-ml/ml-two-tower), [Feature Store](https://algomaster.io/animations/ai-ml/ml-feature-store), [Training-Serving Skew](https://algomaster.io/animations/ai-ml/ml-training-serving-skew) and [Data Drift](https://algomaster.io/animations/ai-ml/ml-data-drift) animations.
@@ -255,7 +269,7 @@ uv run pytest
 - `store.py`: `record_rating`, which you write; the rest of the feature store, complete
 - `serve.py`: `recommend_for`, which you write; `load_artifacts`, complete
 - `data.py`, `metrics.py` (Chapter 44's metrics, ported), `pipeline.py`, `service.py`, `fetch.py`, `experiments.py` and `conftest.py`: complete
-- ten test files: 26 tests in all
+- nine test files: 26 tests in all
 
 At the start, 24 tests fail: the two that check Chapter 44's ported metrics pass. Steps 1 to 7 pass 6, 8, 11, 14, 17, 21 and 26.
 
@@ -297,7 +311,7 @@ def bpr_step(mf, u, i, j, lr, lam):
 uv run pytest test_mf.py
 ```
 
-One test checks your step against a numeric gradient of `bpr_objective` on a batch where one user, and one movie, appear twice; the other needs your factorization to beat popularity for users with history, and to draw its shuffles and negatives from one generator in the order the docstring gives.
+One test checks your step against a numeric gradient of `bpr_objective` on a batch where one user, and one movie, appear twice; the other needs your factorization to beat popularity for users with history, and to draw its shuffles and negatives from one generator in the order `fit_bpr`'s docstring gives.
 
 <details><summary>Hint: a batch where a user appears twice</summary>
 
@@ -367,7 +381,8 @@ def candidate_lists(users, sources, seen, n=50):
 
     sources is a list of functions, each taking a user and returning an array of every movie's
     score (index 0 included), or None when it can't score that user (as the factorization can't
-    score a user it never saw). seen maps a user to the set of movies they've rated.
+    score a user it never saw). seen maps a user to the set of movies they've rated; leave it
+    unchanged (copy a user's set before adding to it).
     """
     raise NotImplementedError("candidate_lists: not written yet (Step 5)")
 ```
@@ -407,9 +422,11 @@ def record_rating(conn, user_id, item_id, rating, time):
     (UserState, ItemState).
 
     Start with BEGIN IMMEDIATE, which takes SQLite's write lock at once, so two ratings for one user
-    can't both read the old state. Read both states (KeyError if either is unknown); refuse a movie
-    the user already rated with ValueError; call apply_rating; write both rows back and insert the
-    rating; COMMIT. On any error, ROLLBACK and raise it, leaving nothing half-written.
+    can't both read the old state. Then, inside the transaction: read both states (KeyError for a
+    user or a movie the store doesn't know); refuse a movie the user already rated with ValueError;
+    call apply_rating; write both rows back and insert the rating, with its stars and time; COMMIT.
+    On any error, ROLLBACK and raise it, leaving nothing half-written. If the ROLLBACK fails too (a
+    trigger's RAISE(ROLLBACK) has rolled back already), raise the first error, not the ROLLBACK's.
     """
     raise NotImplementedError("record_rating: not written yet (Step 7)")
 ```
@@ -422,7 +439,7 @@ All 26 tests pass. One replays the test window's ratings through `record_rating`
 
 <details><summary>Hint: two writers</summary>
 
-A plain `BEGIN` in SQLite takes the write lock only at the first write, so two connections can both read a user's old state. The second to write fails with "database is locked": its snapshot is older than the first's commit, so its write could overwrite that update, and waiting can't fix that. `BEGIN IMMEDIATE` takes the write lock first, and the other connection waits for it, up to the connection's timeout.
+A plain `BEGIN` in SQLite takes the write lock only at the first write, so two connections can both read a user's old state. The second to write fails at once with "database is locked", without waiting. The store runs in WAL mode, where a transaction that has read can't take the write lock while another holds it, nor after that one commits, since its snapshot is then out of date: either way, its write could overwrite the other's update. `BEGIN IMMEDIATE` takes the write lock first, and the other connection waits for it, up to the connection's timeout.
 
 </details>
 
@@ -435,7 +452,7 @@ uv run python pipeline.py
 uv run python service.py
 ```
 
-`fetch.py` downloads the 4.9 MB archive from GroupLens and checks the SHA-256 of it and of the three files it keeps. The experiments take about 4 minutes on the sandbox's CPU. `pipeline.py` trains on every rating before the test window, saves the models in `artifacts/` and builds `store.db`; `service.py` then answers on port 8054, until you stop it. In a second terminal:
+`fetch.py` downloads the 4.9 MB archive from GroupLens and checks the SHA-256 of it and of the three data files it keeps, beside its README. The experiments take about 4 minutes on the sandbox's CPU. `pipeline.py` trains on every rating before the test window, saves the models in `artifacts/` and builds `store.db`; `service.py` then answers on port 8054, until you stop it. In a second terminal:
 
 ```bash
 curl -s 'localhost:8054/recommendations/42?k=5'
@@ -450,7 +467,7 @@ The rating answers 201 with the user's and the movie's new counts; sent again, i
 1. **Assign where you should add.** In `bpr_step`, write `mf.P[u] += lr * dpu` instead of `np.add.at`. One test fails: `P moved by lr times something other than the objective's gradient; a user or movie in several triples must add every triple's share (np.add.at)`. With a repeated index, NumPy's `+=` on a fancy index reads each row once and writes it once, so only the last of a user's triples in the batch counts.
 2. **Skip the correction.** In `in_batch_loss`, ignore `log_q`. Two tests fail: `logQ: subtract each column's movie's log share from that whole column`, and, after training, `users with no history: the towers use their features (0.050); popularity can't (0.124)`. Uncorrected, the towers learn to push popular movies down, because those are the batch's wrong answers most often, and they recommend worse than popularity.
 3. **Let the future in.** In `replay`, stop at `t > until` instead of `t >= until`. Two tests fail: `replay counts only ratings before until: one at until belongs to the window being predicted`, and `user 34: the stream and the batch disagree`. That second one is training-serving skew in one line: the batch features count a rating the service hadn't seen yet at that moment.
-4. **Begin without the lock.** In `record_rating`, write `BEGIN` instead of `BEGIN IMMEDIATE`. One test fails: `two writers for one user: ["OperationalError('database is locked')"]. Take the write lock first (BEGIN IMMEDIATE)`. A plain `BEGIN` takes no lock until the first write: both transactions read, then both try to write, and SQLite refuses the second, whose snapshot is older than the first's commit, rather than let it overwrite that update.
+4. **Begin without the lock.** In `record_rating`, write `BEGIN` instead of `BEGIN IMMEDIATE`. One test fails: `two writers for one user: ["OperationalError('database is locked')"]. Take the write lock first (BEGIN IMMEDIATE)`. A plain `BEGIN` takes no lock until the first write: both transactions read, then both try to write, and SQLite refuses the second at once, rather than let it overwrite the first's update.
 
 ## Check
 
@@ -496,11 +513,11 @@ The serving code, before the users. A sudden, huge shift in one feature is more 
 
 ## Hard problems
 
-**1. ONNX, served from Node.** Export the two towers' user network to ONNX with `torch.onnx.export`, and save every movie's vector as JSON. Then write a Node service that loads the user network with `onnxruntime-node`, computes a user's vector from their id and features, and returns the 50 movies with the highest dot products. This keeps Chapter 50's and 51's promise of a model served outside Python. Done when Node's 50 match Python's `tower_scores` for 20 users, warm and cold, and your write-up gives the model file's size and a request's latency.
+**1. ONNX, served from Node.** Export the two towers' user network to ONNX with `torch.onnx.export`, and save every movie's vector as JSON. Then write a Node service that loads the user network with `onnxruntime-node`, computes a user's vector from their id and features, and returns the 50 movies with the highest dot products. This keeps Chapter 50's and 51's promise of a model served outside Python. Done when Node's 50 match Python's `tower_scores` for 20 users, warm and cold, and your write-up gives the model file's size and a request's latency. Then export the ranker with skl2onnx, and make its scores match scikit-learn's within 0.000001 on the test candidates.
 
 <details><summary>Answer</summary>
 
-Wrap the towers in a module whose `forward(ids, feats)` returns `user_vectors(ids, feats)`, and export it with a dynamic batch size. PyTorch 2.16's exporter needs the `onnx` and `onnxscript` packages (`uv add onnx onnxscript`), and writes the weights to a separate `.onnx.data` file unless you pass `external_data=False`. In Node, map an id the towers never saw to 0, as `tower_scores` does, and pass the ids as `int64` in a `BigInt64Array`. In the sandbox, the user tower exported to a 157 KB file and the movie vectors to 1.3 MB of JSON. `onnxruntime-node` 1.31.1 returned the same 50 movies, in the same order, as Python for 10 warm and 10 cold users, and 100 requests over local HTTP took 1.2 ms at the median and 3.2 ms at the 95th percentile.
+Wrap the towers in a module whose `forward(ids, feats)` returns `user_vectors(ids, feats)`, and export it with a dynamic batch size. PyTorch 2.16's exporter needs the `onnx` and `onnxscript` packages (`uv add onnx onnxscript`), and writes the weights to a separate `.onnx.data` file unless you pass `external_data=False`. In Node, map an id the towers never saw to 0, as `tower_scores` does, and pass the ids as `int64` in a `BigInt64Array`. In the sandbox, the user tower exported to a 157 KB file and the movie vectors to 1.3 MB of JSON. `onnxruntime-node` 1.31.1 returned the same 50 movies, in the same order, as Python for 10 warm and 10 cold users, and 100 requests over local HTTP took 1.2 ms at the median and 3.2 ms at the 95th percentile. The ranker exported with skl2onnx's `to_onnx` (`uv add skl2onnx`; turn its `zipmap` option off to get plain probabilities) to a 106,742-byte file, but its scores differed from scikit-learn's by up to 0.069, and 10% of users' top 10s changed order. ONNX's tree ensemble reads float32, and scikit-learn scoring the same rows rounded to float32 gave the same differences: a tree splits at a threshold between two float64 values, and rounding can move a value across it. Training the ranker on features rounded to float32 fixed it, with differences of at most 0.00000012. A float64 export wouldn't load in onnxruntime 1.32, whose tree ensemble only returns float32.
 
 </details>
 
@@ -522,7 +539,7 @@ Each half-step is a weighted least squares per user (or movie), Chapter 48's clo
 
 </details>
 
-**5. Learn from your own log.** Replay the test window through the service as the serve experiment does, keeping every request's logged features and the movies it showed. Join them with the ratings that followed (a stream-stream join), and train a ranker on that log alone. Done when your write-up compares it with the batch-built ranker on a later slice of time, and says which feature values differed between the log and a batch recomputation.
+**5. Learn from your own log.** Replay the test window through the service as the serve experiment does, keeping every request's logged features and the movies it showed. Join them with the ratings that followed (a stream-stream join), and train a ranker on that log alone. Build the log from the test window's first half. Done when your write-up compares your ranker with the batch-built one on the window's second half, and says which feature values differed between the log and a batch recomputation.
 
 ## Write-up
 

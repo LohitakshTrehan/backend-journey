@@ -1,5 +1,6 @@
 import copy
 import math
+import time
 
 import numpy as np
 import torch
@@ -19,6 +20,11 @@ def test_get_batch():
     assert starts == set(range(32)), f"every start from 0 to 31 fits a window and its shift; got {sorted(starts)}"
     again, _ = get_batch(ids, 8, 500, np.random.default_rng(0))
     assert torch.equal(x, again), "draw only from the rng you're given"
+    assert (x[:, 0] - 100).tolist() == np.random.default_rng(0).integers(0, 32, 500).tolist(), (
+        "the starts are rng.integers(0, len(ids) - block_size, batch_size)")
+    few, _ = get_batch(ids, 8, 10, np.random.default_rng(4))
+    assert (few[:, 0] - 100).tolist() == np.random.default_rng(4).integers(0, 32, 10).tolist(), (
+        "the starts are rng.integers(...), repeats allowed, for a small batch too")
 
 
 def test_estimate_loss():
@@ -35,56 +41,85 @@ def test_estimate_loss():
     with torch.no_grad():
         manual = np.mean([model(*get_batch(ids, 8, 4, rng))[1].item() for _ in range(5)])
     assert math.isclose(a, manual, rel_tol=1e-6), "the mean over batches from np.random.default_rng(seed)"
+    assert estimate_loss(model, ids, 4, 5) == a and not model.training, "a model in evaluation mode stays in it"
     assert all(p.grad is None for p in model.parameters())
+
+
+def recording_steps(monkeypatch):
+    """Wraps make_optimizer, so every optimizer.step records each group's lr and the gradients' total norm."""
+    seen = []
+    real_make = train_module.make_optimizer
+
+    def make(model, config):
+        optimizer = real_make(model, config)
+        real_step = optimizer.step
+
+        def step(*args, **kwargs):
+            grads = [p.grad.norm() for p in model.parameters() if p.grad is not None]
+            seen.append(([group["lr"] for group in optimizer.param_groups], float(torch.norm(torch.stack(grads)))))
+            return real_step(*args, **kwargs)
+
+        optimizer.step = step
+        return optimizer
+
+    monkeypatch.setattr(train_module, "make_optimizer", make)
+    return seen
 
 
 def test_training_learns_a_short_text(monkeypatch):
     text = "the cat sat on the mat. " * 40
     chars = sorted(set(text))
     ids = np.array([chars.index(c) for c in text])
+    val_ids = np.roll(ids, 7)
     torch.manual_seed(0)
     model = TinyGPT(vocab_size=len(chars), block_size=16, n_layer=2, n_head=2, n_embd=32)
-    config = Config(steps=300, batch_size=16, peak_lr=3e-3, final_lr=3e-4, warmup_steps=20, eval_every=100,
+    config = Config(steps=300, batch_size=16, peak_lr=3e-3, final_lr=3e-4, warmup_steps=20, eval_every=120,
                     eval_batches=4)
     lines = []
-    clipped = []
-    real_clip = torch.nn.utils.clip_grad_norm_
-
-    def spy(parameters, max_norm, *args, **kwargs):
-        clipped.append(max_norm)
-        return real_clip(parameters, max_norm, *args, **kwargs)
-
-    rates = []
-    real_make = train_module.make_optimizer
-
-    def recording_optimizer(model, config):
-        optimizer = real_make(model, config)
-        real_step = optimizer.step
-
-        def step(*args, **kwargs):
-            rates.append([group["lr"] for group in optimizer.param_groups])
-            return real_step(*args, **kwargs)
-
-        optimizer.step = step
-        return optimizer
-
-    monkeypatch.setattr(train_module, "make_optimizer", recording_optimizer)
-    monkeypatch.setattr(torch.nn.utils, "clip_grad_norm_", spy)
-    history = train(model, ids, ids, config, log=lines.append)
+    steps = recording_steps(monkeypatch)
+    began = time.perf_counter()
+    history = train(model, ids, val_ids, config, log=lines.append)
+    elapsed = time.perf_counter() - began
     monkeypatch.undo()
-    assert clipped == [config.clip] * 300, "clip the gradients' norm to config.clip at every step"
     expected = [warmup_cosine(s, 300, 20, 3e-3, 3e-4) for s in range(300)]
-    assert len(rates) == 300 and all(math.isclose(lr, want, rel_tol=1e-9, abs_tol=1e-12)
-                                     for r, want in zip(rates, expected) for lr in r), (
+    assert len(steps) == 300 and all(math.isclose(lr, want, rel_tol=1e-9, abs_tol=1e-12)
+                                     for (rates, _), want in zip(steps, expected) for lr in rates), (
         "before each step, set every group's lr to warmup_cosine(step, ...)")
-    assert [h["step"] for h in history] == [100, 200, 300]
+    assert all(norm <= config.clip * (1 + 1e-5) for _, norm in steps), "clip the gradients' total norm before each step"
+    assert [h["step"] for h in history] == [120, 240, 300], "a row every eval_every steps, and one after the last"
     assert len(lines) == 3
+    assert 0 < history[0]["seconds"] < history[1]["seconds"] < history[2]["seconds"] <= elapsed, (
+        "seconds since training began")
     assert history[0]["lr"] < config.peak_lr and math.isclose(history[-1]["lr"], 3e-4, rel_tol=0.01), (
         "the rate follows warmup_cosine, ending near final_lr")
+    assert history[-1]["train_loss"] == estimate_loss(model, ids, 16, 4), "train_loss: estimate_loss on the training ids"
+    assert history[-1]["val_loss"] == estimate_loss(model, val_ids, 16, 4), (
+        "val_loss: estimate_loss on the validation ids, with batch_size and eval_batches")
     assert history[-1]["val_loss"] < 0.2, f"a repeated sentence should be easy to learn: got {history[-1]['val_loss']:.3f}"
 
 
 def test_each_step_starts_from_fresh_gradients(monkeypatch):
+    mixed = np.random.default_rng(3).integers(0, 7, 64)
+    quick = dict(steps=3, batch_size=4, warmup_steps=1, eval_every=3, eval_batches=1)
+    torch.manual_seed(6)
+    base = TinyGPT(vocab_size=7, block_size=8, n_layer=1, n_head=2, n_embd=16)
+    runs = []
+    for seed in (0, 0, 1):
+        copy_ = copy.deepcopy(base)
+        torch.manual_seed(100 + len(runs))
+        train(copy_, mixed, mixed, Config(peak_lr=1e-2, final_lr=1e-3, seed=seed, **quick), log=lambda line: None)
+        runs.append(copy_)
+    same = lambda a, b: all(torch.equal(x, y) for x, y in zip(a.parameters(), b.parameters()))
+    assert same(runs[0], runs[1]), "one config.seed, the same batches: draw them from np.random.default_rng(config.seed)"
+    assert not same(runs[0], runs[2]), "another config.seed, other batches"
+    steps = recording_steps(monkeypatch)
+    torch.manual_seed(6)
+    tight = copy.deepcopy(base).eval()
+    train(tight, mixed, mixed, Config(peak_lr=1e-3, final_lr=1e-4, clip=1e-3, **quick), log=lambda line: None)
+    assert len(steps) == 3 and all(norm <= 1e-3 * (1 + 1e-5) for _, norm in steps), (
+        "clip before optimizer.step, so every step sees a total norm of at most config.clip")
+    assert tight.training, "train puts the model in training mode, whatever mode it came in"
+    monkeypatch.undo()
     ids = np.arange(64) % 7
     batch = get_batch(ids, 8, 4, np.random.default_rng(5))
     monkeypatch.setattr(train_module, "get_batch", lambda *args: batch)

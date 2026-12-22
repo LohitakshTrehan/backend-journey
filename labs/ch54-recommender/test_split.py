@@ -7,6 +7,8 @@ from split import cutoff, popularity, random_split, top_k, truth, window
 def test_cutoff():
     times = np.array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
     assert cutoff(times, 0.5) == 6, "half the ratings come before 6"
+    assert type(cutoff(times, 0.5)) is int, (
+        "cutoff returns a Python int (int(...)), not a NumPy integer: the pipeline saves it in JSON, which can't hold one")
     assert cutoff(times, 0.0) == 1
     assert cutoff(np.array([1, 1, 2, 2, 2, 3]), 0.5) == 2, "times[3]: the ratings at 2 count as after"
     data, t_label, t_test = made_up()
@@ -22,6 +24,13 @@ def test_random_split_ignores_time():
     assert test.time.min() < np.median(data.time), "random test ratings come from early times too"
     again, _ = random_split(data, 0.2, seed=1)
     assert np.array_equal(train.time, again.time) and np.array_equal(train.user, again.user)
+    small = data.subset(np.arange(len(data.time)) < 12)
+    train, test = random_split(small, 0.3, seed=7)
+    rows = [3, 6, 11]  # np.random.default_rng(7).random(12) < 0.3
+    assert test.time.tolist() == small.time[rows].tolist() and test.item.tolist() == small.item[rows].tolist(), (
+        "test holds the ratings whose number from rng.random(len(data.time)) is below test_share, "
+        "rng = np.random.default_rng(seed): here rows 3, 6 and 11 of 12, in order")
+    assert train.time.tolist() == np.delete(small.time, rows).tolist(), "train holds the other rows, in order"
 
 
 def test_truth():
@@ -46,8 +55,19 @@ def test_top_k_and_popularity():
     assert top_k(scores, set(), 3) == [5, 2, 3], "movie 0 never; ties to the smaller id"
     assert top_k(scores, {5, 2}, 2) == [3, 4], "skip what the user has seen"
     assert top_k(scores, set(), 10) == [5, 2, 3, 4, 1]
+    got = top_k(scores, set(), 3)
+    assert type(got) is list and all(type(i) is int for i in got), "a list of Python ints (.tolist()), not NumPy integers"
+    flat = np.r_[0.0, np.ones(300)]
+    flat[[17, 250]] = 2
+    assert top_k(flat, {250}, 6) == [17, 1, 2, 3, 4, 5], "ties go to the smaller id in a long array too (a stable order)"
     data, _, t_test = made_up()
     train = window(data, end=t_test)
     counts = popularity(train, data.n_items)
     assert counts.shape == (data.n_items + 1,) and counts[0] == 0
+    assert counts.dtype == np.float64, (
+        "popularity returns float64 counts (.astype(np.float64)): the service sets movie 0's to -inf, "
+        "which an integer array can't hold")
     assert counts.sum() == len(train.item) and counts[train.item[0]] >= 1
+    early = popularity(train.subset(train.item <= 3), data.n_items)
+    assert early.shape == (data.n_items + 1,) and early[4:].sum() == 0, (
+        "one count per movie id up to n_items, even when the last movies have no ratings (minlength=n_items + 1)")

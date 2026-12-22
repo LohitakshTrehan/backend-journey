@@ -110,8 +110,10 @@ def make_loader(images, labels, batch_size, shuffle=False, seed=0, drop_last=Fal
 def channel_stats(images):
     """Each channel's mean and standard deviation over every pixel of every image, on a 0-to-1 scale.
 
-    images is uint8 (N, 3, H, W). Returns (mean, std), two lists of 3 floats. Compute them on the
-    training images only, and save them with the model: they're part of it (Chapter 48).
+    images is uint8 (N, 3, H, W). Returns (mean, std), two lists of 3 floats. The standard deviation
+    is the population's: divide by the count of pixels, not one less (correction=0 in torch.std).
+    Compute them on the training images only, and save them with the model: they're part of it
+    (Chapter 48).
     """
     raise NotImplementedError("channel_stats: not written yet (Step 3)")
 

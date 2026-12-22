@@ -23,6 +23,19 @@ def global_state_unchanged(fn):
     return torch.equal(torch.rand(4), expected)
 
 
+def runs_on_meta(fn, images, *args):
+    """Runs fn on images moved to the meta device, which keeps shapes and no data. A tensor fn makes on the CPU
+    and mixes with them raises there, as it would beside images on a GPU."""
+    try:
+        out = fn(images.to("meta"), *args)
+    except Exception as e:
+        pytest.fail(f"{fn.__name__} must work on any device: make every tensor it mixes with the images on "
+                    f"images.device. On the meta device it raised: {e}")
+    assert out.device.type == "meta" and out.shape == images.shape, (
+        f"{fn.__name__} on the meta device: expected a result on meta of shape {tuple(images.shape)}, "
+        f"got one on {out.device} of shape {tuple(out.shape)}")
+
+
 def test_dataset_and_loader():
     images, labels = random_images(70), torch.arange(70)
     ds = ImageTensors(images, labels)
@@ -50,15 +63,21 @@ def test_channel_stats_and_normalize():
     images[:, 1] //= 2
     mean, std = channel_stats(images)
     x = images.numpy() / 255
-    assert np.allclose(mean, x.mean(axis=(0, 2, 3)), atol=1e-12)
-    assert np.allclose(std, x.std(axis=(0, 2, 3)), atol=1e-12)
-    assert len(mean) == 3 and len(std) == 3
+    assert np.allclose(mean, x.mean(axis=(0, 2, 3)), atol=1e-12), (
+        f"each channel's mean over every pixel of every image, divided by 255: expected {x.mean(axis=(0, 2, 3))}, "
+        f"got {mean}")
+    assert np.allclose(std, x.std(axis=(0, 2, 3)), atol=1e-12), (
+        f"each channel's population standard deviation (divide by the count, correction=0): expected "
+        f"{x.std(axis=(0, 2, 3))}, got {std}")
+    assert all(type(v) is list and len(v) == 3 and all(type(n) is float for n in v) for v in (mean, std)), (
+        "return two lists of 3 Python floats (tensor.tolist()), plain numbers to keep in the config and checkpoints")
 
     out = normalize(images, mean, std)
     ref = v2.Compose([v2.ToDtype(torch.float32, scale=True), v2.Normalize(mean, std)])(images)
     assert out.dtype == torch.float32 and out.shape == images.shape
     assert torch.allclose(out, ref, atol=1e-6), "torchvision's ToDtype(scale=True) then Normalize"
     assert torch.allclose(out.mean(dim=(0, 2, 3)), torch.zeros(3), atol=1e-5), "normalized by its own stats, each channel's mean is 0"
+    runs_on_meta(normalize, images, mean, std)
 
 
 def offsets_of(images, out, padding):
@@ -86,7 +105,10 @@ def test_random_crop():
     assert torch.equal(out, again), "the same generator seed, the same crops"
     assert global_state_unchanged(lambda: random_crop(images, 2, torch.Generator().manual_seed(0))), (
         "draw from the generator, not torch's global random state")
-    assert torch.equal(random_crop(images, 0, torch.Generator()), images)
+    zero = random_crop(images, 0, torch.Generator())
+    assert torch.equal(zero, images) and zero.data_ptr() != images.data_ptr(), (
+        "padding 0 leaves every image as it is, in a new tensor: changing the result mustn't change the input")
+    runs_on_meta(random_crop, images, 2, torch.Generator().manual_seed(0))
 
 
 def test_random_flip():
@@ -102,3 +124,15 @@ def test_random_flip():
     assert 0.4 < share < 0.6, f"about half should be mirrored, got {share:.2f}"
     assert torch.equal(out, random_flip(images, torch.Generator().manual_seed(0)))
     assert global_state_unchanged(lambda: random_flip(images, torch.Generator().manual_seed(0)))
+
+    many = torch.arange(8, dtype=torch.uint8).repeat(20_000, 3, 2, 1)  # every row 0 to 7: a mirrored one starts at 7
+    mirrored = random_flip(many, torch.Generator().manual_seed(1))[:, 0, 0, 0] == 7
+    share = mirrored.float().mean().item()
+    assert abs(share - 0.5) < 0.02, (
+        f"each image is mirrored with probability 1/2: of 20,000 images, expected 48% to 52% mirrored, got {share:.1%}")
+    agree = (mirrored[1:] == mirrored[:-1]).float().mean().item()
+    assert abs(agree - 0.5) < 0.02, (
+        f"each image is decided on its own: neighbors should agree about half the time, they agreed {agree:.1%}")
+    other = random_flip(many, torch.Generator().manual_seed(2))[:, 0, 0, 0] == 7
+    assert not torch.equal(mirrored, other), "another seed, other flips"
+    runs_on_meta(random_flip, images, torch.Generator().manual_seed(0))

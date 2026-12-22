@@ -19,6 +19,8 @@ def test_psi():
     assert math.isclose(psi([0.5, 0.5, 0.0], [0.5, 0.4, 0.1]), -0.1 * math.log(0.8) + (0.1 - 1e-4) * math.log(0.1 / 1e-4)), (
         "a bin empty in training: raise its share to eps first")
     assert psi([0.5, 0.5], [0.9, 0.1]) == psi([0.5, 0.5], [0.9, 0.1]) > psi([0.5, 0.5], [0.6, 0.4]) > 0
+    assert math.isclose(psi([0.5, 0.49995, 0.00005], [0.5, 0.5, 0.0]), 0.00005 * math.log(0.5 / 0.49995)), (
+        "a share above 0 but below eps is raised to eps too (np.maximum), so 0.00005 and 0 count as the same")
 
 
 def test_report_flags_a_shift():

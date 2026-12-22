@@ -1,5 +1,3 @@
-import math
-
 import numpy as np
 
 import pipeline
@@ -13,7 +11,9 @@ def test_candidate_lists():
     b = np.array([0, 1, 2, 3, 4, 5, 6, 7.0])               # prefers 7, 6, 5
     c = np.array([0, 0.1, 0.2, 0.9, 0.5, 0.6, 0.8, 0.3])   # prefers 3, 6, 5, 4
     sources = [lambda u: a, lambda u: None if u == 7 else b, lambda u: c]
-    got = candidate_lists([6, 7], sources, {6: {1}}, n=2)
+    seen = {6: {1}}
+    got = candidate_lists([6, 7], sources, seen, n=2)
+    assert seen == {6: {1}}, "candidate_lists leaves the caller's seen unchanged: copy a user's set before adding to it"
     assert got[6] == [2, 3, 7, 6, 5, 4], "the best 2 of each source in turn, skipping what was seen or already given"
     assert got[7] == [1, 2, 3, 6], "a source that can't score the user is skipped, and the sources after it still count"
 
@@ -28,8 +28,12 @@ def test_build_rows_and_rerank():
     assert X[:, FEATURES.index("mf_score")].tolist() == [3, 1, 2]
     assert X[:, FEATURES.index("item_count")].tolist() == [5, 3, 4]
     assert build_rows({1: [1]}, users, items, 893_000_000, lambda u, i: 0.0, lambda u, i: 0.0)[1] is None
+    _, y, _, _ = build_rows({1: [1, 2]}, users, items, 893_000_000, lambda u, i: 0.0, lambda u, i: 0.0, labels={})
+    assert y.tolist() == [0, 0], "a user missing from labels rated none of their candidates: 0, not a KeyError"
     got = rerank(np.array([0.2, 0.9, 0.5, 0.5, 0.1]), np.array([4, 4, 4, 4, 9]), np.array([8, 7, 6, 2, 1]), 3)
     assert got == {4: [7, 2, 6], 9: [1]}, "by score, ties to the smaller movie id, at most k per user"
+    assert all(type(u) is int and all(type(i) is int for i in lst) for u, lst in got.items()), (
+        "users and movies as Python ints (int(...)), not NumPy integers: the service logs them as JSON")
 
 
 def test_the_ranker_beats_its_sources(trained):

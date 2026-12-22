@@ -21,6 +21,7 @@ def test_out_size():
     assert out_size(7, 3, 2, 0) == 3
     assert out_size(5, 2) == 4
     assert out_size(4, 5, 1, 1) == 2
+    assert out_size(3, 3) == 1, "a kernel exactly the input's size fits once: one output position"
     with pytest.raises(ValueError):
         out_size(2, 5)
     with pytest.raises(ValueError):
@@ -43,6 +44,8 @@ def test_im2col_layout():
                     assert np.array_equal(row, patch.reshape(-1)), (
                         f"row for image {n}, output ({r}, {c}), stride {stride}, padding {padding}: "
                         f"expected {patch.reshape(-1)}, got {row}")
+    small = im2col(np.ones((1, 2, 4, 4), dtype=np.float32), 3, 3, 1, 1)
+    assert small.dtype == np.float32, f"keep x's dtype: float32 images give float32 columns, got {small.dtype}"
 
 
 def test_conv2d_matches_pytorch():
@@ -71,6 +74,8 @@ def test_col2im_adds_where_patches_overlap():
                 counts[:, :, r * stride:r * stride + k, c * stride:c * stride + k] += 1
         expected = counts[:, :, padding:padding + 6, padding:padding + 7]
         assert got.shape == shape
+        assert col2im(ones.astype(np.float32), shape, k, k, stride, padding).dtype == np.float32, (
+            "keep cols's dtype: float32 columns give a float32 array")
         assert np.array_equal(got, expected), (
             f"stride {stride}, padding {padding}, kernel {k}: each pixel should hold the number of "
             f"patches covering it. Expected\n{expected[0, 0]}\ngot\n{got[0, 0]}")

@@ -37,7 +37,8 @@ class Artifacts:
 def load_artifacts(path):
     """Loads a pipeline's artifacts. Complete. The ranker is a pickle: load only files your own
     pipeline wrote, since unpickling a file from elsewhere can run any code in it (as Chapter 52's
-    weights_only guards against); Hard problem 1 exports it to ONNX instead."""
+    weights_only guards against); Hard problem 1 exports the user tower and the ranker to ONNX
+    instead."""
     path = pathlib.Path(path)
     mf = np.load(path / "mf.npz")
     saved = torch.load(path / "towers.pt", weights_only=True)
@@ -59,13 +60,16 @@ def load_artifacts(path):
 def recommend_for(conn, art, user_id, k, now):
     """The k best movies for one user now, as a list of {"item", "score"}, best first; logs the answer.
 
-    Exactly the training pipeline's steps, on the store's current state: read the user (KeyError if
-    unknown), every movie and the movies the user has rated. Three candidate sources, in this order:
-    popularity (each movie's count, movie 0 at -inf), the factors (Q @ P[u] + b, only for a user in
+    Exactly the training pipeline's steps, on the store's current state: read the user with
+    read_user (KeyError if unknown), every movie with read_items and the movies the user has rated
+    with seen_items, all three inside one transaction (BEGIN, then COMMIT), so a rating written
+    meanwhile shows in all of them or in none. Three candidate sources, in this order: popularity
+    (each movie's count, movie 0 at -inf), the factors (Q @ P[u] + b, only for a user in
     art.mf_users) and the towers (art.towers.user_vectors of the user's id, or 0 for a user not in
     art.mf_users, with its row of art.ufeat, times art.item_vectors). Then candidate_lists with
     art.meta["candidates"], build_rows (mf_score nan for a user without factors), the ranker's
-    predict_proba, and rerank. Finally log_request with the time, the user, the WATCHED features
-    from the first row, and the chosen movies.
+    predict_proba, and rerank. Finally log_request with now, the user, the WATCHED features from
+    the first row, and the chosen movies. Each "item" is a Python int and each "score" the ranker's
+    probability, a Python float.
     """
     raise NotImplementedError("recommend_for: not written yet (Step 7)")

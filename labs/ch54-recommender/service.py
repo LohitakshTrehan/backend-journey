@@ -54,8 +54,9 @@ def create_app(artifacts, store_path, clock=time.time):
         try:
             user, item = store.record_rating(conn, body.user, body.item, body.rating,
                                              body.time if body.time is not None else int(clock()))
-        except KeyError as e:
-            raise HTTPException(404, {"code": "unknown", "detail": str(e)}) from None
+        except KeyError:
+            code = "unknown_user" if store.read_user(conn, body.user) is None else "unknown_movie"
+            raise HTTPException(404, {"code": code}) from None
         except ValueError as e:
             raise HTTPException(409, {"code": "already_rated", "detail": str(e)}) from None
         return {"user_count": user.count, "item_count": item.count}

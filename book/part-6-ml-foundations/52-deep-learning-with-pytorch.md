@@ -45,7 +45,7 @@ A 32-by-32 image with a 3-by-3 kernel, padding 1 and stride 1 stays 32 by 32; wi
 | --- | --- | --- | --- |
 | Padding to keep the size ("same") | 3 by 3, padding 1 | Layers stack without the map shrinking; edge pixels count | The zeros are made up; edges see less real context |
 | No padding ("valid") | 3 by 3, padding 0 | Only real pixels | Each layer trims a pixel from every side |
-| Stride 2 | 3 by 3, stride 2 | Halves the map in the same layer, cheaper than a pool | Can skip fine detail |
+| Stride 2 | 3 by 3, stride 2 | Halves the map in the same layer, cheaper than a full convolution then a pool | Can skip fine detail |
 | A 1-by-1 kernel | 64 channels to 32 | Mixes channels at each pixel cheaply | Sees no neighbors |
 | Depthwise separable | One 3 by 3 per channel, then a 1 by 1 | About 8 to 9 times fewer weights and steps at 3 by 3; the kind phone models use (MobileNet) | A little less accurate for the same width |
 
@@ -71,7 +71,7 @@ The conv experiment ran one layer three ways, on 16 images of 3 by 32 by 32 with
 | PyTorch's conv2d | 0.20 | 1.17 | float64 |
 | PyTorch's conv2d | 0.14 | 1.05 | float32 |
 
-The loops are about 400 times slower than im2col, which turns the work into one call to an optimized matrix library. PyTorch is faster again: it picks among several algorithms per layer, and runs on a GPU when there is one. Im2col's price is memory: each pixel is copied into up to k × k rows, nine times for a 3-by-3 kernel.
+The loops are about 400 times slower than im2col, which turns the work into one call to an optimized matrix library. PyTorch is faster again. In float64 on the sandbox's CPU it ran the same im2col and matrix product (`_slow_conv2d_forward`, by PyTorch's profiler), as compiled code; in float32 it called oneDNN, a library that picks among several algorithms per layer, as cuDNN does on an Nvidia GPU. Im2col's price is memory: each pixel is copied into up to k × k rows, nine times for a 3-by-3 kernel.
 
 ## Pooling, and the shape of the network
 
@@ -92,7 +92,7 @@ Most weights sit in the last stage, where the channels are many. The end average
 
 ## Batch norm and dropout: two modes
 
-*Batch normalization* rescales each channel over the batch, to mean 0 and standard deviation 1, then applies a learned scale and shift. It keeps each layer's inputs in a steady range while the layers before it change, which allows larger learning rates and makes the starting weights matter less (Chapter 51's depth table showed what happens without that help). It also keeps running averages of the mean and variance it saw.
+*Batch normalization* rescales each channel over the batch, to mean 0 and standard deviation 1, then applies a learned scale and shift. It allows larger learning rates and makes the starting weights matter less (Chapter 51's depth table showed what happens without that help). Why it helps is still debated: the original paper said it steadies each layer's inputs while the layers before it change, and later work ([Santurkar and others, 2018](https://arxiv.org/abs/1805.11604)) found it mostly makes the loss surface smoother, so larger steps are safe. It also keeps running averages of the mean and variance it saw.
 
 *Dropout* sets each unit to 0 with probability p during training, and scales the rest by 1 / (1 - p). No unit can rely on one particular other unit being there, which works like training many smaller networks at once. The lab's network drops 20% of the 128 averaged features before the last layer.
 
@@ -105,7 +105,7 @@ Both behave differently in training and in use. `model.train()` makes batch norm
 | Training mode, by mistake | 16 | 0.814 |
 | Evaluation mode again, after the batches of 16 | 512 | 0.851 |
 
-The smaller the batch, the noisier its statistics, and the worse the answers. The last row is the quieter harm: those training-mode passes rewrote the running averages, and the model lost 2.3 points for good.
+The smaller the batch, the noisier its statistics, and the worse the answers. The last row is the quieter harm: those training-mode passes rewrote the running averages, and the model lost 2.3 points for as long as that process kept it.
 
 | Normalization | Normalizes over | Pros | Cons |
 | --- | --- | --- | --- |
@@ -175,19 +175,19 @@ The schedule steps once per batch, not once per epoch: the lab's 15 epochs are 5
 
 ## The optimizer and weight decay
 
-The lab trains with SGD and *momentum* 0.9: each step moves along a running average of recent gradients, a velocity, so steps that agree add up and steps that disagree cancel. *Nesterov* momentum takes the gradient a little ahead, where the velocity is about to carry the weights, which corrects overshoots sooner. *Weight decay* shrinks every weight a little each step, a penalty on large weights like Chapter 49's L2 penalty. The lab doesn't decay batch norm's scales and shifts or the biases: shrinking them toward 0 fights what batch norm does, and they're too few to overfit.
+The lab trains with SGD, *momentum* 0.9 with Nesterov's variant, and weight decay 5e-4: each step moves along a running average of recent gradients, a velocity, so steps that agree add up and steps that disagree cancel. *Nesterov* momentum takes the gradient a little ahead, where the velocity is about to carry the weights, which corrects overshoots sooner. *Weight decay* shrinks every weight a little each step, a penalty on large weights like Chapter 49's L2 penalty. The lab doesn't decay batch norm's scales and shifts or the biases: shrinking them toward 0 fights what batch norm does, and they're too few to overfit.
 
 | Optimizer | Pros | Cons |
 | --- | --- | --- |
 | SGD with momentum | The CIFAR and ImageNet classic; often generalizes slightly better for CNNs | Needs a good rate and a schedule |
 | Adam (Chapter 51's Hard problem 1) | Scales each weight's step by its own gradient history; works with little tuning | Its L2 penalty is scaled too, so decay works unevenly |
-| AdamW | Adam with the decay applied separately, as intended; the transformer default (Chapter 53) | Two running averages per weight: its state takes twice the weights' memory |
+| AdamW | Adam with the decay applied separately, as intended; the transformer default (Chapter 53) | Like Adam, two running averages per weight: its state takes twice the weights' memory |
 
 ## On the Mac's GPU
 
 PyTorch runs the same code on any *device*: `"cpu"`; `"cuda"`, an NVIDIA GPU, as on Kaggle; or `"mps"`, Apple's Metal Performance Shaders, the GPU in your M1. The model and every batch must be on the same one: `model.to(device)` once, and each batch's `.to(device)` as it arrives. The lab's `pick_device` chooses the fastest available. Three things differ on MPS. It has no float64, so a tensor made from a NumPy float64 array must become float32 first: the lab keeps images as uint8 until `normalize` makes float32. A few operations aren't written for it yet: setting `PYTORCH_ENABLE_MPS_FALLBACK=1` runs those on the CPU instead, slowly. And GPU calls return before the work is done, so timing code must call `torch.mps.synchronize()` first, as the devices experiment does.
 
-The M1 shares one memory between CPU and GPU, so `.to("mps")` copies less than a PC's move to a graphics card, but the call is still needed. *Mixed precision* (`torch.autocast(device_type="mps", dtype=torch.float16)`) runs most operations in 16-bit floats, faster and in half the memory, while keeping the weights in float32, as Chapter 51's production notes said.
+The M1 shares one memory between CPU and GPU, so `.to("mps")` copies the tensor into the GPU's buffers without crossing a bus to a graphics card: a cheaper copy, but still a copy, and still needed. *Mixed precision* (`torch.autocast(device_type="mps", dtype=torch.float16)`) runs the operations it lists, convolutions and matrix products among them, in 16-bit floats, faster and in half the memory, while keeping the weights and the rest in float32, as Chapter 51's production notes said. Float16 also needs the loss scaled up, or small gradients round to 0: `torch.amp.GradScaler` does that, on the GPU it runs on.
 
 The devices experiment timed training steps on each device the sandbox has:
 
@@ -217,7 +217,7 @@ Randomness needs care too. The lab seeds each epoch from the run's seed and the 
 
 Two more habits come from Part IV. Save to a temporary file, then rename it over the old checkpoint, so a crash mid-write leaves the last good one whole (Chapter 37's atomic output files). And load with `torch.load(path, weights_only=True)`: a checkpoint is a Python pickle, and unpickling a file from elsewhere can run any code in it; `weights_only` accepts only tensors and plain data.
 
-*Early stopping* watches the validation loss after each epoch, keeps the weights of the best epoch, and stops after `patience` epochs without improvement: the validation curve tells you when more training only memorizes, as Chapter 49's did. The lab's main run used no patience, since its cosine schedule is fixed in length; it still ends holding its best epoch's weights.
+*Early stopping* watches the validation loss after each epoch, keeps the weights of the best epoch, and stops after `patience` epochs without improvement: the validation curve tells you when more training only memorizes, as Chapter 50's histogram boosting stopped adding trees. The lab's main run used no patience, since its cosine schedule is fixed in length; it still ends holding its best epoch's weights.
 
 ## What it learned
 
@@ -319,9 +319,9 @@ def im2col(x, kh, kw, stride=1, padding=0):
     """Unfolds every patch the kernel covers into one row, so a convolution becomes one matrix product.
 
     x is (N, C, H, W); pad H and W with zeros on both sides first. Returns cols of shape
-    (N * OH * OW, C * kh * kw). Row n * OH * OW + oh * OW + ow holds the patch under output position
-    (oh, ow) of image n; column c * kh * kw + i * kw + j holds padded x[n, c, oh * stride + i,
-    ow * stride + j]. That column order matches w.reshape(F, C * kh * kw).
+    (N * OH * OW, C * kh * kw), in x's dtype. Row n * OH * OW + oh * OW + ow holds the patch under
+    output position (oh, ow) of image n; column c * kh * kw + i * kw + j holds padded x[n, c,
+    oh * stride + i, ow * stride + j]. That column order matches w.reshape(F, C * kh * kw).
     """
     raise NotImplementedError("im2col: not written yet (Step 1)")
 ```
@@ -354,7 +354,7 @@ def col2im(cols, x_shape, kh, kw, stride=1, padding=0):
 
     cols is (N * OH * OW, C * kh * kw) in im2col's layout. Patches overlap when stride < kernel, so
     a pixel inside several patches gets the sum of all their values: add, never assign. Work on a
-    padded array of zeros, then cut the padding off. Returns an array of x_shape.
+    padded array of zeros, then cut the padding off. Returns an array of x_shape, in cols's dtype.
     """
     raise NotImplementedError("col2im: not written yet (Step 2)")
 ```
@@ -461,12 +461,14 @@ Write `train_epoch`, `evaluate`, `EarlyStopping`'s four methods, `save_checkpoin
 def fit(model, train, val, config, checkpoint_dir, device="cpu", resume=False, log=print):
     """Trains for config.epochs epochs; returns the history, a list with one dict per epoch.
 
-    train and val are (images, labels) pairs. Move the model to device. Build the optimizer
-    (make_optimizer with config.peak_lr, momentum and weight_decay), then the scheduler
-    (make_scheduler over config.epochs * batches_per_epoch steps, with config.warmup_epochs *
-    batches_per_epoch of warmup, rounded down), where batches_per_epoch = len(train labels) //
-    config.batch_size, since training drops the last partial batch; then EarlyStopping(config.patience).
-    With resume, and checkpoint_dir/last.pt there, load it and continue after its epoch.
+    train and val are (images, labels) pairs. Make checkpoint_dir, with any missing parents. Move
+    the model to device. Build the optimizer (make_optimizer with config.peak_lr, momentum and
+    weight_decay), then the scheduler (make_scheduler over config.epochs * batches_per_epoch steps,
+    with config.warmup_epochs * batches_per_epoch of warmup, rounded down), where batches_per_epoch =
+    len(train labels) // config.batch_size, since training drops the last partial batch; then
+    EarlyStopping(config.patience). With resume, and checkpoint_dir/last.pt there, load it, log
+    `resumed after epoch N` (N the epoch it saved), and continue after that epoch; a run that had
+    already stopped early trains no more.
 
     For each epoch e, counting from 1: seed = epoch_seed(config.seed, e); call torch.manual_seed(seed)
     (dropout draws from torch's global state); make the training loader with make_loader(...,
@@ -474,11 +476,13 @@ def fit(model, train, val, config, checkpoint_dir, device="cpu", resume=False, l
     augmentation; run train_epoch; then evaluate(model, val loader, device, config), whose loader
     isn't shuffled. Append {"epoch", "lr" (the rate after the epoch), "train_loss", "train_acc",
     "val_loss", "val_acc", "seconds"} to the history, and log a line. If the stopper calls it a new
-    best, save the model's state_dict to checkpoint_dir/best.pt; then save_checkpoint to
-    checkpoint_dir/last.pt; then stop early if stopper.should_stop.
+    best, save the model's state_dict to checkpoint_dir/best.pt, atomically as save_checkpoint does
+    (a temporary file beside it, then a rename); then save_checkpoint to checkpoint_dir/last.pt; then
+    stop early if stopper.should_stop.
 
     At the end, load best.pt's weights into the model, so it holds the epoch with the lowest
-    validation loss, not the last one.
+    validation loss, not the last one. If the stopper has no best (its best is still infinite: every
+    validation loss was nan), no epoch saved a best.pt: keep the last epoch's weights.
     """
     raise NotImplementedError("fit: not written yet (Step 6)")
 ```
@@ -487,7 +491,7 @@ def fit(model, train, val, config, checkpoint_dir, device="cpu", resume=False, l
 uv run pytest
 ```
 
-All 21 tests pass. One kills a run in its third epoch, resumes it in a fresh model, and requires exactly the weights of a run that never stopped. Another fakes the validation losses to check that `fit` stops on time and ends holding the best epoch's weights; the last trains on the made-up images and needs 95% accuracy on their true labels.
+All 21 tests pass. One stops a run as its third epoch begins, resumes it in a fresh model, and requires exactly the weights of a run that never stopped. Another fakes the validation losses to check that `fit` stops on time and ends holding the best epoch's weights; the last trains on the made-up images and needs 95% accuracy on their true labels.
 
 <details><summary>Hint 1: the order in fit</summary>
 
@@ -514,9 +518,9 @@ uv run python experiments.py train
 ## Break it
 
 1. **Assign instead of add.** In `col2im`, write `xp[...] = cols[:, :, i, j]` instead of `+=`. Two tests fail. The first prints a grid of 4s, 6s and 9s, the number of patches covering each pixel, against the all-1 grid you got: `stride 1, padding 1, kernel 3: each pixel should hold the number of patches covering it`. The second compares your gradient with PyTorch's autograd: `dx, config (2, 3, 7, 6, 4, 3, 3, 1, 1)`. Overlapping patches each feed the same pixel, so their gradients must add; assignment keeps only the last patch's share.
-2. **Step the schedule once per epoch.** In `train_epoch`, move `scheduler.step()` after the loop. Four tests fail, the first with `200 images in batches of 32 with drop_last: 6 batches, 6 scheduler steps; got 1`. A schedule written in steps but stepped once an epoch stays in its warmup for the whole run. In the last test, an 18-step warmup stepped once in each of 4 epochs keeps the rate between 1/18 and 4/18 of its peak, and the network ends at `the clean labels of the made-up images should be easy: got 0.945`.
-3. **Score in training mode.** In `evaluate`, leave out `model.eval()`. One test fails: `evaluate changes nothing: no steps, and no updates to batch norm's running statistics`. In training mode, batch norm normalizes each batch by its own statistics and updates its running averages with the validation images, and dropout drops units: the score is noisier and lower, as the evalmode experiment measured.
-4. **Forget the epoch's seed.** In `fit`, leave out `torch.manual_seed(seed)`. One test fails: `the resumed run's history matches the straight run's, epoch for epoch`, with the first difference at epoch 3, the first epoch after the crash (training loss 0.4531 against 0.4485). The loader and the augmentation have their own seeded generators, but dropout draws from PyTorch's global one, which the resumed run starts from wherever the new process left it.
+2. **Step the schedule once per epoch.** In `train_epoch`, move `scheduler.step()` after the loop. Four tests fail, the first with `200 images in batches of 32 with drop_last: 6 batches, 6 scheduler steps; got 1`. A schedule written in steps but stepped once an epoch stays in its warmup for the whole run, so the last test, which checks the rate after every epoch, fails with `the schedule warms up for int(0.7 * 37) = 25 steps and decays to config.final_lr`.
+3. **Score in training mode.** In `evaluate`, leave out `model.eval()`. One test fails: `every batch runs in evaluation mode (model.eval())`. In training mode, batch norm normalizes each batch by its own statistics and updates its running averages with the validation images, and dropout drops units: the score is noisier and lower, as the evalmode experiment measured.
+4. **Forget the epoch's seed.** In `fit`, leave out `torch.manual_seed(seed)`. Two tests fail. The first is `the resumed run's history matches the straight run's, epoch for epoch`, with the first difference at epoch 3, the first epoch after the crash (training loss 0.4531 against 0.4485). The second is `call torch.manual_seed(epoch_seed(config.seed, e)) before each epoch, for dropout: expected [3001, 3002, 3003, 3004], got [0, 0, 0, 0]`. The loader and the augmentation have their own seeded generators, but dropout draws from PyTorch's global one, which the resumed run starts from wherever the new process left it.
 
 ## Check
 
@@ -562,7 +566,7 @@ The next steps also depend on the optimizer's momentum, a running average of pas
 
 ## Hard problems
 
-**1. Kaggle: a wider network on a GPU.** Run the lab in a Kaggle notebook with a GPU accelerator (upload the lab's files; `pick_device` chooses `"cuda"`), with `SmallCNN(width=64)` (1.15 million weights) for 30 epochs. Run the same on your Mac's MPS if it can finish in an evening, and a few epochs on its CPU. Then make a late submission to Kaggle's [CIFAR-10 - Object Recognition in Images](https://www.kaggle.com/competitions/cifar-10) with your model, reading its data page for the test files' format. Done when your write-up has a table of device, seconds per epoch, best validation accuracy and test accuracy, and your leaderboard score.
+**1. Kaggle: a wider network on a GPU.** Run the lab in a Kaggle notebook with a GPU accelerator (upload the lab's files; `pick_device` chooses `"cuda"`), with `SmallCNN(width=64)` (1.15 million weights) for 30 epochs. Run the same on your Mac's MPS if it can finish in an evening, and a few epochs on its CPU. Then make a late submission to Kaggle's [CIFAR-10 - Object Recognition in Images](https://www.kaggle.com/competitions/cifar-10) with your model, reading its data page for the test files' format and size. Done when your write-up has a table of device, seconds per epoch, best validation accuracy and test accuracy, and your leaderboard score.
 
 **2. Fold batch norm into the convolution.** In evaluation mode, batch norm is a fixed scale and shift per channel, so it can be merged into the convolution before it. Write `fold(conv, bn)`, which returns one `nn.Conv2d` with a bias, and a function that folds every block of a trained `SmallCNN`. Done when the folded model's logits on the test set match the original's within 1e-4, and your write-up gives both models' time for a batch of 512 on your CPU.
 
@@ -576,7 +580,7 @@ With s = γ / sqrt(running\_var + ε), the folded kernel is each output channel'
 
 <details><summary>Answer</summary>
 
-`gradcheck` compares your backward pass with finite differences, as Chapter 48's numeric gradient did, so it needs float64 and small inputs, such as 2 images of 3 by 6 by 6. Save what backward needs with `ctx.save_for_backward` or on `ctx`, and return one gradient per input of `forward`, `None` for the stride and padding. In the sandbox, gradcheck passed, and with the NumPy convolution as the first layer a training step took 246 ms against 90 ms for the plain network, so an epoch of 351 steps would take about 86 seconds instead of 32. The tensors are copied to arrays and back twice a step, and NumPy's im2col is slower than PyTorch's kernels.
+`gradcheck` compares your backward pass with finite differences, as Chapter 48's numeric gradient did, so it needs float64 and small inputs, such as 2 images of 3 by 6 by 6. Save what backward needs with `ctx.save_for_backward` or on `ctx`, and return one gradient per input of `forward`, `None` for the stride and padding. In the sandbox, gradcheck passed, and with the NumPy convolution as the first layer a training step took 246 ms against 90 ms for the plain network: about 2.7 times as long. Both are averages over the first 50 steps, startup included; the devices table's 79 to 80 ms comes from whole epochs. The tensors are copied to arrays and back twice a step, and NumPy's im2col is slower than PyTorch's kernels.
 
 </details>
 

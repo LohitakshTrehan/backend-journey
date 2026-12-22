@@ -53,7 +53,7 @@ The session writing batch 11 (`prompts/batch-11.md`) keeps this file current, so
 - [x] Chapter 53: lab, mutants, runs, draft, doc, export, commit (42de118)
 - [x] Chapter 54: lab, mutants, runs, draft, doc, export, commit (2571aed)
 - [x] Indexes (Part VI page, Start here rows 52 to 54 and "Written so far", READMEs, postprocess, CLAUDE.md, solutions/README.md); links checked
-- [ ] Reviews (one technical reviewer per chapter, one reading reviewer), fixes, ERRATA
+- [x] Reviews (one technical reviewer per chapter, one reading reviewer), fixes, ERRATA
 - [ ] Final report; propose Part VI's audit
 
 ## After the chapters (2026-12-22, about 09:00 UTC)
@@ -61,5 +61,13 @@ The session writing batch 11 (`prompts/batch-11.md`) keeps this file current, so
 - All three chapters are in the doc, exported, and committed on `main` (4d6ef61, 42de118, 2571aed); references on `reference-solutions` (b963d6c), with `solutions/sandbox-batch11/` holding the Hard problem checks.
 - Counts: Ch 52 fails all 21 (steps 3, 5, 9, 11, 14, 21); Ch 53 fails 17 of 19 (5, 8, 13, 17, 19); Ch 54 fails 24 of 26 (6, 8, 11, 14, 17, 21, 26). Random order twice: all pass.
 - Mutants: 52: 62, 3 accepted at first (2 closed, 1 equivalent); 53: 48, 9 (7 closed, 2 equivalent); 54: 62, 4 (all closed). Lists in `<scratchpad>/mutants/`.
-- Found while writing: Ch 53's raw sinusoidal table drowned the tokens (fixed: divided by sqrt(C)); Ch 54's live store hurts warm users (skew of timing, explained with PSI 6.6 against 0.87); `tools/check_quotes.py` now parses fences by line.
+- Found while writing: Ch 53's raw sinusoidal table drowned the tokens (fixed: divided by sqrt(C)); Ch 54's live store seemed to hurt warm users (the review's McNemar test showed it was noise); `tools/check_quotes.py` now parses fences by line.
 - Next: reviews (one technical reviewer per chapter, one reading reviewer for the page and the three chapters), then fixes, ERRATA, the final report.
+
+## After the reviews (2026-12-22)
+
+- Three technical reviewers (194, 152 and 142 wrong implementations) and one reading reviewer. Two fixer agents strengthened Chapters 52's and 54's tests; Chapter 53's were strengthened in this session. Every finding reproduced before fixing; ERRATA has a row per chapter.
+- Counts: Ch 52 still fails all 21 (steps 3, 5, 9, 11, 14, 21); Ch 53 fails 19 of 22 (6, 9, 15, 19, 22); Ch 54 still fails 24 of 26 (6, 8, 11, 14, 17, 21, 26). References pass in random order, twice.
+- Mutants rerun on the final code: 52: 258, 27 accepted (6 correct controls, 16 equivalent, 3 harmless, 2 GPU-only); 53: 152, 20 accepted (equivalent, harmless, the BOM case, MPS-only); 54: 217 review + 27 fixer, 23 accepted (all equivalent).
+- Reruns on a quiet CPU: Ch 53 attention (PyTorch on one thread), Ch 54 serve (three modes with McNemar), importance (per-user AUC, user features shuffled between users), drift.
+- Open for the owner: Chapter 40's `decode` drops a leading BOM (fix: `new TextDecoder('utf-8', { ignoreBOM: true })`).

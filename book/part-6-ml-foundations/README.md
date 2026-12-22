@@ -1,6 +1,6 @@
 # Part VI · ML foundations
 
-Part VI is optional. It opens what Part V used as a given: how a model learns its weights from data. It builds machine learning from the math up: gradients and losses, the workflow of data, features and evaluation, classic models, neural networks from scratch, deep learning with PyTorch, transformers from the inside, and a recommender served in production. Each chapter builds its core idea from scratch in NumPy; from Chapter 49 on, it then uses the library practitioners use, scikit-learn or PyTorch, and compares the two. Part VI runs from week 61 to week 74.
+Part VI is optional. It opens what Part V used as a given: how a model learns its weights from data. It builds machine learning from the math up: gradients and losses, the workflow of data, features and evaluation, classic models, neural networks from scratch, deep learning with PyTorch, transformers from the inside, and a recommender served in production. Each chapter builds its core idea from scratch in NumPy; in most chapters from 49 on, it then uses the library practitioners use, scikit-learn or PyTorch, and compares the two. Part VI runs from week 61 to week 74.
 
 It ends with a recommender you trained, answering from a small Python service, with its inputs watched for drift.
 
