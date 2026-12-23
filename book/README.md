@@ -67,7 +67,11 @@ This folder is a Markdown snapshot of the living book at https://claude.ai/artif
   52. [Deep learning with PyTorch](part-6-ml-foundations/52-deep-learning-with-pytorch.md)
   53. [Transformers from the inside](part-6-ml-foundations/53-transformers-from-the-inside.md)
   54. [Ranking, recommendations and ML in production](part-6-ml-foundations/54-ranking-recommendations-and-ml-in-production.md)
+- [Part VII · Low-level design](part-7-low-level-design/README.md) (optional)
+  55. [Objects, interfaces and SOLID](part-7-low-level-design/55-objects-interfaces-and-solid.md)
+  56. [Design patterns that earn their place](part-7-low-level-design/56-design-patterns-that-earn-their-place.md)
+  57. [Concurrency for machine coding](part-7-low-level-design/57-concurrency-for-machine-coding.md)
 
-Chapters 55 to 60 (Part VII) are not written yet. [Start here](00-start-here.md) lists them all.
+Chapters 58 to 60 (Part VII) are not written yet. [Start here](00-start-here.md) lists them all.
 
 Known gaps and corrections: [ERRATA.md](ERRATA.md).

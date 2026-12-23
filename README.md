@@ -9,7 +9,7 @@ My path from frontend engineer to owning features across the whole stack: backen
 
 ```
 book/            the book, one Markdown file per chapter, plus its diagrams
-labs/            standalone labs, one folder per chapter (Chapters 1, 2, 14, 16 to 25, 29 to 31, 33 to 35, 37, 39, 40 and 48 to 54)
+labs/            standalone labs, one folder per chapter (Chapters 1, 2, 14, 16 to 25, 29 to 31, 33 to 35, 37, 39, 40 and 48 to 57)
 notes-app/       the app that grows from Chapter 3 on: Parts I and II, Chapter 15 (in Go) and Chapters 26 to 28, 32, 35, 36, 38 and 41 to 47
 starters/        files to add to notes-app when you reach Chapters 4 to 13, 15, 26 to 28, 32, 35, 36, 38 and 41 to 47
 notes/           your write-ups (ch01.md, ch02.md, ...) and your L6 work log
@@ -19,14 +19,14 @@ tools/           scripts that export the living book to book/ and check it (you 
 ## How to work a chapter
 
 1. Read the chapter in the book, with its **Read alongside** list.
-2. Do the lab in its folder. Run the tests until they pass: `node --test` in `labs/...`, `npm test` in `notes-app/`, `go test ./...` in a Go lab, or `uv run pytest` in a Python lab.
+2. Do the lab in its folder. Run the tests until they pass: `node --test` in `labs/...`, `npm test` in `notes-app/`, `go test ./...` in a Go lab, `uv run pytest` in a Python lab, or `mvn test` in a Java lab.
 3. Do the **Break it** steps and answer the **Check** questions.
 4. Write `notes/chNN.md`, and add an entry to `notes/work-log.md` for the **At work** task.
 5. Push to a branch named after the chapter (for example `ch03`) and open a pull request. Ask Claude to review it.
 
 ## Progress
 
-Chapters 1 to 54 are written: tick a chapter's box when you finish it. Chapters 55 to 60 (Part VII) come later; [Start here](book/00-start-here.md) lists them all.
+Chapters 1 to 57 are written: tick a chapter's box when you finish it. Chapters 58 to 60 (Part VII) come later; [Start here](book/00-start-here.md) lists them all.
 
 ## Part I progress
 
@@ -99,6 +99,12 @@ Chapters 1 to 54 are written: tick a chapter's box when you finish it. Chapters 
 - [ ] 52 · Deep learning with PyTorch: a convolution by hand, then a CNN on CIFAR-10 with augmentation, a schedule and checkpoints
 - [ ] 53 · Transformers from the inside: attention by hand, then a tiny transformer trained on this book, with a KV cache
 - [ ] 54 · Ranking, recommendations and ML in production: candidates, a ranker, a served model with a feature store, and drift checks
+
+## Part VII progress (optional)
+
+- [ ] 55 · Objects, interfaces and SOLID: a tangled order processor pinned by characterization tests, then split behind interfaces
+- [ ] 56 · Design patterns that earn their place: a notification sender with strategy, observer, decorator and builder
+- [ ] 57 · Concurrency for machine coding: a bounded queue, a thread pool, a deadlock, then a ring buffer two processes share
 
 ## License
 

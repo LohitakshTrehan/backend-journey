@@ -69,6 +69,7 @@ DIAGRAMS = {
     'Three sources propose, the ranker orders, and new ratings keep the features fresh': 'ch54-stages.png',
     'Every dependency points at an interface, and only Shop names the classes': 'ch55-design.png',
     'A message passes through each decorator from the outside in, then its channel': 'ch56-chain.png',
+    'Each side publishes its own index with a release store; the other reads it with an acquire load': 'ch57-ring.png',
 }
 
 
@@ -136,6 +137,8 @@ LINKS = {
          '[Part IV \u00b7 System design](part-4-system-design/README.md) (25 to 39). Also written: '
          '[Part V \u00b7 AI engineering](part-5-ai-engineering/README.md) (40 to 47) and '
          '[Part VI \u00b7 ML foundations](part-6-ml-foundations/README.md)'),
+        ('Under way: Part VII \u00b7 Low-level design',
+         'Under way: [Part VII \u00b7 Low-level design](part-7-low-level-design/README.md)'),
     ],
     'part-1-behind-the-api/README.md': [
         (f'| {name} |', f'| [{name}]({file}) |') for name, file in [
@@ -219,6 +222,7 @@ LINKS = {
         (f'| {name} |', f'| [{name}]({file}) |') for name, file in [
             ('55 \u00b7 Objects, interfaces and SOLID', '55-objects-interfaces-and-solid.md'),
             ('56 \u00b7 Design patterns that earn their place', '56-design-patterns-that-earn-their-place.md'),
+            ('57 \u00b7 Concurrency for machine coding', '57-concurrency-for-machine-coding.md'),
         ]
     ],
 }

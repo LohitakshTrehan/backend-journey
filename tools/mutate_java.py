@@ -5,7 +5,10 @@ Usage: python3 tools/mutate_java.py LAB_DIR MUTANTS.py [--work DIR] [--jobs N] [
        [--only NAME,NAME] [-- extra mvn args]
 
 MUTANTS.py defines MUTANTS = [(name, file, old_text, new_text), ...], with file relative to
-LAB_DIR; a mutant that needs several edits in one file is (name, file, [(old, new), ...]). For each mutant this copies LAB_DIR (without `target/`) into a fresh folder under DIR
+LAB_DIR; a mutant that needs several edits in one file is (name, file, [(old, new), ...]).
+MUTANTS.py may also set MVN_ARGS, a list of extra Maven arguments for every run, such as
+["-Dtest=!BarrierCheckTest", "-Dsurefire.failIfNoSpecifiedTests=false"] to see what the other
+tests catch alone; arguments after `--` on the command line are added to them. For each mutant this copies LAB_DIR (without `target/`) into a fresh folder under DIR
 (default: the system's temporary folder; in the sandbox, pass a folder in the scratchpad),
 replaces old_text, which must occur exactly once in file, with new_text, and requires
 `mvn -q -o test-compile` to succeed: a mutant that doesn't compile fails `mvn test` too, and
@@ -47,7 +50,9 @@ only = option("--only", None)
 lab, spec = os.path.abspath(args[0]), args[1]
 if work:
     os.makedirs(work, exist_ok=True)
-mutants = runpy.run_path(spec)["MUTANTS"]
+loaded = runpy.run_path(spec)
+mutants = loaded["MUTANTS"]
+extra = list(loaded.get("MVN_ARGS", [])) + extra
 if only:
     wanted = set(only.split(","))
     mutants = [m for m in mutants if m[0] in wanted]

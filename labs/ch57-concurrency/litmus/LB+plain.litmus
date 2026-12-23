@@ -1,0 +1,14 @@
+AArch64 LB+plain
+"Slot reuse with plain accesses: P0, the consumer, reads the slot, then stores the head; P1, the producer, reads the head and, only if it moved, writes the slot again."
+{
+uint64_t slot; uint64_t head;
+0:X1=slot; 0:X3=head;
+1:X1=slot; 1:X3=head;
+}
+ P0          | P1            ;
+ LDR X0,[X1] | LDR X4,[X3]   ;
+ MOV X2,#1   | CBZ X4,LC00   ;
+ STR X2,[X3] | MOV X5,#9     ;
+             | STR X5,[X1]   ;
+             | LC00:         ;
+exists (0:X0=9 /\ 1:X4=1)
