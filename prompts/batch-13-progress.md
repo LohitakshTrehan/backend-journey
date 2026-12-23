@@ -18,8 +18,8 @@ The session writing batch 13 (`prompts/batch-13.md`) keeps this file current, so
 - [x] Owner's choices and the timeline
 - [x] Chapter 58 lab: reference (refsol commits 5220ebe, 07e314d, 830a6ee, 0a928e1), starter, counts (30 fail; 16, 23 of 37, 37, 43), random order, Maven 3.10.3, 62 mutants (3 equivalent pass)
 - [x] Chapter 58 doc: tab `5bfeb1aa-2066` (order `b58` under Part VII), body `7fbcbf86-a071`, elevator widget `054a98f1-1c3c` (`book/images/ch58-elevator-design.png`), vending widget `38a6cd0a-7ce5` (`book/images/ch58-vending-states.png`); draft `<scratchpad>/drafts/ch58.md`; export identical to the draft
-- [ ] Chapter 58 committed and pushed
-- [ ] Chapter 59
+- [x] Chapter 58 committed and pushed (50379a6)
+- [x] Chapter 59: lab (refsol e415b10 core, then 237f303, c39524f, 910e097, bbdc5fc, 6f887fb, e6d8812), 65 mutants (1 equivalent passes), doc tab `2ee6ef4e-4bca` (order `b59`), body `e1aa8943-4f4e`, hold widget `ee2bdcf9-3881` (`book/images/ch59-booking-hold.png`); ARM run 51279760573 started
 - [ ] Chapter 60
 - [ ] Indexes and the timeline edits
 - [ ] Reviews (one technical per chapter, one reading)

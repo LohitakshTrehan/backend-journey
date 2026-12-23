@@ -72,6 +72,7 @@ DIAGRAMS = {
     'Each side publishes its own index with a release store; the other reads it with an acquire load': 'ch57-ring.png',
     "Dispatch and each car's state machine live in separate classes": 'ch58-elevator-design.png',
     'A sale moves left to right, and every way out leads back to IDLE': 'ch58-vending-states.png',
+    "A hold stays HELD until it's confirmed, released or out of time": 'ch59-booking-hold.png',
 }
 
 
@@ -226,6 +227,7 @@ LINKS = {
             ('56 \u00b7 Design patterns that earn their place', '56-design-patterns-that-earn-their-place.md'),
             ('57 \u00b7 Concurrency for machine coding', '57-concurrency-for-machine-coding.md'),
             ('58 \u00b7 Machine coding: state machines', '58-machine-coding-state-machines.md'),
+            ('59 \u00b7 Machine coding: bookings and money', '59-machine-coding-bookings-and-money.md'),
         ]
     ],
 }
