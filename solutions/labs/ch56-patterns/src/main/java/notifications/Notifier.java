@@ -37,7 +37,8 @@ public final class Notifier {
      * is right, so no caller can get it wrong. From the outside in: each {@link #wrap} (the last
      * one added outermost), quiet hours, the rate limit, retries, then the channel the
      * recipient's preference names. So a held message takes no token, and a retry takes no
-     * second token. Every option is optional except at least one channel.
+     * second token. Every option is optional except at least one channel. A notifier keeps its
+     * parts as they were when it was built: using the builder again changes no notifier it built.
      */
     public static final class Builder {
 

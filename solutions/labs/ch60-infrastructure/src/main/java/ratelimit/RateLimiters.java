@@ -7,7 +7,8 @@ import java.time.InstantSource;
  * Makes rate limiters. Each keeps a separate allowance per key (a user, an IP address), and each is
  * safe from many threads at once: however calls interleave, it never lets more requests through
  * than its rule allows. A null key throws {@link IllegalArgumentException}, as does any bad
- * argument here. Both read time from {@code clock}, and a clock that steps back counts as no time.
+ * argument here. Both read time from {@code clock}, and a clock that steps back counts as no time:
+ * time counts again only once the clock passes the latest time the limiter has seen.
  */
 public final class RateLimiters {
     private RateLimiters() {
@@ -45,10 +46,10 @@ public final class RateLimiters {
 
     /**
      * A limiter that lets a request through only when every one of {@code limiters} would, such as
-     * 10 a second and 1,000 an hour together. A request it refuses takes nothing from any of them:
-     * once {@code tryAcquire} returns false, each limiter is as it would have been without the
-     * request. It never lets more through than any one of them allows, from many threads at once, and
-     * a limiter that appears more than once (itself, or inside an allOf) counts each request once.
+     * 10 a second and 1,000 an hour together. It checks every one of them, so each sees the clock's
+     * time, then takes a permit from all of them or, if any refuses, from none. It never lets more
+     * through than any one of them allows, from many threads at once, and a limiter that appears more
+     * than once (itself, or inside an allOf) counts each request once.
      * The limiters must be ones this class made, another allOf included; none, a null, or one made
      * elsewhere throws {@link IllegalArgumentException}.
      */

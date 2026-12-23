@@ -38,16 +38,18 @@ final class AllOf implements RateLimiter {
         return decide(0, states);
     }
 
-    /** Takes the monitors from i on, in order, then decides with all of them held. */
+    /** Takes the monitors from i on, in order, then checks every limiter and takes from all or none, with all held. */
     private boolean decide(int i, Object[] states) {
         if (i < parts.length) {
             synchronized (states[i]) {
                 return decide(i + 1, states);
             }
         }
+        boolean every = true;
         for (int k = 0; k < parts.length; k++) {
-            if (!parts[k].allows(states[k])) return false;
+            every &= parts[k].allows(states[k]); // each one, even after a refusal: each sees the clock's time
         }
+        if (!every) return false;
         for (int k = 0; k < parts.length; k++) parts[k].take(states[k]);
         return true;
     }

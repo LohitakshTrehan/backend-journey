@@ -42,6 +42,10 @@ final class QuietHours implements Sender {
         }
         ZonedDateTime until = endOn(now.toLocalDate(), message.to().zone());
         if (!until.isAfter(now)) {
+            // On the night the clocks repeat the end, its second time round may still be ahead.
+            until = until.withLaterOffsetAtOverlap();
+        }
+        if (!until.isAfter(now)) {
             until = endOn(now.toLocalDate().plusDays(1), message.to().zone());
         }
         return new Result.Held(until.toInstant());

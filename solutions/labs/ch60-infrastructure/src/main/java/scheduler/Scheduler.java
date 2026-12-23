@@ -1,7 +1,9 @@
 package scheduler;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.PriorityQueue;
 import java.util.Set;
 import java.util.concurrent.RejectedExecutionException;
@@ -26,14 +28,15 @@ import java.util.concurrent.locks.ReentrantLock;
  * interrupt a run leaves on its thread is cleared before the next. A periodic task whose run throws
  * is done, and never runs again.
  *
- * <p><b>Cancelling.</b> {@link Task#cancel} stops a task. One that hasn't started leaves the queue at
+ * <p><b>Canceling.</b> {@link Task#cancel} stops a task. One that hasn't started leaves the queue at
  * once: {@link #pending} counts the tasks waiting to run, not runs in progress.
  *
  * <p><b>Shutting down.</b> After {@link #shutdown}, scheduling throws
  * {@link RejectedExecutionException}; one-shot tasks already scheduled still run when due, and
- * periodic tasks are cancelled (a run in progress is the last). Once no task is left, the workers
+ * periodic tasks are canceled (a run in progress is the last). Once no task is left, the workers
  * end, idle ones included. {@link #shutdownNow} also
- * cancels every task waiting, interrupts runs in progress, and returns how many tasks it cancelled.
+ * cancels every task waiting, interrupts runs in progress, and returns how many waiting tasks it
+ * canceled.
  * {@link #awaitTermination} waits until every worker has ended, and returns whether they had.
  *
  * <p>A thread count below 1, a null action or duration, a negative delay, or a period or delay of
@@ -46,6 +49,7 @@ public final class Scheduler {
     private final Condition ended = lock.newCondition();
     private final PriorityQueue<Job> queue = new PriorityQueue<>();
     private final Set<Job> blocked = new HashSet<>();
+    private final List<Job> running = new ArrayList<>();
     private final Thread[] workers;
     private long sequence;
     private int alive;
@@ -89,7 +93,7 @@ public final class Scheduler {
      * Runs {@code action} once, as soon as every one of {@code prerequisites} has run without
      * throwing; at once if they all have. Tasks that one prerequisite's end releases are due at
      * the same moment, so they start in the order they were scheduled. If a prerequisite fails or
-     * is cancelled, this task is cancelled, and so are the tasks that wait for it, down the chain.
+     * is canceled, this task is canceled, and so are the tasks that wait for it, down the chain.
      * {@link #pending} counts it while it waits. The prerequisites are one-shot tasks of this scheduler; none, a null, a
      * periodic task or another scheduler's task throws {@link IllegalArgumentException}.
      */
@@ -150,13 +154,14 @@ public final class Scheduler {
                 job.state = Job.CANCELLED;
                 return true;
             });
+            cancelPeriodicRuns();
             changed.signalAll();
         } finally {
             lock.unlock();
         }
     }
 
-    /** Refuses new tasks, cancels every waiting task, interrupts runs in progress; returns how many it cancelled. */
+    /** Refuses new tasks, cancels every waiting task, interrupts runs in progress; returns how many it canceled. */
     public int shutdownNow() {
         // learner: Step 7
         lock.lock();
@@ -167,6 +172,7 @@ public final class Scheduler {
             for (Job job : blocked) job.state = Job.CANCELLED;
             queue.clear();
             blocked.clear();
+            cancelPeriodicRuns();
             for (Thread w : workers) w.interrupt();
             changed.signalAll();
             return n;
@@ -256,6 +262,7 @@ public final class Scheduler {
                 }
                 queue.poll();
                 job.state = Job.RUNNING;
+                running.add(job);
                 boolean failed = false;
                 lock.unlock();
                 try {
@@ -276,6 +283,7 @@ public final class Scheduler {
     }
 
     private void finished(Job job, boolean failed) {
+        running.remove(job);
         if (job.state == Job.CANCELLED) return;
         if (failed) {
             job.state = Job.FAILED;
@@ -297,6 +305,13 @@ public final class Scheduler {
         job.due = job.period > 0 ? job.due + job.period : System.nanoTime() - job.period;
         job.state = Job.WAITING;
         enqueue(job);
+    }
+
+    /** At shutdown, a periodic task's run in progress is its last: the task is done, and can't be canceled. */
+    private void cancelPeriodicRuns() {
+        for (Job job : running) {
+            if (job.period != 0) job.state = Job.CANCELLED;
+        }
     }
 
     private void release(Job job, long now) {

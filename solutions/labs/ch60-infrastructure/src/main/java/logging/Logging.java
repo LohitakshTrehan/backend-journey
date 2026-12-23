@@ -19,7 +19,7 @@ import java.util.concurrent.locks.ReentrantLock;
  * takes effect at once, for every logger, those already made included, on every thread.
  *
  * <p><b>Lines.</b> A line is {@code <time> <LEVEL> [<thread>] <logger> - <message>}: the clock's
- * time as {@link java.time.Instant#toString}, the level padded with spaces to 5 characters, the name
+ * time as {@link java.time.Instant#toString}, the level followed by spaces to make 5 characters, the name
  * of the thread that logged, the logger's name, and the message with each "{}" replaced by the next
  * argument, as {@link String#valueOf}, the argument's text taken as it is (a "{}" or a "$" in an
  * argument is just text). Arguments left over are ignored, and a "{}" with no argument left stays as

@@ -21,7 +21,7 @@ Work in a new folder, outside `labs/`, with a copy of this lab's `pom.xml` (rena
 pbcopy < mock/interviewer.md
 ```
 
-Then say "ready" (or, for a second round, "ready, I've done problem N"). The interviewer picks a problem, answers your questions, keeps the time if you tell it when you start and stop, gives the follow-up when you say the core is done or at minute 65, and scores the design with the rubric when you paste your code at the end, telling you the problem's number. It won't write code for you.
+Then roll a number from 1 to 3 (`echo $((RANDOM % 3 + 1))`) and say "ready" with it, such as "ready, 2" (or, for a second round, "ready, 2; I've done problem 3"). The interviewer gives you that problem, answers your questions, keeps the time if you tell it when you start and stop, gives the follow-up when you say the core is done or at minute 65, and scores the design with the rubric when you paste your code at the end, telling you the problem's number. It won't write code for you.
 
 **With a peer.** Your peer reads `interviewer.md` (and you don't), plays the interviewer, and scores you with the rubric.
 

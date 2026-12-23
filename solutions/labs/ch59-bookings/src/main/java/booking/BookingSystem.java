@@ -1,12 +1,14 @@
 package booking;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.time.InstantSource;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Seat booking for shows, safe for many buyers at once: any method may be called from many threads
@@ -21,21 +23,25 @@ import java.util.concurrent.atomic.AtomicLong;
  * throws {@link SeatsUnavailableException} naming those seats in the order asked, and holds nothing.
  * A hold's id is H1, H2 and so on, in the order the holds are made; a refused hold uses no id. It
  * expires {@code holdFor} after it was made, by the clock: from that moment, its seats are free
- * again. A clock that steps back counts as no time: a hold that has expired stays expired.
+ * again. The system keeps the latest time it has read from the clock, for all its shows, and a
+ * clock that steps back counts as no time: once any call has seen a time, every later call works
+ * from that time or a later one, so a hold that has expired stays expired, everywhere.
  *
  * <p><b>Confirming.</b> {@link #confirm} turns a hold into a booking with the hold's id, and books
  * its seats for good. It's safe to repeat: confirming a confirmed hold returns the same booking.
  * Confirming at or after the hold's expiry throws {@link HoldExpiredException}, and confirming a
- * released hold throws {@link IllegalStateException}.
+ * released hold throws {@link IllegalStateException}, before or after its expiry.
  *
  * <p><b>Releasing.</b> {@link #release} frees a hold's seats at once. Releasing a released or
- * expired hold does nothing; releasing a confirmed hold throws IllegalStateException.
+ * expired hold does nothing; releasing a confirmed hold throws IllegalStateException, before or after
+ * its hold's expiry.
  *
  * <p><b>Never two at once.</b> However the calls from different threads interleave, no seat is
  * ever in two holds that haven't expired, booked twice, or both held and booked.
  *
  * <p>An unknown show, seat or hold id, a show added twice, an empty list of seats, the same seat
- * twice, or any other bad argument throws {@link IllegalArgumentException}.
+ * twice, or any other bad argument throws {@link IllegalArgumentException}, checked before whether
+ * the seats are free: a list with an unknown seat is refused that way even if another is taken.
  */
 public final class BookingSystem {
     // learner: begin (Step 3)
@@ -44,6 +50,7 @@ public final class BookingSystem {
     private final Map<String, Show> shows = new ConcurrentHashMap<>();
     private final Map<String, Claim> holds = new ConcurrentHashMap<>();
     private final AtomicLong ids = new AtomicLong();
+    private final AtomicReference<Instant> latest = new AtomicReference<>(Instant.MIN);
     // learner: end
 
     /** Holds last {@code holdFor}, by {@code clock}. */
@@ -76,7 +83,7 @@ public final class BookingSystem {
         if (seats == null || seats.isEmpty()) throw new IllegalArgumentException("no seats");
         if (new HashSet<>(seats).size() != seats.size()) throw new IllegalArgumentException("a seat asked for twice: " + seats);
         for (String seat : seats) s.check(seat);
-        Claim claim = s.hold(user, seats, clock, holdFor, () -> "H" + ids.incrementAndGet());
+        Claim claim = s.hold(user, seats, this::now, holdFor, () -> "H" + ids.incrementAndGet());
         holds.put(claim.hold().id(), claim);
         return claim.hold();
     }
@@ -85,14 +92,14 @@ public final class BookingSystem {
     public Booking confirm(String holdId) {
         // learner: Step 3
         Claim claim = claim(holdId);
-        return claim.show().confirm(claim, clock);
+        return claim.show().confirm(claim, this::now);
     }
 
     /** Frees the hold's seats. */
     public void release(String holdId) {
         // learner: Step 3
         Claim claim = claim(holdId);
-        claim.show().release(claim, clock);
+        claim.show().release(claim, this::now);
     }
 
     // learner: hidden (Step 4)
@@ -101,24 +108,35 @@ public final class BookingSystem {
      * Holds {@code count} seats side by side in one row: the first row, from A, that has that many
      * free seats next to each other, and in it the leftmost such seats. Like {@link #hold}, it's all
      * or nothing, expires the same way, and is safe from many threads at once. When no row has
-     * room, it throws {@link SeatsUnavailableException} with an empty list. {@code count} goes from
-     * 1 to the show's seats per row; anything else throws IllegalArgumentException.
+     * room, it throws {@link SeatsUnavailableException} with an empty list and, like a refused hold,
+     * uses no hold id. {@code count} goes from 1 to the show's seats per row; anything else throws
+     * IllegalArgumentException.
      */
     public Hold holdTogether(String show, String user, int count) {
         Show s = show(show);
         if (user == null || user.isBlank()) throw new IllegalArgumentException("no user");
-        Claim claim = s.holdTogether(user, count, clock, holdFor, () -> "H" + ids.incrementAndGet());
+        Claim claim = s.holdTogether(user, count, this::now, holdFor, () -> "H" + ids.incrementAndGet());
         holds.put(claim.hold().id(), claim);
         return claim.hold();
     }
     // learner: end
 
-    /** Every seat of the show, row by row, with what it is now. */
+    /** Every seat of the show, row by row, with what it is now; a map already returned never changes. */
     public Map<String, SeatState> seats(String show) {
         // learner: Step 3
-        return show(show).seatMap(clock);
+        return show(show).seatMap(this::now);
     }
     // learner: begin (Step 3) add your own methods and classes as you need them.
+
+    /**
+     * The clock's time, or the latest time any call has seen if the clock stepped back. Shows call
+     * it under their own lock, so within a show, each call works from a time no earlier than the
+     * call before it.
+     */
+    private Instant now() {
+        Instant read = clock.instant();
+        return latest.accumulateAndGet(read, (seen, t) -> t.isAfter(seen) ? t : seen);
+    }
 
     private Show show(String show) {
         Show s = show == null ? null : shows.get(show);

@@ -87,5 +87,10 @@ class ChannelTest {
         String body = "x".repeat(153) + "\uD83D\uDE00" + "y".repeat(10);
         Channels.sms(gateway).send(new Message("m1", ADA, "T", body, Urgency.NORMAL));
         assertEquals("T: " + "x".repeat(153) + "...", gateway.sent.get(0).body());
+
+        // With 152 x's the emoji's two chars are at indexes 155 and 156, just inside the cut: it stays whole.
+        String fits = "x".repeat(152) + "\uD83D\uDE00" + "y".repeat(10);
+        Channels.sms(gateway).send(new Message("m2", ADA, "T", fits, Urgency.NORMAL));
+        assertEquals("T: " + "x".repeat(152) + "\uD83D\uDE00" + "...", gateway.sent.get(1).body());
     }
 }

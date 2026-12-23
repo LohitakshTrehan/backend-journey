@@ -53,6 +53,14 @@ class NotifierTest {
         assertEquals("email", ((Result.Sent) emailFirst.send(Fakes.message("m5", Fakes.ada(), Urgency.NORMAL))).channel());
         Notifier unsure = Notifier.builder().channel(Channels.email(email)).preference(r -> null).build();
         assertEquals(new Result.Dropped("no channel named null"), unsure.send(Fakes.message("m6", Fakes.ada(), Urgency.NORMAL)));
+
+        // A built notifier keeps its parts: using the builder again changes nothing it built.
+        Notifier.Builder builder = Notifier.builder().channel(Channels.email(email)).preference(r -> r.phone() != null ? "sms" : "email");
+        Notifier built = builder.build();
+        assertEquals(new Result.Dropped("no channel named sms"), built.send(Fakes.message("m7", Fakes.ada(), Urgency.NORMAL)));
+        builder.channel(Channels.sms(sms));
+        assertEquals(new Result.Dropped("no channel named sms"), built.send(Fakes.message("m8", Fakes.ada(), Urgency.NORMAL)),
+            "a channel added to the builder after build reached the notifier it had built");
     }
 
     @Test
@@ -182,11 +190,15 @@ class NotifierTest {
     @Test
     void theAmountIgnoresTheDefaultLocale() {
         Locale before = Locale.getDefault();
-        Locale.setDefault(Locale.GERMANY);
         try {
-            Recipient cy = new Recipient("cy", "cy@example.com", null, null, Fakes.NEW_YORK);
-            assertEquals("Your payment of $12.05 didn't go through.",
-                NotificationRules.messagesFor(new Event.PaymentFailed("e3", "cy", 1205), id -> Optional.of(cy)).get(0).body());
+            // Germany writes a decimal comma; Egypt's Arabic writes its own digits.
+            for (Locale locale : List.of(Locale.GERMANY, Locale.forLanguageTag("ar-EG"))) {
+                Locale.setDefault(locale);
+                Recipient cy = new Recipient("cy", "cy@example.com", null, null, Fakes.NEW_YORK);
+                assertEquals("Your payment of $12.05 didn't go through.",
+                    NotificationRules.messagesFor(new Event.PaymentFailed("e3", "cy", 1205), id -> Optional.of(cy)).get(0).body(),
+                    "with the default locale " + locale);
+            }
         } finally {
             Locale.setDefault(before);
         }

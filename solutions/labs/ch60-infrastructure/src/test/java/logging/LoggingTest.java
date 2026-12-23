@@ -179,19 +179,31 @@ class LoggingTest {
         Recorder after = new Recorder();
         failing.addAppender(Logging.async((level, line) -> {
             if (line.endsWith("bad")) throw new IllegalStateException("the disk is full");
+            if (line.endsWith("worse")) throw new AssertionError("the target ran out of something");
             after.append(level, line);
         }, 2));
         Logger flog = failing.logger("app");
+        java.io.PrintStream err = System.err;
+        java.io.ByteArrayOutputStream printed = new java.io.ByteArrayOutputStream();
         Thread caller = new Thread(() -> {
-            for (String m : List.of("good", "bad", "next", "and", "more")) flog.info(m);
+            for (String m : List.of("good", "bad", "next", "worse", "and", "more")) flog.info(m);
             failing.close();
         }, "web-5");
         caller.setDaemon(true);
-        caller.start();
-        caller.join(5_000);
+        System.setErr(new java.io.PrintStream(printed, true, StandardCharsets.UTF_8));
+        try {
+            caller.start();
+            caller.join(5_000);
+        } finally {
+            System.setErr(err);
+        }
         assertFalse(caller.isAlive(), "the target threw on one line, and logging stopped: did the writer thread die, "
                 + "leaving every later line waiting for room?");
-        assertEquals(List.of("good", "next", "and", "more"), after.messages(), "a target that throws loses that line, never the writer");
+        assertEquals(List.of("good", "next", "and", "more"), after.messages(),
+                "a target that throws, an exception or an Error, loses that line, never the writer");
+        String report = printed.toString(StandardCharsets.UTF_8);
+        assertTrue(report.contains("the disk is full") && report.contains("the target ran out of something"),
+                "each failure must be printed to System.err; it printed: " + report);
     }
 
     @Test
@@ -214,6 +226,49 @@ class LoggingTest {
         assertEquals(1, slow.closes.get(), "closing twice closes nothing twice");
         assertEquals(500, sync.lines().size(), "lines logged after close are dropped");
         assertTrue(collectedOnceClosed(), "a closed Logging is still held, by its shutdown hook? close removes the hook");
+
+        // Lines logged while close runs: none may reach an appender after it was closed. Noise on the
+        // logging threads widens the moments between a check and the write.
+        Scenario s = new Scenario("logging", "Level", "Appender", "Logger");
+        Race.noisy = t -> t.getName().startsWith("logger-");
+        java.util.concurrent.atomic.AtomicInteger late = new java.util.concurrent.atomic.AtomicInteger();
+        try {
+            for (int round = 0; round < 30; round++) {
+                Object closing = s.load("logging.Logging").getConstructor(InstantSource.class).newInstance(clock);
+                java.util.concurrent.atomic.AtomicBoolean shut = new java.util.concurrent.atomic.AtomicBoolean();
+                Scenario.call(closing, "addAppender", (Appender) new Appender() {
+                    @Override
+                    public void append(Level level, String line) {
+                        if (shut.get()) late.incrementAndGet();
+                    }
+
+                    @Override
+                    public void close() {
+                        shut.set(true);
+                    }
+                });
+                Logger clog = (Logger) Scenario.call(closing, "logger", "app");
+                java.util.concurrent.atomic.AtomicBoolean stop = new java.util.concurrent.atomic.AtomicBoolean();
+                List<Thread> loggers = new ArrayList<>();
+                for (int t = 0; t < 4; t++) {
+                    Thread th = new Thread(() -> {
+                        while (!stop.get()) clog.info("x");
+                    }, "logger-" + t);
+                    th.setDaemon(true);
+                    th.start();
+                    loggers.add(th);
+                }
+                Thread.sleep(5);
+                Scenario.call(closing, "close");
+                Thread.sleep(5);
+                stop.set(true);
+                for (Thread th : loggers) th.join(5_000);
+            }
+        } finally {
+            Race.noisy = null;
+        }
+        assertEquals(0, late.get(), "lines reached an appender after close had closed it: check closed in the same "
+                + "critical section that writes the line");
     }
 
     /** Closes a Logging nothing else holds, then waits for the garbage collector to take it. */
@@ -297,8 +352,10 @@ class LoggingTest {
         assertTrue(lines.contains("main returned"), "the program didn't run: " + lines);
         lines.remove("main returned");
         List<String> expected = IntStream.range(0, 300).mapToObj(i -> "line " + i).toList();
+        List<String> other = lines.stream().filter(l -> !l.startsWith("line ") && !l.startsWith("Picked up ")).limit(20).toList();
         assertEquals(expected, lines.stream().filter(l -> l.startsWith("line ")).toList(),
-                "lines still queued when main returned were lost: does Logging close itself in a shutdown hook?");
+                "lines still queued when main returned were lost: does Logging close itself in a shutdown hook?"
+                        + (other.isEmpty() ? "" : " The program also printed: " + other));
     }
 
     @Test
@@ -312,6 +369,11 @@ class LoggingTest {
         assertThrows(IllegalArgumentException.class, () -> Logging.async(null, 1));
         assertThrows(IllegalArgumentException.class, () -> Logging.async(new Recorder(), 0));
         assertThrows(IllegalArgumentException.class, () -> logging.logger("app").info(null));
+        assertThrows(IllegalArgumentException.class, () -> logging.logger("app").log(null, "x"));
+        assertThrows(IllegalArgumentException.class, () -> logging.logger("app").isEnabled(null));
+        logging.setLevel("quiet", Level.ERROR);
+        assertThrows(IllegalArgumentException.class, () -> logging.logger("quiet").debug(null),
+                "a null message is refused at any level, even one that's off");
     }
 
     @Test
@@ -351,6 +413,23 @@ class LoggingTest {
         });
         Scenario.call(logging, "close");
         Scenario.join(late);
-        Scenario.assertNoRaces("loggers, levels and an appender used from two threads");
+
+        // An async appender used from two threads, then closed.
+        Class<?> loggingClass = s.load("logging.Logging");
+        Object withAsync = loggingClass.getConstructor(InstantSource.class).newInstance(clock);
+        List<String> written = new ArrayList<>();
+        Appender target = (level, line) -> {
+            Race.contents(written, true, "the test's appender");
+            written.add(line);
+        };
+        Scenario.call(withAsync, "addAppender", Scenario.call(loggingClass, "async", target, 4));
+        Logger alog = (Logger) Scenario.call(withAsync, "logger", "app");
+        Thread second = Scenario.fork("second worker", () -> {
+            for (int i = 0; i < 20; i++) alog.info("from the worker {}", i);
+        });
+        for (int i = 0; i < 20; i++) alog.info("from the test {}", i);
+        Scenario.join(second);
+        Scenario.call(withAsync, "close");
+        Scenario.assertNoRaces("loggers, levels and appenders, an async one included, used from two threads");
     }
 }

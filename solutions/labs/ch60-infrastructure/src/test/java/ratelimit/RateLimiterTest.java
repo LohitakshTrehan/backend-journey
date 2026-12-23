@@ -147,6 +147,14 @@ class RateLimiterTest {
         assertFalse(pair.tryAcquire("ana"), "both requests count until 10 s past the latest time, though one was made with the clock an hour behind");
         clock.set(start.plusSeconds(10));
         assertTrue(window.tryAcquire("ana"), "ten seconds past the request: the window is free again");
+
+        // A fast bucket: a minute back at 2,147,483,647 a second must refill nothing, not a negative
+        // amount that wraps around.
+        ManualClock fastClock = new ManualClock("2027-08-02T09:00:00Z");
+        RateLimiter fast = RateLimiters.tokenBucket(3, Integer.MAX_VALUE, fastClock);
+        assertEquals(3, grants(fast, "ana", 3));
+        fastClock.advance(Duration.ofSeconds(-60));
+        assertEquals(0, grants(fast, "ana", 10), "a minute back refills nothing, at any rate");
     }
 
     @Test
@@ -216,5 +224,36 @@ class RateLimiterTest {
         bucket.tryAcquire("ana");
         window.tryAcquire("ana");
         Scenario.assertNoRaces("two threads on one key");
+
+        // Eight threads on each fresh key at once, with noise: a key's state must be made once.
+        racecheck.Race.noisy = t -> t.getName().startsWith("caller-");
+        try {
+            RateLimiter single = (RateLimiter) Scenario.call(factory, "tokenBucket", 1, 1, clock);
+            int keys = 200, threads = 8;
+            AtomicInteger granted = new AtomicInteger();
+            java.util.concurrent.CyclicBarrier together = new java.util.concurrent.CyclicBarrier(threads);
+            List<Thread> callers = new ArrayList<>();
+            for (int t = 0; t < threads; t++) {
+                Thread th = new Thread(() -> {
+                    try {
+                        for (int k = 0; k < keys; k++) {
+                            together.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                            if (single.tryAcquire("key-" + k)) granted.incrementAndGet();
+                        }
+                    } catch (Exception e) {
+                        // a broken barrier ends this caller; the count below shows it
+                    }
+                }, "caller-" + t);
+                th.setDaemon(true);
+                callers.add(th);
+            }
+            callers.forEach(Thread::start);
+            long until = System.nanoTime() + 40_000_000_000L;
+            for (Thread th : callers) th.join(Math.max(1, (until - System.nanoTime()) / 1_000_000));
+            assertEquals(keys, granted.get(), "a bucket of 1 for each fresh key, tried by 8 threads at once: make a key's "
+                + "state in one step (computeIfAbsent), or two threads can each make one and both take its token");
+        } finally {
+            racecheck.Race.noisy = null;
+        }
     }
 }

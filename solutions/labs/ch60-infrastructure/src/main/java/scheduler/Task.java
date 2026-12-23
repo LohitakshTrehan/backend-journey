@@ -8,6 +8,6 @@ public interface Task {
      */
     boolean cancel();
 
-    /** True once the task will never run again: it ran (if one-shot), failed, or was cancelled. */
+    /** True once the task will never run again: it ran (if one-shot), failed, or was canceled. */
     boolean isDone();
 }

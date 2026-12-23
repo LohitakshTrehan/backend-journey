@@ -4,6 +4,7 @@ package notifications;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -38,7 +39,9 @@ final class RateLimited implements Sender {
         }
         long cost = window.toMillis();
         long full = cost * limit; // the builder checked that this fits in a long
-        Instant now = clock.instant();
+        // Whole milliseconds: a real clock reads microseconds, and a fraction kept here would be
+        // thrown away by toMillis on every call, so a user who tries often would never refill.
+        Instant now = clock.instant().truncatedTo(ChronoUnit.MILLIS);
         Bucket bucket = buckets.getOrDefault(message.to().userId(), new Bucket(full, now));
         long elapsed = Math.max(0, Math.min(cost, Duration.between(bucket.at(), now).toMillis()));
         long refill = elapsed * limit; // at most full, so this fits

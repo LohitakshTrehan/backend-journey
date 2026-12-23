@@ -45,7 +45,7 @@ public final class RaceInstrument {
 
     /** How a call synchronizes, by its receiver. */
     private enum Kind { START, JOIN, WAIT, LOCK, TRYLOCK, UNLOCK, AWAIT, RELEASE, RELEASE_AFTER, ACQUIRE, FENCE, READS, WRITES,
-        VIEW, RWREAD, RWWRITE, STATIC_COLL, STATIC_VIEW }
+        VIEW, RWREAD, RWWRITE, STATIC_COLL, STATIC_VIEW, HANDOFF, BUILDER_START, VIRTUAL_START, TIMED_WAIT, TIMED_JOIN }
 
     private record Bridge(String name, int op, String owner, String method, String desc, boolean itf, Kind kind, String site) {
     }
@@ -110,6 +110,27 @@ public final class RaceInstrument {
                 MethodVisitor mv = super.visitMethod(Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC | Opcodes.ACC_SYNTHETIC,
                     b.name(), desc, null, null);
                 mv.visitCode();
+                if (b.kind() == Kind.BUILDER_START || b.kind() == Kind.VIRTUAL_START) {
+                    // A thread a builder starts: make it unstarted, record the start, then start it.
+                    if (b.kind() == Kind.BUILDER_START) {
+                        mv.visitVarInsn(Opcodes.ALOAD, 0);
+                        mv.visitVarInsn(Opcodes.ALOAD, 1);
+                        mv.visitMethodInsn(Opcodes.INVOKEINTERFACE, b.owner(), "unstarted", "(Ljava/lang/Runnable;)Ljava/lang/Thread;", true);
+                    } else {
+                        mv.visitMethodInsn(Opcodes.INVOKESTATIC, "java/lang/Thread", "ofVirtual", "()Ljava/lang/Thread$Builder$OfVirtual;", false);
+                        mv.visitVarInsn(Opcodes.ALOAD, 0);
+                        mv.visitMethodInsn(Opcodes.INVOKEINTERFACE, "java/lang/Thread$Builder$OfVirtual", "unstarted",
+                            "(Ljava/lang/Runnable;)Ljava/lang/Thread;", true);
+                    }
+                    mv.visitInsn(Opcodes.DUP);
+                    mv.visitMethodInsn(Opcodes.INVOKESTATIC, RACE, "starting", "(Ljava/lang/Thread;)V", false);
+                    mv.visitInsn(Opcodes.DUP);
+                    mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/Thread", "start", "()V", false);
+                    mv.visitInsn(Opcodes.ARETURN);
+                    mv.visitMaxs(0, 0);
+                    mv.visitEnd();
+                    return;
+                }
                 Label start = new Label();
                 Label end = new Label();
                 Label handler = new Label();
@@ -135,7 +156,8 @@ public final class RaceInstrument {
                         }
                     }
                 }
-                boolean always = coll || b.kind() == Kind.AWAIT || b.kind() == Kind.WAIT || b.kind() == Kind.FENCE;
+                boolean fence = b.kind() == Kind.FENCE || b.kind() == Kind.HANDOFF;
+                boolean always = coll || b.kind() == Kind.AWAIT || b.kind() == Kind.WAIT || b.kind() == Kind.TIMED_WAIT || fence;
                 if (always) {
                     mv.visitTryCatchBlock(start, end, handler, null);
                 }
@@ -145,6 +167,20 @@ public final class RaceInstrument {
                     case AWAIT -> mv.visitMethodInsn(Opcodes.INVOKESTATIC, RACE, "awaitBefore", "()V", false);
                     case WAIT, RELEASE -> hook(mv, "release", "(Ljava/lang/Object;)V");
                     case FENCE -> hook(mv, "enterFence", "(Ljava/lang/Object;)V");
+                    case HANDOFF -> {
+                        hook(mv, "enterFence", "(Ljava/lang/Object;)V");
+                        // The task the executor runs is wrapped: what this thread did happens before it runs.
+                        String task = args[1].getInternalName();
+                        mv.visitVarInsn(Opcodes.ALOAD, slots[1]);
+                        mv.visitMethodInsn(Opcodes.INVOKESTATIC, RACE, "handoff", "(L" + task + ";)L" + task + ";", false);
+                        mv.visitVarInsn(Opcodes.ASTORE, slots[1]);
+                    }
+                    case LOCK, TRYLOCK -> mv.visitMethodInsn(Opcodes.INVOKESTATIC, RACE, "pause", "()V", false);
+                    case TIMED_WAIT -> {
+                        // TimeUnit.timedWait(monitor, n) is monitor.wait: it releases the monitor its argument names.
+                        mv.visitVarInsn(Opcodes.ALOAD, slots[1]);
+                        mv.visitMethodInsn(Opcodes.INVOKESTATIC, RACE, "release", "(Ljava/lang/Object;)V", false);
+                    }
                     default -> {
                     }
                 }
@@ -176,7 +212,15 @@ public final class RaceInstrument {
                     case JOIN -> hook(mv, "joined", "(Ljava/lang/Thread;)V");
                     case RELEASE_AFTER -> hook(mv, "release", "(Ljava/lang/Object;)V");
                     case WAIT, ACQUIRE -> hook(mv, "acquire", "(Ljava/lang/Object;)V");
-                    case FENCE -> hook(mv, "exitFence", "(Ljava/lang/Object;)V");
+                    case TIMED_WAIT -> {
+                        mv.visitVarInsn(Opcodes.ALOAD, slots[1]);
+                        mv.visitMethodInsn(Opcodes.INVOKESTATIC, RACE, "acquire", "(Ljava/lang/Object;)V", false);
+                    }
+                    case TIMED_JOIN -> {
+                        mv.visitVarInsn(Opcodes.ALOAD, slots[1]);
+                        mv.visitMethodInsn(Opcodes.INVOKESTATIC, RACE, "joined", "(Ljava/lang/Thread;)V", false);
+                    }
+                    case FENCE, HANDOFF -> hook(mv, "exitFence", "(Ljava/lang/Object;)V");
                     case VIEW, STATIC_VIEW -> {
                         mv.visitInsn(Opcodes.DUP);
                         mv.visitVarInsn(Opcodes.ALOAD, 0);
@@ -196,12 +240,15 @@ public final class RaceInstrument {
                     mv.visitLabel(handler);
                     if (b.kind() == Kind.AWAIT) {
                         mv.visitMethodInsn(Opcodes.INVOKESTATIC, RACE, "awaitAfter", "()V", false);
+                    } else if (b.kind() == Kind.TIMED_WAIT) {
+                        mv.visitVarInsn(Opcodes.ALOAD, slots[1]);
+                        mv.visitMethodInsn(Opcodes.INVOKESTATIC, RACE, "acquire", "(Ljava/lang/Object;)V", false);
                     } else if (coll) {
                         for (int slot : touched) {
                             mv.visitVarInsn(Opcodes.ALOAD, slot);
                             mv.visitMethodInsn(Opcodes.INVOKESTATIC, RACE, "contentsDone", "(Ljava/lang/Object;)V", false);
                         }
-                    } else if (b.kind() == Kind.FENCE) {
+                    } else if (fence) {
                         hook(mv, "exitFence", "(Ljava/lang/Object;)V");
                     } else {
                         hook(mv, "acquire", "(Ljava/lang/Object;)V");
@@ -388,6 +435,7 @@ public final class RaceInstrument {
                         return;
                     }
                     if (op == Opcodes.MONITORENTER) {
+                        super.visitMethodInsn(Opcodes.INVOKESTATIC, RACE, "pause", "()V", false);
                         super.visitInsn(Opcodes.DUP);
                         super.visitInsn(op);
                         super.visitMethodInsn(Opcodes.INVOKESTATIC, RACE, "acquire", "(Ljava/lang/Object;)V", false);
@@ -514,6 +562,13 @@ public final class RaceInstrument {
     }
 
     private static Kind classify(int op, String owner, String name, String desc) {
+        if (op == Opcodes.INVOKESTATIC && owner.equals("java/lang/Thread") && name.equals("startVirtualThread")) {
+            return Kind.VIRTUAL_START;
+        }
+        if (op == Opcodes.INVOKEINTERFACE && owner.startsWith("java/lang/Thread$Builder") && name.equals("start")
+                && desc.equals("(Ljava/lang/Runnable;)Ljava/lang/Thread;")) {
+            return Kind.BUILDER_START;
+        }
         if (op == Opcodes.INVOKESTATIC) {
             if (owner.equals("java/util/Collections")) {
                 if (name.startsWith("unmodifiable") || name.equals("newSetFromMap")) {
@@ -536,8 +591,11 @@ public final class RaceInstrument {
         if (op != Opcodes.INVOKEVIRTUAL && op != Opcodes.INVOKEINTERFACE) {
             return null;
         }
+        if ((name.equals("start") || name.equals("join")) && isThread(owner)) {
+            return name.equals("start") ? (desc.equals("()V") ? Kind.START : null) : Kind.JOIN;
+        }
         if (owner.equals("java/lang/Thread")) {
-            return name.equals("start") ? Kind.START : name.equals("join") ? Kind.JOIN : null;
+            return null;
         }
         if (name.equals("wait") && (desc.equals("()V") || desc.equals("(J)V") || desc.equals("(JI)V"))) {
             return Kind.WAIT;
@@ -566,6 +624,16 @@ public final class RaceInstrument {
         if (owner.equals("java/util/concurrent/FutureTask") || owner.equals("java/util/concurrent/RunnableFuture")) {
             return name.equals("run") ? Kind.RELEASE_AFTER : Kind.FENCE;
         }
+        if (owner.equals("java/util/concurrent/TimeUnit")) {
+            return name.equals("timedWait") ? Kind.TIMED_WAIT : name.equals("timedJoin") ? Kind.TIMED_JOIN : null;
+        }
+        if (owner.startsWith("java/util/concurrent/") && HANDOFFS.contains(name)) {
+            Type[] params = Type.getArgumentTypes(desc);
+            if (params.length > 0 && (params[0].getInternalName().equals("java/lang/Runnable")
+                    || params[0].getInternalName().equals("java/util/concurrent/Callable"))) {
+                return Kind.HANDOFF;
+            }
+        }
         if (owner.startsWith("java/util/concurrent/") && !owner.equals("java/util/concurrent/TimeUnit")
                 && !owner.equals("java/util/concurrent/ThreadLocalRandom")) {
             return Kind.FENCE;
@@ -580,6 +648,40 @@ public final class RaceInstrument {
             return VIEWS.contains(name) ? Kind.VIEW : Kind.READS;
         }
         return null;
+    }
+
+    /** Executor methods that hand a task to another thread. */
+    private static final java.util.Set<String> HANDOFFS = java.util.Set.of("execute", "submit", "schedule",
+        "scheduleAtFixedRate", "scheduleWithFixedDelay");
+
+    private static final Map<String, Boolean> THREADS = new HashMap<>();
+
+    /** Whether a class is java.lang.Thread or extends it: a lab class by its class file, a JDK class by loading it. */
+    private static synchronized boolean isThread(String owner) {
+        Boolean known = THREADS.get(owner);
+        if (known != null) {
+            return known;
+        }
+        boolean is;
+        if (owner.equals("java/lang/Thread")) {
+            is = true;
+        } else if (owner.startsWith("java/") || owner.startsWith("jdk/") || owner.startsWith("sun/")) {
+            try {
+                is = Thread.class.isAssignableFrom(Class.forName(owner.replace('/', '.'), false, ClassLoader.getSystemClassLoader()));
+            } catch (ClassNotFoundException e) {
+                is = false;
+            }
+        } else {
+            String parent;
+            try {
+                parent = new ClassReader(Rewritten.original(owner.replace('/', '.'))).getSuperName();
+            } catch (RuntimeException e) {
+                parent = null;
+            }
+            is = parent != null && isThread(parent);
+        }
+        THREADS.put(owner, is);
+        return is;
     }
 
     /** A java.util collection, an iterator or an Iterable, as a call's declared parameter type. */

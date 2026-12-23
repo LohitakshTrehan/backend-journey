@@ -18,10 +18,11 @@ import java.util.Map;
  * among those, the lowest level, then the lowest spot number.
  *
  * <p><b>Tickets.</b> {@link #park} returns a ticket numbered T1, T2 and so on, in the order issued,
- * with the level, the spot and the time from the clock. A plate already parked, or a vehicle with
- * no free spot it fits, is refused with {@link IllegalStateException}, and nothing changes: a
- * refusal uses no ticket number. {@link #exit} takes a ticket's number, frees its spot and returns
- * the fee; a number that isn't a parked vehicle's ticket throws {@link IllegalArgumentException}.
+ * with the level, the spot and the time from the clock. Plates are compared exactly, letter case
+ * included. A plate already parked, or a vehicle with no free spot it fits, is refused with
+ * {@link IllegalStateException}, and nothing changes: a refusal uses no ticket number.
+ * {@link #exit} takes a ticket's number, frees its spot and returns the fee; a number that isn't a
+ * parked vehicle's ticket throws {@link IllegalArgumentException}.
  *
  * <p><b>Fees</b>, in cents, for the time from the ticket's time to the exit. A stay of 15 minutes or
  * less is free. Otherwise each full day of 24 hours costs the vehicle's daily cap, and the rest
@@ -77,12 +78,13 @@ public final class ParkingLot {
     /** Frees the ticket's spot and returns the fee in cents. */
     public long exit(String ticketId) {
         // learner: Step 1
-        Ticket ticket = ticketId == null ? null : byId.remove(ticketId);
+        Ticket ticket = ticketId == null ? null : byId.get(ticketId);
         if (ticket == null) throw new IllegalArgumentException("no parked vehicle has ticket " + ticketId);
+        long fee = fees.fee(ticket.type(), spotOf(ticket), ticket.entered(), clock.instant()); // first: a fee that throws frees nothing
+        byId.remove(ticketId);
         byPlate.remove(ticket.plate());
         taken.values().remove(ticket);
-        Spot spot = spotOf(ticket);
-        return fees.fee(ticket.type(), spot, ticket.entered(), clock.instant());
+        return fee;
     }
 
     /** How many spots of this size are free. */

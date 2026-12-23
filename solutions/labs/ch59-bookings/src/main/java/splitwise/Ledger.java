@@ -21,11 +21,17 @@ final class Ledger {
         known(payer);
         for (Share s : shares) known(s.user());
         Map<String, Long> next = new HashMap<>();
+        long own = 0; // the payer's own share, which the payer doesn't owe anyone
+        for (Share s : shares) {
+            if (s.user().equals(payer)) own = s.value();
+        }
         try {
-            next.put(payer, Math.addExact(balances.get(payer), cents));
+            // Only final balances must fit: the payer gains the total less their own share, once.
+            next.put(payer, Math.addExact(balances.get(payer), cents - own));
             for (Share s : shares) {
-                next.put(s.user(), Math.subtractExact(next.getOrDefault(s.user(), balances.get(s.user())), s.value()));
-                if (!s.user().equals(payer)) net(s.user(), payer, s.value());
+                if (s.user().equals(payer)) continue;
+                next.put(s.user(), Math.subtractExact(balances.get(s.user()), s.value()));
+                net(s.user(), payer, s.value());
             }
         } catch (ArithmeticException e) {
             throw new IllegalArgumentException("that would take a balance or a debt past what a long holds", e);

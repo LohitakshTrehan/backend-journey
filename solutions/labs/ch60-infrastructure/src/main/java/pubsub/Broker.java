@@ -31,9 +31,9 @@ import java.util.regex.Pattern;
  *       at the broker: the executor never sees it.</li>
  * </ul>
  *
- * <p><b>Cancelling.</b> Once {@link Subscription#cancel} is called, no new call to the handler
+ * <p><b>Canceling.</b> Once {@link Subscription#cancel} is called, no new call to the handler
  * starts, and cancel returns only when a call in progress has ended. Called from inside the handler,
- * cancel returns at once, and that call is the last. Cancelling twice does nothing. Once cancel and
+ * cancel returns at once, and that call is the last. Canceling twice does nothing. Once cancel and
  * any call in progress have ended, the broker holds no reference to the handler.
  *
  * <p><b>An executor that refuses.</b> If the executor throws when given a task (a
@@ -68,8 +68,10 @@ public final class Broker {
     //   each matching message once. Messages published to one topic reach all its subscribers,
     //   wildcard or not, in one order, and messages one thread publishes reach a wildcard subscriber
     //   in the order published, whatever their topics. Parts compare exactly, as topics do:
-    //   "orders.*" doesn't match "Orders.created". A "*" or "#" inside a part ("ord*"), or a "#"
-    //   before the last part, throws IllegalArgumentException; publish still takes only a plain topic.
+    //   "orders.*" doesn't match "Orders.created". Publishing to a topic that only wildcard
+    //   subscribers match keeps nothing in the broker once publish returns. A "*" or "#" inside a
+    //   part ("ord*"), or a "#" before the last part, throws IllegalArgumentException; publish still
+    //   takes only a plain topic.
     // learner: end
 
     /** Subscribes {@code handler} to {@code topic}. */
@@ -82,9 +84,15 @@ public final class Broker {
             wildcards.add(s);
             return s;
         }
-        Topic t = topics.computeIfAbsent(topic, k -> new Topic());
-        Subscriber s = new Subscriber(handler, executor, pattern, t::remove);
-        t.add(s);
+        // A topic holding a subscriber never retires, so at removal the map's topic is the one it's in;
+        // a second cancel finds none, or a newer topic without it.
+        Subscriber s = new Subscriber(handler, executor, pattern, sub -> {
+            Topic t = topics.get(topic);
+            if (t != null) t.remove(sub);
+        });
+        while (!topics.computeIfAbsent(topic, k -> new Topic(k, topics)).add(s)) {
+            // that topic retired as we found it: the next one is new
+        }
         return s;
     }
 
@@ -93,8 +101,11 @@ public final class Broker {
         // learner: Step 5
         check(topic);
         if (message == null) throw new IllegalArgumentException("no message");
-        Topic t = wildcards.isEmpty() ? topics.get(topic) : topics.computeIfAbsent(topic, k -> new Topic());
-        if (t != null) t.publish(topic, message, wildcards);
+        while (true) {
+            Topic t = wildcards.isEmpty() ? topics.get(topic) : topics.computeIfAbsent(topic, k -> new Topic(k, topics));
+            if (t == null || t.publish(topic, message, wildcards)) return;
+            // that topic retired as we found it: look again
+        }
     }
     // learner: begin (Step 5) add your own methods and classes as you need them.
 

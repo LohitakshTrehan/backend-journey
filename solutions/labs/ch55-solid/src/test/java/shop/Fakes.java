@@ -36,6 +36,23 @@ final class Fakes {
         if (!actual.equals(home)) {
             throw new AssertionError("Shop should return a class from " + home + ", not " + part.getClass().getName());
         }
+        // A part made of parts of its own kind, such as one shipping policy that picks between two:
+        // those inner parts must be classes from the package too.
+        for (java.lang.reflect.Field field : part.getClass().getDeclaredFields()) {
+            if (java.lang.reflect.Modifier.isStatic(field.getModifiers()) || !field.getType().isInterface()
+                || !field.getType().isInstance(part)) {
+                continue;
+            }
+            try {
+                field.setAccessible(true);
+                Object inner = field.get(part);
+                if (inner != null) {
+                    livesIn(home, inner);
+                }
+            } catch (IllegalAccessException e) {
+                throw new AssertionError(e);
+            }
+        }
         return part;
     }
 

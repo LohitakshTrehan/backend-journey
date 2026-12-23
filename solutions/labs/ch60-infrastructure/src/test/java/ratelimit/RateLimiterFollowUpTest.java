@@ -114,6 +114,57 @@ class RateLimiterFollowUpTest {
         assertTrue(bWent.get(), "B, a second later, found the bucket refilled to its 1");
         assertEquals(0, grants(bucket4, "cal", 5), "without A's request, the bucket had 1 token at 0 s, was still full at 1 s, "
                 + "and B took it: none left. A token given back after B's refill would be one more than the bucket holds");
+
+        // A grant while another thread uses one of the limiters: allOf must hold the bucket from its
+        // check to its take, or A and B both get the bucket's one token.
+        ManualClock bucketClock5 = new ManualClock("2027-08-02T09:00:00Z");
+        HoldingClock windowClock5 = new HoldingClock();
+        RateLimiter bucket5 = RateLimiters.tokenBucket(1, 1, bucketClock5);
+        RateLimiter window5 = RateLimiters.slidingWindow(5, Duration.ofHours(1), windowClock5);
+        RateLimiter both5 = RateLimiters.allOf(bucket5, window5);
+        AtomicBoolean a5 = new AtomicBoolean(), b5 = new AtomicBoolean();
+        Thread a2 = new Thread(() -> a5.set(both5.tryAcquire("dee")), "A");
+        a2.start();
+        assertTrue(windowClock5.held.await(5, TimeUnit.SECONDS), "A never read the window's clock");
+        Thread b2 = new Thread(() -> b5.set(bucket5.tryAcquire("dee")), "B");
+        b2.start();
+        b2.join(300); // B waits for A, if allOf holds the bucket's lock
+        windowClock5.release.countDown();
+        a2.join(5_000);
+        b2.join(5_000);
+        assertFalse(a5.get() && b5.get(), "A (through allOf) and B (directly) both got the bucket's one token");
+        assertTrue(a5.get() || b5.get(), "nobody got the bucket's token");
+
+        // allOf checks every limiter, so each sees the clock's time, whatever order it checks them in.
+        for (int pair = 0; pair < 6; pair++) {
+            CountingClock bucketReads = new CountingClock(), windowReads = new CountingClock();
+            RateLimiter empty, open;
+            if (pair % 2 == 0) {
+                empty = RateLimiters.tokenBucket(1, 1, bucketReads);
+                open = RateLimiters.slidingWindow(10, Duration.ofMinutes(1), windowReads);
+            } else {
+                open = RateLimiters.slidingWindow(10, Duration.ofMinutes(1), windowReads);
+                empty = RateLimiters.tokenBucket(1, 1, bucketReads);
+            }
+            assertTrue(empty.tryAcquire("eve"));
+            assertTrue(open.tryAcquire("eve"));
+            RateLimiter both6 = RateLimiters.allOf(empty, open);
+            int bucketBefore = bucketReads.reads.get(), windowBefore = windowReads.reads.get();
+            assertFalse(both6.tryAcquire("eve"), "the bucket is empty");
+            assertTrue(bucketReads.reads.get() > bucketBefore && windowReads.reads.get() > windowBefore,
+                "pair " + pair + ": a refused allOf must still check every limiter, so each sees the clock's time");
+        }
+    }
+
+    /** A clock that counts its reads. */
+    static final class CountingClock implements InstantSource {
+        final AtomicInteger reads = new AtomicInteger();
+
+        @Override
+        public Instant instant() {
+            reads.incrementAndGet();
+            return Instant.parse("2027-08-02T09:00:00Z");
+        }
     }
 
     /** A clock whose first read by thread A waits until released; every other read answers at once. */
@@ -165,25 +216,34 @@ class RateLimiterFollowUpTest {
             assertEquals(50, grants(bucket, "hot", 200), "round " + round + ": the bucket gave exactly 50 of its 100; no refused request took one");
         }
 
-        RateLimiter a = RateLimiters.tokenBucket(1_000_000, 1, clock);
-        RateLimiter b = RateLimiters.slidingWindow(1_000_000, Duration.ofMinutes(1), clock);
-        RateLimiter ab = RateLimiters.allOf(a, b), ba = RateLimiters.allOf(b, a);
+        // allOf(a, b) and allOf(b, a) at once, on copies whose threads pause at random before taking a
+        // lock, so a thread often holds one limiter's lock while the other thread holds the other's.
+        Scenario s = new Scenario("ratelimit", "RateLimiter");
+        Class<?> factory = s.load("ratelimit.RateLimiters");
+        RateLimiter a = (RateLimiter) Scenario.call(factory, "tokenBucket", 1_000_000, 1, clock);
+        RateLimiter b = (RateLimiter) Scenario.call(factory, "slidingWindow", 1_000_000, Duration.ofMinutes(1), clock);
+        RateLimiter ab = (RateLimiter) Scenario.call(factory, "allOf", (Object) new RateLimiter[] {a, b});
+        RateLimiter ba = (RateLimiter) Scenario.call(factory, "allOf", (Object) new RateLimiter[] {b, a});
+        racecheck.Race.noisy = t -> t.getName().startsWith("opposite-");
         List<Thread> opposite = new ArrayList<>();
-        for (int t = 0; t < 8; t++) {
-            RateLimiter mine = t % 2 == 0 ? ab : ba;
-            Thread th = new Thread(() -> {
-                for (int i = 0; i < 2_000; i++) mine.tryAcquire("hot");
-            });
-            th.setDaemon(true);
-            opposite.add(th);
+        try {
+            for (int t = 0; t < 8; t++) {
+                RateLimiter mine = t % 2 == 0 ? ab : ba;
+                Thread th = new Thread(() -> {
+                    for (int i = 0; i < 500; i++) mine.tryAcquire("hot");
+                }, "opposite-" + t);
+                th.setDaemon(true);
+                opposite.add(th);
+            }
+            opposite.forEach(Thread::start);
+            long until = System.nanoTime() + 20_000_000_000L; // one deadline for all, inside the class's timeout
+            for (Thread t : opposite) t.join(Math.max(1, (until - System.nanoTime()) / 1_000_000));
+        } finally {
+            racecheck.Race.noisy = null;
         }
-        opposite.forEach(Thread::start);
-        for (Thread t : opposite) t.join(10_000);
         assertTrue(opposite.stream().noneMatch(Thread::isAlive), "allOf(a, b) and allOf(b, a) used at once deadlocked: "
                 + "every allOf must lock its limiters in one order");
 
-        Scenario s = new Scenario("ratelimit", "RateLimiter");
-        Class<?> factory = s.load("ratelimit.RateLimiters");
         RateLimiter bucket = (RateLimiter) Scenario.call(factory, "tokenBucket", 3, 1, clock);
         RateLimiter window = (RateLimiter) Scenario.call(factory, "slidingWindow", 2, Duration.ofMinutes(1), clock);
         RateLimiter both = (RateLimiter) Scenario.call(factory, "allOf", (Object) new RateLimiter[] {bucket, window});

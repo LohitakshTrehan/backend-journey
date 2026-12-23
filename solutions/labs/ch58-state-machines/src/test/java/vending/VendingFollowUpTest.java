@@ -23,7 +23,7 @@ import org.junit.jupiter.api.Timeout;
 @Timeout(10)
 class VendingFollowUpTest {
 
-    /** A card reader that answers from a script: "approve", "decline" or "fail" (it throws). */
+    /** A card reader that answers from a script: "approve", "decline", or "fail" and "crash" (it throws). */
     static final class FakeReader implements CardReader {
         final Deque<String> answers = new ArrayDeque<>();
         final List<String> charges = new ArrayList<>();
@@ -37,6 +37,7 @@ class VendingFollowUpTest {
             charges.add(card + " " + cents);
             String answer = answers.isEmpty() ? "approve" : answers.poll();
             if (answer.equals("fail")) throw new IllegalStateException("the network is down");
+            if (answer.equals("crash")) throw new UnsupportedOperationException("the reader's firmware crashed");
             return answer.equals("approve");
         }
     }
@@ -89,6 +90,12 @@ class VendingFollowUpTest {
         machine.loadCoins(DIME, 1);
         machine.insert(DOLLAR);
         assertEquals(State.DISPENSING, machine.state(), "coins still work after a failed card");
+
+        // Any exception from the reader counts, not only IllegalStateException.
+        VendingMachine crashed = stocked(new FakeReader("crash"));
+        crashed.select("A1");
+        assertFalse(crashed.tap("card-2"), "the reader threw UnsupportedOperationException: a decline");
+        assertEquals(State.SELECTED, crashed.state());
     }
 
     @Test

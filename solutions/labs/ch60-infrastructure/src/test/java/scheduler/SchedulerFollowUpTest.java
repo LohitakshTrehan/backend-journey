@@ -108,15 +108,15 @@ class SchedulerFollowUpTest {
         Task next = s.scheduleAfter(ran::incrementAndGet, fails);
         Task last = s.scheduleAfter(ran::incrementAndGet, next);
         eventually("a task whose prerequisite failed isn't done", () -> next.isDone() && last.isDone());
-        assertFalse(next.cancel(), "it was cancelled already");
+        assertFalse(next.cancel(), "it was canceled already");
 
         Task later = s.schedule(ran::incrementAndGet, Duration.ofSeconds(10));
         Task after = s.scheduleAfter(ran::incrementAndGet, later);
         Task afterThat = s.scheduleAfter(ran::incrementAndGet, after, next);
-        assertTrue(afterThat.isDone(), "one of its prerequisites was cancelled already: it's cancelled at once");
+        assertTrue(afterThat.isDone(), "one of its prerequisites was canceled already: it's canceled at once");
         assertEquals(2, s.pending());
         assertTrue(later.cancel());
-        assertTrue(after.isDone(), "cancelling a prerequisite cancels the task waiting for it at once");
+        assertTrue(after.isDone(), "canceling a prerequisite cancels the task waiting for it at once");
         assertEquals(0, s.pending());
         Task tooLate = s.scheduleAfter(ran::incrementAndGet, fails);
         assertTrue(tooLate.isDone(), "a prerequisite that failed already cancels it at once");
@@ -125,12 +125,31 @@ class SchedulerFollowUpTest {
         Task waiting = s.scheduleAfter(ran::incrementAndGet, soon);
         Task behind = s.scheduleAfter(ran::incrementAndGet, waiting);
         assertEquals(3, s.pending());
-        assertTrue(waiting.cancel(), "a task waiting for its prerequisites can be cancelled");
+        assertTrue(waiting.cancel(), "a task waiting for its prerequisites can be canceled");
         assertEquals(1, s.pending(), "it leaves the count at once, and so does the task waiting for it");
-        assertTrue(behind.isDone(), "cancelling a waiting task cancels the tasks that wait for it");
+        assertTrue(behind.isDone(), "canceling a waiting task cancels the tasks that wait for it");
         Thread.sleep(400);
         assertTrue(soon.isDone());
-        assertEquals(0, ran.get(), "a task whose prerequisite failed or was cancelled ran, or a cancelled one ran when its prerequisite ended");
+        assertEquals(0, ran.get(), "a task whose prerequisite failed or was canceled ran, or a canceled one ran when its prerequisite ended");
+
+        // A prerequisite canceled while it runs: its run ends, but the task waiting for it is canceled at once.
+        CountDownLatch inRun = new CountDownLatch(1), finish = new CountDownLatch(1);
+        Task running = s.schedule(() -> {
+            inRun.countDown();
+            try {
+                finish.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }, Duration.ZERO);
+        Task dependent = s.scheduleAfter(ran::incrementAndGet, running);
+        assertTrue(inRun.await(5, TimeUnit.SECONDS));
+        assertTrue(running.cancel(), "a run in progress can be canceled");
+        assertTrue(dependent.isDone(), "canceling a prerequisite while it runs cancels the task waiting for it at once");
+        assertEquals(0, s.pending());
+        finish.countDown();
+        Thread.sleep(200);
+        assertEquals(0, ran.get(), "the task waiting for a canceled prerequisite ran when its run ended");
     }
 
     @Test

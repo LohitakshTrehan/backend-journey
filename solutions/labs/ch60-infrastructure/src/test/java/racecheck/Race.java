@@ -69,6 +69,42 @@ public final class Race {
         }
     }
 
+    /** Before a lock is taken: a pause, so the gap between two critical sections gets wider too. */
+    public static void pause() {
+        noise();
+    }
+
+    /**
+     * A task handed to an executor: what the caller did happens before the task runs, and each run of
+     * it happens before the next, as an executor promises.
+     */
+    public static Runnable handoff(Runnable task) {
+        Object token = new Object();
+        release(token);
+        return () -> {
+            acquire(token);
+            try {
+                task.run();
+            } finally {
+                release(token);
+            }
+        };
+    }
+
+    /** As {@link #handoff(Runnable)}, for a task that returns a value. */
+    public static <V> java.util.concurrent.Callable<V> handoff(java.util.concurrent.Callable<V> task) {
+        Object token = new Object();
+        release(token);
+        return () -> {
+            acquire(token);
+            try {
+                return task.call();
+            } finally {
+                release(token);
+            }
+        };
+    }
+
     /** Forgets everything, before a scenario. */
     public static void reset() {
         synchronized (GUARD) {

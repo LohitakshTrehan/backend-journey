@@ -11,7 +11,7 @@ import java.util.function.Consumer;
 /**
  * One subscriber's mailbox. At most one delivery task per subscriber is ever queued or running
  * ({@code scheduled}), so its handler runs on one thread at a time, in order. Each handler call
- * holds {@code delivering} and checks {@code cancelled} first; cancel sets {@code cancelled}, then
+ * holds {@code delivering} and checks {@code canceled} first; cancel sets {@code canceled}, then
  * takes {@code delivering}, so it waits for a call in progress and no later call starts.
  */
 final class Subscriber implements Subscription, Runnable {
@@ -73,7 +73,14 @@ final class Subscriber implements Subscription, Runnable {
             scheduled.set(false);
             // A message added after the last poll, but before scheduled was cleared, found the task
             // still scheduled and didn't start another: look once more.
-            if (!cancelled && !mailbox.isEmpty()) schedule();
+            if (!cancelled && !mailbox.isEmpty()) {
+                try {
+                    schedule();
+                } catch (RuntimeException refused) {
+                    // The executor refused this task: the messages wait for the next publish, as with any
+                    // refusal. Thrown from here, it would reach the executor's thread instead.
+                }
+            }
         }
     }
 

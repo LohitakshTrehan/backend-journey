@@ -63,7 +63,9 @@ class BrokerFollowUpTest {
         assertEquals(List.of("orders", "orders.created", "orders.eu.created", "orders.zz.end"), orders.await(4, 5000));
         assertEquals(List.of(topics), everything.await(7, 5000));
         assertEquals(List.of("orders.created", "orders.eu.created", "orders.zz.end"), below.await(3, 5000));
-        assertTrue(Inbox.letGoOnceCancelled(broker, "orders.#"), "a cancelled wildcard subscription's handler is still held by the broker");
+        assertTrue(Inbox.letGoOnceCancelled(broker, "orders.#"), "a canceled wildcard subscription's handler is still held by the broker");
+        assertTrue(Inbox.topicLetGoOncePublished(broker, "orders"), "publishing to a topic only wildcard subscribers match left "
+            + "something in the broker that holds its name: with per-entity topics, that grows without end");
     }
 
     @Test
@@ -148,6 +150,6 @@ class BrokerFollowUpTest {
         broker.publish("orders.b", "b");
         assertEquals(List.of("b"), plain.await(1, 5000));
         Thread.sleep(200);
-        assertEquals(List.of("a"), wild.got(), "a cancelled wildcard subscriber got a message");
+        assertEquals(List.of("a"), wild.got(), "a canceled wildcard subscriber got a message");
     }
 }

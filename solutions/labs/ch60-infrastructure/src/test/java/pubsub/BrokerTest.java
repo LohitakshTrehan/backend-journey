@@ -94,6 +94,44 @@ class BrokerTest {
         refusing.publish("t", "3");
         assertEquals(List.of("1", "2", "3"), a.await(3, 5000), "a's first message waited for the next task the executor took");
         assertEquals(List.of("1", "2", "3"), b.await(3, 5000), "b got message 1 too: a refusal for a doesn't skip b");
+
+        // A refusal can come on a delivery thread too, when a drain looks again at its mailbox: it must stay
+        // inside the broker. Noise on the delivery threads makes that rare moment common.
+        Scenario sc = new Scenario("pubsub", "Subscription");
+        Race.noisy = t -> t.getName().startsWith("delivery-");
+        try {
+            ExecutorService under = pool(2);
+            List<Throwable> escaped = new java.util.concurrent.CopyOnWriteArrayList<>();
+            AtomicInteger calls = new AtomicInteger();
+            java.util.concurrent.Executor everyOther = task -> {
+                if (calls.incrementAndGet() > 1 && calls.get() % 2 == 0) {
+                    throw new java.util.concurrent.RejectedExecutionException("busy");
+                }
+                under.execute(() -> {
+                    try {
+                        task.run();
+                    } catch (Throwable t) {
+                        escaped.add(t);
+                    }
+                });
+            };
+            Object noisy = sc.load("pubsub.Broker").getConstructor(java.util.concurrent.Executor.class).newInstance(everyOther);
+            Scenario.call(noisy, "subscribe", "t", (Consumer<String>) m -> { });
+            for (int i = 0; i < 3000; i++) {
+                try {
+                    Scenario.call(noisy, "publish", "t", "m" + i);
+                } catch (IllegalStateException e) {
+                    // publish rethrew the executor's refusal, as the spec says
+                }
+                long until = System.nanoTime() + java.util.concurrent.ThreadLocalRandom.current().nextLong(300_000);
+                while (System.nanoTime() < until) Thread.onSpinWait();
+            }
+            Thread.sleep(500);
+            assertEquals(List.of(), escaped.stream().map(Throwable::toString).limit(3).toList(),
+                "a refusal from a drain's second look reached the executor's thread: catch it there, and let the messages wait");
+        } finally {
+            Race.noisy = null;
+        }
     }
 
     @Test
@@ -241,7 +279,7 @@ class BrokerTest {
                     canceller.join(5_000);
                     Thread.sleep(5);
                     assertFalse(late.get(), "round " + round + ": a call started after cancel had returned. Does a delivery check "
-                            + "the cancelled flag inside the lock that cancel takes?");
+                            + "the canceled flag inside the lock that cancel takes?");
                 }
             }
         } finally {
@@ -307,7 +345,7 @@ class BrokerTest {
         broker.publish("feed", "after");
         assertEquals(List.of("after"), inbox.await(1, 5000));
         s.cancel();
-        broker.publish("feed", "cancelled");
+        broker.publish("feed", "canceled");
         s.cancel();
         Thread.sleep(200);
         assertEquals(List.of("after"), inbox.got(), "a message published after cancel arrived");
@@ -333,7 +371,29 @@ class BrokerTest {
         assertEquals(numbers(1, 11), gated.await(10, 5000));
         Thread.sleep(200);
         assertEquals(List.of("1", "2", "3"), selfCancelling.got(), "cancel from inside the handler makes that call the last");
-        assertTrue(Inbox.letGoOnceCancelled(broker, "feed"), "a cancelled subscription's handler is still held by the broker");
+        assertTrue(Inbox.letGoOnceCancelled(broker, "feed"), "a canceled subscription's handler is still held by the broker");
+
+        // A topic's last subscriber cancels while another subscribes to it. Whatever the broker does
+        // with a topic left empty, the new subscriber gets what's published after both return. On a
+        // copy whose two threads pause at random before each lock, so both orders happen.
+        Scenario churn = new Scenario("pubsub", "Subscription");
+        Object churned = churn.load("pubsub.Broker").getConstructor(java.util.concurrent.Executor.class).newInstance(pool(2));
+        Race.noisy = t -> t.getName().startsWith("churn-");
+        try {
+            for (int round = 0; round < 200; round++) {
+                String topic = "churn." + round;
+                Subscription last = (Subscription) Scenario.call(churned, "subscribe", topic, (Consumer<String>) m -> { });
+                Inbox late = new Inbox();
+                Thread canceller = Scenario.fork("churn-cancel", last::cancel);
+                Thread subscriber = Scenario.fork("churn-subscribe", () -> Scenario.call(churned, "subscribe", topic, late));
+                Scenario.join(canceller, subscriber);
+                Scenario.call(churned, "publish", topic, "after");
+                assertEquals(List.of("after"), late.await(1, 5000), "round " + round + ": a subscriber that joined as the topic's "
+                    + "last one canceled never got its messages: did it join a topic the broker had already let go of?");
+            }
+        } finally {
+            Race.noisy = null;
+        }
     }
 
     @Test
@@ -420,7 +480,7 @@ class BrokerTest {
         assertTrue(all.await(10, TimeUnit.SECONDS), "not every message arrived");
         sub.cancel();
         Scenario.call(broker, "publish", "orders", "after cancel");
-        Scenario.assertNoRaces("two publishers, a subscriber, and another cancelled on a third thread");
+        Scenario.assertNoRaces("two publishers, a subscriber, and another canceled on a third thread");
         assertNotEquals(0, seen.size());
     }
 }

@@ -33,7 +33,7 @@
       <artifactId>junit-jupiter</artifactId>
       <scope>test</scope>
     </dependency>
-    <!-- The race check (Chapter 57's) rewrites the lab's classes' bytecode in the tests. -->
+    <!-- The race check (the one Chapters 57 and 59 use) rewrites the lab's classes' bytecode in the tests. -->
     <dependency>
       <groupId>org.ow2.asm</groupId>
       <artifactId>asm</artifactId>

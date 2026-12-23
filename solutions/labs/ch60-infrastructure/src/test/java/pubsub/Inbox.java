@@ -45,6 +45,23 @@ class Inbox implements Consumer<String> {
         return new java.lang.ref.WeakReference<>(handler);
     }
 
+    /** Publishes to a fresh topic name nothing else holds, and waits for the garbage collector to take the name. */
+    static boolean topicLetGoOncePublished(Broker broker, String prefix) throws InterruptedException {
+        java.lang.ref.WeakReference<String> ref = publishedOnce(broker, prefix);
+        long until = System.nanoTime() + 10_000_000_000L;
+        while (ref.get() != null && System.nanoTime() < until) {
+            System.gc();
+            Thread.sleep(20);
+        }
+        return ref.get() == null;
+    }
+
+    private static java.lang.ref.WeakReference<String> publishedOnce(Broker broker, String prefix) {
+        String topic = new String(prefix + "." + System.nanoTime());
+        broker.publish(topic, "x");
+        return new java.lang.ref.WeakReference<>(topic);
+    }
+
     /** Runs before a message is recorded. */
     void before(String message) {
     }

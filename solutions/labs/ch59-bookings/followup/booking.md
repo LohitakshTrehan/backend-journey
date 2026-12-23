@@ -9,7 +9,8 @@ Open this only when your 90 minutes on movie booking are up.
  * Holds count seats side by side in one row: the first row, from A, that has that many free
  * seats next to each other, and in it the leftmost such seats. Like hold, it's all or nothing,
  * expires the same way, and is safe from many threads at once. When no row has room, it throws
- * SeatsUnavailableException with an empty list. count goes from 1 to the show's seats per row;
+ * SeatsUnavailableException with an empty list and, like a refused hold, uses no hold id. count
+ * goes from 1 to the show's seats per row;
  * anything else, an unknown show or a blank user throws IllegalArgumentException.
  */
 public Hold holdTogether(String show, String user, int count)
