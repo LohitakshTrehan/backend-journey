@@ -6,13 +6,13 @@ Good object-oriented design puts each rule of the business in one small class be
 
 A React component that fetches, formats, validates and renders is hard to change: a new date format means reading the fetching code too. You split it into a hook, a formatter and a dumb view, and pass each piece what it needs as props. Backend code rots the same way and is fixed the same way, under older names.
 
-Chapter 14 named the patterns the notes app already used, and four of the five SOLID principles. This chapter does all five properly, in Java, on code that needs them: one class of about 120 lines that runs an online shop's checkout. It prices an order, applies coupons, a weekend sale and a loyalty discount, adds tax, picks shipping, saves the order and emails the customer. Every rule the shop has lives in one method, and the method has grown for years.
+Chapter 14 named the patterns the notes app already used, and gave the five SOLID principles a sentence or two each. This chapter does all five properly, in Java, on code that needs them: one class of about 120 lines that runs an online shop's checkout. It prices an order, applies coupons, a weekend sale and a loyalty discount, adds tax, picks shipping, saves the order and emails the customer. Every rule the shop has lives in one method, and the method has grown for years.
 
 Machine-coding rounds and design reviews ask the same questions of such code. Where does a new rule go? What has to change when tax law changes? Can you test the discount without a database? This chapter answers each in code you can run.
 
 ## Java, for a TypeScript engineer
 
-Part VII is in Java 21. Java's threads share memory, which Chapter 57 needs, and its compiler checks types the way `tsc --strict` does, except that the checks hold at run time too. Most of what you know from TypeScript carries over:
+Part VII is in Java 21. Java's threads share memory, which Chapter 57 needs, and `javac` checks types at compile time, as `tsc` does. Objects also keep their class at run time, so a bad cast fails with a `ClassCastException`, but `javac` doesn't check for null, and generics are erased. Most of what you know from TypeScript carries over:
 
 | In TypeScript | In Java | What changes |
 | --- | --- | --- |
@@ -22,7 +22,7 @@ Part VII is in Java 21. Java's threads share memory, which Chapter 57 needs, and
 | A union of string literals, such as `'REGULAR'` or `'GOLD'` | `enum Tier { REGULAR, GOLD }` | An enum is a class with a fixed set of instances. It can have fields and methods, and `switch` can check that every value is handled |
 | A discriminated union with `switch (shape.kind)` | `sealed interface Shape permits Circle, Square {}`, then `switch (shape) { case Circle c -> ...; case Square s -> ...; }` | A sealed interface lists its only implementations, so the compiler knows a `switch` over it is complete. Pattern matching binds the variable as it matches |
 | `number` | `int` (32 bits), `long` (64 bits), `double` | Integer division truncates: `7 / 2` is 3. Money goes in `long` cents, never `double` (Chapter 34) |
-| `Array<T>`, generics checked by `tsc` | `List<T>`, `Map<K, V>`; generics checked by `javac`, then erased | At run time a `List<String>` is just a `List`. You can't write `new T()` or check `instanceof List<String>` |
+| `Array<T>`, generics checked by `tsc` | `List<T>`, `Map<K, V>`; generics checked by `javac`, then erased | At run time a `List<String>` is just a `List`. You can't write `new T()`, or check `instanceof List<String>` on an `Object` |
 | `throw new Error(...)`, nothing to declare | Unchecked exceptions (`IllegalArgumentException`, `IllegalStateException`) and checked ones (`IOException`) | A method that can throw a checked exception must say so with `throws`, and its callers must catch it or say so too. The lab uses unchecked ones only |
 | A type that may be `undefined`, with `?.` and `??` | `null`, and `Optional<T>` for a value that may be missing | Any reference can be `null`, and the compiler won't stop you. Return `Optional` where "nothing" is a normal answer; don't use it for fields or parameters |
 | `items.filter(...).map(...)` | `items.stream().filter(...).map(...).toList()` | Streams are lazy and run once. A plain `for` loop is often clearer, and the lab mostly uses loops |
@@ -30,13 +30,15 @@ Part VII is in Java 21. Java's threads share memory, which Chapter 57 needs, and
 | ES modules and `export` | Packages (`package shop.tax;`, one folder each) and `public`, package-private (no keyword), `private` | A class without `public` is visible only inside its package, which hides helpers better than a missing `export` |
 | `(a, b) => a + b` | `(a, b) -> a + b`, where an interface with one method is expected | A lambda in Java implements a functional interface, such as `Mailer` in the lab |
 
-Four more habits, each with an example in the lab. `List.of(...)` and `List.copyOf(...)` make lists that can't change, the way you'd `Object.freeze` an array, so a record that holds one stays immutable. `var` declares a local variable whose type the compiler infers. Text blocks, three double quotes on their own line, hold multi-line strings such as an expected receipt. `static` methods belong to the class, not to an instance, as `Math.min` does.
+Four more habits. `List.of(...)` and `List.copyOf(...)` make lists that can't change, the way you'd `Object.freeze` an array, so a record that holds one stays immutable. `var` declares a local variable whose type the compiler infers. Text blocks, opened by three double quotes and a line break, hold multi-line strings such as an expected receipt. `static` methods belong to the class, not to an instance, as `Math.min` does.
+
+A few more you'll meet in the labs. A record's **compact constructor**, `record Receipt(List<Line> lines) { Receipt { lines = List.copyOf(lines); } }`, checks or copies its fields before they're set. A **static nested class**, such as `Notifier.Builder`, is an ordinary class declared inside another for grouping. An **abstract class** can't be created on its own: subclasses fill in its `abstract` methods. **Annotations** such as `@Override` and `@Test` are labels the compiler or a tool reads; `@Override` makes the compiler check that the method really overrides one. And `Class<T>` is a class as a value: `type.isInstance(x)` and `type.cast(x)` check and cast at run time, as Chapter 56's event bus needs. Any Java editor helps here; IntelliJ IDEA's free Community Edition is the usual one.
 
 ### Maven and JUnit, in brief
 
-Maven is Java's `npm` and build tool in one. A lab's `pom.xml` names the dependencies and plugins, each at a pinned version, as `package-lock.json` pins packages. `mvn test` downloads what's missing into `~/.m2`, compiles `src/main/java`, compiles `src/test/java`, and runs every test class through the Surefire plugin. Its report lists each failure with the file and line, and the files in `target/surefire-reports/` keep the details.
+Maven is Java's `npm` and build tool in one. A lab's `pom.xml` names the dependencies and plugins, each at a pinned version, as `package-lock.json` pins packages. `mvn test` downloads what's missing into `~/.m2`, compiles `src/main/java`, compiles `src/test/java`, and runs every test class through the Surefire plugin. Its report lists each failure with the file and line, and the files in `target/surefire-reports/` keep the details. A command such as `mvn org.pitest:pitest-maven:mutationCoverage` runs one goal of one plugin, and `-P` turns on a **profile**, a named set of extra settings in the `pom.xml`, as Chapter 57's `mvn test -Pfray` does.
 
-JUnit 5 is the test framework. A test is a method marked `@Test`; `assertEquals(expected, actual)` fails with both values, `assertThrows` checks an exception, and `@BeforeEach` runs before every test of the class. JUnit 6 came out in 2025 with the same API and a newer Java baseline; the labs pin JUnit 5.14.5, the last release of 5.
+JUnit 5 is the test framework. A test is a method marked `@Test`; `assertEquals(expected, actual)` fails with both values, `assertThrows` checks an exception, and `@BeforeEach` runs before every test of the class. JUnit 6 came out in 2025 with nearly the same API and a newer Java baseline; the labs pin JUnit 5.14.5, the latest 5.x as of December 2026.
 
 ## The tangled class
 
@@ -141,7 +143,7 @@ To test code, you need a **seam**: a place where a test can change what the code
 
 The lab's legacy class already offers the first and third: `today()` is protected, and the database and mailbox can be cleared. That's realistic; someone added them when the last bug escaped.
 
-Hand-written characterization tests pin a handful of cases. A **golden master** pins thousands. It runs many generated inputs through the old code and the new, and requires identical output, character for character. A third option, an **approval test**, records the old code's output in a file once and compares every later run against that file.
+Hand-written characterization tests pin a handful of cases. A **golden master** pins thousands. It runs many generated inputs through the old code and the new, and requires identical output, character for character. A golden master comes in two kinds. This lab's is live: it runs the old code beside the new on every test run. The other, an **approval test**, records the old code's output in a file once and compares every later run against that file.
 
 | Way to pin behavior | Pros | Cons |
 | --- | --- | --- |
@@ -149,7 +151,7 @@ Hand-written characterization tests pin a handful of cases. A **golden master** 
 | Golden master against the old code, live | Thousands of cases for free; no files to keep | Needs the old code to stay runnable beside the new; a failure shows a whole receipt, not the reason |
 | Approval file, recorded once | Works after the old code is deleted; diffs read well in review | The file must be re-recorded, and reviewed, whenever behavior changes on purpose |
 
-Random inputs rarely land on a rule's edge, such as a coupon's $25 minimum. When this chapter's golden master first ran, a mutation-testing tool showed that a change refusing the coupon at exactly $25 slipped past its 3,000 random orders. So the golden master now runs a list of edge cases first: each threshold, one cent either side. Mutation testing, which Hard problem 1 sets up with PIT, is how you find such holes in any test suite.
+Random inputs rarely land on a rule's edge, such as a coupon's $25 minimum. When this chapter's golden master first ran, a mutation-testing tool, which makes small changes to the code and reports each one no test notices, showed that a change refusing the coupon at exactly $25 slipped past its 3,000 random orders. So the golden master now runs a list of edge cases first: each threshold, one cent either side. Mutation testing, which Hard problem 1 sets up with PIT, is how you find such holes in any test suite.
 
 ## SOLID, one letter at a time
 
@@ -171,7 +173,7 @@ The principle has limits. A design is open only along the axes it anticipated: a
 
 Barbara Liskov's principle says that code written against an interface must work with every implementation of it. That's only possible if the interface has a contract, written down, that every implementation keeps. `DiscountRule`'s contract says a rule never takes more than what's left, never returns a negative amount, and gives the same answer for the same order. `Checkout` relies on all three: it never re-checks the total.
 
-A rule that ignores the contract, such as "$10 off for gold members" applied to a $5.67 balance, would compile, pass its own unit test and make a negative total. So the lab has a **contract test**: one test that runs every rule the shop wires in through the same checks, on 2,000 generated orders. A rule added later is checked without anyone editing the test.
+A rule that ignores the contract, such as "$10 off for gold members" applied to a $5.67 balance, would compile, pass its own unit test and make a negative total. So the lab has a **contract test**: one test that runs every rule the shop wires in through the same checks, on 2,000 generated orders. A rule added later is checked without anyone editing the test, as long as it charges something on the test's orders: six states, in early January 2027.
 
 ### I: small interfaces
 
@@ -188,7 +190,7 @@ Something still has to create the concrete classes. One class, `Shop`, the **com
 | Way to supply dependencies | Example | Pros | Cons |
 | --- | --- | --- | --- |
 | Constructor injection, wired by hand | `new Checkout(rules, taxes, shipping, orders, notifier, clock)` in `Shop` | Explicit; the compiler checks the wiring; no magic | The composition root grows with the app |
-| A DI framework | Google's Guice (at run time) or Dagger (at compile time), Spring in much of the industry | Wiring is declared once and shared; scopes such as one per request | Errors move to start-up time (Guice) or to generated code (Dagger); a learning curve |
+| A DI framework | Google's Guice (at run time) or Dagger (at compile time), Spring in much of the industry | Wiring is declared once and shared; scopes such as one per request | A missing binding fails at start-up (Guice), or at compile time with messages about generated code (Dagger); a learning curve |
 | A service locator | `Registry.get(OrderRepository.class)` inside the class | Easy to retrofit | Dependencies are hidden again; tests must set up the registry |
 | Setter injection | `checkout.setNotifier(...)` after construction | Optional dependencies | An object can be used half-built |
 
@@ -196,14 +198,14 @@ The lab wires by hand, so every dependency is visible. At Google you'll see Guic
 
 ## Beyond SOLID: the other acronyms
 
-Design reviews and LLD interviews use a handful of other names, and each is a rule of thumb with a cost, like SOLID's five. Saying which one a choice follows, and what it costs, is most of a good answer:
+Design reviews and LLD (low-level design) interviews use a handful of other names, and each is a rule of thumb with a cost, like SOLID's five. Saying which one a choice follows, and what it costs, is most of a good answer:
 
 | Principle | In plain words | In the lab | When it stops paying |
 | --- | --- | --- | --- |
 | DRY, don't repeat yourself | Each piece of knowledge lives in one place | How a typed coupon code is read, trimmed and in upper case, lives in one helper both coupon rules share | When two pieces of code look alike but change for different reasons: merging them ties them together, and the next change needs a flag to tell them apart |
 | KISS, keep it simple | Prefer the simplest design that does the job | The rules are a list, applied in order: no rule engine, no rules in a config file | When the simple version can't meet a real need, such as marketing changing coupons without a deploy |
 | YAGNI, you aren't gonna need it | Don't build for needs nobody has yet | `TaxRule` gets the order and the day, not a plug-in system for every tax you can imagine | When a change is certain and costly to make later, such as the shape of a public API |
-| The Law of Demeter, talk to your friends | A method calls methods on its own fields, its parameters and what it creates, not on objects those hand back | `Checkout` tells its `Notifier` an order was placed; it never reaches through it to the `Mailer` to build the email | Plain data: `order.lines()` then `line.amountCents()` is fine, since records hold data, not behavior |
+| The Law of Demeter, talk to your friends | A method calls methods on its own fields, its parameters and what it creates, not on objects those hand back | `Checkout` tells its `Notifier` an order was placed; it never reaches through it to the `Mailer` to build the email | Plain data: `order.lines()` then `line.amountCents()` is fine, since records are mostly data, and chaining their accessors couples you to nothing hidden |
 | Tell, don't ask | Ask an object to do the work, rather than pulling out its data and deciding for it | `Line.amountCents()` computes a line's price where the data lives, and `Receipt.render()` formats itself | When behavior on the data would drag in a dependency, such as a receipt that sends its own email |
 | High cohesion, low coupling | What changes together lives together, and parts know as little as possible about each other | Each package holds one kind of rule, and the architecture tests keep the packages from reaching into each other | When splitting one cohesive thing into many small parts makes them talk through interfaces all day |
 
@@ -211,7 +213,7 @@ Composition over inheritance belongs on this list too, and the next section give
 
 ## Composition or inheritance
 
-`ExpressOrderProcessor` extends `OrderProcessor` and overrides `shippingCents`. That's inheritance used to vary one behavior, and it's fragile: the subclass depends on how the parent calls its own methods. Break it 1 shows it. A harmless-looking edit in the parent, which skips the call for orders over $50, makes every large express order ship free, and nothing in the subclass changed.
+`ExpressOrderProcessor` extends `OrderProcessor` and overrides `shippingCents`. That's inheritance used to vary one behavior, and it's fragile: the subclass depends on how the parent calls its own methods. Break it 1 shows it. A harmless-looking edit in the parent, which skips the call for orders of $50 and over, makes every large express order ship free, and nothing in the subclass changed.
 
 The split design varies shipping by composition instead. `ShippingPolicy` is an interface with a standard and an express implementation, and a third, `ByOrderType`, picks one per order. Checkout holds a policy; it doesn't inherit one.
 
@@ -220,7 +222,7 @@ The split design varies shipping by composition instead. `ShippingPolicy` is an 
 | Example | `ExpressOrderProcessor extends OrderProcessor` | `Checkout` holds a `ShippingPolicy` |
 | Pros | Little code; reuses the parent's code as is | Behaviors combine freely; each can be tested alone; swap at run time |
 | Cons | The subclass depends on the parent's insides (the fragile base class problem); one parent only; behaviors don't combine (express and gold would need a third class) | More small types; the wiring has to live somewhere |
-| When it pays | A closed family the language knows, such as a `sealed` hierarchy matched by `switch`; a framework's template method that you fill in | Almost every time a behavior varies |
+| When it pays | A closed family of subclasses that share real code; a framework's template method (Chapter 56) that you fill in | Almost every time a behavior varies |
 
 ## Checking the design with tests
 
@@ -275,7 +277,7 @@ The folder holds the legacy code (`shop/legacy/`), the data types (`shop/model/`
 
 Run the tests, read each failure's "but was" value, and write it in place of the 0. Before you paste each one, predict it from the legacy code, and note where you were wrong: those are the behaviors you'd have broken. To run one test class, use `mvn test -Dtest=CharacterizationTest`.
 
-Then write two more characterization tests of your own, for behaviors the eight don't cover, such as an unknown coupon or a gold member's order on a weekend. With the eight filled in, 12 tests pass.
+Then write two more characterization tests of your own, for behaviors the eight don't cover, such as an unknown coupon or a gold member's order on a weekend. With the eight filled in, 12 of the lab's tests pass, 14 with your two; the counts below are the lab's own.
 
 <details><summary>Hint 1: the expected order of assertEquals</summary>
 
@@ -297,14 +299,18 @@ Write the parts the legacy method mixes together, each as its own class implemen
  *   <li>the same arguments always give the same result;</li>
  *   <li>it never changes the order, and never throws for an order checkout accepted.</li>
  * </ul>
- *
- * @param order          the order being placed
- * @param subtotalCents  the order's price before any discount
- * @param remainingCents what is left after the rules before this one (at most the subtotal)
- * @param today          the day the order is placed
  */
 public interface DiscountRule {
 
+    /**
+     * How much this rule takes off the order.
+     *
+     * @param order          the order being placed
+     * @param subtotalCents  the order's price before any discount
+     * @param remainingCents what is left after the rules before this one (at most the subtotal)
+     * @param today          the day the order is placed
+     * @return the discount, in cents
+     */
     long discountCents(Order order, long subtotalCents, long remainingCents, LocalDate today);
 }
 ```
@@ -342,7 +348,7 @@ The contract says a rule never takes more than `remainingCents`. Wrap each rule'
 
 <details><summary>Hint 3: gold rounds half up</summary>
 
-The legacy code computes `Math.round(left * 0.05)` in floating point. In whole cents, `(left * 5 + 50) / 100` gives the same answer for every amount from 0 to $5,000, checked cent by cent for this book, and it never touches a `double`.
+The legacy code computes `Math.round(left * 0.05)` in floating point. In whole cents, `(left * 5 + 50) / 100` gives the same answer for every amount from 0 to $1,000,000, checked cent by cent for this book, far beyond any order the lab makes, and it never touches a `double`.
 
 </details>
 
@@ -369,7 +375,7 @@ public final class Checkout {
 
 Then write an `OrderRepository` that keeps orders in memory and numbers them from ORD-1001, in a new `shop.store` package, and wire everything in `Shop.inMemoryOrders()`, `asBefore` and `standard` (for now the same as `asBefore`).
 
-`CheckoutTest` drives `Checkout` through fakes, so it sees each call: an id, then the save, then the notification, and nothing at all for an order the shop refuses. One behavior changes on purpose: the legacy code emailed before saving, so a failed save still sent a confirmation; yours must not. `GoldenMasterTest` runs 3,033 orders, 33 edge cases and then 3,000 seeded ones, through the legacy processor and through `Shop.asBefore`, and compares every receipt, error message, saved row and email. `ArchitectureTest` checks the dependencies. With them, 31 tests pass.
+`CheckoutTest` drives `Checkout` through fakes, so it sees each call: an id, then the save, then the notification, and nothing at all for an order the shop refuses. One behavior changes on purpose: the legacy code emailed before saving, so a failed save still sent a confirmation; yours must not. `GoldenMasterTest` runs 3,035 orders, 35 edge cases and then 3,000 seeded ones, through the legacy processor and through `Shop.asBefore`, and compares every receipt, error message, saved row and email. `ArchitectureTest` checks the dependencies. With them, 31 tests pass.
 
 <details><summary>Hint 1: the order of the work</summary>
 
@@ -379,13 +385,13 @@ Validate the lines, then price, then compute every tax rule, and only then take 
 
 <details><summary>Hint 2: reading a golden master failure</summary>
 
-The message names the order's index and prints both receipts. Find the first line that differs, then the rule that writes it. Indexes below 33 are the edge cases, listed in `OrderGenerator.edges()`.
+The message names the order's index and prints both receipts; the second test names the saved row or email that differs. Find the first line that differs, then the rule that writes it. Indexes below 35 are the edge cases, listed in `OrderGenerator.edges()`.
 
 </details>
 
 <details><summary>Hint 3: an architecture rule that "failed to check any classes"</summary>
 
-ArchUnit fails a rule whose subject is empty. "Classes that implement `TaxRule`" is empty until you write one, and so is "classes in `shop.store`".
+ArchUnit fails a rule whose subject is empty. "Classes that implement `TaxRule`" is empty until you write one, and so is "classes in `shop.store`". So is "classes in `shop.notify`" if `Shop.emailNotifier` returns a lambda: the tests want a class there, in its package.
 
 </details>
 
@@ -405,10 +411,10 @@ The state rates are data passed to your sales tax class's constructor, so a new 
 
 Do each on a copy, or revert after.
 
-1. **The fragile base class.** In `legacy/OrderProcessor.java`, change `long shipping = shippingCents(afterDiscount);` to `long shipping = afterDiscount >= 5000 ? 0 : shippingCents(afterDiscount);`, which looks like a harmless shortcut. Three tests fail. `CharacterizationTest.expressAlwaysPays:79 expected: <1499> but was: <0>`: the subclass never changed, yet large express orders now ship free. Both golden master tests fail too, from order 8 on. Your `ShippingPolicy` can't break this way, since nothing calls it but `Checkout`.
-2. **A rule that breaks the contract.** Add a class `TenOffForGold` to `shop.pricing` whose `discountCents` returns `order.tier() == Tier.GOLD ? 1000 : 0`, and add it last in `Shop.discountRules()`. Four tests fail. The golden master and `PartsTest.goldComesLastAndRoundsHalfUp:42 expected: <51> but was: <1051>` fail because prices changed, which a new rule may do. `ContractTest` fails because the rule broke its promise: `TenOffForGold took 1000 with 567 left of 1386, for Order[...] on 2027-01-06`.
-3. **A dependency pointing the wrong way.** In `Checkout`'s constructor, write `this.orders = orders == null ? new shop.store.InMemoryOrderRepository() : orders;`, a "convenient default". Three architecture rules fail. One says `Constructor <shop.checkout.Checkout.<init>(...)> calls constructor <shop.store.InMemoryOrderRepository.<init>()> in (Checkout.java:36)`, and the cycle rule says `Cycle detected: Slice checkout -> Slice store -> Slice checkout`, over three lines. (Your line number may differ.)
-4. **Discounts in the wrong order.** In `Shop.discountRules()`, move gold's 5% to the front. `GoldenMasterTest` fails at `order 26 of the golden master`, a gold member's $19.99 book on a Saturday: the legacy code takes the weekend's 20% and then 5% of what's left, a discount of $4.79; gold first gives $4.99. Order matters, and only a test that compares totals notices.
+1. **The fragile base class.** In `legacy/OrderProcessor.java`, change `long shipping = shippingCents(afterDiscount);` to `long shipping = afterDiscount >= 5000 ? 0 : shippingCents(afterDiscount);`, which looks like a harmless shortcut. Three tests fail. `CharacterizationTest.expressAlwaysPays:79 expected: <1499> but was: <0>`: the subclass never changed, yet large express orders now ship free. Both golden master tests fail too, from order 8 on. Your shipping policies can't break this way: the express policy doesn't call the standard one, so an edit inside one can't change the other.
+2. **A rule that breaks the contract.** Add a class `TenOffForGold` to `shop.pricing` whose `discountCents` returns `order.tier() == Tier.GOLD ? 1000 : 0`, and add it last in `Shop.discountRules()`. Four tests fail. The golden master and `PartsTest.goldComesLastAndRoundsHalfUp:54 expected: <51> but was: <1051>` fail because prices changed, which a new rule may do. `ContractTest` fails because the rule broke its promise: `TenOffForGold took 1000 with 567 left of 1386, for Order[...] on 2027-01-06`.
+3. **A dependency pointing the wrong way.** In `Checkout`'s constructor, write `this.orders = orders == null ? new shop.store.InMemoryOrderRepository() : orders;` (with your in-memory repository's name), a "convenient default". Three architecture rules fail. One says `Constructor <shop.checkout.Checkout.<init>(...)> calls constructor <shop.store.InMemoryOrderRepository.<init>()> in (Checkout.java:36)`, and the cycle rule says `Cycle detected: Slice checkout -> Slice store -> Slice checkout`, over three lines. (Your line number and class name may differ.)
+4. **Discounts in the wrong order.** In `Shop.discountRules()`, move gold's 5% to the front. `GoldenMasterTest` fails at `order 26 of the golden master`, a gold member's $19.99 book on a Saturday: the legacy code takes the weekend's 20% and then 5% of what's left, a discount of $4.79; gold first gives $4.99. `PartsTest.goldComesLastAndRoundsHalfUp:57 expected: <145> but was: <150>` fails too. `ContractTest` stays green, because each rule still keeps its contract: order matters, and only tests that compare amounts notice.
 
 ## Check
 
@@ -440,7 +446,7 @@ A tax computed on the price after discounts: `TaxRule.charge` gets the order and
 
 <details><summary>Answer</summary>
 
-The subclass depends on when and how the parent calls `shippingCents`, an internal detail the parent may change without warning, as Break it 1 shows. `ByOrderType` depends only on the `ShippingPolicy` interface and its contract; nothing calls a policy but `Checkout`, through that interface, so no edit elsewhere can bypass it.
+The subclass depends on when and how the parent calls `shippingCents`, an internal detail the parent may change without warning, as Break it 1 shows. `ByOrderType` depends only on the `ShippingPolicy` interface and its contract; each policy is called only through that interface, and neither calls the other, so an edit inside one can't change the other.
 
 </details>
 
@@ -456,11 +462,11 @@ Orders on the rules' edges: random prices almost never land exactly on a thresho
 
 **1. Measure your characterization tests.** The lab's `pom.xml` configures PIT, a mutation-testing tool, to mutate the legacy classes and run only `CharacterizationTest`. Run `mvn test-compile org.pitest:pitest-maven:mutationCoverage` and open `target/pit-reports/index.html`. With the lab's eight tests, PIT kills 45 of its 60 mutants. Add characterization tests until it kills more.
 
-Done when PIT kills 58 of the 60, and you can say why the other two can't be killed.
+Done when PIT kills 59 of the 60, and you can say why the last one can't be killed.
 
 <details><summary>Answer</summary>
 
-The two survivors in the sandbox were `discount > subtotal` changed to `>=`, which is equivalent (setting the discount to the subtotal when they're equal changes nothing), and `today()` returning null, which no test can reach because every test overrides `today()`. The tests that kill the rest sit on each threshold: FLAT5 at $25, shipping at $50, quantities 99 and 100, New York clothing at $110.
+The one survivor is `discount > subtotal` changed to `>=`, which is equivalent: setting the discount to the subtotal when they're equal changes nothing. PIT reports `today()` returning null as not covered, since every one of the eight tests overrides `today()`; a test that runs the real processor on an order with no books, whose price doesn't depend on the day, kills it. The others need a test each: FLAT5 at exactly $25, shipping at exactly $50, quantity 99, New York clothing under $110 alone, a quantity above 1, gold after SAVE10, shipping figured after a discount, a book on a weekday, an order with no discount, and Washington's rate.
 
 </details>
 
@@ -474,11 +480,11 @@ A holiday doesn't add a charge, it removes part of one: it changes how the sales
 
 </details>
 
-**3. Freeze a rule on the legacy code.** Write an ArchUnit rule the legacy package breaks today, such as "no class depends on `LegacyDb` except through an interface". Wrap it in `FreezingArchRule.freeze(...)` and run it: it passes and stores the current violations. Then add a new violation and watch it fail.
+**3. Freeze a rule on the legacy code.** Write an ArchUnit rule the legacy package breaks today, such as "no class depends on `LegacyDb` except through an interface". Wrap it in `FreezingArchRule.freeze(...)`. ArchUnit won't create the store of known violations unless you allow it: add `src/test/resources/archunit.properties` holding the line `freeze.store.default.allowStoreCreation=true`, or the first run fails with `Creating new violation store is disabled`. Then run it: it passes and stores the current violations in `archunit_store/`, which you commit. Teams usually turn creation off again in CI, so a missing store fails there. Then add a new violation and watch it fail.
 
 Done when the rule passes with the stored violations, fails with your new one, and you can explain how a team adopts a design rule in a large codebase this way.
 
-**4. An approval file.** Replace the live golden master with an approval test: record the 3,033 receipts in `src/test/resources/receipts.approved.txt` once, then compare every run with the file, writing `receipts.received.txt` on a mismatch. Then delete the legacy package.
+**4. An approval file.** Replace the live golden master with an approval test: record the 3,035 receipts in `src/test/resources/receipts.approved.txt` once, then compare every run with the file, writing `receipts.received.txt` on a mismatch. Then delete the legacy package, with what uses it: `CharacterizationTest`, `Fakes.legacy` and the PIT target in `pom.xml`.
 
 Done when the test passes without the legacy code, a change to any rule shows up as a readable diff between the two files, and you can say which of the two kinds of golden master you'd keep at work, and why.
 

@@ -2,6 +2,7 @@ package shop;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -14,6 +15,7 @@ import shop.model.Category;
 import shop.model.Line;
 import shop.model.Order;
 import shop.model.Tier;
+import shop.tax.TaxRule;
 
 /**
  * Step 4: the shop now ships to Colorado. Its state tax is 2.9%, and every delivery there with at
@@ -26,18 +28,27 @@ class DeliveryFeeTest {
 
     @Test
     void coloradoPaysTaxThenTheFee() {
+        for (TaxRule rule : Shop.taxRules()) {
+            Fakes.livesIn("shop.tax", rule);
+        }
         String receipt = standard().place(order("CO", new Line("EL-1", Category.ELECTRONICS, 10000, 1),
-            new Line("FD-1", Category.FOOD, 500, 2))).render();
+            new Line("FD-1", Category.FOOD, 500, 2), new Line("CL-1", Category.CLOTHING, 1000, 2))).render();
         assertEquals("""
             Order ORD-1001
               1 x EL-1 @ $100.00 = $100.00
               2 x FD-1 @ $5.00 = $10.00
-            Subtotal: $110.00
-            Tax: $2.90
+              2 x CL-1 @ $10.00 = $20.00
+            Subtotal: $130.00
+            Tax: $3.48
             Delivery fee: $0.30
             Shipping: $0.00
-            Total: $113.20
+            Total: $133.78
             """, receipt);
+        // One fee per delivery, whatever is taxable in it: even a 1-cent item whose tax rounds to $0.00.
+        for (Category category : new Category[] {Category.BOOK, Category.CLOTHING, Category.ELECTRONICS, Category.TOY}) {
+            String cheap = standard().place(order("CO", new Line("XX-1", category, 1, 1))).render();
+            assertTrue(cheap.contains("Delivery fee: $0.30\n"), category + " is taxable, so it pays the fee:\n" + cheap);
+        }
     }
 
     @Test

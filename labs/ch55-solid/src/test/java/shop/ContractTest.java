@@ -54,6 +54,7 @@ class ContractTest {
         rules.addAll(Shop.taxRules());
         assertFalse(rules.isEmpty(), "no tax rules");
         for (TaxRule rule : rules) {
+            Fakes.livesIn("shop.tax", rule);
             int charged = 0;
             for (OrderGenerator.Dated dated : OrderGenerator.validOrders(56, 2000, STATES)) {
                 Optional<Charge> charge;

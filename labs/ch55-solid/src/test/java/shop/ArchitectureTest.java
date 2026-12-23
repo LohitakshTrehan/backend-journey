@@ -79,6 +79,9 @@ class ArchitectureTest {
     @Test
     void thePackagesHaveNoCycles() {
         slices().matching("shop.(*)..").should().beFreeOfCycles().check(SHOP);
+        // The slices leave out the root package, so a cycle through Shop needs its own rule.
+        noClasses().that().resideOutsideOfPackage("shop").should().dependOnClassesThat().belongToAnyOf(Shop.class)
+            .check(SHOP);
     }
 
     @Test
