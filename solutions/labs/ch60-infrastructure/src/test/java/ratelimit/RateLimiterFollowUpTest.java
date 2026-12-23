@@ -74,6 +74,22 @@ class RateLimiterFollowUpTest {
         assertTrue(window3.tryAcquire("ben"), "at 10 s the request at 0 s has left the window, and the one at 5 s hasn't");
         assertFalse(window3.tryAcquire("ben"));
 
+        // allOf's check can empty a window without adding to it. A request made after that with the
+        // clock behind still counts from the latest time seen, not from the clock's reading.
+        RateLimiter behind = RateLimiters.slidingWindow(1, Duration.ofSeconds(10), clock);
+        RateLimiter hourly = RateLimiters.slidingWindow(1, Duration.ofHours(1), clock);
+        assertTrue(behind.tryAcquire("cy"));
+        assertTrue(hourly.tryAcquire("cy"));
+        clock.advance(Duration.ofSeconds(20));
+        Instant latest = clock.instant();
+        assertFalse(RateLimiters.allOf(behind, hourly).tryAcquire("cy"), "the hourly window refuses; behind was checked first and is empty");
+        clock.advance(Duration.ofHours(-1));
+        assertTrue(behind.tryAcquire("cy"), "behind is empty, so a request with the clock an hour behind goes");
+        clock.set(latest.plusSeconds(1));
+        assertFalse(behind.tryAcquire("cy"), "the request made with the clock behind counts from the latest time seen, so it holds behind until 10 s past it");
+        clock.set(latest.plusSeconds(10));
+        assertTrue(behind.tryAcquire("cy"));
+
         // A refusal while another thread uses one of the limiters. The window's clock holds thread A
         // on its first read; the bucket's doesn't. Whatever allOf does at that moment, the bucket must
         // end as it would have been without A's request.
@@ -188,7 +204,7 @@ class RateLimiterFollowUpTest {
     }
 
     @Test
-    void allOfNestsAndRefusesLimitersItCantUndo() {
+    void allOfNestsAndRefusesLimitersItDoesntKnow() {
         RateLimiter inner = RateLimiters.allOf(RateLimiters.tokenBucket(5, 1, clock));
         RateLimiter outer = RateLimiters.allOf(inner, RateLimiters.slidingWindow(3, Duration.ofMinutes(1), clock));
         assertEquals(3, grants(outer, "ana", 10));

@@ -11,7 +11,8 @@ Open this only when your 90 minutes on pub-sub are up.
  * "orders.eu.created"; "orders.#" matches all three; "#" matches every topic. A subscriber gets
  * each matching message once. Messages published to one topic reach all its subscribers,
  * wildcard or not, in one order, and messages one thread publishes reach a wildcard subscriber
- * in the order published, whatever their topics. A "*" or "#" inside a part ("ord*"), or a "#"
+ * in the order published, whatever their topics. Parts compare exactly, as topics do:
+ * "orders.*" doesn't match "Orders.created". A "*" or "#" inside a part ("ord*"), or a "#"
  * before the last part, throws IllegalArgumentException; publish still takes only a plain topic.
  */
 public Subscription subscribe(String topicOrPattern, Consumer<String> handler)

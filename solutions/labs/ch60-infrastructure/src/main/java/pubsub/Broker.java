@@ -27,12 +27,14 @@ import java.util.regex.Pattern;
  *       topic gets them in the same order, even when many threads publish at once;</li>
  *   <li>a handler that is slow, or never returns, delays no other subscriber, as long as the
  *       executor has a thread free;</li>
- *   <li>a handler that throws still gets the messages after.</li>
+ *   <li>a handler that throws an exception still gets the messages after, and the exception stops
+ *       at the broker: the executor never sees it.</li>
  * </ul>
  *
  * <p><b>Cancelling.</b> Once {@link Subscription#cancel} is called, no new call to the handler
  * starts, and cancel returns only when a call in progress has ended. Called from inside the handler,
- * cancel returns at once, and that call is the last. Cancelling twice does nothing.
+ * cancel returns at once, and that call is the last. Cancelling twice does nothing. Once cancel and
+ * any call in progress have ended, the broker holds no reference to the handler.
  *
  * <p><b>An executor that refuses.</b> If the executor throws when given a task (a
  * RejectedExecutionException, say), publish still hands the message to every subscriber, then
@@ -65,7 +67,8 @@ public final class Broker {
     //   "orders.eu.created"; "orders.#" matches all three; "#" matches every topic. A subscriber gets
     //   each matching message once. Messages published to one topic reach all its subscribers,
     //   wildcard or not, in one order, and messages one thread publishes reach a wildcard subscriber
-    //   in the order published, whatever their topics. A "*" or "#" inside a part ("ord*"), or a "#"
+    //   in the order published, whatever their topics. Parts compare exactly, as topics do:
+    //   "orders.*" doesn't match "Orders.created". A "*" or "#" inside a part ("ord*"), or a "#"
     //   before the last part, throws IllegalArgumentException; publish still takes only a plain topic.
     // learner: end
 
