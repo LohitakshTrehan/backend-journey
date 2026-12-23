@@ -1,7 +1,7 @@
 """List sentences in book/ longer than a word limit.
 
 Usage:
-    python3 tools/sentence_lengths.py [LIMIT]    # default 50, the soft ceiling in CLAUDE.md
+    python3 tools/sentence_lengths.py [LIMIT]    # default 50, the soft ceiling in AGENTS.md
 
 Skips ERRATA.md, fenced code, HTML tags, image links and table rows, and keeps
 link text. Prints "<words> <file>: <start of sentence>" for each long sentence.

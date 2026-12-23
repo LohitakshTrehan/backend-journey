@@ -4,9 +4,9 @@ Written 2026-12-22, with `prompts/batch-12.md`, when the owner approved Part VII
 
 ## The job
 
-Write batch 13 of *From the Browser Down* completely: Chapters 58 to 60, the three machine-coding chapters that end Part VII (low-level design in detail, optional) and the book. "Completely" means, for each chapter, the doc tab, the lab (starter, tests and follow-up tests), the reference solution on `reference-solutions`, the export to `book/`, ERRATA and `CLAUDE.md`. Commit and push each chapter once it is finished. Then run the batch's reviews and fix what they find. The book is then fully written: propose Part VII's audit, as Part VI had on 2026-12-22, and wait.
+Write batch 13 of *From the Browser Down* completely: Chapters 58 to 60, the three machine-coding chapters that end Part VII (low-level design in detail, optional) and the book. "Completely" means, for each chapter, the doc tab, the lab (starter, tests and follow-up tests), the reference solution on `reference-solutions`, the export to `book/`, ERRATA and `AGENTS.md`. Commit and push each chapter once it is finished. Then run the batch's reviews and fix what they find. The book is then fully written: propose Part VII's audit, as Part VI had on 2026-12-22, and wait.
 
-Read `CLAUDE.md` first: "Part VII's plan" (2026-12-22) and whatever batch 12 recorded (its decisions, the Java tooling, `tools/stub_java.py` and `tools/mutate_java.py`, the ARM workflow and what it could and couldn't do from the sandbox). Read batch 12's ERRATA rows: they list what its reviewers found. Every standing rule in `prompts/batch-12.md` applies here unchanged; read that prompt's "Standing rules", "ARM rigor", "Lessons from Part VI's audit" and "Verifying in the sandbox" before starting.
+Read `AGENTS.md` first: "Part VII's plan" (2026-12-22) and whatever batch 12 recorded (its decisions, the Java tooling, `tools/stub_java.py` and `tools/mutate_java.py`, the ARM workflow and what it could and couldn't do from the sandbox). Read batch 12's ERRATA rows: they list what its reviewers found. Every standing rule in `prompts/batch-12.md` applies here unchanged; read that prompt's "Standing rules", "ARM rigor", "Lessons from Part VI's audit" and "Verifying in the sandbox" before starting.
 
 ## What is decided
 
@@ -41,7 +41,7 @@ Recommend one in plain words, with the reason, and wait:
 
 ## Order of work
 
-1. Read `CLAUDE.md`, `prompts/batch-12.md`, Chapters 55 to 57 as batch 12 wrote them (their promises about 58 to 60), and Chapters 27, 33 and 34 (echoed in 59 and 60).
+1. Read `AGENTS.md`, `prompts/batch-12.md`, Chapters 55 to 57 as batch 12 wrote them (their promises about 58 to 60), and Chapters 27, 33 and 34 (echoed in 59 and 60).
 2. Bring the choices above to the owner. Check the readings exist.
 3. For each chapter, in order: each problem's spec, facade, tests and follow-up tests; the reference design and its build; the writer can't time the 90 minutes as a learner would, so check that the spec and facade fit them by comparing their size with AlgoMaster's and Jordan has no life's versions of the same problem; the starter fails, each step passes what it should, the reference passes the core and follow-up tests, also in random order; your own mutants; the ARM runs; then the draft, the doc tab, the export, the checks, commit and push.
 4. Every index.

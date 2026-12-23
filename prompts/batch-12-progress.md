@@ -4,7 +4,7 @@ The session writing batch 12 (`prompts/batch-12.md`) keeps this file current, so
 
 ## How to resume
 
-1. Read `CLAUDE.md`, `prompts/batch-12.md` and this file.
+1. Read `AGENTS.md` (`CLAUDE.md` imports it), `prompts/batch-12.md` and this file.
 2. The `reference-solutions` worktree: `git fetch origin reference-solutions && git worktree add <scratchpad>/refsol reference-solutions`. Batch 12's references go in `solutions/labs/ch55-solid/`, `ch56-patterns/` and `ch57-concurrency/`.
 3. Java: JDK 21.0.13 and Maven 3.9.11 (`/opt/maven`) are in the sandbox; Maven Central answers through the proxy, with 429s on quick bursts of metadata requests (sleep 2 to 3 seconds between them).
 
