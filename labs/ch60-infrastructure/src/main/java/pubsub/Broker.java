@@ -26,9 +26,9 @@ import java.util.function.Consumer;
  *       at the broker: the executor never sees it.</li>
  * </ul>
  *
- * <p><b>Cancelling.</b> Once {@link Subscription#cancel} is called, no new call to the handler
+ * <p><b>Canceling.</b> Once {@link Subscription#cancel} is called, no new call to the handler
  * starts, and cancel returns only when a call in progress has ended. Called from inside the handler,
- * cancel returns at once, and that call is the last. Cancelling twice does nothing. Once cancel and
+ * cancel returns at once, and that call is the last. Canceling twice does nothing. Once cancel and
  * any call in progress have ended, the broker holds no reference to the handler.
  *
  * <p><b>An executor that refuses.</b> If the executor throws when given a task (a

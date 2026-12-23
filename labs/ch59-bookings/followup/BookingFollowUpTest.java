@@ -36,6 +36,8 @@ class BookingFollowUpTest {
                 () -> system.holdTogether("matinee", "fay", 1));
         assertEquals(List.of(), full.seats());
         assertEquals(clock.now.plus(Duration.ofMinutes(10)), last.expiresAt());
+        system.addShow("encore", 1, 1);
+        assertEquals("H6", system.hold("encore", "fay", List.of("A1")).id(), "a group with no room uses no hold id");
     }
 
     @Test

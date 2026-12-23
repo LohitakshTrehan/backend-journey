@@ -7,7 +7,8 @@ import java.time.InstantSource;
  * Makes rate limiters. Each keeps a separate allowance per key (a user, an IP address), and each is
  * safe from many threads at once: however calls interleave, it never lets more requests through
  * than its rule allows. A null key throws {@link IllegalArgumentException}, as does any bad
- * argument here. Both read time from {@code clock}, and a clock that steps back counts as no time.
+ * argument here. Both read time from {@code clock}, and a clock that steps back counts as no time:
+ * time counts again only once the clock passes the latest time the limiter has seen.
  */
 public final class RateLimiters {
     private RateLimiters() {

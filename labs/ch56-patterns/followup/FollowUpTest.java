@@ -21,7 +21,8 @@ import notifications.Urgency;
  * Step 5, the interviewer's follow-up: "Users get the same alert twice when a job reruns. And
  * one customer wants every alert posted to their webhook." Add both as new classes in this
  * package, without editing any class you wrote before: the builder's wrap() and channel() are
- * the only ways in.
+ * the only ways in. A duplicate is a message whose id was sent within the window; an id is
+ * forgotten once its window has passed, so memory doesn't grow with every message ever sent.
  */
 class FollowUpTest {
 
@@ -40,6 +41,10 @@ class FollowUpTest {
         clock.advance(Duration.ofMinutes(1));
         assertEquals(new Result.Sent("email", "gw-2"), notifier.send(message));
         assertEquals(Result.Sent.class, notifier.send(Fakes.message("job-43:ada", Fakes.ada(), Urgency.NORMAL)).getClass());
+        // A duplicate is the same id, not the same words.
+        assertEquals(Result.Sent.class, notifier.send(new Message("job-47:ada", Fakes.ada(), "Done", "Your job finished.", Urgency.NORMAL)).getClass());
+        assertEquals(Result.Sent.class, notifier.send(new Message("job-48:ada", Fakes.ada(), "Done", "Your job finished.", Urgency.NORMAL)).getClass(),
+            "two messages with different ids are not duplicates, however alike they read");
     }
 
     @Test
@@ -87,6 +92,28 @@ class FollowUpTest {
         assertEquals(Result.Sent.class, notifier.send(message).getClass());
         clock.advance(Duration.ofHours(1));
         assertEquals(new Result.Dropped("duplicate"), notifier.send(message));
+
+        // An id past its window is forgotten, so the map doesn't keep every message ever sent.
+        Deduplicating dedup = new Deduplicating(m -> new Result.Sent("test", "t-1"), Duration.ofHours(24), clock);
+        java.lang.ref.WeakReference<String> old = sentOnce(dedup);
+        clock.advance(Duration.ofHours(25));
+        dedup.send(Fakes.message("job-new:ada", Fakes.ada(), Urgency.NORMAL));
+        for (int i = 0; i < 50 && old.get() != null; i++) {
+            System.gc();
+            try {
+                Thread.sleep(20);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        org.junit.jupiter.api.Assertions.assertNull(old.get(), "an id a day past its window is still held: drop ids once their window has passed");
+    }
+
+    /** Sends a message whose id nothing else refers to, and keeps a weak reference to that id. */
+    private static java.lang.ref.WeakReference<String> sentOnce(Deduplicating dedup) {
+        String id = new String("job-old:ada");
+        dedup.send(Fakes.message(id, Fakes.ada(), Urgency.NORMAL));
+        return new java.lang.ref.WeakReference<>(id);
     }
 
     @Test

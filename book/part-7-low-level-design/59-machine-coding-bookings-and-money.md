@@ -10,7 +10,7 @@ Two of the three echo earlier chapters. Chapter 33 sold seats to a thousand conc
 
 ## Policies: where the rules go
 
-A parking lot looks like a data-structure problem: levels, spots, vehicles. Its interview is really about where the rules go. Which spot does a car get? What does an hour cost? Which spots may a truck use? Each rule changes on its own schedule, so each belongs behind its own interface:
+A parking lot looks like a data-structure problem: levels, spots, vehicles. Its interview is really about where the rules go. Which spot does a car get? What does an hour cost? Which spots may a truck use? Each rule changes on its own schedule, so each belongs behind its own interface. The names below are the reference's; the starter has none, so yours are your own:
 
 | Rule | Interface | The lab's first version | A change that swaps or wraps it |
 | --- | --- | --- | --- |
@@ -38,13 +38,13 @@ That's **check-then-act**: the check and the act must happen as one step, or ano
 | One for everything | `synchronized` on every method of the facade | Simple, obviously correct | Every buyer of every show waits in one line |
 | One per show | A `ReentrantLock` in each show; a hold takes its show's lock | Buyers of different shows never wait for each other | Buyers of one popular show still queue |
 | One per seat | A lock per seat, all taken before a multi-seat hold | Only buyers of the same seats wait | Two buyers taking A1, A2 and A2, A1 deadlock, unless every buyer takes them in one order (Chapter 57's lock ordering) |
-| No lock | A `ConcurrentHashMap` of seats, each claimed with `compute`, which can also replace an expired hold | No waiting | Fine for one seat; a hold of several seats needs all or none, and undoing half a hold races too |
+| No lock of your own | A `ConcurrentHashMap` of seats, each claimed with `compute`, which can also replace an expired hold | No lock to write or order; `compute` briefly locks only the seat's bin | Fine for one seat; a hold of several seats needs all or none, and undoing half a hold races too |
 
 The lab's reference takes one lock per show: an interviewer asking "now make it scale" gets a clear answer, and a multi-seat hold stays all or nothing without lock ordering. The other rows are fine answers too, each with its cost named.
 
 **Holds that expire.** Chapter 33 ran a sweeper that freed expired holds. In one process, a lazy rule is simpler: a hold stores when it expires, and every check compares that with the clock. No thread, no schedule, and nothing to stop at shutdown. Holds live in memory only; surviving a restart was Chapter 33's job, with Postgres.
 
-**Testing it.** A test that starts 32 threads and checks that no seat was sold twice catches most locking bugs, most of the time. It can't catch a bug that only shows on another machine's memory model, or a read that happened to see the right value. So the booking tests add Chapter 57's race check, extended: your classes are rewritten as they load so that a vector-clock tracker sees every field access, every array element, every call on a `java.util` collection or on one of its views, and every lock. A collection, array or field that one thread writes and another reads or writes, with nothing ordering them, fails the test every run, whatever this machine happened to show. The test names the field and the two methods.
+**Testing it.** A test that starts 32 threads and checks that no seat was sold twice catches most locking bugs, most of the time. It can't catch a bug that only shows on another machine's memory model, or a read that happened to see the right value. So the booking tests add Chapter 57's race check: your classes are rewritten as they load so that a vector-clock tracker sees every field access, every array element, every call on a `java.util` collection or on one of its views, and every lock. A collection, array or field that one thread writes and another reads or writes, with nothing ordering them, fails the test every run, whatever this machine happened to show. The test names the field and the two methods.
 
 ## Money that adds up
 
@@ -53,7 +53,7 @@ Splitwise is a ledger, as Chapter 34's was, with one new problem: dividing. $10 
 | Split | The rule | Example |
 | --- | --- | --- |
 | Equally | Each gets the total divided by the number of people, rounded down; the leftover cents go one each to the first listed | 1,000 cents among three: 334, 333, 333 |
-| By percent | Each gets its exact share rounded down; the cents left go one each to the shares that lost the most in rounding | 999 cents at 10%, 20% and 70%: 99.9, 199.8 and 699.3 round down to 99, 199 and 699, and the 2 cents left go to the two that lost the most, 0.9 and 0.8: 100, 200, 699 |
+| By percent | Each gets its exact share rounded down; the cents left go one each to the shares that lost the most in rounding | 999 cents at 70%, 20% and 10%: 699.3, 199.8 and 99.9 round down to 699, 199 and 99, and the 2 cents left go to the two that lost the most, 0.9 and 0.8, not to the first listed: 699, 200, 100 |
 
 The second rule is the **largest remainder method**, used to give seats to parties in proportional elections. Both rules make the shares add up to the total exactly, and both are deterministic: the same expense gives the same shares everywhere.
 
@@ -100,7 +100,7 @@ git switch -c ch59
 
 ### Step 1: the parking lot (90 minutes)
 
-The spec, the facade you start from:
+Start the timer. The spec, the facade you start from:
 
 ```java
 package parking;
@@ -119,10 +119,11 @@ import java.time.InstantSource;
  * among those, the lowest level, then the lowest spot number.
  *
  * <p><b>Tickets.</b> {@link #park} returns a ticket numbered T1, T2 and so on, in the order issued,
- * with the level, the spot and the time from the clock. A plate already parked, or a vehicle with
- * no free spot it fits, is refused with {@link IllegalStateException}, and nothing changes: a
- * refusal uses no ticket number. {@link #exit} takes a ticket's number, frees its spot and returns
- * the fee; a number that isn't a parked vehicle's ticket throws {@link IllegalArgumentException}.
+ * with the level, the spot and the time from the clock. Plates are compared exactly, letter case
+ * included. A plate already parked, or a vehicle with no free spot it fits, is refused with
+ * {@link IllegalStateException}, and nothing changes: a refusal uses no ticket number.
+ * {@link #exit} takes a ticket's number, frees its spot and returns the fee; a number that isn't a
+ * parked vehicle's ticket throws {@link IllegalArgumentException}.
  *
  * <p><b>Fees</b>, in cents, for the time from the ticket's time to the exit. A stay of 15 minutes or
  * less is free. Otherwise each full day of 24 hours costs the vehicle's daily cap, and the rest
@@ -189,7 +190,7 @@ public record Ticket(String id, String plate, VehicleType type, int level, int s
 }
 ```
 
-Run its tests with `mvn test -Dtest='parking/*'`. A fair pace: by minute 30, spots chosen by the rule; by minute 60, tickets and exits; by minute 90, fees and `randomTrafficKeepsEveryRule`, which parks and frees vehicles in 100 random lots and checks every choice against its own reading of the rule. When all 10 pass, 10 of the 30 tests pass.
+Run its tests with `mvn test -Dtest='parking/*'`. A fair pace: by minute 30, spots chosen by the rule; by minute 60, tickets and exits; by minute 90, fees and `randomTrafficKeepsEveryRule`, which parks and frees vehicles in 100 random lots and checks every choice against its own reading of the rule. When all 10 pass, 10 of the 31 tests pass.
 
 <details><summary>Hint 1: the clock</summary>
 
@@ -213,7 +214,7 @@ git commit -m "parking core"
 cat followup/parking.md
 ```
 
-When `ParkingFollowUpTest` passes, 14 of the 35 tests pass. Run `git add -A`, then `git diff --stat HEAD`, and note what the twist touched.
+When `ParkingFollowUpTest` passes, 14 of the 35 tests pass. Run `git add -A`, then `git diff --stat HEAD`, note what the twist touched, and score the rubric for the parking lot.
 
 ### Step 3: movie booking (90 minutes)
 
@@ -240,21 +241,25 @@ import java.util.Map;
  * throws {@link SeatsUnavailableException} naming those seats in the order asked, and holds nothing.
  * A hold's id is H1, H2 and so on, in the order the holds are made; a refused hold uses no id. It
  * expires {@code holdFor} after it was made, by the clock: from that moment, its seats are free
- * again. A clock that steps back counts as no time: a hold that has expired stays expired.
+ * again. The system keeps the latest time it has read from the clock, for all its shows, and a
+ * clock that steps back counts as no time: once any call has seen a time, every later call works
+ * from that time or a later one, so a hold that has expired stays expired, everywhere.
  *
  * <p><b>Confirming.</b> {@link #confirm} turns a hold into a booking with the hold's id, and books
  * its seats for good. It's safe to repeat: confirming a confirmed hold returns the same booking.
  * Confirming at or after the hold's expiry throws {@link HoldExpiredException}, and confirming a
- * released hold throws {@link IllegalStateException}.
+ * released hold throws {@link IllegalStateException}, before or after its expiry.
  *
  * <p><b>Releasing.</b> {@link #release} frees a hold's seats at once. Releasing a released or
- * expired hold does nothing; releasing a confirmed hold throws IllegalStateException.
+ * expired hold does nothing; releasing a confirmed hold throws IllegalStateException, before or after
+ * its hold's expiry.
  *
  * <p><b>Never two at once.</b> However the calls from different threads interleave, no seat is
  * ever in two holds that haven't expired, booked twice, or both held and booked.
  *
  * <p>An unknown show, seat or hold id, a show added twice, an empty list of seats, the same seat
- * twice, or any other bad argument throws {@link IllegalArgumentException}.
+ * twice, or any other bad argument throws {@link IllegalArgumentException}, checked before whether
+ * the seats are free: a list with an unknown seat is refused that way even if another is taken.
  */
 public final class BookingSystem {
     // Step 3: add your own fields here.
@@ -284,7 +289,7 @@ public final class BookingSystem {
         throw new UnsupportedOperationException("release: not written yet (Step 3)");
     }
 
-    /** Every seat of the show, row by row, with what it is now. */
+    /** Every seat of the show, row by row, with what it is now; a map already returned never changes. */
     public Map<String, SeatState> seats(String show) {
         throw new UnsupportedOperationException("seats: not written yet (Step 3)");
     }
@@ -364,7 +369,7 @@ public class HoldExpiredException extends RuntimeException {
 
 Run its tests with `mvn test -Dtest='booking/*'`. Get the rules right on one thread first: by minute 45, every test but the two with many threads and the four in `BookingRaceTest`. Then make it safe: `manyBuyersAtOnceNeverShareASeat` runs 32 buyers on two shows, five times over, and checks no seat was held or booked twice; `buyersAskingForTheSameSeatsInOppositeOrdersDontDeadlock` sends 40 buyers at three seats in opposite orders. `BookingRaceTest` holds on one thread and reads on another, and fails with the field and the two methods if nothing orders them. When all 13 pass, 27 of the 35 tests pass.
 
-`BookingRaceTest` uses `Race.java`, `RaceInstrument.java` and `Rewritten.java` beside it: Chapter 57's race check, which now also counts each array element, and each call on a `java.util` collection or one of its views, as a read or a write. Whether a collection orders itself goes by the object, not by the type the code declares: a `ConcurrentHashMap` in a `Map` field still counts as one. They're complete; you don't edit them.
+`BookingRaceTest` uses `Race.java`, `RaceInstrument.java` and `Rewritten.java` beside it: Chapter 57's race check, which counts each array element, and each call on a `java.util` collection or one of its views, as a read or a write. Whether a collection orders itself goes by the object, not by the type the code declares: a `ConcurrentHashMap` in a `Map` field still counts as one. They're complete; you don't edit them.
 
 <details><summary>Hint 1: one lock, held for the whole check and act</summary>
 
@@ -380,13 +385,13 @@ It sees your fields, your arrays, and your calls on `HashMap`, `ArrayList` and f
 
 <details><summary>Hint 3: expiry</summary>
 
-Store the expiry in the hold, and compare it with the clock wherever a seat's state matters: when holding, confirming, releasing and listing. "At or after" the expiry is expired: `!now.isBefore(expiresAt)`.
+Store the expiry in the hold, and compare it with one time, the latest the system has read, wherever a seat's state matters: when holding, confirming, releasing and listing, and as the start of a new hold. Keep that time in the `BookingSystem`, an `AtomicReference<Instant>` moved forward with `accumulateAndGet`, and read it under the show's lock, so each call in a show works from a time no earlier than the one before. "At or after" the expiry is expired: `!now.isBefore(expiresAt)`.
 
 </details>
 
 ### Step 4: movie booking's follow-up (30 minutes)
 
-Commit, then open `followup/booking.md`. Its test includes a race check of its own. When it passes, 32 of the 40 tests pass.
+Commit, then open `followup/booking.md`. Its test includes a race check of its own. When it passes, 32 of the 40 tests pass. Run `git add -A` and `git diff --stat HEAD`, note what the twist touched, and score the rubric for movie booking.
 
 ### Step 5: Splitwise (90 minutes)
 
@@ -423,7 +428,8 @@ import java.util.List;
  * (paying more than that leaves the other one owing the rest back).
  *
  * <p>An unknown user, a user added twice, a user listed twice in one expense, no sharers, a total
- * or a payment of 0 cents or less, a zero or negative share, shares that don't add up, settling
+ * or a payment of 0 cents or less, an exact or percent share given as 0 or less (an equal split
+ * may still give someone 0 cents, as 2 cents among three does), shares that don't add up, settling
  * with yourself, an expense or payment that would take a balance or a debt past what a
  * {@code long} holds, or any other bad argument throws {@link IllegalArgumentException}, and
  * changes nothing.
@@ -502,7 +508,7 @@ Keep one signed number per pair, keyed with the two names in sorted order: posit
 
 ### Step 6: Splitwise's follow-up (30 minutes)
 
-Commit, then open `followup/splitwise.md`. When its test passes, all 45 tests pass. Run `git add -A` and `git diff --stat HEAD` once more, answer the spec's question, and score the rubric for all three builds.
+Commit, then open `followup/splitwise.md`. When its test passes, all 45 tests pass. Run `git add -A` and `git diff --stat HEAD` once more, answer the spec's question, and score the rubric for Splitwise.
 
 ## After the timer: one good design each
 
@@ -518,7 +524,7 @@ The follow-up added one file and touched six, by one to three lines each. The ne
 
 ![A hold stays HELD until it's confirmed, released or out of time](../images/ch59-booking-hold.png)
 
-`BookingSystem` checks arguments and finds things: shows in a `ConcurrentHashMap` by name, holds in another by id, and ids from an `AtomicLong`. Each `Show` owns its seats and one `ReentrantLock`, and does every check and every change under it. A `Claim` is a hold plus its state, HELD, CONFIRMED or RELEASED, and changes only under its show's lock. Expiry is no state at all: a HELD claim whose time has passed counts as free, read from the clock each time. Each show keeps the latest time it has read, under its lock, and uses that when the clock steps back, so a hold that has expired stays expired.
+`BookingSystem` checks arguments and finds things: shows in a `ConcurrentHashMap` by name, holds in another by id, and ids from an `AtomicLong`. Each `Show` owns its seats and one `ReentrantLock`, and does every check and every change under it. A `Claim` is a hold plus its state, HELD, CONFIRMED or RELEASED, and changes only under its show's lock. Expiry is no state at all: a HELD claim whose time has passed counts as free, read from the clock each time. The system keeps the latest time it has read, in an `AtomicReference`, and each show reads it under its own lock, so a clock that steps back counts as no time anywhere: a hold that has expired stays expired, in every show and every method.
 
 The follow-up added 28 lines to two files and changed none: `Show.holdTogether` scans its rows for a free run under the lock, then calls its own `hold` with those seats. `ReentrantLock` lets the thread that holds it take it again, so the hold's check runs once more under the same lock and can't disagree with the scan.
 
@@ -533,7 +539,7 @@ The follow-up added 28 lines to two files and changed none: `Show.holdTogether` 
 Do each on a copy, or revert after. The counts are with all three follow-ups in, all 45 tests.
 
 1. **The seat map under another lock.** Give your show a second lock and take it, instead of the show's own lock, in the method that lists the seats. Three tests fail, every run, all of them race checks, such as `HashMap contents: written in Show.hold by buyer, and read in Show.stateOf by the test, with nothing ordering them` (names from the reference; yours name your own classes). The answer was right on this machine; the memory model didn't promise it.
-2. **Check, then act.** In a hold, release the lock after checking the seats and take it again before claiming them. In 21 of 22 runs here, one or two tests failed, such as `manyBuyersAtOnceNeverShareASeat`: `seed 1: encore/A4 booked twice`. Only the timing exposes it: add a `Thread.yield()` between the unlock and the lock, and it failed in each of five runs here. The race check can't see it, since every access is under the lock.
+2. **Check, then act.** In a hold, release the lock after checking the seats, call `Thread.yield()`, and take the lock again before claiming them. Two tests failed in each of eight runs here: `manyBuyersAtOnceNeverShareASeat`, such as `seed 1: premiere/F9 booked twice`, and `buyersAskingForTheSameSeatsInOppositeOrdersDontDeadlock`, with `round 0: exactly one buyer gets the three seats ==> expected: <1> but was: <2>`. Without the yield it shows less often, in 4 of 8 runs here: only the timing exposes it. The race check can't see it, since every access is under the lock.
 3. **Hours rounded down.** Compute the hours of a stay as `rest / hour`. Two tests fail; `feesFollowTheRates` shows `then the whole stay counts ==> expected: <250> but was: <0>`: 15 minutes and a second paid nothing.
 4. **The leftover cents to the last listed.** Give the extra cents of an equal split to the last sharers instead of the first. Two tests fail; `anEqualSplitGivesTheLeftoverCentsToTheFirstListed` shows `expected: <{ana=666, ben=-333, cal=-333}> but was: <{ana=667, ben=-333, cal=-334}>`.
 

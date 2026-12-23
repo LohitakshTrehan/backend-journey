@@ -81,16 +81,22 @@ class BookingTest {
         assertThrows(IllegalArgumentException.class, () -> system.confirm("H1"));
         assertThrows(IllegalArgumentException.class, () -> system.release("H1"));
         assertThrows(IllegalArgumentException.class, () -> system.seats("late"));
+        system.addShow("largest", 26, 99);
+        List<String> largest = new ArrayList<>(system.seats("largest").keySet());
+        assertEquals(26 * 99, largest.size(), "26 rows of 99 seats is the largest show");
+        assertEquals("Z99", largest.get(largest.size() - 1));
         assertEquals("H1", system.hold("matinee", "alice", List.of("C10")).id(), "refusals use no hold id");
     }
 
     @Test
     void aHoldThenAConfirmBooksTheSeats() {
         system.addShow("matinee", 2, 4);
+        Map<String, SeatState> before = system.seats("matinee");
         Hold hold = system.hold("matinee", "alice", List.of("A2", "A3"));
         assertEquals(new Hold("H1", "matinee", "alice", List.of("A2", "A3"), clock.now.plus(Duration.ofMinutes(10))), hold);
         assertEquals(Map.of("A1", SeatState.FREE, "A2", SeatState.HELD, "A3", SeatState.HELD),
                 only(system.seats("matinee"), "A1", "A2", "A3"));
+        assertEquals(SeatState.FREE, before.get("A2"), "a seat map already returned doesn't change, even after another call");
         clock.advance(Duration.ofMinutes(9));
         assertEquals(new Booking("H1", "matinee", "alice", List.of("A2", "A3")), system.confirm("H1"));
         assertEquals(Map.of("A2", SeatState.BOOKED, "A3", SeatState.BOOKED), only(system.seats("matinee"), "A2", "A3"));
@@ -103,6 +109,8 @@ class BookingTest {
         SeatsUnavailableException e = assertThrows(SeatsUnavailableException.class,
                 () -> system.hold("matinee", "bob", List.of("A3", "A2", "A1")));
         assertEquals(List.of("A2", "A1"), e.seats(), "the taken seats, in the order asked");
+        assertThrows(IllegalArgumentException.class, () -> system.hold("matinee", "bob", List.of("A1", "Z9")),
+                "an unknown seat is a bad argument, checked before whether the others are free");
         assertEquals(SeatState.FREE, system.seats("matinee").get("A3"), "nothing held");
         assertThrows(SeatsUnavailableException.class, () -> system.hold("matinee", "alice", List.of("A2")),
                 "the same user can't hold a seat twice either");
@@ -132,6 +140,26 @@ class BookingTest {
                 "a clock that steps back counts as no time: alice's hold stays expired, and her seat stays bob's");
         assertEquals(SeatState.HELD, system.seats("matinee").get("A1"));
         assertEquals("H2", system.confirm(bobs.id()).id());
+
+        // The system keeps the latest time it has read, across its shows: once any call has seen a
+        // time, a clock that steps back changes nothing, whichever method reads it next.
+        TestClock clock2 = new TestClock();
+        BookingSystem two = new BookingSystem(clock2, Duration.ofMinutes(10));
+        two.addShow("a", 1, 3);
+        two.addShow("b", 1, 1);
+        Hold first = two.hold("a", "alice", List.of("A1"));
+        Hold second = two.hold("a", "alice", List.of("A2"));
+        clock2.advance(Duration.ofMinutes(11));
+        two.seats("b"); // the system reads 11 minutes in, through another show
+        Instant seen = clock2.now;
+        clock2.advance(Duration.ofMinutes(-6)); // the clock now says 5 minutes in
+        assertEquals(SeatState.FREE, two.seats("a").get("A1"), "the seat map: alice's holds expired at 10 minutes, and 11 were seen");
+        assertThrows(HoldExpiredException.class, () -> two.confirm(first.id()), "confirming: expired, though this show saw no time past 0");
+        two.release(second.id());
+        assertThrows(HoldExpiredException.class, () -> two.confirm(second.id()),
+                "releasing an expired hold did nothing: the hold is expired, not released");
+        Hold bob = two.hold("a", "bob", List.of("A1"));
+        assertEquals(seen.plus(Duration.ofMinutes(10)), bob.expiresAt(), "a new hold lasts 10 minutes from the latest time seen");
     }
 
     @Test
@@ -156,6 +184,9 @@ class BookingTest {
         system.confirm(b.id());
         assertThrows(IllegalStateException.class, () -> system.release(b.id()), "booked");
         assertEquals(SeatState.BOOKED, system.seats("matinee").get("A1"));
+        clock.advance(Duration.ofMinutes(11));
+        assertThrows(IllegalStateException.class, () -> system.confirm(a.id()), "released stays released, even past its expiry");
+        assertThrows(IllegalStateException.class, () -> system.release(b.id()), "booked stays booked, even past its hold's expiry");
     }
 
     @Test
@@ -236,35 +267,41 @@ class BookingTest {
 
     @Test
     void buyersAskingForTheSameSeatsInOppositeOrdersDontDeadlock() throws Exception {
-        system.addShow("premiere", 1, 4);
-        AtomicInteger won = new AtomicInteger();
-        ConcurrentLinkedQueue<Throwable> errors = new ConcurrentLinkedQueue<>();
-        CountDownLatch start = new CountDownLatch(1);
-        List<Thread> buyers = new ArrayList<>();
-        for (int b = 0; b < 40; b++) {
-            List<String> seats = b % 2 == 0 ? List.of("A1", "A2", "A3") : List.of("A3", "A2", "A1");
-            Thread t = new Thread(() -> {
-                try {
-                    start.await();
-                    system.hold("premiere", "someone", seats);
-                    won.incrementAndGet();
-                } catch (SeatsUnavailableException taken) {
-                    // expected for all but one
-                } catch (Throwable e) {
-                    errors.add(e);
-                }
-            });
-            buyers.add(t);
-            t.start();
+        // Many short rounds: a deadlock needs two buyers to each take a first seat before either takes
+        // its second, so one round rarely shows it. Every round shares one deadline, inside the
+        // class's 30 seconds, so a deadlock fails here with its own message.
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        for (int round = 0; round < 300; round++) {
+            BookingSystem s = new BookingSystem(clock, Duration.ofMinutes(10));
+            s.addShow("premiere", 1, 4);
+            AtomicInteger won = new AtomicInteger();
+            ConcurrentLinkedQueue<Throwable> errors = new ConcurrentLinkedQueue<>();
+            java.util.concurrent.CyclicBarrier start = new java.util.concurrent.CyclicBarrier(4);
+            List<Thread> buyers = new ArrayList<>();
+            for (int b = 0; b < 4; b++) {
+                List<String> seats = b % 2 == 0 ? List.of("A1", "A2", "A3") : List.of("A3", "A2", "A1");
+                Thread t = new Thread(() -> {
+                    try {
+                        start.await(10, TimeUnit.SECONDS);
+                        s.hold("premiere", "someone", seats);
+                        won.incrementAndGet();
+                    } catch (SeatsUnavailableException taken) {
+                        // expected for all but one
+                    } catch (Throwable e) {
+                        errors.add(e);
+                    }
+                });
+                t.setDaemon(true); // a deadlocked buyer must not keep the test run alive
+                buyers.add(t);
+                t.start();
+            }
+            for (Thread t : buyers) {
+                t.join(Math.max(1, TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())));
+                assertFalse(t.isAlive(), "round " + round + ": a buyer is stuck: is it waiting for a lock another buyer holds?");
+            }
+            assertTrue(errors.isEmpty(), "round " + round + ": " + errors);
+            assertEquals(1, won.get(), "round " + round + ": exactly one buyer gets the three seats");
+            assertEquals(SeatState.FREE, s.seats("premiere").get("A4"));
         }
-        start.countDown();
-        for (Thread t : buyers) {
-            t.join(10_000);
-            assertFalse(t.isAlive(), "a buyer is stuck: is it waiting for a lock another buyer holds?");
-        }
-        assertTrue(errors.isEmpty(), errors.toString());
-        assertEquals(1, won.get(), "exactly one buyer gets the three seats");
-        assertEquals(SeatState.FREE, system.seats("premiere").get("A4"));
-        assertTrue(start.await(0, TimeUnit.SECONDS));
     }
 }

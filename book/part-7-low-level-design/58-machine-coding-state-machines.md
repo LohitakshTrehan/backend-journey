@@ -91,7 +91,7 @@ enum Turnstile {
 }
 ```
 
-**The State pattern.** Each state is a class, every method returns the next state, and a state can carry data, which an enum constant can't. Here a fare gate remembers how much has been paid:
+**The State pattern.** Each state is a class, every method returns the next state, and a state can carry data of its own, such as the money paid so far, which an enum constant, one instance shared by everyone, can't. Here a fare gate remembers how much has been paid:
 
 ```java
 sealed interface Fare permits Waiting, Paid {
@@ -166,7 +166,7 @@ An elevator controller answers two questions, and good designs keep them apart. 
 
 LOOK is what most real elevators do, and what the lab asks for. Its rule in one sentence: keep going while you have a reason to, and turn around when you don't. A car heading up stops for people who want to go up, and passes people who want to go down unless it's about to turn anyway.
 
-Dispatch needs a cost for each car, and the lab's is in floors. An idle car costs its distance to the call, and so does a car already heading the call's way with the call ahead. Any other car must finish its sweep first, so it costs the floors to the end of its sweep and back. That's an estimate, not a simulation, and that's fine: an interviewer wants a reasoned rule behind an interface, so a better rule can replace it.
+Dispatch needs a cost for each car, and the lab's is in floors. An idle car costs its distance to the call, and so does a car already heading the call's way with the call at its floor or further on that way. Any other car must finish its sweep first, so it costs the floors to the end of its sweep and back. That's an estimate, not a simulation, and that's fine: an interviewer wants a reasoned rule behind an interface, so a better rule can replace it.
 
 ### Making change: greedy isn't enough
 
@@ -337,7 +337,7 @@ Start the timer, then run only the elevator's tests while you work:
 mvn test -Dtest='elevator/*'
 ```
 
-Each test's name says what it checks. A fair pace: by minute 30, one car moves, opens and closes its doors on time (`aCarMovesOneFloorAStepAndHoldsItsDoorsOpenForOneStep`); by minute 60, it serves stops in LOOK order and turns for a DOWN call at the top; by minute 90, dispatch picks the right car and `randomTrafficIsServedAndKeepsEveryRule` passes. That last test runs 200 random buildings, and checks every rule at every step and every dispatch against the cost rule. Its message names the seed, the car, the step and the rule broken. When all 16 pass, `mvn test` shows 16 passing and 14 failing.
+Each test's name says what it checks. A fair pace: by minute 30, one car moves, opens and closes its doors on time (`aCarMovesOneFloorAStepAndHoldsItsDoorsOpenForOneStep`); by minute 60, it serves stops in LOOK order and turns for a DOWN call at the top; by minute 90, dispatch picks the right car and `randomTrafficIsServedAndKeepsEveryRule` passes. That last test runs 200 random buildings, sometimes with several requests in one step. At every step it checks where each car may move, turn, wait or open, and which stops it serves, and it checks every dispatch against the cost rule. Its message names the seed, the car, the step and the rule broken. When all 16 pass, `mvn test` shows 16 passing and 14 failing.
 
 <details><summary>Hint 1: one step, two halves</summary>
 
@@ -402,7 +402,7 @@ package vending;
  * <p><b>States.</b> In IDLE, {@link #select} chooses a product (SELECTED), {@link #insert} drops
  * the coin straight into the tray, and {@link #cancel} does nothing. In SELECTED, select chooses
  * another product, insert starts paying (PAYING, or a sale at once), and cancel goes back to IDLE.
- * In PAYING, select throws {@link IllegalStateException} whatever the code, insert adds to the
+ * In PAYING, select throws {@link IllegalStateException} for any code, insert adds to the
  * credit (and may make a sale), and cancel drops the held coins into the tray and goes back to
  * IDLE. In DISPENSING, select and cancel throw IllegalStateException and insert drops the coin into
  * the tray. In every state, {@link #take} empties the tray, and in DISPENSING it also goes back to
@@ -412,7 +412,8 @@ package vending;
  * {@link IllegalArgumentException}, and a sold-out one {@link IllegalStateException}; either leaves
  * the machine as it was. {@link #quantity} of a code it doesn't know throws
  * IllegalArgumentException too. Any other bad argument (null, blank, zero or negative, or a restock
- * whose name or price doesn't match) throws IllegalArgumentException and changes nothing.
+ * whose name or price doesn't match) throws IllegalArgumentException and changes nothing. A null or
+ * blank argument is refused that way first, in every state, before anything else is checked.
  */
 public final class VendingMachine {
     // Step 3: add your own fields here.
@@ -661,6 +662,12 @@ The rule "which floors a car serves" belongs to the car, and the dispatcher filt
 **2. Destination dispatch.** In tall office buildings, people type their floor at the lobby instead of pressing UP, and the system groups people going to nearby floors into one car. Design it: a new facade method, `requestTrip(from, to)`, that returns a car, and a rule that groups trips.
 
 Done when you have a class diagram, a written rule, and tests that show trips to floors 30 and 31 share a car while one to floor 2 doesn't.
+
+<details><summary>Answer</summary>
+
+One workable rule: give each car a set of destination floors for its next trip from the lobby. A new trip joins a car that hasn't left yet, has room, and already stops within two floors of the trip's floor; if none does, it goes to the car `LowestCost` would pick, which starts a new group. So 30 and 31 share a car with two stops, and floor 2 gets another car instead of adding a stop to that long ride. The facade returns the car because the rider must walk to it, so a trip's car never changes once given. The rule trades a little waiting at the lobby for fewer stops on every ride, which is why tall buildings use it.
+
+</details>
 
 **3. Exact change only.** Real machines light an "exact change only" sign when they might not be able to make change. Add `boolean exactChangeOnly()`: true when some product, paid with some coins, would leave change the machine can't make.
 

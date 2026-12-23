@@ -53,6 +53,7 @@ class ParkingTest {
     void badArgumentsAreRefused() {
         assertThrows(IllegalArgumentException.class, () -> new ParkingLot(clock));
         assertThrows(IllegalArgumentException.class, () -> new ParkingLot(clock, "MC", ""));
+        assertThrows(IllegalArgumentException.class, () -> new ParkingLot(clock, "MC", null), "a null level");
         assertThrows(IllegalArgumentException.class, () -> new ParkingLot(clock, "MCX"));
         assertThrows(IllegalArgumentException.class, () -> new ParkingLot(clock, "m"));
         assertThrows(IllegalArgumentException.class, () -> new ParkingLot(null, "MC"));
@@ -114,8 +115,9 @@ class ParkingTest {
         assertThrows(IllegalStateException.class, () -> lot.park("KA01", CAR));
         assertThrows(IllegalStateException.class, () -> lot.park("KA01", MOTORCYCLE));
         assertEquals(1, lot.freeSpots(SpotSize.COMPACT));
+        assertEquals("T2", lot.park("ka01", CAR).id(), "plates are compared exactly: ka01 isn't KA01");
         lot.exit(first.id());
-        assertEquals("T2", lot.park("KA01", CAR).id());
+        assertEquals("T3", lot.park("KA01", CAR).id());
     }
 
     @Test
@@ -137,6 +139,7 @@ class ParkingTest {
     void feesFollowTheRates() {
         assertEquals(0, stay(CAR, Duration.ofMinutes(15)), "15 minutes are free");
         assertEquals(250, stay(CAR, Duration.ofMinutes(15).plusSeconds(1)), "then the whole stay counts");
+        assertEquals(250, stay(CAR, Duration.ofMinutes(15).plusNanos(1)), "even a nanosecond past 15 minutes");
         assertEquals(250, stay(CAR, Duration.ofHours(1)));
         assertEquals(500, stay(CAR, Duration.ofHours(1).plusNanos(1)), "each started hour");
         assertEquals(2_000, stay(CAR, Duration.ofHours(8)));

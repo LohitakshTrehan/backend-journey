@@ -67,8 +67,12 @@ class VendingTest {
         assertThrows(IllegalArgumentException.class, () -> machine.stock(" ", "Mints", 50, 1));
         assertThrows(IllegalArgumentException.class, () -> machine.stock(null, "Mints", 50, 1));
         assertThrows(IllegalArgumentException.class, () -> machine.stock("D4", "", 50, 1));
+        assertThrows(IllegalArgumentException.class, () -> machine.stock("D4", "  ", 50, 1), "a blank name");
+        assertThrows(IllegalArgumentException.class, () -> machine.stock("A1", "chips", 65, 1), "a name in another case is another name");
         assertThrows(IllegalArgumentException.class, () -> machine.quantity("D4"), "D4 was never stocked");
         assertEquals(8, machine.quantity("A1"), "a refused restock changes nothing");
+        machine.stock("A1", new String("Chips"), 65, 1);
+        assertEquals(9, machine.quantity("A1"), "the same name in another String object matches: compare names with equals");
         machine.loadCoins(QUARTER, 4);
         machine.loadCoins(QUARTER, 2);
         assertEquals(counts(0, 6, 0, 0), coins(machine));
@@ -77,6 +81,7 @@ class VendingTest {
         assertEquals(counts(0, 6, 0, 0), coins(machine), "refused loads change nothing");
         assertThrows(IllegalArgumentException.class, () -> machine.loadCoins(null, 3));
         assertThrows(IllegalArgumentException.class, () -> machine.insert(null));
+        assertThrows(IllegalArgumentException.class, () -> machine.coins(null));
     }
 
     @Test
@@ -84,6 +89,9 @@ class VendingTest {
         VendingMachine machine = stocked();
         assertThrows(IllegalArgumentException.class, () -> machine.select("Z9"));
         assertThrows(IllegalArgumentException.class, () -> machine.select(null));
+        assertThrows(IllegalArgumentException.class, () -> machine.select(" A1 "), "a code is matched exactly, spaces included");
+        assertThrows(IllegalArgumentException.class, () -> machine.quantity(null));
+        assertThrows(IllegalArgumentException.class, () -> machine.quantity(" A1 "));
         assertEquals(State.IDLE, machine.state());
         machine.select("C3");
         machine.insert(QUARTER);
@@ -236,8 +244,13 @@ class VendingTest {
         machine.take();
         assertEquals(State.SELECTED, machine.state(), "taking from the tray doesn't end a selection");
         machine.select("B2");
+        assertThrows(IllegalArgumentException.class, () -> machine.insert(null), "a null coin, in SELECTED");
+        assertEquals(State.SELECTED, machine.state());
         machine.insert(QUARTER);
         assertThrows(IllegalStateException.class, () -> machine.select("A1"), "money is in for B2");
+        assertThrows(IllegalArgumentException.class, () -> machine.select(null), "a null code is refused first, in every state");
+        assertThrows(IllegalArgumentException.class, () -> machine.select(" "), "a blank code too");
+        assertThrows(IllegalArgumentException.class, () -> machine.insert(null), "a null coin, in PAYING");
         assertThrows(IllegalStateException.class, () -> machine.select("Z9"), "PAYING refuses before it looks");
         assertEquals(State.PAYING, machine.state());
         assertEquals(25, machine.credit());
@@ -263,6 +276,8 @@ class VendingTest {
         machine.insert(QUARTER);
         assertEquals(State.DISPENSING, machine.state());
         assertThrows(IllegalStateException.class, () -> machine.select("A1"));
+        assertThrows(IllegalArgumentException.class, () -> machine.select(null), "a null code is refused first, in every state");
+        assertThrows(IllegalArgumentException.class, () -> machine.insert(null), "a null coin, in DISPENSING");
         assertThrows(IllegalStateException.class, machine::cancel);
         machine.insert(NICKEL);
         assertEquals(State.DISPENSING, machine.state(), "a coin now falls straight through");

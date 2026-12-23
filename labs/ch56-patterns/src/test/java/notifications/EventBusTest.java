@@ -123,6 +123,16 @@ class EventBusTest {
         }
         assertNull(ref.get(), "the bus still holds a listener whose subscription was closed");
         bus.publish("still works");
+
+        // One listener subscribed twice: closing one subscription leaves the other.
+        List<Object> heard = new ArrayList<>();
+        java.util.function.Consumer<Object> listener = heard::add;
+        EventBus.Subscription strings = bus.subscribe(String.class, listener);
+        bus.subscribe(Integer.class, listener);
+        strings.close();
+        bus.publish("a");
+        bus.publish(7);
+        assertEquals(List.of(7), heard, "closing the String subscription silenced the Integer one");
     }
 
     /** Subscribes a listener that holds an object only it refers to, closes it, and keeps a weak reference. */

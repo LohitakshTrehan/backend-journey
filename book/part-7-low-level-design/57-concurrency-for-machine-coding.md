@@ -83,7 +83,7 @@ The lab's `WorkerPool` has three parts to get right.
 | --- | --- | --- | --- |
 | `ABORT` | Throws `RejectedExecutionException` | The caller knows at once and can shed load | Every caller must handle it |
 | `CALLER_RUNS` | Runs the task in the caller's thread | Natural backpressure: a busy caller can't submit more | The caller's own work waits; a request thread may run a slow task |
-| `DISCARD` | Drops the task, returning a cancelled future | Never blocks or throws | Silent loss, unless something watches the count |
+| `DISCARD` | Drops the task, returning a canceled future | Never blocks or throws | Silent loss, unless something watches the count |
 
 `ThreadPoolExecutor` also has a fourth, `DiscardOldestPolicy`, which drops the oldest queued task to make room: right for stale data such as position updates, wrong for anything that must happen. And its `DiscardPolicy` isn't the lab's `DISCARD`: `submit` then returns a future that never completes, so a caller's `get()` waits forever.
 
@@ -149,7 +149,7 @@ On Java 21, a virtual thread that blocks inside `synchronized` **pins** its carr
 
 With `synchronized`, only 4 carriers run, so it takes 200 × 50 ms / 4 = 2.5 s. Your M1 has 8 cores, so expect about half that. Run it with `-Djdk.tracePinnedThreads=short`, and Java 21 prints a pinned thread's stack, with the line that held the monitor (`reason:MONITOR`), once for each place that pins, not once per thread. Java Flight Recorder records the same as `jdk.VirtualThreadPinned` events.
 
-Java 24 removed this pinning (JEP 491): a virtual thread blocked in `synchronized`, or in `Object.wait()`, now unmounts. The same experiment on Java 25 took 0.05 to 0.07 s for both locks. Pinning still happens in a few places, such as native code that calls back into Java and blocks, or class initialization. The book stays on Java 21, the long-term release it installs, so prefer `ReentrantLock` around blocking calls in code that virtual threads run.
+Java 24 removed this pinning (JEP 491): a virtual thread blocked in `synchronized`, or in `Object.wait()`, now unmounts. The same experiment on Java 25 took 0.05 to 0.07 s for both locks. Pinning still happens in a few places, such as native code that calls back into Java and blocks, or class initialization. The book stays on Java 21, a long-term-support release, and the one it installs, so prefer `ReentrantLock` around blocking calls in code that virtual threads run.
 
 ## Week 2: the memory model
 
@@ -221,6 +221,8 @@ Two processes don't share memory by default: each has its own address space. The
 
 That's the fastest way for two processes on one machine to talk: no system call per message, no copy through the kernel. Trading systems and logging libraries use it.
 
+Node has the same thing between threads. A `SharedArrayBuffer` handed to a worker with `postMessage` is one block of memory both threads see, where every other value is copied. Plain reads and writes of a typed array over it aren't ordered between threads. `Atomics.load` and `Atomics.store` are, and they're sequentially consistent, as a Java `volatile` is. `Atomics.wait` blocks a thread until another calls `Atomics.notify` on the same element, the pair a condition gives Java; a browser's main thread may not call `wait`. Node itself has no call that maps a file into memory, so between processes it has nothing like this built in.
+
 Three things change when the other side is a process, not a thread.
 
 - **Ordering is still the processor's.** The two processes run on different cores, so the same reorderings apply, and the same acquire and release fix them. The Java memory model only speaks of threads in one program, so across processes you rely on the JIT emitting the same ordering for these access modes. The barrier check and runs on real ARM check that; the two-process test checks the protocol end to end.
@@ -283,7 +285,7 @@ A barrier bug is the hardest kind to catch: the tests pass on your machine, and 
 | herd7 litmus tests | Checks the protocol, as four ARM instructions, against ARM's formal memory model | Proves plain accesses wrong and release and acquire right | Seconds, outside Maven |
 | Real ARM | Your Mac, or GitHub's ARM runner through `tools/arm-test.sh` | The truth, but only when a reordering happens | Minutes per run |
 
-On the ARM runner, with the barrier check left out, jcstress failed for only the two mutants that weakened the producer's release of tail. It missed both mutants of the consumer's acquire of tail, the one of its release of head, and the one of the producer's acquire of head. The producer's acquire is a special case. `offer` writes the slot only after a branch on the head it read, and ARM keeps a load in order before a store that depends on it through a branch, a control dependency. So no ARM run can catch that mutant: herd7's `LB+rel+ctrl` says `Never`. Only the Java memory model, which lets the JIT reorder, requires that acquire. The other reorderings are allowed on ARM, but may still be rare on a given chip. That's why the barrier check exists. It sees which index each acquire and release is on and where each sits around the slot's bytes, on the paths its offers and polls take; it can't see an access it doesn't record, such as one through `Unsafe`. Together with a careful read of your code against the protocol, the barrier check and the herd7 proof cover most of what the stress tests can't.
+On the ARM runner, with the barrier check left out, jcstress failed for only the two mutants that weakened the producer's release of tail. It missed both mutants of the consumer's acquire of tail, the one of its release of head, and the one of the producer's acquire of head. The producer's acquire is a special case. `offer` writes the slot only after a branch on the head it read, and ARM keeps a load in order before a store that depends on it through a branch, a control dependency. So no ARM run can catch that mutant: herd7's `LB+rel+ctrl` says `Never`. Only the Java memory model, which lets the JIT reorder, requires that acquire. The other reorderings are allowed on ARM, but may still be rare on a given chip. Of all 19 barrier mutants, the subtler ones included, jcstress and the two-thread test together caught 7 there. That's why the barrier check exists. It sees which index each acquire and release is on and where each sits around the slot's bytes, on the paths its offers and polls take; it can't see an access it doesn't record, such as one through `Unsafe`. Together with a careful read of your code against the protocol, the barrier check and the herd7 proof cover most of what the stress tests can't.
 
 jcstress's tests are short. This one checks message passing: if the consumer sees the tail, it must see the whole message.
 
@@ -341,7 +343,7 @@ The book stays on Java 21. These newer features are worth knowing when you meet 
 | 24 | Virtual threads without pinning (JEP 491) | `synchronized` no longer pins a virtual thread's carrier, and `-Djdk.tracePinnedThreads` no longer does anything |
 | 24 | Warnings for `sun.misc.Unsafe` memory access (JEP 498) | Code that used `Unsafe` for ordered access, as older libraries did, should move to `VarHandle` |
 | 25 | Scoped values (JEP 506) | An immutable value visible for the length of one call and the calls it makes: a cheaper, safer `ThreadLocal` for request context |
-| 25 | Structured concurrency, fifth preview (JEP 505) | Subtasks forked inside a scope end with it: one fails, the others are cancelled. Still a preview, so not for production yet |
+| 25 | Structured concurrency, fifth preview (JEP 505) | Subtasks forked inside a scope end with it: one fails, the others are canceled. Still a preview, so not for production yet |
 
 ## What the lab builds
 
@@ -362,7 +364,7 @@ Week 1 builds `BoundedQueue`, `WorkerPool` on top of it, and a deadlock-free `Ba
 **Go deeper:**
 
 - **AlgoMaster** Concurrency Interview: [java.util.concurrent Package Tour](https://algomaster.io/learn/concurrency-interview/java-util-concurrent-package-tour), [Bounded Buffer](https://algomaster.io/learn/concurrency-interview/bounded-buffer), [Design Thread-Safe Blocking Queue](https://algomaster.io/learn/concurrency-interview/design-thread-safe-blocking-queue) and [Design Lock-Free Queue](https://algomaster.io/learn/concurrency-interview/design-lock-free-queue). Low Level Design: [Thread Pool Pattern](https://algomaster.io/learn/low-level-design/thread-pool) and [Producer-Consumer Pattern](https://algomaster.io/learn/low-level-design/producer-consumer).
-- **Free:** Aleksey Shipilev's [Java Memory Model Pragmatics](https://shipilev.net/blog/2014/jmm-pragmatics/), a long transcript that explains why the model is built as it is. The [jcstress samples](https://github.com/openjdk/jcstress/tree/master/jcstress-samples), grouped as api, jmm, primitives and problems: the jmm group demonstrates each rule above. Arm's [Learn the architecture: Memory Systems, Ordering, and Barriers](https://developer.arm.com/documentation/102336/0100/Memory-ordering). herdtools7's [herd7 manual](https://diy.inria.fr/doc/herd.html) and its [repository](https://github.com/herd/herdtools7), and Cambridge's [Relaxed-Memory Concurrency](https://www.cl.cam.ac.uk/~pes20/weakmemory/) page, the research behind the models.
+- **Free:** Aleksey Shipilev's [Java Memory Model Pragmatics](https://shipilev.net/blog/2014/jmm-pragmatics/), a long transcript that explains why the model is built as it is. The [jcstress samples](https://github.com/openjdk/jcstress/tree/master/jcstress-samples), grouped as api, jmm, primitives and problems: the jmm group demonstrates each rule above. Arm's [Learn the architecture: Memory Systems, Ordering, and Barriers](https://support.arm.com/documentation/102336/0100/Memory-ordering). herdtools7's [herd7 manual](https://diy.inria.fr/doc/herd.html) and its [repository](https://github.com/herd/herdtools7), and Cambridge's [Relaxed-Memory Concurrency](https://www.cl.cam.ac.uk/~pes20/weakmemory/) page, the research behind the models.
 - **Free, newer Java:** [JEP 444: Virtual Threads](https://openjdk.org/jeps/444), [JEP 491: Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491), [JEP 454: Foreign Function & Memory API](https://openjdk.org/jeps/454), [JEP 506: Scoped Values](https://openjdk.org/jeps/506) and [JEP 505: Structured Concurrency (Fifth Preview)](https://openjdk.org/jeps/505).
 - **Free tools:** [Fray](https://github.com/cmu-pasta/fray), which the lab's profile runs; [Lincheck](https://github.com/JetBrains/lincheck), from JetBrains, which checks that a concurrent data structure behaves like a sequential one, by stress testing or by model checking; and [VMLens](https://vmlens.com/), which runs a test under every interleaving and fails it on a data race.
 - **Paid books:** Goetz and others, *Java Concurrency in Practice* (2006): old, but still the best book on threads, locks, pools and the memory model (its chapter 16). Herlihy, Shavit, Luchangco and Spear, *The Art of Multiprocessor Programming*, second edition (2020), for lock-free structures.
@@ -437,7 +439,7 @@ mvn -q compile exec:java -Dexec.args=virtual
 mvn -q compile exec:java -Dexec.args=pinning
 ```
 
-Check that the pinned time is about 200 × 50 ms divided by your core count. Then run it once more with Java 21's pinning trace, and find the line it names:
+Check that the pinned time is about 200 × 50 ms divided by your core count. If `synchronized` is as fast as `ReentrantLock`, Maven is running on Java 24 or later, where `synchronized` no longer pins a virtual thread: check `mvn -v`, and point `JAVA_HOME` at Java 21, as Start here's note says. Then run it once more with Java 21's pinning trace, and find the line it names:
 
 ```bash
 java -Djdk.tracePinnedThreads=short -cp target/classes concurrency.Experiments pinning
@@ -458,7 +460,7 @@ All 41 pass. `TwoProcessTest` starts a second JVM from the test's own classpath,
 
 The suite passes. On an x86 machine, only the barrier check would have noticed a missing barrier, so check the ordering in more ways. Do these on your Mac:
 
-1. Do Break it 4 and 5, and read the barrier check's and Fray's messages.
+1. Do Break it 3 and 4, and read the barrier check's and Fray's messages.
 2. Run `mvn test -Djcstress.mode=default`, about 5 minutes in the sandbox, and read `target/jcstress-results/index.html`; jcstress's own output is in `target/jcstress-output.txt`. Its `tough` mode ran for over an hour in the sandbox, so `StressTest` stops jcstress after 20 minutes unless you pass, say, `-Djcstress.minutes=180`: save it for an evening with the Mac plugged in.
 3. Run `mvn test -Pfray`. Its first run downloads Fray's JDK 25 into `target/fray`: in the sandbox, 220 MB, 800 MB once unpacked, and again after `mvn clean`. Fray ships an agent for macOS on ARM, but the profile hasn't run on a Mac yet. If it fails there, run it in a Linux container, since Fray's checks don't depend on the processor, and record what happened.
 4. Install herdtools7 (`brew install opam`, `opam init`, then `opam install herdtools7`) then open a new terminal so `herd7` is on your PATH, and run it on each file in `litmus/`. The install compiles OCaml and herdtools7, so it takes several minutes. Its `README.md` says what each should answer.
@@ -470,11 +472,12 @@ Record each result in your write-up.
 
 Do each on a copy, or revert after.
 
-1. **`if` instead of `while`.** In `take`, wait with `if (count == 0)`. A consumer wakes to an empty queue and takes from it anyway, so the count goes below zero, and `manyProducersAndConsumersLoseAndRepeatNothing` fails in one of two ways. Usually a thread is left stuck, such as `consumer-2 is still WAITING after 20 s: a lost wakeup leaves threads waiting with work to do`; in about one run in three a producer crashes first, with `errors: [java.lang.ArrayIndexOutOfBoundsException: Index -3 out of bounds for length 4, ...]`. `SpuriousWakeupTest` fails every run: `take returned null from an empty queue after an early wakeup: wait in a while loop, and check the queue again each time you wake`. Under `mvn test -Pfray`, both queue tests fail, `twoConsumersOneProducer` in its first few schedules: `Cannot invoke "java.lang.Integer.intValue()" because the return value of "concurrency.BoundedQueue.take()" is null`.
-2. **One condition.** Make `notEmpty` the same object as `notFull`. The same load test fails with `producer-0 is still WAITING after 20 s: a lost wakeup leaves threads waiting with work to do`: a signal meant for a consumer woke a producer. Fray reports it as `org.pastalab.fray.runtime.DeadlockException` in `twoProducersTwoConsumers`.
-3. **Lock in the order given.** In `transfer`, lock the source first, as `transferNaive` does. `transfersNeverDeadlockAndConserveMoney` and `totalNeverSeesATransferHalfDone` each fail after 30 s with `transfers still running after 30 s; deadlocked threads:` and a list naming each stuck thread, the lock it waits for (an `Account`, shown with its identity hash, not its id), and the thread that holds it.
-4. **A plain release.** In `offer`, publish the tail with `LONGS.set` instead of `setRelease`. On x86, only the barrier check fails: `offer publishes tail with set, not a release after the slot's bytes. offer's accesses: [R get @256, R getAcquire @128, W data @384, W data @388, W set @256]`. On your M1, `StressTest` may fail too, with `jcstress (quick mode) saw an outcome it forbids`: on GitHub's ARM runner, it caught this one.
-5. **A worker that exits too early.** In your worker loop, exit as soon as the pool is shut down and a poll finds nothing, without checking the queue again. Plain `mvn test` passes. `mvn test -Pfray` fails two of the pool's Fray tests: `the pool terminated with a queued task that never ran`, and `the pool accepted a task, then terminated without running it`.
+1. **Waiting wrong, two ways.** First, in `take`, wait with `if (count == 0)`. A consumer wakes to an empty queue and takes from it anyway, so the count goes below zero, and `manyProducersAndConsumersLoseAndRepeatNothing` fails in one of two ways. Usually a thread is left stuck, such as `consumer-2 is still WAITING after 20 s: a lost wakeup leaves threads waiting with work to do`; in about one run in three a producer crashes first, with `errors: [java.lang.ArrayIndexOutOfBoundsException: Index -3 out of bounds for length 4, ...]`. `SpuriousWakeupTest` fails every run: `take returned null from an empty queue after an early wakeup: wait in a while loop, and check the queue again each time you wake`. Under `mvn test -Pfray`, both queue tests fail, `twoConsumersOneProducer` in its first few schedules: `Cannot invoke "java.lang.Integer.intValue()" because the return value of "concurrency.BoundedQueue.take()" is null`.
+
+   Then put `while` back, and make `notEmpty` the same object as `notFull`. The same load test fails with `producer-0 is still WAITING after 20 s: a lost wakeup leaves threads waiting with work to do`: a signal meant for a consumer woke a producer. Fray reports it as `org.pastalab.fray.runtime.DeadlockException` in `twoProducersTwoConsumers`.
+2. **Lock in the order given.** In `transfer`, lock the source first, as `transferNaive` does. `transfersNeverDeadlockAndConserveMoney` and `totalNeverSeesATransferHalfDone` each fail after 30 s with `transfers still running after 30 s; deadlocked threads:` and a list naming each stuck thread, the lock it waits for (an `Account`, shown with its identity hash, not its id), and the thread that holds it.
+3. **A plain release.** In `offer`, publish the tail with `LONGS.set` instead of `setRelease`. On x86, only the barrier check fails: `offer publishes tail with set, not a release after the slot's bytes. offer's accesses: [R get @256, R getAcquire @128, W data @384, W data @388, W set @256]`. On your M1, `StressTest` may fail too, with `jcstress (quick mode) saw an outcome it forbids`: on GitHub's ARM runner, it caught this one.
+4. **A worker that exits too early.** In your worker loop, exit as soon as the pool is shut down and a poll finds nothing, without checking the queue again. Plain `mvn test` passes. `mvn test -Pfray` fails two of the pool's Fray tests: `the pool terminated with a queued task that never ran`, and `the pool accepted a task, then terminated without running it`.
 
 ## Check
 
@@ -514,7 +517,7 @@ Volatile adds a total order of all volatile accesses, which keeps a store follow
 
 <details><summary>Answer</summary>
 
-Less than on most machines, because the barrier check doesn't depend on the processor: it saw each acquire and release on the paths its offers and polls took, on the right index and in the right place. What it can't see is an access it doesn't record, such as one through `Unsafe`, or a path those few calls didn't take. On x86, which keeps stores in order and loads in order, such a mistake usually behaves as if it were right; only the JIT's own reordering, which jcstress looks for, could show it there. On ARM the consumer could read a new tail before the message's bytes, or the producer could overwrite a slot still being read. Find it by reading your code against the protocol the litmus tests state, then by running jcstress and the suite on the Mac. Even real ARM may not show a rare reordering: GitHub's runner caught 2 of 6 barrier mutants, and a missing acquire in `offer` can't fail on ARM at all, because of the control dependency.
+Little that the barrier check would miss, because it doesn't depend on the processor: it saw each acquire and release on the paths its offers and polls took, on the right index and in the right place. What it can't see is an access it doesn't record, such as one through `Unsafe`, or a path those few calls didn't take. On x86, which keeps stores in order and loads in order, such a mistake usually behaves as if it were right; only the JIT's own reordering, which jcstress looks for, could show it there. On ARM the consumer could read a new tail before the message's bytes, or the producer could overwrite a slot still being read. Find it by reading your code against the protocol the litmus tests state, then by running jcstress and the suite on the Mac. Even real ARM may not show a rare reordering: GitHub's runner caught 2 of 6 barrier mutants, and a missing acquire in `offer` can't fail on ARM at all, because of the control dependency.
 
 </details>
 
@@ -524,6 +527,12 @@ Less than on most machines, because the barrier check doesn't depend on the proc
 
 - Done when: 4 producers and 4 consumers move a million items with nothing lost or repeated, 50 runs in a row; a jcstress test with two producers and a consumer has no forbidden outcome on your Mac; and you can explain each `VarHandle` mode you used.
 - Interview practice: AlgoMaster's [Design Lock-Free Queue](https://algomaster.io/learn/concurrency-interview/design-lock-free-queue) and [Lock-Free Programming - Exercises](https://algomaster.io/learn/concurrency-interview/lock-free-exercises).
+
+<details><summary>Answer</summary>
+
+A compare-and-set on the tail claims a position, but claiming and filling are two steps: a producer that wins still has to write the slot, and a consumer that sees the new tail can read the slot before it's written. Each slot's sequence number publishes that slot on its own: the producer writes the item, then sets the slot's sequence with a release, and a consumer reads the sequence with an acquire before it takes the item. The ABA problem: compare-and-set checks only that a value is what it was, not that nothing happened in between. A thread that stalls between reading a value and its compare-and-set can succeed on a stale view, after the value went from A to B and back to A. Vyukov's queue avoids it with positions that only grow, 64-bit counters that never wrap in practice, and sequence numbers that say which lap a slot is on.
+
+</details>
 
 **2. Idle workers woken by interrupts.** Replace the pool's 20 ms poll: idle workers wait in `take`, and `shutdown` interrupts only the workers that are idle, as `ThreadPoolExecutor` does. A worker running a task must never be interrupted by `shutdown`.
 
@@ -542,6 +551,12 @@ VMLens needs its own Maven plugin (`com.vmlens:vmlens-maven-plugin`, goal `test`
 **4. A consumer that sleeps.** The ring's consumer spins while the ring is empty, which burns a core. Make it wait without spinning, across processes: for example, spin briefly, then `Thread.sleep(1)` with a backoff, or have the producer signal through a second channel, such as a pipe or a datagram socket, when the ring goes from empty to non-empty.
 
 - Done when: an idle consumer uses under 1% of a core, and you've measured the latency from `offer` to `poll` on your Mac, at the 50th and 99th percentiles, for spinning and for your way. Your write-up says which you'd pick for a log shipper and which for a trading system.
+
+<details><summary>Answer</summary>
+
+A log shipper can wait. A millisecond of latency costs nothing there, and a core burned on every machine that ships logs costs a lot, so spin briefly, then sleep with a backoff, or block on the second channel. A trading system pays for latency. It gives the consumer a core of its own and spins, with `Thread.onSpinWait()`, accepting the burned core, because waking from a sleep takes at least the sleep's length, a millisecond with `Thread.sleep(1)`. Expect your measurements to show it: spinning's latency in microseconds, a sleeping consumer's near the length of its sleep.
+
+</details>
 
 **5. The interview set.** Do six of AlgoMaster's concurrency practice problems, 30 minutes each, each with a test that runs it from many threads: [Design Bounded Blocking Queue](https://algomaster.io/practice/concurrency/design-bounded-blocking-queue), [Design a Thread Pool](https://algomaster.io/practice/concurrency/design-thread-pool), [Design a Deadlock-Free Two-Key Executor](https://algomaster.io/practice/concurrency/design-deadlock-free-two-key-executor), [Design a Closable Bounded Queue](https://algomaster.io/practice/concurrency/design-closable-bounded-queue), [The Dining Philosophers](https://algomaster.io/practice/concurrency/dining-philosophers) and [Print in Order](https://algomaster.io/practice/concurrency/print-in-order).
 

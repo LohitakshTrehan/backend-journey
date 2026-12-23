@@ -34,6 +34,9 @@ class PartsTest {
         assertEquals(500, discount(order("CA", Tier.REGULAR, "flat5", toy(2500)), MONDAY));
         assertEquals(0, discount(order("CA", Tier.REGULAR, "FLAT5", toy(2499)), MONDAY));
         assertEquals(0, discount(order("CA", Tier.REGULAR, "SAVE20", toy(2500)), MONDAY));
+        assertEquals(0, discount(order("CA", Tier.REGULAR, "SAVE100", toy(2500)), MONDAY), "a code that only starts with SAVE10 isn't SAVE10");
+        // The legacy code upper-cases, then compares: the ligature \uFB02 upper-cases to FL, so "\uFB02at5" is FLAT5.
+        assertEquals(500, discount(order("CA", Tier.REGULAR, "\uFB02at5", toy(2500)), MONDAY), "read the code as the legacy code does");
         assertEquals(0, discount(order("CA", Tier.REGULAR, null, toy(2500)), MONDAY));
         // A coupon reads the subtotal, even when earlier discounts left less: 10% of 2,000, and
         // FLAT5's minimum checked against the 2,500 subtotal, not the 2,000 left.

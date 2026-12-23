@@ -1,4 +1,4 @@
-# Part VII · Low-level design in detail
+# Part VII · Low-level design
 
 Part VII is optional. It takes the code design Chapter 14 started in Node and goes all the way, in Java: objects behind interfaces and all five SOLID principles, the design patterns that pay for themselves, and concurrency down to the memory model. Then it practices them as machine-coding builds, the interview round that hands you a short spec and 90 minutes. Part VII runs from week 75 to week 83.
 

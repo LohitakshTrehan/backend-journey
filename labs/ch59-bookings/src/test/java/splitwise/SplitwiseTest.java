@@ -83,6 +83,14 @@ class SplitwiseTest {
         Splitwise u = group("ana", "ben", "cal");
         u.addPercent("ana", 100, List.of(new Share("ben", 33), new Share("cal", 34), new Share("ana", 33)));
         assertEquals(sorted(Map.of("ana", 67L, "ben", -33L, "cal", -34L)), balances(u, "ana", "ben", "cal"));
+        Splitwise w = group("ana", "ben", "cal", "dev");
+        w.addPercent("dev", 999, List.of(new Share("ana", 70), new Share("ben", 20), new Share("cal", 10)));
+        assertEquals(sorted(Map.of("ana", -699L, "ben", -200L, "cal", -100L, "dev", 999L)), balances(w, "ana", "ben", "cal", "dev"),
+                "699.3, 199.8 and 99.9: the two cents go to the largest losses, not to the first listed");
+        Splitwise x = group("ana", "ben", "cal");
+        x.addPercent("cal", 10, List.of(new Share("ana", 15), new Share("ben", 15), new Share("cal", 70)));
+        assertEquals(sorted(Map.of("ana", -2L, "ben", -1L, "cal", 3L)), balances(x, "ana", "ben", "cal"),
+                "1.5, 1.5 and 7: one cent left, for the first of the two that lost the most; nothing rounds up on its own");
     }
 
     @Test
@@ -139,6 +147,13 @@ class SplitwiseTest {
                 "ben's balance alone would pass a long, below");
         assertEquals(before, balances(three, "ana", "ben", "cal"), "and neither changes anything");
         assertEquals(owed, three.debts());
+        // Only final balances must fit: the payer's own share never passes through a balance.
+        Splitwise near = group("ana", "ben", "cal");
+        near.addExact("ana", most - 5, List.of(new Share("ben", most - 5)));
+        near.addExact("ana", 100, List.of(new Share("ana", 96), new Share("cal", 4)));
+        assertEquals(most - 1, near.balance("ana"), "ana ends at the largest long but one, which fits");
+        near.addEqual("ana", 10, List.of("ana"));
+        assertEquals(most - 1, near.balance("ana"), "paying for herself alone changes no balance");
     }
 
     @Test
@@ -205,13 +220,22 @@ class SplitwiseTest {
                             left -= v;
                         }
                         s.addPercent(payer, cents, list);
+                        long[] base = new long[list.size()], lostBy = new long[list.size()];
                         long sum = 0;
-                        for (Share sh : list) {
-                            long exact = cents * sh.value() / 100;
-                            shares.add(null);
-                            sum += exact;
+                        for (int k = 0; k < list.size(); k++) {
+                            base[k] = cents * list.get(k).value() / 100;
+                            lostBy[k] = cents * list.get(k).value() % 100;
+                            sum += base[k];
                         }
-                        assertTrue(cents - sum < list.size(), "seed " + seed);
+                        for (long extra = cents - sum; extra > 0; extra--) { // the largest loss, then the first listed
+                            int most = -1;
+                            for (int k = 0; k < list.size(); k++) {
+                                if (lostBy[k] >= 0 && (most < 0 || lostBy[k] > lostBy[most])) most = k;
+                            }
+                            base[most]++;
+                            lostBy[most] = -1;
+                        }
+                        for (long b : base) shares.add(b);
                     }
                     default -> {
                         String to = users[random.nextInt(5)];
@@ -226,10 +250,8 @@ class SplitwiseTest {
                     long delta = s.balance(u) - before.get(u);
                     long expected = (u.equals(payer) ? cents : 0);
                     int k = among.indexOf(u);
-                    if (k >= 0 && shares.get(k) != null) expected -= shares.get(k);
-                    if (k < 0 || shares.get(k) != null) {
-                        assertEquals(expected, delta, "seed " + seed + " expense " + i + ": " + u);
-                    }
+                    if (k >= 0) expected -= shares.get(k);
+                    assertEquals(expected, delta, "seed " + seed + " expense " + i + ": " + u);
                     moved += delta;
                 }
                 assertEquals(0, moved, "seed " + seed + ": balances must still add up to 0");

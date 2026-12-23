@@ -21,14 +21,15 @@ import java.util.concurrent.RejectedExecutionException;
  * interrupt a run leaves on its thread is cleared before the next. A periodic task whose run throws
  * is done, and never runs again.
  *
- * <p><b>Cancelling.</b> {@link Task#cancel} stops a task. One that hasn't started leaves the queue at
+ * <p><b>Canceling.</b> {@link Task#cancel} stops a task. One that hasn't started leaves the queue at
  * once: {@link #pending} counts the tasks waiting to run, not runs in progress.
  *
  * <p><b>Shutting down.</b> After {@link #shutdown}, scheduling throws
  * {@link RejectedExecutionException}; one-shot tasks already scheduled still run when due, and
- * periodic tasks are cancelled (a run in progress is the last). Once no task is left, the workers
+ * periodic tasks are canceled (a run in progress is the last). Once no task is left, the workers
  * end, idle ones included. {@link #shutdownNow} also
- * cancels every task waiting, interrupts runs in progress, and returns how many tasks it cancelled.
+ * cancels every task waiting, interrupts runs in progress, and returns how many waiting tasks it
+ * canceled.
  * {@link #awaitTermination} waits until every worker has ended, and returns whether they had.
  *
  * <p>A thread count below 1, a null action or duration, a negative delay, or a period or delay of
@@ -67,7 +68,7 @@ public final class Scheduler {
         throw new UnsupportedOperationException("shutdown: not written yet (Step 7)");
     }
 
-    /** Refuses new tasks, cancels every waiting task, interrupts runs in progress; returns how many it cancelled. */
+    /** Refuses new tasks, cancels every waiting task, interrupts runs in progress; returns how many it canceled. */
     public int shutdownNow() {
         throw new UnsupportedOperationException("shutdownNow: not written yet (Step 7)");
     }

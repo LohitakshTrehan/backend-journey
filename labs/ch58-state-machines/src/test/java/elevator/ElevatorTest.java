@@ -287,7 +287,7 @@ class ElevatorTest {
             Tracker tracker = new Tracker(floorCount, carCount, building.positions(), seed);
             for (int t = 0; t < 300 + 20 * floorCount; t++) {
                 boolean calm = t >= 300;
-                if (!calm && random.nextInt(3) == 0) {
+                for (int burst = random.nextInt(3) == 0 ? 1 + random.nextInt(3) : 0; !calm && burst > 0; burst--) {
                     int floor = random.nextInt(floorCount);
                     if (random.nextBoolean()) {
                         Direction d = floor == 0 ? UP : floor == floorCount - 1 ? DOWN : random.nextBoolean() ? UP : DOWN;
@@ -417,6 +417,21 @@ class ElevatorTest {
                 if (before.direction() != IDLE && after.direction() != IDLE && before.direction() != after.direction()) {
                     assertFalse(beyond(car, before.floor(), before.direction()),
                             at + "turned around with stops still ahead");
+                }
+                if (after.floor() != before.floor()) {
+                    Direction moved = after.floor() > before.floor() ? UP : DOWN;
+                    assertTrue(beyond(car, before.floor(), moved), at + "moved " + moved + " with no stop that way (LOOK turns, or idles, instead)");
+                }
+                if (!before.doorsOpen() && before.direction() == IDLE && stopAt(car, before.floor())) {
+                    assertEquals(new CarStatus(before.floor(), IDLE, true), after, at + "an IDLE car with a stop at its own floor opens there, still IDLE");
+                }
+                if (before.direction() == IDLE && after.direction() != IDLE) {
+                    int up = Integer.MAX_VALUE, down = Integer.MAX_VALUE;
+                    for (int f = 0; f < floors; f++) if (stopAt(car, f)) {
+                        if (f > before.floor()) up = Math.min(up, f - before.floor());
+                        if (f < before.floor()) down = Math.min(down, before.floor() - f);
+                    }
+                    assertEquals(up <= down ? UP : DOWN, after.direction(), at + "an IDLE car heads for its nearest stop, UP on a tie");
                 }
                 if (after.doorsOpen() && !before.doorsOpen()) serve(car, after, at);
                 if (!after.doorsOpen() && after.direction() != IDLE) {

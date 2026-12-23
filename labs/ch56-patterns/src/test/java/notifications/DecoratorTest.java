@@ -102,6 +102,22 @@ class DecoratorTest {
         }
         clock.advance(Duration.ofMinutes(10));
         assertEquals(Result.Sent.class, hourly.send(Fakes.message("h6", cy, Urgency.NORMAL)).getClass());
+
+        // A real clock reads microseconds. Tries 0.9 ms apart must still add up to a refill.
+        Notifier fast = base().rateLimit(1, Duration.ofMillis(10)).build();
+        assertEquals(Result.Sent.class, fast.send(Fakes.message("f0", cy, Urgency.NORMAL)).getClass());
+        for (int i = 1; i <= 11; i++) {
+            clock.advance(Duration.ofNanos(900_000));
+            assertEquals(new Result.Dropped("rate limited"), fast.send(Fakes.message("f" + i, cy, Urgency.NORMAL)), "try " + i + ", 0.9 ms after the last");
+        }
+        clock.advance(Duration.ofNanos(900_000));
+        assertEquals(Result.Sent.class, fast.send(Fakes.message("f12", cy, Urgency.NORMAL)).getClass(),
+            "10.8 ms after the first send, a token has refilled: no fraction of a millisecond may be lost");
+
+        // The bucket belongs to the user, whatever address a message goes to.
+        Recipient cyMoved = new Recipient("cy", "cy@new.example.com", null, null, Fakes.NEW_YORK);
+        assertEquals(new Result.Dropped("rate limited"), hourly.send(Fakes.message("h7", cyMoved, Urgency.NORMAL)),
+            "cy's bucket is empty, at any address");
     }
 
     @Test
@@ -248,7 +264,7 @@ class DecoratorTest {
     }
 
     @Test
-    void quietHoursThatEndInTheSkippedHourEndAtTheJump() {
+    void quietHoursEndOnTimeOnTheNightsTheClocksChange() {
         Notifier notifier = base().quietHours(LocalTime.of(22, 0), LocalTime.of(2, 30)).build();
         clock.set(Instant.parse("2027-03-14T06:45:00Z")); // 01:45 EST; 02:30 never happens that night
         assertEquals(new Result.Held(Instant.parse("2027-03-14T07:00:00Z")),
@@ -261,5 +277,14 @@ class DecoratorTest {
         clock.set(Instant.parse("2027-03-15T03:00:00Z")); // 23:00 EDT the evening after
         assertEquals(new Result.Held(Instant.parse("2027-03-15T06:30:00Z")),
             notifier.send(Fakes.message("m4", Fakes.ada(), Urgency.NORMAL)), "the next night ends at 02:30 again");
+
+        // In November the clocks repeat 01:00 to 02:00, so an end of 01:30 comes twice that night.
+        Notifier fallBack = base().quietHours(LocalTime.of(22, 0), LocalTime.of(1, 30)).build();
+        clock.set(Instant.parse("2027-11-07T05:10:00Z")); // 01:10 EDT, the first time round
+        assertEquals(new Result.Held(Instant.parse("2027-11-07T05:30:00Z")),
+            fallBack.send(Fakes.message("m5", Fakes.ada(), Urgency.NORMAL)), "the first 01:30");
+        clock.set(Instant.parse("2027-11-07T06:10:00Z")); // 01:10 EST, the second time round
+        assertEquals(new Result.Held(Instant.parse("2027-11-07T06:30:00Z")),
+            fallBack.send(Fakes.message("m6", Fakes.ada(), Urgency.NORMAL)), "the repeated time is quiet again, and ends at the second 01:30, not the next night");
     }
 }

@@ -66,6 +66,23 @@ class LoggingFollowUpTest {
         int notice = out.lines().indexOf("[async] dropped 2 lines");
         assertEquals(Level.WARN, out.levels.get(notice));
 
+        // The notice goes before the next line queued, whatever its level, an INFO line included.
+        Logging again = logging();
+        Recorder out2 = new Recorder(true, 0);
+        again.addAppender(Logging.asyncDropping(out2, 2));
+        Logger log2 = again.logger("app");
+        log2.info("1");
+        assertTrue(out2.held.await(5, TimeUnit.SECONDS));
+        for (String m : List.of("2", "3", "4", "5")) log2.info(m);
+        out2.release();
+        long until2 = System.nanoTime() + 5_000_000_000L;
+        while (out2.lines().size() < 3 && System.nanoTime() < until2) Thread.sleep(5);
+        log2.info("6");
+        log2.warn("7");
+        again.close();
+        assertEquals(List.of("1", "2", "3", "[async] dropped 2 lines", "6", "7"), shown(out2),
+                "the notice goes in place of the dropped lines, before the next line queued, even an INFO one");
+
         Logging ten = logging();
         Recorder slow = new Recorder(true, 0);
         ten.addAppender(Logging.asyncDropping(slow, 10));

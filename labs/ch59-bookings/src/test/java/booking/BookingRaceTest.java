@@ -11,6 +11,8 @@ import java.time.Instant;
 import java.time.InstantSource;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
 import org.junit.jupiter.api.Test;
@@ -116,13 +118,52 @@ class BookingRaceTest {
         assertEquals("BOOKED", String.valueOf(seats.get("D1")));
         assertEquals("FREE", String.valueOf(seats.get("D2")));
         assertNoRaces("holds on one thread, a new show on the test's, then a confirm and a release on two more");
+
+        // A confirm and a release of one hold at once. The confirm reads the clock under the show's
+        // lock and waits there, so the release comes while the hold is still held: it must wait for
+        // the lock before it looks at the hold, and then find it booked.
+        CountDownLatch inside = new CountDownLatch(1), go = new CountDownLatch(1);
+        InstantSource slow = () -> {
+            if (Thread.currentThread().getName().equals("pay")) {
+                inside.countDown();
+                try {
+                    go.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            return Instant.parse("2027-07-12T18:00:00Z");
+        };
+        Object other = type.getConstructor(InstantSource.class, Duration.class).newInstance(slow, Duration.ofMinutes(10));
+        callOn(other, "addShow", "late", 1, 2);
+        Object carols = callOn(other, "hold", "late", "carol", List.of("A1"));
+        Thread pay = fork("pay", () -> callOn(other, "confirm", id(carols)));
+        assertTrue(inside.await(5, TimeUnit.SECONDS), "the confirm never read the clock");
+        Thread cancel = fork("cancel", () -> {
+            try {
+                callOn(other, "release", id(carols));
+            } catch (IllegalStateException booked) {
+                // the right answer, once the confirm has booked it
+            }
+        });
+        pause(200);
+        go.countDown();
+        pay.join(5_000);
+        cancel.join(5_000);
+        assertEquals("BOOKED", String.valueOf(((Map<?, ?>) callOn(other, "seats", "late")).get("A1")),
+                "a release that looked at the hold before the confirm finished freed a booked seat");
+        assertNoRaces("a confirm and a release of one hold, on two threads at once");
     }
 
     private Object call(String name, Object... args) {
+        return callOn(system, name, args);
+    }
+
+    private Object callOn(Object target, String name, Object... args) {
         for (Method m : type.getMethods()) {
             if (m.getName().equals(name) && m.getParameterCount() == args.length) {
                 try {
-                    return m.invoke(system, args);
+                    return m.invoke(target, args);
                 } catch (InvocationTargetException e) {
                     throw new IllegalStateException(name + " threw", e.getCause());
                 } catch (IllegalAccessException e) {

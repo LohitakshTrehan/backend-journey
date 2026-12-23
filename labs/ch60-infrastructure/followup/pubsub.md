@@ -12,8 +12,10 @@ Open this only when your 90 minutes on pub-sub are up.
  * each matching message once. Messages published to one topic reach all its subscribers,
  * wildcard or not, in one order, and messages one thread publishes reach a wildcard subscriber
  * in the order published, whatever their topics. Parts compare exactly, as topics do:
- * "orders.*" doesn't match "Orders.created". A "*" or "#" inside a part ("ord*"), or a "#"
- * before the last part, throws IllegalArgumentException; publish still takes only a plain topic.
+ * "orders.*" doesn't match "Orders.created". Publishing to a topic that only wildcard
+ * subscribers match keeps nothing in the broker once publish returns. A "*" or "#" inside a
+ * part ("ord*"), or a "#" before the last part, throws IllegalArgumentException; publish still
+ * takes only a plain topic.
  */
 public Subscription subscribe(String topicOrPattern, Consumer<String> handler)
 ```

@@ -60,6 +60,11 @@ class CheckoutTest {
             "bad quantity for TY-2");
         assertRefused(order("CA", new Line("TY-3", Category.TOY, 100, 100)), "bad quantity for TY-3");
         assertRefused(order("ZZ", new Line("TY-4", Category.TOY, 100, 1)), "we don't ship to ZZ");
+        // With two bad lines, the message names the first, as the legacy code's does.
+        assertRefused(order("CA", new Line("TY-5", Category.TOY, 100, 0), new Line("TY-6", Category.TOY, 100, 100)),
+            "bad quantity for TY-5");
+        assertRefused(order("CA", new Line("TY-7", Category.TOY, 100, 100), new Line("TY-8", Category.TOY, 100, 0)),
+            "bad quantity for TY-7");
         assertEquals(List.of(), calls);
     }
 
@@ -71,6 +76,31 @@ class CheckoutTest {
         assertEquals(0, weekday);
         assertEquals(600, weekend);
         assertNotEquals(weekday, weekend);
+
+        // One checkout lives for many days, so it reads the day on every order, not once.
+        java.time.ZoneId zone = Fakes.on(MONDAY).getZone();
+        java.util.concurrent.atomic.AtomicReference<java.time.Instant> now =
+            new java.util.concurrent.atomic.AtomicReference<>(Fakes.on(MONDAY).instant());
+        java.time.Clock moving = new java.time.Clock() {
+            @Override
+            public java.time.ZoneId getZone() {
+                return zone;
+            }
+
+            @Override
+            public java.time.Clock withZone(java.time.ZoneId other) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public java.time.Instant instant() {
+                return now.get();
+            }
+        };
+        Checkout one = Shop.asBefore(moving, Shop.inMemoryOrders(), placed -> { });
+        assertEquals(0, one.place(order).discountCents());
+        now.set(Fakes.on(SATURDAY).instant());
+        assertEquals(600, one.place(order).discountCents(), "the same checkout, on a Saturday: read the day on every order");
     }
 
     private void assertRefused(Order order, String message) {

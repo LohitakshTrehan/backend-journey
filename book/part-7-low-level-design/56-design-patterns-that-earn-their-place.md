@@ -1,10 +1,10 @@
 # 56 · Design patterns that earn their place
 
-A design pattern is a named solution to a problem that keeps coming back, and it earns its place only when the problem is really there. You'll build a notification sender with four patterns: strategy, observer, decorator and builder. For each one, you'll say what it buys and what it costs.
+A design pattern is a named solution to a problem that keeps coming back, and it earns its place only when the problem is really there. You'll build a notification sender with four patterns, strategy, observer, decorator and builder, and say for each what it buys and what it costs.
 
 ## You already use patterns
 
-Chapter 14 matched six patterns to code you'd already written: props as dependency injection, higher-order components as decorators, `addEventListener` as an observer. This chapter builds four of them for real, in one small system, and asks of each the question a reviewer asks: does this problem need it?
+Chapter 14 matched six patterns to code you'd already written: props as dependency injection, higher-order components as decorators, `addEventListener` as an observer. This chapter builds three of them for real, strategy, observer and decorator, adds a builder, all in one small system, and asks of each the question a reviewer asks: does this problem need it?
 
 The system is the one Chapter 32 built as a service: an app that tells people when something happens. A comment, a changed password or a failed payment becomes an email, an SMS or a push notification, depending on what each person prefers. Sends fail and are retried, people have quiet hours, and nobody wants fifty messages an hour. Chapter 32 wrote that with plain functions in Node, and that's often the right call. Here the same behavior takes the shape of objects, because the shape is what an LLD interview asks about.
 
@@ -78,7 +78,7 @@ The pattern's costs are real. Control flow disappears: reading the password code
 
 ## Decorator: one behavior per wrapper
 
-A **decorator** implements the same interface as the object it wraps, and adds one behavior around each call. `Retrying` is a `Sender` that calls its inner `Sender` again after a retryable failure; `RateLimited` drops a message when the user's bucket is empty. `QuietHours` holds a message until morning and returns `Held` with the time to try again; something outside the notifier, such as Chapter 32's dispatcher, must send it then. Each is small, tested alone, and can be stacked with the others in any order, though only one order is right. A higher-order component in React is the same idea, and so is Chapter 8's cached store. A decorator that keeps state per user also needs a way to forget: the rate limit's map holds a bucket for every user it has ever seen, an interviewer's natural next question.
+A **decorator** implements the same interface as the object it wraps, and adds one behavior around each call. `Retrying` is a `Sender` that calls its inner `Sender` again after a retryable failure; `RateLimited` drops a message when the user's bucket is empty. `QuietHours` holds a message until morning and returns `Held` with the time to try again; something outside the notifier, such as Chapter 32's dispatcher, must send it then. Both pass an urgent message, such as a changed password, straight through. Each is small, tested alone, and can be stacked with the others in any order, though only one order is right. A higher-order component in React is the same idea, and so is Chapter 8's cached store. A decorator that keeps state per user also needs a way to forget: the rate limit's map holds a bucket for every user it has ever seen, an interviewer's natural next question.
 
 The alternative is inheritance: an `EmailWithRetries`, an `SmsWithRetriesAndQuietHours`, a class for every combination. Three behaviors on three channels make 24 classes that way; as decorators, they're six. The cost is that order matters, and nothing in the type system says which order is right:
 
@@ -233,7 +233,8 @@ Write `Retrying`, `RateLimited` and `QuietHours` (or your own names), each a `Se
      * is right, so no caller can get it wrong. From the outside in: each {@link #wrap} (the last
      * one added outermost), quiet hours, the rate limit, retries, then the channel the
      * recipient's preference names. So a held message takes no token, and a retry takes no
-     * second token. Every option is optional except at least one channel.
+     * second token. Every option is optional except at least one channel. A notifier keeps its
+     * parts as they were when it was built: using the builder again changes no notifier it built.
      */
 ```
 
@@ -247,13 +248,13 @@ Before the second attempt wait `firstDelay`, then double it for each attempt aft
 
 <details><summary>Hint 2: a token bucket in exact arithmetic</summary>
 
-A bucket per user holds up to `limit` tokens and refills `limit` tokens per `window`, a little at a time. Doubles round: with a limit of one an hour and a try every 10 minutes, six refills of a sixth of a token add up to 0.9999999999999999, and the test's last try is refused. Count in whole units instead: a token costs `window`'s length in milliseconds, a full bucket holds `limit` times that, and each elapsed millisecond adds `limit` units, capped at full. If the refill is at least what's missing, the bucket is full, so you never add two numbers that could pass the largest long. In `rateLimit`, check with `Math.multiplyExact` that `limit` times the window's milliseconds fits in a `long`, and refuse the limit if not; counted in nanoseconds, 5,000 a month wouldn't fit. Store the later of the bucket's time and now, so a clock that steps back can't make the same minutes refill twice.
+A bucket per user holds up to `limit` tokens and refills `limit` tokens per `window`, a little at a time. Doubles round: with a limit of one an hour and a try every 10 minutes, six refills of a sixth of a token add up to 0.9999999999999999, and the test's last try is refused. Count in whole units instead: a token costs `window`'s length in milliseconds, a full bucket holds `limit` times that, and each elapsed millisecond adds `limit` units, capped at full. If the refill is at least what's missing, the bucket is full, so you never add two numbers that could pass the largest long. In `rateLimit`, check with `Math.multiplyExact` that `limit` times the window's milliseconds fits in a `long`, and refuse the limit if not; counted in nanoseconds, 5,000 a month wouldn't fit. Store the later of the bucket's time and now, so a clock that steps back can't make the same minutes refill twice. Read the clock in whole milliseconds, `clock.instant().truncatedTo(ChronoUnit.MILLIS)`: a real clock reads microseconds, and if you store the exact time but count only whole milliseconds, every try throws a fraction away, and a user who tries every 0.9 ms never refills.
 
 </details>
 
 <details><summary>Hint 3: when quiet hours end</summary>
 
-Work in the recipient's zone: `ZonedDateTime.now(clock.withZone(zone))`. The hours cross midnight when the start is after the end. The end is today's `end` if that's still ahead, or else tomorrow's, made with `atZone`: never add 24 hours, because on the nights the clocks change a day lasts 23 or 25.
+Work in the recipient's zone: `ZonedDateTime.now(clock.withZone(zone))`. The hours cross midnight when the start is after the end. The end is today's `end` if that's still ahead, or else tomorrow's: never add 24 hours, because on the nights the clocks change a day lasts 23 or 25. `atZone` handles most nights, with two catches. On the night the clocks skip `end`, it moves the time later by the gap, so 02:30 becomes 03:30, while the spec wants the jump itself: `zone.getRules().getTransition(local)` gives it, when its `isGap()` is true. On the night they repeat `end`, it picks the earlier of the two; if that one has passed, try `withLaterOffsetAtOverlap()` before moving to tomorrow.
 
 </details>
 
@@ -275,7 +276,7 @@ It names two new classes in a new package, `notifications.followup`: a `Deduplic
 
 <details><summary>Hint 1: what counts as a duplicate</summary>
 
-Only a message that was sent. One that failed may be sent again, which is the whole point of a retry.
+Only a message that was sent, by id, however alike two messages read. One that failed may be sent again, which is the whole point of a retry. Forget an id once its window has passed, or the map grows with every message ever sent: a `LinkedHashMap` keeps ids in the order they were sent, so expired ones leave from the front.
 
 </details>
 
@@ -286,7 +287,7 @@ Do each on a copy, or revert after.
 1. **Deliver at once.** In `EventBus.publish`, delete the check that returns while a delivery is running, so an event published by a listener is delivered at once, inside the first. `EventBusTest.anEventPublishedDuringDeliveryWaitsItsTurn` fails: `expected: <[one:a, two:a, one:b, two:b, one:c, two:c]> but was: <[one:a, one:b, two:b, one:c, two:c, two:a]>`. The second listener heard `a` last.
 2. **A listener that throws.** In `publish`, add `break;` after `onError.accept(e);`, so one failing listener ends the delivery. `aListenerThatThrowsDoesNotStopTheOthers` fails: `expected: <[first:a, third:a, first:b, third:b]> but was: <[first:a, first:b]>`.
 3. **The wrong order.** In `build`, wrap the rate limiter outside quiet hours. `NotifierTest.aHeldMessageTakesNoRateLimitToken` fails: `expected: <notifications.Result.Held> but was: <notifications.Result.Dropped>`, because the first message, held for the night, took the only token.
-4. **A day of 24 hours.** In your quiet-hours decorator, compute the end as today's end plus 24 hours when it's already past. `quietHoursEndAtSevenLocalTimeAcrossTheClockChange` fails: `expected: <Held[until=2027-03-14T11:00:00Z]> but was: <Held[until=2027-03-14T12:00:00Z]>`, an hour late, because that night the clocks went forward.
+4. **A day of 24 hours.** In your quiet-hours decorator, compute the end as today's end plus 24 hours when it's already past. Two tests fail. `quietHoursEndAtSevenLocalTimeAcrossTheClockChange` shows `expected: <Held[until=2027-03-14T11:00:00Z]> but was: <Held[until=2027-03-14T12:00:00Z]>`, an hour late, because that night the clocks went forward. `quietHoursEndOnTimeOnTheNightsTheClocksChange` shows `tomorrow's end is the jump too, not 03:30 ==> expected: <Held[until=2027-03-14T07:00:00Z]> but was: <Held[until=2027-03-14T07:30:00Z]>`: 02:30 never happens that night, and a day later is 03:30.
 
 ## Check
 
@@ -352,7 +353,7 @@ Done when a test with a listener that sleeps 100 ms shows `publish` returning in
 
 <details><summary>Answer</summary>
 
-You give up more than speed costs. The publisher no longer knows when delivery finished, and events no longer reach every listener before the next one starts, the bus's third rule. Listeners and `onError` now run on other threads, so any state they share needs a lock, including the notifier's plain maps. The queues grow without limit when a listener falls behind, and events still queued at shutdown are lost unless you drain them. A listener closed while its events wait must be checked when each one runs. Keeping order per listener needs one queue per listener, or a single-threaded executor per listener, not one shared pool.
+Speed costs more than it seems. The publisher no longer knows when delivery finished, and events no longer reach every listener before the next one starts, the bus's third rule. Listeners and `onError` now run on other threads, so any state they share needs a lock, including the notifier's plain maps. The queues grow without limit when a listener falls behind, and events still queued at shutdown are lost unless you drain them. A listener closed while its events wait must be checked when each one runs. Keeping order per listener needs one queue per listener, or a single-threaded executor per listener, not one shared pool.
 
 </details>
 

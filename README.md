@@ -13,7 +13,7 @@ labs/            standalone labs, one folder per chapter (Chapters 1, 2, 14, 16 
 notes-app/       the app that grows from Chapter 3 on: Parts I and II, Chapter 15 (in Go) and Chapters 26 to 28, 32, 35, 36, 38 and 41 to 47
 starters/        files to add to notes-app when you reach Chapters 4 to 13, 15, 26 to 28, 32, 35, 36, 38 and 41 to 47
 notes/           your write-ups (ch01.md, ch02.md, ...) and your L6 work log
-tools/           scripts that export the living book to book/ and check it (you don't need them)
+tools/           scripts that export the living book to book/ and check it (you need only `arm-test.sh`, in Chapter 57)
 ```
 
 ## How to work a chapter

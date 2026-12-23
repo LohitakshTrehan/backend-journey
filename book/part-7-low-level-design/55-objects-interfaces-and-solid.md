@@ -12,7 +12,7 @@ Machine-coding rounds and design reviews ask the same questions of such code. Wh
 
 ## Java, for a TypeScript engineer
 
-Part VII is in Java 21. Java's threads share memory, which Chapter 57 needs, and `javac` checks types at compile time, as `tsc` does. Objects also keep their class at run time, so a bad cast fails with a `ClassCastException`, but `javac` doesn't check for null, and generics are erased. Most of what you know from TypeScript carries over:
+Part VII is in Java 21. Java's threads share memory, which Chapter 57 needs, and `javac` checks types at compile time, as `tsc` does. Objects also keep their class at run time, so a bad cast fails with a `ClassCastException`. Unlike `tsc` in strict mode, `javac` doesn't check for null, and generics are erased at run time. Most of what you know from TypeScript carries over:
 
 | In TypeScript | In Java | What changes |
 | --- | --- | --- |
@@ -32,7 +32,17 @@ Part VII is in Java 21. Java's threads share memory, which Chapter 57 needs, and
 
 Four more habits. `List.of(...)` and `List.copyOf(...)` make lists that can't change, the way you'd `Object.freeze` an array, so a record that holds one stays immutable. `var` declares a local variable whose type the compiler infers. Text blocks, opened by three double quotes and a line break, hold multi-line strings such as an expected receipt. `static` methods belong to the class, not to an instance, as `Math.min` does.
 
-A few more you'll meet in the labs. A record's **compact constructor**, `record Receipt(List<Line> lines) { Receipt { lines = List.copyOf(lines); } }`, checks or copies its fields before they're set. A **static nested class**, such as `Notifier.Builder`, is an ordinary class declared inside another for grouping. An **abstract class** can't be created on its own: subclasses fill in its `abstract` methods. **Annotations** such as `@Override` and `@Test` are labels the compiler or a tool reads; `@Override` makes the compiler check that the method really overrides one. And `Class<T>` is a class as a value: `type.isInstance(x)` and `type.cast(x)` check and cast at run time, as Chapter 56's event bus needs. Any Java editor helps here; IntelliJ IDEA's free Community Edition is the usual one.
+A few more you'll meet in the labs. A record's **compact constructor**, `record Receipt(List<Line> lines) { Receipt { lines = List.copyOf(lines); } }`, checks or copies its fields before they're set. A **static nested class**, such as `Notifier.Builder`, is an ordinary class declared inside another for grouping. An **abstract class** can't be created on its own: subclasses fill in its `abstract` methods. **Annotations** such as `@Override` and `@Test` are labels the compiler or a tool reads; `@Override` makes the compiler check that the method really overrides one. And `Class<T>` is a class as a value: `type.isInstance(x)` and `type.cast(x)` check and cast at run time, as Chapter 56's event bus needs. Any Java editor helps here. IntelliJ IDEA is the usual one, and its core features for Java are free: JetBrains has replaced the separate Community Edition with one download.
+
+**What Java 22 to 25 added.** The labs compile for Java 21, a long-term-support release, and need 21 or later. Java 25, the next long-term release, came out in September 2025. These are the language changes made final since 21; Chapter 57 lists the ones for concurrency.
+
+| Change | Final in | What it does |
+| --- | --- | --- |
+| [Unnamed variables and patterns](https://openjdk.org/jeps/456) | Java 22 | `_` names a variable or pattern you never use, as in `catch (NumberFormatException _)` |
+| [Markdown documentation comments](https://openjdk.org/jeps/467) | Java 23 | A doc comment whose lines start with `///` is written in Markdown, not HTML |
+| [Module import declarations](https://openjdk.org/jeps/511) | Java 25 | `import module java.base;` imports every public class and interface of the packages a module exports |
+| [Compact source files and instance main methods](https://openjdk.org/jeps/512) | Java 25 | A file can hold just `void main() { IO.println("hi"); }`, with no class around it |
+| [Flexible constructor bodies](https://openjdk.org/jeps/513) | Java 25 | A constructor can check its arguments before it calls `super(...)` or `this(...)` |
 
 ### Maven and JUnit, in brief
 
@@ -155,7 +165,7 @@ Random inputs rarely land on a rule's edge, such as a coupon's $25 minimum. When
 
 ## SOLID, one letter at a time
 
-SOLID is five principles for code that is easy to change, collected by Robert C. Martin around 2000. Each answers one question you'll ask of the tangled class.
+SOLID is five principles for code that is easy to change, set out by Robert C. Martin in his 2000 paper "Design Principles and Design Patterns" and named SOLID by Michael Feathers around 2004. Each answers one question you'll ask of the tangled class.
 
 ### S: a single responsibility
 
@@ -173,7 +183,7 @@ The principle has limits. A design is open only along the axes it anticipated: a
 
 Barbara Liskov's principle says that code written against an interface must work with every implementation of it. That's only possible if the interface has a contract, written down, that every implementation keeps. `DiscountRule`'s contract says a rule never takes more than what's left, never returns a negative amount, and gives the same answer for the same order. `Checkout` relies on all three: it never re-checks the total.
 
-A rule that ignores the contract, such as "$10 off for gold members" applied to a $5.67 balance, would compile, pass its own unit test and make a negative total. So the lab has a **contract test**: one test that runs every rule the shop wires in through the same checks, on 2,000 generated orders. A rule added later is checked without anyone editing the test, as long as it charges something on the test's orders: six states, in early January 2027.
+A rule that ignores the contract, such as "$10 off for gold members" applied to a $5.67 balance, would compile, pass its own unit test and make a negative total. So the lab has a **contract test**: one test that runs every rule the shop wires in through the same checks, on 2,000 generated orders. A rule added later is checked without anyone editing the test. The orders go to six states and fall in early January 2027, so a discount rule that never applies to them, such as one for August, passes without being exercised. A tax rule that never charges on them fails, with `never charged anything in 2,000 orders`: widen the test's states or dates for it.
 
 ### I: small interfaces
 
@@ -375,7 +385,7 @@ public final class Checkout {
 
 Then write an `OrderRepository` that keeps orders in memory and numbers them from ORD-1001, in a new `shop.store` package, and wire everything in `Shop.inMemoryOrders()`, `asBefore` and `standard` (for now the same as `asBefore`).
 
-`CheckoutTest` drives `Checkout` through fakes, so it sees each call: an id, then the save, then the notification, and nothing at all for an order the shop refuses. One behavior changes on purpose: the legacy code emailed before saving, so a failed save still sent a confirmation; yours must not. `GoldenMasterTest` runs 3,035 orders, 35 edge cases and then 3,000 seeded ones, through the legacy processor and through `Shop.asBefore`, and compares every receipt, error message, saved row and email. `ArchitectureTest` checks the dependencies. With them, 31 tests pass.
+`CheckoutTest` drives `Checkout` through fakes, so it sees each call: an id, then the save, then the notification, and nothing at all for an order the shop refuses. One behavior changes on purpose: the legacy code emailed before saving, so a failed save still sent a confirmation; yours must not. That breaks the rule in "Pin it before you change it" on purpose: the change is small, `CheckoutTest` pins it on its own, and the golden master compares receipts, rows and emails, not which came first. `GoldenMasterTest` runs 3,035 orders, 35 edge cases and then 3,000 seeded ones, through the legacy processor and through `Shop.asBefore`, and compares every receipt, error message, saved row and email. `ArchitectureTest` checks the dependencies. With them, 31 tests pass.
 
 <details><summary>Hint 1: the order of the work</summary>
 
@@ -392,6 +402,12 @@ The message names the order's index and prints both receipts; the second test na
 <details><summary>Hint 3: an architecture rule that "failed to check any classes"</summary>
 
 ArchUnit fails a rule whose subject is empty. "Classes that implement `TaxRule`" is empty until you write one, and so is "classes in `shop.store`". So is "classes in `shop.notify`" if `Shop.emailNotifier` returns a lambda: the tests want a class there, in its package.
+
+</details>
+
+<details><summary>Hint 4: which day it is</summary>
+
+Read the day with `LocalDate.now(clock)` on every order, which uses the clock's own time and zone. `LocalDate.now()` ignores the test's clock and gives today's real date. The tests' clock is in UTC+14, so its instant read in your machine's zone, through `ZoneId.systemDefault()`, is the day before, and the weekend sale starts a day late.
 
 </details>
 
@@ -412,9 +428,9 @@ The state rates are data passed to your sales tax class's constructor, so a new 
 Do each on a copy, or revert after.
 
 1. **The fragile base class.** In `legacy/OrderProcessor.java`, change `long shipping = shippingCents(afterDiscount);` to `long shipping = afterDiscount >= 5000 ? 0 : shippingCents(afterDiscount);`, which looks like a harmless shortcut. Three tests fail. `CharacterizationTest.expressAlwaysPays:79 expected: <1499> but was: <0>`: the subclass never changed, yet large express orders now ship free. Both golden master tests fail too, from order 8 on. Your shipping policies can't break this way: the express policy doesn't call the standard one, so an edit inside one can't change the other.
-2. **A rule that breaks the contract.** Add a class `TenOffForGold` to `shop.pricing` whose `discountCents` returns `order.tier() == Tier.GOLD ? 1000 : 0`, and add it last in `Shop.discountRules()`. Four tests fail. The golden master and `PartsTest.goldComesLastAndRoundsHalfUp:54 expected: <51> but was: <1051>` fail because prices changed, which a new rule may do. `ContractTest` fails because the rule broke its promise: `TenOffForGold took 1000 with 567 left of 1386, for Order[...] on 2027-01-06`.
+2. **A rule that breaks the contract.** Add a class `TenOffForGold` to `shop.pricing` whose `discountCents` returns `order.tier() == Tier.GOLD ? 1000 : 0`, and add it last in `Shop.discountRules()`. Four tests fail. The golden master and `PartsTest.goldComesLastAndRoundsHalfUp:57 expected: <51> but was: <1051>` fail because prices changed, which a new rule may do. `ContractTest` fails because the rule broke its promise: `TenOffForGold took 1000 with 567 left of 1386, for Order[...] on 2027-01-06`.
 3. **A dependency pointing the wrong way.** In `Checkout`'s constructor, write `this.orders = orders == null ? new shop.store.InMemoryOrderRepository() : orders;` (with your in-memory repository's name), a "convenient default". Three architecture rules fail. One says `Constructor <shop.checkout.Checkout.<init>(...)> calls constructor <shop.store.InMemoryOrderRepository.<init>()> in (Checkout.java:36)`, and the cycle rule says `Cycle detected: Slice checkout -> Slice store -> Slice checkout`, over three lines. (Your line number and class name may differ.)
-4. **Discounts in the wrong order.** In `Shop.discountRules()`, move gold's 5% to the front. `GoldenMasterTest` fails at `order 26 of the golden master`, a gold member's $19.99 book on a Saturday: the legacy code takes the weekend's 20% and then 5% of what's left, a discount of $4.79; gold first gives $4.99. `PartsTest.goldComesLastAndRoundsHalfUp:57 expected: <145> but was: <150>` fails too. `ContractTest` stays green, because each rule still keeps its contract: order matters, and only tests that compare amounts notice.
+4. **Discounts in the wrong order.** In `Shop.discountRules()`, move gold's 5% to the front. `GoldenMasterTest` fails at `order 26 of the golden master`, a gold member's $19.99 book on a Saturday: the legacy code takes the weekend's 20% and then 5% of what's left, a discount of $4.79; gold first gives $4.99. `PartsTest.goldComesLastAndRoundsHalfUp:60 expected: <145> but was: <150>` fails too. `ContractTest` stays green, because each rule still keeps its contract: order matters, and only tests that compare amounts notice.
 
 ## Check
 
