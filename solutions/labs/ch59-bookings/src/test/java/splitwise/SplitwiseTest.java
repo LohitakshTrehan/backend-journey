@@ -1,0 +1,217 @@
+package splitwise;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+
+@Timeout(10)
+class SplitwiseTest {
+
+    static Splitwise group(String... users) {
+        Splitwise s = new Splitwise();
+        for (String u : users) s.addUser(u);
+        return s;
+    }
+
+    static Map<String, Long> balances(Splitwise s, String... users) {
+        Map<String, Long> b = new HashMap<>();
+        for (String u : users) b.put(u, s.balance(u));
+        return b;
+    }
+
+    @Test
+    void newUsersOweNothing() {
+        Splitwise s = group("ana", "ben");
+        assertEquals(Map.of("ana", 0L, "ben", 0L), balances(s, "ana", "ben"));
+        assertEquals(List.of(), s.debts());
+        assertThrows(IllegalArgumentException.class, () -> s.addUser("ana"));
+        assertThrows(IllegalArgumentException.class, () -> s.addUser(" "));
+        assertThrows(IllegalArgumentException.class, () -> s.addUser(null));
+        assertThrows(IllegalArgumentException.class, () -> s.balance("cal"));
+    }
+
+    @Test
+    void anEqualSplitGivesTheLeftoverCentsToTheFirstListed() {
+        Splitwise s = group("ana", "ben", "cal");
+        s.addEqual("ana", 1_000, List.of("ana", "ben", "cal"));
+        assertEquals(Map.of("ana", 666L, "ben", -333L, "cal", -333L), balances(s, "ana", "ben", "cal"),
+                "334, 333 and 333: ana's own 334 nets out");
+        assertEquals(List.of(new Debt("ben", "ana", 333), new Debt("cal", "ana", 333)), s.debts());
+        s.addEqual("ben", 1_001, List.of("cal", "ana"));
+        assertEquals(Map.of("ana", 166L, "ben", 668L, "cal", -834L), balances(s, "ana", "ben", "cal"),
+                "cal 501, ana 500: the payer needn't share");
+        assertEquals(List.of(new Debt("ana", "ben", 167), new Debt("cal", "ana", 333), new Debt("cal", "ben", 501)),
+                s.debts(), "ben owed ana 333, and now ana owes ben 500: netted, ana owes ben 167");
+    }
+
+    @Test
+    void anExactSplitMustAddUp() {
+        Splitwise s = group("ana", "ben", "cal");
+        s.addExact("ana", 900, List.of(new Share("ben", 600), new Share("cal", 300)));
+        assertEquals(Map.of("ana", 900L, "ben", -600L, "cal", -300L), balances(s, "ana", "ben", "cal"));
+        assertThrows(IllegalArgumentException.class,
+                () -> s.addExact("ana", 900, List.of(new Share("ben", 600), new Share("cal", 299))));
+        assertThrows(IllegalArgumentException.class,
+                () -> s.addExact("ana", 900, List.of(new Share("ben", 1_000), new Share("cal", -100))), "a negative share");
+        assertEquals(Map.of("ana", 900L, "ben", -600L, "cal", -300L), balances(s, "ana", "ben", "cal"), "nothing changed");
+    }
+
+    @Test
+    void aPercentSplitGivesTheLeftoverCentsToTheLargestRoundingLosses() {
+        Splitwise s = group("ana", "ben", "cal", "dev");
+        s.addPercent("dev", 999, List.of(new Share("ana", 10), new Share("ben", 20), new Share("cal", 70)));
+        assertEquals(Map.of("ana", -100L, "ben", -200L, "cal", -699L, "dev", 999L), balances(s, "ana", "ben", "cal", "dev"),
+                "99.9, 199.8 and 699.3: the two cents left go to 99.9 and 199.8");
+        Splitwise t = group("ana", "ben");
+        t.addPercent("ana", 1_001, List.of(new Share("ben", 50), new Share("ana", 50)));
+        assertEquals(-501, t.balance("ben"), "500.5 each: on a tie, the first listed gets the cent");
+        Splitwise u = group("ana", "ben", "cal");
+        u.addPercent("ana", 100, List.of(new Share("ben", 33), new Share("cal", 34), new Share("ana", 33)));
+        assertEquals(Map.of("ana", 67L, "ben", -33L, "cal", -34L), balances(u, "ana", "ben", "cal"));
+    }
+
+    @Test
+    void badExpensesAreRefusedAndChangeNothing() {
+        Splitwise s = group("ana", "ben");
+        List<Runnable> bad = List.of(
+                () -> s.addEqual("ana", 0, List.of("ben")),
+                () -> s.addEqual("ana", -5, List.of("ben")),
+                () -> s.addEqual("ana", 100, List.of()),
+                () -> s.addEqual("ana", 100, List.of("ben", "ben")),
+                () -> s.addEqual("zed", 100, List.of("ben")),
+                () -> s.addEqual("ana", 100, List.of("ben", "zed")),
+                () -> s.addPercent("ana", 100, List.of(new Share("ben", 60), new Share("ana", 30))),
+                () -> s.addPercent("ana", 100, List.of(new Share("ben", 100), new Share("ana", 0))),
+                () -> s.addPercent("ana", 100, List.of(new Share("ben", 101), new Share("ana", -1))),
+                () -> s.addExact("ana", 100, List.of(new Share("ben", 100), new Share("zed", 0))),
+                () -> s.settle("ana", "ana", 10),
+                () -> s.settle("ana", "ben", 0),
+                () -> s.settle("ana", "zed", 10));
+        for (int i = 0; i < bad.size(); i++) {
+            assertThrows(IllegalArgumentException.class, bad.get(i)::run, "bad call " + i);
+        }
+        assertEquals(Map.of("ana", 0L, "ben", 0L), balances(s, "ana", "ben"));
+        assertEquals(List.of(), s.debts());
+    }
+
+    @Test
+    void debtsAreNettedPerPairAndSorted() {
+        Splitwise s = group("cal", "ben", "ana");
+        s.addEqual("ana", 1_000, List.of("ana", "ben"));
+        s.addEqual("ben", 300, List.of("ana", "ben"));
+        assertEquals(List.of(new Debt("ben", "ana", 350)), s.debts(), "500 one way, 150 the other");
+        s.addExact("cal", 50, List.of(new Share("ana", 20), new Share("ben", 30)));
+        assertEquals(List.of(new Debt("ana", "cal", 20), new Debt("ben", "ana", 350), new Debt("ben", "cal", 30)), s.debts());
+    }
+
+    @Test
+    void aPaymentSettlesDebtsAndOverpayingTurnsThemAround() {
+        Splitwise s = group("ana", "ben");
+        s.addEqual("ana", 700, List.of("ana", "ben"));
+        s.settle("ben", "ana", 350);
+        assertEquals(List.of(), s.debts());
+        assertEquals(Map.of("ana", 0L, "ben", 0L), balances(s, "ana", "ben"));
+        s.settle("ben", "ana", 100);
+        assertEquals(List.of(new Debt("ana", "ben", 100)), s.debts(), "ben paid 100 too much");
+        assertEquals(100, s.balance("ben"));
+    }
+
+    @Test
+    void randomExpensesNeverLoseACent() {
+        String[] users = {"ana", "ben", "cal", "dev", "eve"};
+        for (long seed = 1; seed <= 200; seed++) {
+            Random random = new Random(seed);
+            Splitwise s = group(users);
+            for (int i = 0; i < 30; i++) {
+                List<String> among = new ArrayList<>(List.of(users));
+                Collections.shuffle(among, random);
+                among = among.subList(0, 1 + random.nextInt(5));
+                String payer = users[random.nextInt(5)];
+                long cents = 1 + random.nextInt(100_000);
+                Map<String, Long> before = balances(s, users);
+                List<Long> shares = new ArrayList<>();
+                switch (random.nextInt(4)) {
+                    case 0 -> {
+                        s.addEqual(payer, cents, among);
+                        for (int k = 0; k < among.size(); k++) shares.add(cents / among.size() + (k < cents % among.size() ? 1 : 0));
+                    }
+                    case 1 -> {
+                        List<Share> list = new ArrayList<>();
+                        long left = cents;
+                        for (int k = 0; k < among.size(); k++) {
+                            long v = k == among.size() - 1 ? left : 1 + random.nextInt((int) Math.max(1, left - (among.size() - k - 1)));
+                            if (k < among.size() - 1 && left - v < among.size() - k - 1) v = 1;
+                            list.add(new Share(among.get(k), v));
+                            shares.add(v);
+                            left -= v;
+                        }
+                        if (left != 0 || list.stream().anyMatch(sh -> sh.value() <= 0)) continue;
+                        s.addExact(payer, cents, list);
+                    }
+                    case 2 -> {
+                        List<Share> list = new ArrayList<>();
+                        int left = 100;
+                        if (among.size() > 100) continue;
+                        for (int k = 0; k < among.size(); k++) {
+                            int v = k == among.size() - 1 ? left : 1 + random.nextInt(left - (among.size() - k - 1));
+                            list.add(new Share(among.get(k), v));
+                            left -= v;
+                        }
+                        s.addPercent(payer, cents, list);
+                        long sum = 0;
+                        for (Share sh : list) {
+                            long exact = cents * sh.value() / 100;
+                            shares.add(null);
+                            sum += exact;
+                        }
+                        assertTrue(cents - sum < list.size(), "seed " + seed);
+                    }
+                    default -> {
+                        String to = users[random.nextInt(5)];
+                        if (to.equals(payer)) continue;
+                        s.settle(payer, to, cents);
+                        among = List.of(to);
+                        shares.add(cents);
+                    }
+                }
+                long moved = 0;
+                for (String u : users) {
+                    long delta = s.balance(u) - before.get(u);
+                    long expected = (u.equals(payer) ? cents : 0);
+                    int k = among.indexOf(u);
+                    if (k >= 0 && shares.get(k) != null) expected -= shares.get(k);
+                    if (k < 0 || shares.get(k) != null) {
+                        assertEquals(expected, delta, "seed " + seed + " expense " + i + ": " + u);
+                    }
+                    moved += delta;
+                }
+                assertEquals(0, moved, "seed " + seed + ": balances must still add up to 0");
+                Map<String, Long> fromDebts = new HashMap<>();
+                for (Debt d : s.debts()) {
+                    assertTrue(d.cents() > 0 && !d.from().equals(d.to()), "seed " + seed + ": " + d);
+                    fromDebts.merge(d.to(), d.cents(), Long::sum);
+                    fromDebts.merge(d.from(), -d.cents(), Long::sum);
+                }
+                for (String u : users) {
+                    assertEquals(s.balance(u), fromDebts.getOrDefault(u, 0L), "seed " + seed + ": debts and balance of " + u);
+                }
+                List<Debt> debts = s.debts();
+                for (int k = 1; k < debts.size(); k++) {
+                    Debt a = debts.get(k - 1), b = debts.get(k);
+                    int byFrom = a.from().compareTo(b.from());
+                    assertTrue(byFrom < 0 || byFrom == 0 && a.to().compareTo(b.to()) < 0, "seed " + seed + ": sorted " + debts);
+                    assertTrue(!(a.from().equals(b.to()) && a.to().equals(b.from())), "seed " + seed + ": a pair twice");
+                }
+            }
+        }
+    }
+}

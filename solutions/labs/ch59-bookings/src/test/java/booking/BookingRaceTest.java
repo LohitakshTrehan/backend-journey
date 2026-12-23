@@ -1,0 +1,121 @@
+package booking;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.net.URL;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.InstantSource;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Predicate;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+
+/**
+ * Data races, found by the memory model's rules rather than by luck, as in Chapter 57. Your
+ * booking classes are rewritten so that {@link Race} sees every field access, every call on a
+ * java.util collection, and every lock, volatile and thread start. Two threads that touch the same
+ * field or collection with nothing ordering them fail here every run, even when this machine
+ * showed the right answer. The tests wait for their threads with a plain {@code join}, which tells
+ * {@link Race} nothing, so only your own locks and volatiles can order what the threads share.
+ */
+@Timeout(60)
+class BookingRaceTest {
+
+    /** Every class of the lab's main code in package booking, whatever you named it. */
+    private static final Predicate<String> LAB = name -> {
+        if (!name.startsWith("booking.")) return false;
+        URL url = BookingRaceTest.class.getClassLoader().getResource(name.replace('.', '/') + ".class");
+        return url != null && !url.toString().contains("test-classes");
+    };
+
+    private final ClassLoader loader = new Rewritten(LAB, next -> RaceInstrument.visitor(next, LAB));
+    private Class<?> type;
+    private Object system;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        Race.reset();
+        Thread.currentThread().setName("the test");
+        type = loader.loadClass("booking.BookingSystem");
+        InstantSource clock = () -> Instant.parse("2027-07-12T18:00:00Z");
+        system = type.getConstructor(InstantSource.class, Duration.class).newInstance(clock, Duration.ofMinutes(10));
+        call("addShow", "premiere", 4, 4);
+        call("addShow", "encore", 2, 2);
+    }
+
+    @Test
+    void aHoldMadeOnOneThreadIsSeenSafelyByAnother() throws Exception {
+        AtomicReference<Object> hold = new AtomicReference<>();
+        Thread buyer = fork("buyer", () -> hold.set(call("hold", "premiere", "alice", List.of("A1", "A2"))));
+        buyer.join(5_000);
+        Map<?, ?> seats = (Map<?, ?>) call("seats", "premiere");
+        assertEquals("HELD", String.valueOf(seats.get("A1")));
+        call("confirm", id(hold.get()));
+        assertNoRaces("a hold one thread made, then the seat map and a confirm on another");
+    }
+
+    @Test
+    void twoBuyersAtOnceAndThenTheTest() throws Exception {
+        AtomicReference<Object> first = new AtomicReference<>(), second = new AtomicReference<>();
+        Thread a = fork("buyer-a", () -> first.set(call("hold", "premiere", "alice", List.of("B1"))));
+        Thread b = fork("buyer-b", () -> second.set(call("hold", "encore", "bob", List.of("A1"))));
+        a.join(5_000);
+        b.join(5_000);
+        call("confirm", id(first.get()));
+        call("release", id(second.get()));
+        assertEquals("FREE", String.valueOf(((Map<?, ?>) call("seats", "encore")).get("A1")));
+        assertNoRaces("two buyers on two threads, each making a hold, then the test");
+    }
+
+    @Test
+    void twoBuyersOfOneShow() throws Exception {
+        Thread a = fork("buyer-a", () -> call("hold", "premiere", "alice", List.of("C1")));
+        Thread b = fork("buyer-b", () -> call("hold", "premiere", "bob", List.of("C2")));
+        a.join(5_000);
+        b.join(5_000);
+        assertNoRaces("two buyers of one show, on two threads");
+    }
+
+    private Object call(String name, Object... args) {
+        for (Method m : type.getMethods()) {
+            if (m.getName().equals(name) && m.getParameterCount() == args.length) {
+                try {
+                    return m.invoke(system, args);
+                } catch (InvocationTargetException e) {
+                    throw new IllegalStateException(name + " threw", e.getCause());
+                } catch (IllegalAccessException e) {
+                    throw new IllegalStateException(e);
+                }
+            }
+        }
+        throw new IllegalStateException("no method " + name);
+    }
+
+    private static String id(Object hold) {
+        try {
+            return (String) hold.getClass().getMethod("id").invoke(hold);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static Thread fork(String name, Runnable body) {
+        Thread t = new Thread(body, name);
+        Race.starting(t);
+        t.start();
+        return t;
+    }
+
+    private static void assertNoRaces(String scenario) {
+        List<String> races = Race.races();
+        assertTrue(races.isEmpty(), scenario + ": data races, with nothing ordering the two accesses:\n"
+                + String.join("\n", races));
+    }
+}
