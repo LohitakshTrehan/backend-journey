@@ -269,8 +269,11 @@ class BrokerTest {
         assertThrows(IllegalArgumentException.class, () -> new Broker(null));
         Broker broker = new Broker(pool(1));
         Consumer<String> h = m -> { };
-        for (String bad : new String[] {null, "", "a b", "a..b", ".a", "a.", "orders.*", "orders.#", "#", "*", "caf\u00e9"}) {
+        for (String bad : new String[] {null, "", "a b", "a..b", ".a", "a.", "caf\u00e9"}) {
             assertThrows(IllegalArgumentException.class, () -> broker.subscribe(bad, h), "subscribe to " + bad);
+            assertThrows(IllegalArgumentException.class, () -> broker.publish(bad, "m"), "publish to " + bad);
+        }
+        for (String bad : new String[] {"orders.*", "orders.#", "#", "*"}) {
             assertThrows(IllegalArgumentException.class, () -> broker.publish(bad, "m"), "publish to " + bad);
         }
         assertThrows(IllegalArgumentException.class, () -> broker.subscribe("a", null));
