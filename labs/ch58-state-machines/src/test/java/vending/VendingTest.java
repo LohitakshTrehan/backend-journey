@@ -62,6 +62,8 @@ class VendingTest {
         assertThrows(IllegalArgumentException.class, () -> machine.stock("D4", "Mints", -5, 1));
         assertThrows(IllegalArgumentException.class, () -> machine.stock("D4", "Mints", 42, 1), "not a multiple of 5");
         assertThrows(IllegalArgumentException.class, () -> machine.stock("D4", "Mints", 50, 0));
+        assertThrows(IllegalArgumentException.class, () -> machine.stock("D4", "Mints", 50, -1));
+        assertThrows(IllegalArgumentException.class, () -> machine.stock("D4", null, 50, 1));
         assertThrows(IllegalArgumentException.class, () -> machine.stock(" ", "Mints", 50, 1));
         assertThrows(IllegalArgumentException.class, () -> machine.stock(null, "Mints", 50, 1));
         assertThrows(IllegalArgumentException.class, () -> machine.stock("D4", "", 50, 1));
@@ -71,6 +73,8 @@ class VendingTest {
         machine.loadCoins(QUARTER, 2);
         assertEquals(counts(0, 6, 0, 0), coins(machine));
         assertThrows(IllegalArgumentException.class, () -> machine.loadCoins(DIME, 0));
+        assertThrows(IllegalArgumentException.class, () -> machine.loadCoins(DIME, -1));
+        assertEquals(counts(0, 6, 0, 0), coins(machine), "refused loads change nothing");
         assertThrows(IllegalArgumentException.class, () -> machine.loadCoins(null, 3));
         assertThrows(IllegalArgumentException.class, () -> machine.insert(null));
     }
@@ -79,6 +83,7 @@ class VendingTest {
     void anUnknownOrSoldOutCodeLeavesTheMachineAsItWas() {
         VendingMachine machine = stocked();
         assertThrows(IllegalArgumentException.class, () -> machine.select("Z9"));
+        assertThrows(IllegalArgumentException.class, () -> machine.select(null));
         assertEquals(State.IDLE, machine.state());
         machine.select("C3");
         machine.insert(QUARTER);
@@ -185,6 +190,15 @@ class VendingTest {
         assertEquals(tray(List.of(), DOLLAR, QUARTER, QUARTER), machine.take(), "exactly the coins inserted");
         assertEquals(5, machine.quantity("A1"));
         assertEquals(counts(0, 0, 1, 1), coins(machine), "the machine's own coins are untouched");
+
+        VendingMachine dimes = stocked();
+        dimes.loadCoins(QUARTER, 2);
+        dimes.select("A1");
+        for (int i = 0; i < 7; i++) dimes.insert(DIME);
+        assertEquals(State.IDLE, dimes.state(), "5 cents of change, and no nickel: no sale");
+        assertEquals(tray(List.of(), DIME, DIME, DIME, DIME, DIME, DIME, DIME), dimes.take(),
+                "the seven dimes inserted, not fewer coins worth the same");
+        assertEquals(counts(0, 2, 0, 0), coins(dimes));
     }
 
     @Test
@@ -206,12 +220,21 @@ class VendingTest {
         assertEquals(tray(List.of(), QUARTER, DIME), machine.take());
         assertEquals(counts(0, 2, 0, 0), coins(machine));
         assertEquals(5, machine.quantity("B2"));
+        machine.select("B2");
+        machine.insert(DIME);
+        machine.insert(DIME);
+        machine.insert(NICKEL);
+        machine.cancel();
+        assertEquals(tray(List.of(), DIME, DIME, NICKEL), machine.take(), "the coins inserted, not a quarter");
+        assertEquals(counts(0, 2, 0, 0), coins(machine), "the machine's quarters stay in it");
     }
 
     @Test
     void theSelectionCanChangeUntilMoneyIsIn() {
         VendingMachine machine = stocked();
         machine.select("A1");
+        machine.take();
+        assertEquals(State.SELECTED, machine.state(), "taking from the tray doesn't end a selection");
         machine.select("B2");
         machine.insert(QUARTER);
         assertThrows(IllegalStateException.class, () -> machine.select("A1"), "money is in for B2");

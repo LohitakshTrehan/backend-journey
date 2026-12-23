@@ -61,8 +61,16 @@ class BookingRaceTest {
         buyer.join(5_000);
         Map<?, ?> seats = (Map<?, ?>) call("seats", "premiere");
         assertEquals("HELD", String.valueOf(seats.get("A1")));
-        call("confirm", id(hold.get()));
-        assertNoRaces("a hold one thread made, then the seat map and a confirm on another");
+        AtomicReference<Object> again = new AtomicReference<>();
+        // Started before the test confirms, and nothing orders the two confirms but the show's lock.
+        Thread late = fork("late-confirm", () -> {
+            pause(100);
+            again.set(call("confirm", id(hold.get())));
+        });
+        Object booking = call("confirm", id(hold.get()));
+        late.join(5_000);
+        assertEquals(booking, again.get(), "confirming again, on another thread, returns the same booking");
+        assertNoRaces("a hold one thread made, then the seat map and two confirms on two more");
     }
 
     @Test
@@ -89,6 +97,27 @@ class BookingRaceTest {
         assertNoRaces("two buyers of one show, on two threads");
     }
 
+    @Test
+    void aNewShowAConfirmAndAReleaseOnOtherThreadsAreSeenSafely() throws Exception {
+        setUp();
+        AtomicReference<Object> kept = new AtomicReference<>(), freed = new AtomicReference<>();
+        Thread buyer = fork("buyer", () -> {
+            kept.set(call("hold", "premiere", "alice", List.of("D1")));
+            freed.set(call("hold", "premiere", "bob", List.of("D2")));
+        });
+        buyer.join(5_000);
+        call("addShow", "matinee", 1, 2);
+        // Each thread ends with its one call, so nothing it does later can order that call for the test.
+        Thread checkout = fork("checkout", () -> call("confirm", id(kept.get())));
+        checkout.join(5_000);
+        Thread refund = fork("refund", () -> call("release", id(freed.get())));
+        refund.join(5_000);
+        Map<?, ?> seats = (Map<?, ?>) call("seats", "premiere");
+        assertEquals("BOOKED", String.valueOf(seats.get("D1")));
+        assertEquals("FREE", String.valueOf(seats.get("D2")));
+        assertNoRaces("holds on one thread, a new show on the test's, then a confirm and a release on two more");
+    }
+
     private Object call(String name, Object... args) {
         for (Method m : type.getMethods()) {
             if (m.getName().equals(name) && m.getParameterCount() == args.length) {
@@ -109,6 +138,15 @@ class BookingRaceTest {
             return (String) hold.getClass().getMethod("id").invoke(hold);
         } catch (ReflectiveOperationException e) {
             throw new IllegalStateException(e);
+        }
+    }
+
+    /** A sleep, which tells the race check nothing, so it orders nothing. */
+    private static void pause(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
     }
 

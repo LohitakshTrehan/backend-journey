@@ -18,7 +18,7 @@ Each chapter also has two sections beyond the lab. **Read alongside** lists the 
 
 **Weekly rhythm (6 to 8 hours):** two sessions on the lesson and reading, two on the lab, and one short session on the write-up.
 
-**At work.** Each chapter ends with a task in your real codebase. Those tasks add up to evidence for L6: backend changes you landed, design reviews you contributed to, and finally a cross-stack design you led. Keep a weekly log of them in `notes/work-log.md`, in general terms: the repo is public, so no system names, links or people.
+**At work.** Each chapter ends with a task in your real codebase. Those tasks add up to evidence for L6: backend changes you landed, design reviews you contributed to, and finally a cross-stack design you led. Keep a weekly log of them in `notes/work-log.md`, in general terms, as if the repo were public: no system names, links or people.
 
 **When stuck,** comment on any paragraph in this doc and send it to Claude. The answer arrives in that thread.
 

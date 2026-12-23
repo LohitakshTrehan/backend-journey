@@ -20,9 +20,9 @@ import java.util.List;
  * never moves with its doors open.
  *
  * <p><b>Direction (LOOK).</b> A car heading UP or DOWN keeps its direction while it has a stop
- * further on that way, or a stop at its floor that it would serve heading that way. Otherwise it
- * turns around if it has any stops left, and with none it's IDLE. An IDLE car with a stop at its
- * own floor stays IDLE; otherwise it heads for its nearest stop, and UP on a tie.
+ * further on that way, or a car call at its floor, or a hall call there in its direction.
+ * Otherwise it turns around if it has any stops left, and with none it's IDLE. An IDLE car with
+ * a stop at its own floor stays IDLE; otherwise it heads for its nearest stop, and UP on a tie.
  *
  * <p><b>Stopping.</b> A car heading UP or DOWN stops at its floor for a car call there, or a hall
  * call there in its direction. Opening its doors serves both, and also the hall call there the

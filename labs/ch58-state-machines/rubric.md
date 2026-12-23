@@ -15,4 +15,5 @@ scores, the time you took and one thing to do differently in your write-up.
 | Concurrency | Shared state with no locking | Locks, but some access goes around them | Every shared field is guarded, and you can say by what | The same, and a test or a tool shows it holds under contention |
 | Time | Core not done in 90 minutes | Core done in 90, follow-up not done in 30 | Both in time | Both in time, with minutes to tidy |
 
-A total of 3 a row on average is a pass in most interviews; the reference designs aim for 4.
+An average of 3 a row is a rough pass mark (a rule of thumb, not a published bar); the reference
+designs aim for 4.

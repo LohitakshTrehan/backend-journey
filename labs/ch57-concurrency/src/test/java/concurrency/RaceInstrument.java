@@ -16,12 +16,24 @@ import org.objectweb.asm.Type;
 
 /**
  * Rewrites a class so that {@link Race} sees what the memory model orders by: every access to a
- * field of the rewritten classes that is neither final nor volatile, every volatile access, every
- * monitor entered and left, and every call that synchronizes: locks, conditions, latches,
- * futures, atomics, {@code Object.wait}, {@code Thread.start} and {@code join}. A call goes
- * through a small static bridge added to the class, which tells {@link Race} before or after it.
+ * field of the rewritten classes that is neither final nor volatile, every array element read or
+ * written outside a constructor or static initializer, every volatile access, every monitor
+ * entered and left (a synchronized method leaves its monitor however it ends, a throw from a callee
+ * included), and every call that synchronizes: locks (a read-write lock's two halves as one lock,
+ * with readers not ordering each other), conditions, latches, futures, atomics,
+ * {@code Object.wait}, {@code Thread.start} and {@code join}. Every call on one of java.util's
+ * collections, and on a view of one (its keySet, values, an iterator, a sublist), counts as a read
+ * or a write of that collection's contents, and so does passing it to a copy constructor,
+ * {@code addAll}, {@code Map.copyOf} or one of {@code Collections}' methods. Whether a collection
+ * orders itself depends on the object, not on the type the code declared: a ConcurrentHashMap held
+ * in a Map field is still one. A call goes through a small static bridge added to the class, which
+ * tells {@link Race} before or after it.
+ *
+ * <p>What it can't see: code inside the JDK beyond those calls (an array passed to
+ * {@code Arrays.sort}, a {@code Map.Entry}'s {@code setValue}), reflection, and memory shared with
+ * native code.
  */
-final class RaceInstrument {
+public final class RaceInstrument {
 
     private static final String RACE = "concurrency/Race";
     private static final Map<String, Map<String, Integer>> FIELDS = new HashMap<>();
@@ -30,13 +42,37 @@ final class RaceInstrument {
     }
 
     /** How a call synchronizes, by its receiver. */
-    private enum Kind { START, JOIN, WAIT, LOCK, TRYLOCK, UNLOCK, AWAIT, RELEASE, RELEASE_AFTER, ACQUIRE, FENCE }
+    private enum Kind { START, JOIN, WAIT, LOCK, TRYLOCK, UNLOCK, AWAIT, RELEASE, RELEASE_AFTER, ACQUIRE, FENCE, READS, WRITES,
+        VIEW, RWREAD, RWWRITE, STATIC_COLL, STATIC_VIEW }
 
-    private record Bridge(String name, int op, String owner, String method, String desc, boolean itf, Kind kind) {
+    private record Bridge(String name, int op, String owner, String method, String desc, boolean itf, Kind kind, String site) {
     }
 
+    /** java.util's collections, whose contents a call reads or writes; java.util.concurrent's are not among them. */
+    private static final java.util.Set<String> COLLECTIONS = java.util.Set.of("Map", "HashMap", "LinkedHashMap",
+        "TreeMap", "SortedMap", "NavigableMap", "SequencedMap", "EnumMap", "IdentityHashMap", "WeakHashMap",
+        "Collection", "SequencedCollection", "List", "ArrayList", "LinkedList", "Set", "HashSet", "LinkedHashSet",
+        "TreeSet", "SortedSet", "NavigableSet", "SequencedSet", "EnumSet", "Deque", "ArrayDeque", "Queue",
+        "PriorityQueue", "Iterable", "Iterator", "ListIterator");
+
+    /** Calls that return a view of the receiver's contents: what's done through the view is done to the receiver. */
+    private static final java.util.Set<String> VIEWS = java.util.Set.of("keySet", "values", "entrySet", "iterator",
+        "listIterator", "subList", "headMap", "tailMap", "subMap", "headSet", "tailSet", "subSet", "descendingMap",
+        "descendingSet", "navigableKeySet", "descendingKeySet", "descendingIterator", "sequencedKeySet",
+        "sequencedValues", "sequencedEntrySet", "reversed", "spliterator");
+
+    /** Static methods of java.util.Collections that change their first argument. */
+    private static final java.util.Set<String> STATIC_WRITE0 = java.util.Set.of("sort", "shuffle", "reverse", "swap",
+        "fill", "rotate", "copy", "addAll");
+
+    private static final java.util.Set<String> WRITES = java.util.Set.of("put", "putAll", "putIfAbsent", "remove",
+        "removeIf", "removeAll", "retainAll", "clear", "add", "addAll", "addFirst", "addLast", "offer", "offerFirst",
+        "offerLast", "poll", "pollFirst", "pollLast", "pop", "push", "set", "compute", "computeIfAbsent",
+        "computeIfPresent", "merge", "replace", "replaceAll", "sort", "removeFirst", "removeLast", "putFirst",
+        "putLast", "pollFirstEntry", "pollLastEntry");
+
     /** The visitor that rewrites a class; {@code tracked} says which classes' fields to watch. */
-    static ClassVisitor visitor(ClassVisitor next, Predicate<String> tracked) {
+    public static ClassVisitor visitor(ClassVisitor next, Predicate<String> tracked) {
         return new ClassVisitor(Opcodes.ASM9, next) {
             private String className;
             private String superName;
@@ -67,14 +103,37 @@ final class RaceInstrument {
             }
 
             private void emit(Bridge b) {
-                String desc = "(L" + b.owner() + ";" + b.desc().substring(1);
+                boolean isStatic = b.op() == Opcodes.INVOKESTATIC;
+                String desc = isStatic ? b.desc() : "(L" + b.owner() + ";" + b.desc().substring(1);
                 MethodVisitor mv = super.visitMethod(Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC | Opcodes.ACC_SYNTHETIC,
                     b.name(), desc, null, null);
                 mv.visitCode();
                 Label start = new Label();
                 Label end = new Label();
                 Label handler = new Label();
-                boolean always = b.kind() == Kind.AWAIT || b.kind() == Kind.WAIT || b.kind() == Kind.FENCE;
+                Type[] args = Type.getArgumentTypes(desc);
+                int[] slots = new int[args.length];
+                for (int i = 0, slot = 0; i < args.length; slot += args[i].getSize(), i++) {
+                    slots[i] = slot;
+                }
+                boolean coll = switch (b.kind()) {
+                    case READS, WRITES, VIEW, STATIC_COLL, STATIC_VIEW -> true;
+                    default -> false;
+                };
+                // The collections a call touches, by argument slot: the receiver, then any collection argument.
+                List<Integer> touched = new ArrayList<>();
+                List<Boolean> writes = new ArrayList<>();
+                if (coll) {
+                    for (int i = 0; i < args.length; i++) {
+                        boolean receiver = !isStatic && i == 0;
+                        if (receiver || isCollection(args[i])) {
+                            touched.add(slots[i]);
+                            writes.add(receiver ? b.kind() == Kind.WRITES
+                                : isStatic && i == 0 && STATIC_WRITE0.contains(b.method()));
+                        }
+                    }
+                }
+                boolean always = coll || b.kind() == Kind.AWAIT || b.kind() == Kind.WAIT || b.kind() == Kind.FENCE;
                 if (always) {
                     mv.visitTryCatchBlock(start, end, handler, null);
                 }
@@ -86,14 +145,22 @@ final class RaceInstrument {
                     default -> {
                     }
                 }
+                for (int k = 0; k < touched.size(); k++) {
+                    mv.visitVarInsn(Opcodes.ALOAD, touched.get(k));
+                    mv.visitInsn(writes.get(k) ? Opcodes.ICONST_1 : Opcodes.ICONST_0);
+                    mv.visitLdcInsn(b.site());
+                    mv.visitMethodInsn(Opcodes.INVOKESTATIC, RACE, "contents", "(Ljava/lang/Object;ZLjava/lang/String;)V", false);
+                }
                 mv.visitLabel(start);
-                int slot = 0;
-                for (Type arg : Type.getArgumentTypes(desc)) {
-                    mv.visitVarInsn(arg.getOpcode(Opcodes.ILOAD), slot);
-                    slot += arg.getSize();
+                for (int i = 0; i < args.length; i++) {
+                    mv.visitVarInsn(args[i].getOpcode(Opcodes.ILOAD), slots[i]);
                 }
                 mv.visitMethodInsn(b.op(), b.owner(), b.method(), b.desc(), b.itf());
                 mv.visitLabel(end);
+                for (int slot : touched) {
+                    mv.visitVarInsn(Opcodes.ALOAD, slot);
+                    mv.visitMethodInsn(Opcodes.INVOKESTATIC, RACE, "contentsDone", "(Ljava/lang/Object;)V", false);
+                }
                 switch (b.kind()) {
                     case LOCK -> hook(mv, "locked", "(Ljava/lang/Object;)V");
                     case TRYLOCK -> {
@@ -106,6 +173,17 @@ final class RaceInstrument {
                     case JOIN -> hook(mv, "joined", "(Ljava/lang/Thread;)V");
                     case RELEASE_AFTER -> hook(mv, "release", "(Ljava/lang/Object;)V");
                     case WAIT, ACQUIRE, FENCE -> hook(mv, "acquire", "(Ljava/lang/Object;)V");
+                    case VIEW, STATIC_VIEW -> {
+                        mv.visitInsn(Opcodes.DUP);
+                        mv.visitVarInsn(Opcodes.ALOAD, 0);
+                        mv.visitMethodInsn(Opcodes.INVOKESTATIC, RACE, "view", "(Ljava/lang/Object;Ljava/lang/Object;)V", false);
+                    }
+                    case RWREAD, RWWRITE -> {
+                        mv.visitInsn(Opcodes.DUP);
+                        mv.visitVarInsn(Opcodes.ALOAD, 0);
+                        mv.visitInsn(b.kind() == Kind.RWWRITE ? Opcodes.ICONST_1 : Opcodes.ICONST_0);
+                        mv.visitMethodInsn(Opcodes.INVOKESTATIC, RACE, "rwView", "(Ljava/lang/Object;Ljava/lang/Object;Z)V", false);
+                    }
                     default -> {
                     }
                 }
@@ -114,6 +192,11 @@ final class RaceInstrument {
                     mv.visitLabel(handler);
                     if (b.kind() == Kind.AWAIT) {
                         mv.visitMethodInsn(Opcodes.INVOKESTATIC, RACE, "awaitAfter", "()V", false);
+                    } else if (coll) {
+                        for (int slot : touched) {
+                            mv.visitVarInsn(Opcodes.ALOAD, slot);
+                            mv.visitMethodInsn(Opcodes.INVOKESTATIC, RACE, "contentsDone", "(Ljava/lang/Object;)V", false);
+                        }
                     } else {
                         hook(mv, "acquire", "(Ljava/lang/Object;)V");
                     }
@@ -132,14 +215,22 @@ final class RaceInstrument {
                 private final boolean isStatic;
                 private final boolean isSync;
                 private final boolean isInit;
+                private final boolean isClinit;
                 private final String site;
                 private boolean initialized;
+                // A synchronized method's body runs inside a catch-all that leaves the monitor for
+                // Race too, however the method ends: a throw from a callee skips its returns.
+                private final Label syncStart = new Label();
+                private final Label syncEnd = new Label();
+                private final Label syncHandler = new Label();
+                private boolean syncOpen;
 
                 Methods(MethodVisitor mv, int access, String name) {
                     super(Opcodes.ASM9, mv);
                     this.isStatic = (access & Opcodes.ACC_STATIC) != 0;
                     this.isSync = (access & Opcodes.ACC_SYNCHRONIZED) != 0;
                     this.isInit = name.equals("<init>");
+                    this.isClinit = name.equals("<clinit>");
                     this.site = simple(className) + "." + name;
                     this.initialized = !isInit;
                 }
@@ -161,11 +252,134 @@ final class RaceInstrument {
                     }
                 }
 
+                /** Opens the synchronized method's catch-all before its first instruction, after its own handlers. */
+                private void open() {
+                    if (isSync && !syncOpen) {
+                        syncOpen = true;
+                        super.visitTryCatchBlock(syncStart, syncEnd, syncHandler, null);
+                        super.visitLabel(syncStart);
+                    }
+                }
+
                 @Override
-                public void visitInsn(int op) {
-                    if (isSync && ((op >= Opcodes.IRETURN && op <= Opcodes.RETURN) || op == Opcodes.ATHROW)) {
+                public void visitMaxs(int maxStack, int maxLocals) {
+                    if (syncOpen) {
+                        super.visitLabel(syncEnd);
+                        super.visitLabel(syncHandler);
                         monitor();
                         super.visitMethodInsn(Opcodes.INVOKESTATIC, RACE, "release", "(Ljava/lang/Object;)V", false);
+                        super.visitInsn(Opcodes.ATHROW);
+                    }
+                    super.visitMaxs(maxStack, maxLocals);
+                }
+
+                @Override
+                public void visitLabel(Label label) {
+                    open();
+                    super.visitLabel(label);
+                }
+
+                @Override
+                public void visitLineNumber(int line, Label startLabel) {
+                    open();
+                    super.visitLineNumber(line, startLabel);
+                }
+
+                @Override
+                public void visitFrame(int type, int numLocal, Object[] local, int numStack, Object[] stack) {
+                    open();
+                    super.visitFrame(type, numLocal, local, numStack, stack);
+                }
+
+                @Override
+                public void visitIntInsn(int op, int operand) {
+                    open();
+                    super.visitIntInsn(op, operand);
+                }
+
+                @Override
+                public void visitVarInsn(int op, int var) {
+                    open();
+                    super.visitVarInsn(op, var);
+                }
+
+                @Override
+                public void visitTypeInsn(int op, String type) {
+                    open();
+                    super.visitTypeInsn(op, type);
+                }
+
+                @Override
+                public void visitInvokeDynamicInsn(String name, String desc, org.objectweb.asm.Handle bsm, Object... bsmArgs) {
+                    open();
+                    super.visitInvokeDynamicInsn(name, desc, bsm, bsmArgs);
+                }
+
+                @Override
+                public void visitJumpInsn(int op, Label label) {
+                    open();
+                    super.visitJumpInsn(op, label);
+                }
+
+                @Override
+                public void visitLdcInsn(Object value) {
+                    open();
+                    super.visitLdcInsn(value);
+                }
+
+                @Override
+                public void visitIincInsn(int var, int increment) {
+                    open();
+                    super.visitIincInsn(var, increment);
+                }
+
+                @Override
+                public void visitTableSwitchInsn(int min, int max, Label dflt, Label... labels) {
+                    open();
+                    super.visitTableSwitchInsn(min, max, dflt, labels);
+                }
+
+                @Override
+                public void visitLookupSwitchInsn(Label dflt, int[] keys, Label[] labels) {
+                    open();
+                    super.visitLookupSwitchInsn(dflt, keys, labels);
+                }
+
+                @Override
+                public void visitMultiANewArrayInsn(String desc, int dims) {
+                    open();
+                    super.visitMultiANewArrayInsn(desc, dims);
+                }
+
+                @Override
+                public void visitInsn(int op) {
+                    open();
+                    if (isSync && op >= Opcodes.IRETURN && op <= Opcodes.RETURN) {
+                        monitor();
+                        super.visitMethodInsn(Opcodes.INVOKESTATIC, RACE, "release", "(Ljava/lang/Object;)V", false);
+                    }
+                    boolean arrays = !isInit && !isClinit;
+                    if (arrays && op >= Opcodes.IALOAD && op <= Opcodes.SALOAD) {
+                        super.visitInsn(Opcodes.DUP2);
+                        super.visitLdcInsn(site);
+                        super.visitMethodInsn(Opcodes.INVOKESTATIC, RACE, "elementRead", "(Ljava/lang/Object;ILjava/lang/String;)V", false);
+                        super.visitInsn(op);
+                        return;
+                    }
+                    if (arrays && op >= Opcodes.IASTORE && op <= Opcodes.SASTORE) {
+                        super.visitLdcInsn(site);
+                        String[] store = switch (op) {
+                            case Opcodes.IASTORE -> new String[] {"iastore", "([IIILjava/lang/String;)V"};
+                            case Opcodes.LASTORE -> new String[] {"lastore", "([JIJLjava/lang/String;)V"};
+                            case Opcodes.FASTORE -> new String[] {"fastore", "([FIFLjava/lang/String;)V"};
+                            case Opcodes.DASTORE -> new String[] {"dastore", "([DIDLjava/lang/String;)V"};
+                            case Opcodes.AASTORE -> new String[] {"aastore", "([Ljava/lang/Object;ILjava/lang/Object;Ljava/lang/String;)V"};
+                            case Opcodes.BASTORE -> new String[] {"bastore", "(Ljava/lang/Object;IILjava/lang/String;)V"};
+                            case Opcodes.CASTORE -> new String[] {"castore", "([CICLjava/lang/String;)V"};
+                            default -> new String[] {"sastore", "([SISLjava/lang/String;)V"};
+                        };
+                        super.visitMethodInsn(Opcodes.INVOKESTATIC, RACE, store[0], store[1], false);
+                        return;
                     }
                     if (op == Opcodes.MONITORENTER) {
                         super.visitInsn(Opcodes.DUP);
@@ -184,6 +398,7 @@ final class RaceInstrument {
 
                 @Override
                 public void visitFieldInsn(int op, String owner, String name, String desc) {
+                    open();
                     Integer access = initialized && tracked.test(owner.replace('/', '.')) ? fieldAccess(owner, name) : null;
                     if (access == null || (access & Opcodes.ACC_FINAL) != 0) {
                         super.visitFieldInsn(op, owner, name, desc);
@@ -261,6 +476,17 @@ final class RaceInstrument {
 
                 @Override
                 public void visitMethodInsn(int op, String owner, String name, String desc, boolean itf) {
+                    open();
+                    if (op == Opcodes.INVOKESPECIAL && name.equals("<init>") && owner.startsWith("java/util/")
+                            && COLLECTIONS.contains(owner.substring("java/util/".length()))) {
+                        Type[] args = Type.getArgumentTypes(desc);
+                        if (args.length == 1 && isCollection(args[0])) {
+                            // new ArrayList<>(other): the constructor reads other, where Race can't see it.
+                            super.visitInsn(Opcodes.DUP);
+                            super.visitLdcInsn(site);
+                            super.visitMethodInsn(Opcodes.INVOKESTATIC, RACE, "copied", "(Ljava/lang/Object;Ljava/lang/String;)V", false);
+                        }
+                    }
                     if (isInit && !initialized && op == Opcodes.INVOKESPECIAL && name.equals("<init>")
                             && (owner.equals(superName) || owner.equals(className))) {
                         super.visitMethodInsn(op, owner, name, desc, itf);
@@ -272,15 +498,35 @@ final class RaceInstrument {
                         super.visitMethodInsn(op, owner, name, desc, itf);
                         return;
                     }
-                    Bridge b = new Bridge("race$" + bridges.size() + "$" + name, op, owner, name, desc, itf, kind);
+                    Bridge b = new Bridge("race$" + bridges.size() + "$" + name, op, owner, name, desc, itf, kind, site);
                     bridges.add(b);
-                    super.visitMethodInsn(Opcodes.INVOKESTATIC, className, b.name(), "(L" + owner + ";" + desc.substring(1), false);
+                    String bridgeDesc = op == Opcodes.INVOKESTATIC ? desc : "(L" + owner + ";" + desc.substring(1);
+                    super.visitMethodInsn(Opcodes.INVOKESTATIC, className, b.name(), bridgeDesc, false);
                 }
             }
         };
     }
 
     private static Kind classify(int op, String owner, String name, String desc) {
+        if (op == Opcodes.INVOKESTATIC) {
+            if (owner.equals("java/util/Collections")) {
+                if (name.startsWith("unmodifiable") || name.equals("newSetFromMap")) {
+                    return Kind.STATIC_VIEW;
+                }
+                if (name.startsWith("synchronized") || name.startsWith("checked")) {
+                    return null;
+                }
+                for (Type t : Type.getArgumentTypes(desc)) {
+                    if (isCollection(t)) {
+                        return Kind.STATIC_COLL;
+                    }
+                }
+                return null;
+            }
+            boolean copyOf = name.equals("copyOf") && (owner.equals("java/util/List") || owner.equals("java/util/Set")
+                || owner.equals("java/util/Map"));
+            return copyOf ? Kind.STATIC_COLL : null;
+        }
         if (op != Opcodes.INVOKEVIRTUAL && op != Opcodes.INVOKEINTERFACE) {
             return null;
         }
@@ -291,6 +537,9 @@ final class RaceInstrument {
             return Kind.WAIT;
         }
         if (owner.startsWith("java/util/concurrent/locks/")) {
+            if (owner.endsWith("ReadWriteLock") && (name.equals("readLock") || name.equals("writeLock"))) {
+                return name.equals("readLock") ? Kind.RWREAD : Kind.RWWRITE;
+            }
             if (owner.endsWith("Condition") || owner.endsWith("$ConditionObject")) {
                 return name.startsWith("await") ? Kind.AWAIT : null;
             }
@@ -315,7 +564,26 @@ final class RaceInstrument {
                 && !owner.equals("java/util/concurrent/ThreadLocalRandom")) {
             return Kind.FENCE;
         }
+        if (owner.startsWith("java/util/") && COLLECTIONS.contains(owner.substring("java/util/".length()))) {
+            if (VIEWS.contains(name) && Type.getReturnType(desc).getSort() == Type.OBJECT) {
+                return Kind.VIEW;
+            }
+            return WRITES.contains(name) ? Kind.WRITES : Kind.READS;
+        }
+        if (owner.equals("java/lang/Iterable")) {
+            return VIEWS.contains(name) ? Kind.VIEW : Kind.READS;
+        }
         return null;
+    }
+
+    /** A java.util collection, an iterator or an Iterable, as a call's declared parameter type. */
+    private static boolean isCollection(Type t) {
+        if (t.getSort() != Type.OBJECT) {
+            return false;
+        }
+        String name = t.getInternalName();
+        return name.equals("java/lang/Iterable")
+            || name.startsWith("java/util/") && COLLECTIONS.contains(name.substring("java/util/".length()));
     }
 
     /** A field's access flags, from the owner's class file; null if it has no such field. */

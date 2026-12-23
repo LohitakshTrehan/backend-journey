@@ -4,7 +4,7 @@ A machine-coding round hands you a short spec and 90 minutes to make it work, an
 
 ## The round you're practicing
 
-Chapters 55 to 57 taught the parts: objects behind interfaces, the patterns that pay, and threads. This chapter and the next two put the parts under a clock. A **machine-coding round** is an interview in which you write working code for a small system, usually in 60 to 120 minutes, and then run it. It differs from an **object-oriented design (OOD) round**, where you talk through classes on a whiteboard and nothing runs. Machine coding checks both at once: is the design sound, and does the code work?
+This chapter takes week 79, 6 to 8 hours. Chapters 55 to 57 taught the parts: objects behind interfaces, the patterns that pay, and threads. This chapter and the next two put the parts under a clock. A **machine-coding round** is an interview in which you write working code for a small system, usually in 60 to 120 minutes, and then run it. It differs from an **object-oriented design (OOD) round**, where you talk through classes on a whiteboard and nothing runs. Machine coding checks both at once: is the design sound, and does the code work?
 
 Each build in Part VII has the same shape:
 
@@ -56,9 +56,9 @@ The vocabulary, which interviewers use:
 
 Draw the states as boxes and the transitions as arrows labeled with events, and you have a **state diagram**. It's the most useful 3 minutes of a machine-coding round, because each arrow becomes a test and each missing arrow becomes a question: what happens if someone presses cancel while the product is dropping?
 
-## Three ways to write one in Java
+## Four ways to write one in Java
 
-Take the smallest state machine there is, a coin-operated turnstile. It's LOCKED or UNLOCKED. A coin unlocks it; a push while unlocked lets one person through and locks it again. Java gives you three ways to write it, plus a fourth that Java 21 made pleasant.
+Take the smallest state machine there is, a coin-operated turnstile. It's LOCKED or UNLOCKED. A coin unlocks it; a push while unlocked lets one person through and locks it again. Java gives you four ways to write it, and Java 21 makes the third safer.
 
 **An enum and a switch.** The states are an enum, and one method switches on the state:
 
@@ -128,7 +128,7 @@ static final Map<Gate, Map<Event, Gate>> TABLE = new EnumMap<>(Map.of(
         Gate.UNLOCKED, new EnumMap<>(Map.of(Event.COIN, Gate.UNLOCKED, Event.PUSH, Gate.LOCKED))));
 ```
 
-Because `Fare` is a sealed interface, Java 21 lets other code switch over its states with no `default`, and the compiler fails the build if a new state is ever left out (JEP 441):
+Back to the State pattern: because `Fare` is a sealed interface, Java 21 lets other code switch over its states with no `default`, and the compiler fails the build if a new state is ever left out (JEP 441):
 
 ```java
 static String describe(Fare fare) {
@@ -146,7 +146,7 @@ How to choose:
 | Enum and a switch | Short; the whole machine is in one method | Every new state edits every switch; states can't carry their own data | A few states, a few events, simple rules |
 | Enum with behavior | Each state's rules sit together; the compiler makes every state answer every event | Still no data per state; a big enum grows long | Fixed states whose behavior differs, like a door or a traffic light |
 | State pattern | States carry data (the coins paid so far); a new state is a new class; each class is small and testable | More classes; the whole machine is spread across files, so the diagram matters more | States that hold different data and behave differently, like a vending machine |
-| Transition table | The machine is data you can print, check and draw; easy to change without code | Guards and actions fit awkwardly; a typo is a runtime error, not a compile error | Many states driven by configuration, like an order workflow |
+| Transition table | The machine is data you can print, check and draw; easy to change without code | Guards and actions fit awkwardly; a missing arrow or a key put twice is a runtime error, not a compile error | Many states driven by configuration, like an order workflow |
 
 Not every state machine needs a pattern. An elevator car's state has two parts that change on their own: its doors are open or closed, and it's heading up, down or nowhere. Two fields hold that, and one method decides what happens next. A State pattern there would need a class for every combination. Statecharts call such parts orthogonal regions; in code, they're just two fields.
 
@@ -178,8 +178,8 @@ The fix is to **backtrack**: if a choice leads nowhere, try one fewer of that co
 
 Two builds, each with its follow-up:
 
-- **The elevator.** Several cars in one building, hall calls from the floors and car calls from inside the cars, LOOK scheduling, dispatch by cost, doors that stay open for a step, all on a simulated clock that moves only when the tests call `step()`. Nothing runs on threads, so every run is the same. **The follow-up** takes a car out of service.
-- **The vending machine.** Products under codes, coins in, change out from a limited supply of coins, a full refund when change can't be made, and four states: IDLE, SELECTED, PAYING and DISPENSING. **The follow-up** adds card payments beside coins.
+- **The elevator.** Several cars in one building, hall calls from the floors and car calls from inside the cars, LOOK scheduling, dispatch by cost, doors that stay open for a step, all on a simulated clock that moves only when the tests call `step()`. Nothing runs on threads, so every run is the same. **The follow-up** is sealed in `followup/`.
+- **The vending machine.** Products under codes, coins in, change out from a limited supply of coins, a full refund when change can't be made, and four states: IDLE, SELECTED, PAYING and DISPENSING. **The follow-up** is sealed in `followup/`.
 
 ## Read alongside
 
@@ -192,7 +192,7 @@ Two builds, each with its follow-up:
 **Go deeper:**
 
 - **AlgoMaster** Low Level Design: [How to Approach OOD Interviews](https://algomaster.io/learn/low-level-design/ood-approach), [How to Identify Entities and Model Relationships in LLD Interviews](https://algomaster.io/learn/low-level-design/identifying-entities), [UML Class Diagram Explained with Examples](https://algomaster.io/learn/low-level-design/class-diagram) and [Design Coffee Vending Machine](https://algomaster.io/learn/low-level-design/design-coffee-vending-machine). Practice: [Design a Traffic Light](https://algomaster.io/practice/low-level-design/design-state-traffic-light).
-- **Free:** Stately's [What are state machines?](https://stately.ai/docs/state-machines-and-statecharts), from the makers of XState, and [statecharts.dev](https://statecharts.dev/), on nested and parallel states. Wikipedia's [Elevator algorithm](https://en.wikipedia.org/wiki/Elevator_algorithm), [LOOK algorithm](https://en.wikipedia.org/wiki/LOOK_algorithm) and [Change-making problem](https://en.wikipedia.org/wiki/Change-making_problem), which explains when greedy is enough. Oracle's tutorial on [Enum Types](https://docs.oracle.com/javase/tutorial/java/javaOO/enum.html), and [JEP 409: Sealed Classes](https://openjdk.org/jeps/409).
+- **Free:** Stately's [What are state machines?](https://stately.ai/docs/state-machines-and-statecharts), from the makers of XState, and [statecharts.dev](https://statecharts.dev/), on nested and parallel states. Wikipedia's [Elevator algorithm](https://en.wikipedia.org/wiki/Elevator_algorithm), [LOOK algorithm](https://en.wikipedia.org/wiki/LOOK_algorithm) and [Change-making problem](https://en.wikipedia.org/wiki/Change-making_problem), which explains when greedy is enough. Oracle's tutorial on [Enum Types](https://docs.oracle.com/javase/tutorial/java/javaOO/enum.html), [JEP 409: Sealed Classes](https://openjdk.org/jeps/409) and [JEP 441: Pattern Matching for switch](https://openjdk.org/jeps/441).
 
 ## Lab
 
@@ -226,7 +226,7 @@ Score each row from 1 to 4 right after a build, before you read the reference de
 | Concurrency | Every shared field is guarded, and a test shows it (not in this chapter: nothing here runs on threads) |
 | Time | Both the build and the follow-up finished in time, with minutes to tidy |
 
-An average of 3 a row passes most interviews.
+An average of 3 a row is a rough pass mark: a rule of thumb, not a published bar.
 
 ### Step 1: the elevator (90 minutes)
 
@@ -255,9 +255,9 @@ import java.util.List;
  * never moves with its doors open.
  *
  * <p><b>Direction (LOOK).</b> A car heading UP or DOWN keeps its direction while it has a stop
- * further on that way, or a stop at its floor that it would serve heading that way. Otherwise it
- * turns around if it has any stops left, and with none it's IDLE. An IDLE car with a stop at its
- * own floor stays IDLE; otherwise it heads for its nearest stop, and UP on a tie.
+ * further on that way, or a car call at its floor, or a hall call there in its direction.
+ * Otherwise it turns around if it has any stops left, and with none it's IDLE. An IDLE car with
+ * a stop at its own floor stays IDLE; otherwise it heads for its nearest stop, and UP on a tie.
  *
  * <p><b>Stopping.</b> A car heading UP or DOWN stops at its floor for a car call there, or a hall
  * call there in its direction. Opening its doors serves both, and also the hall call there the
@@ -314,7 +314,10 @@ And the two given types:
 ```java
 package elevator;
 
-/** Which way a car is heading, or IDLE when it has no stops. A hall call is UP or DOWN, never IDLE. */
+/**
+ * Which way a car is heading, or IDLE when it's heading nowhere: with no stops, or with a stop at its
+ * own floor that it serves next. A hall call is UP or DOWN, never IDLE.
+ */
 public enum Direction {
     UP, DOWN, IDLE
 }
@@ -334,7 +337,7 @@ Start the timer, then run only the elevator's tests while you work:
 mvn test -Dtest='elevator/*'
 ```
 
-Each test's name says what it checks. A fair pace: by minute 30, one car moves, opens and closes its doors on time (`aCarMovesOneFloorAStepAndHoldsItsDoorsOpenForOneStep`); by minute 60, it serves stops in LOOK order and turns for a DOWN call at the top; by minute 90, dispatch picks the right car and `randomTrafficIsServedAndKeepsEveryRule` passes. That last test runs 40 random buildings and checks every rule at every step. Its message names the seed, the car, the step and the rule broken. When all 16 pass, `mvn test` shows 16 passing and 14 failing.
+Each test's name says what it checks. A fair pace: by minute 30, one car moves, opens and closes its doors on time (`aCarMovesOneFloorAStepAndHoldsItsDoorsOpenForOneStep`); by minute 60, it serves stops in LOOK order and turns for a DOWN call at the top; by minute 90, dispatch picks the right car and `randomTrafficIsServedAndKeepsEveryRule` passes. That last test runs 200 random buildings, and checks every rule at every step and every dispatch against the cost rule. Its message names the seed, the car, the step and the rule broken. When all 16 pass, `mvn test` shows 16 passing and 14 failing.
 
 <details><summary>Hint 1: one step, two halves</summary>
 
@@ -399,14 +402,17 @@ package vending;
  * <p><b>States.</b> In IDLE, {@link #select} chooses a product (SELECTED), {@link #insert} drops
  * the coin straight into the tray, and {@link #cancel} does nothing. In SELECTED, select chooses
  * another product, insert starts paying (PAYING, or a sale at once), and cancel goes back to IDLE.
- * In PAYING, select throws {@link IllegalStateException}, insert adds to the credit (and may make
- * a sale), and cancel drops the held coins into the tray and goes back to IDLE. In DISPENSING,
- * select and cancel throw IllegalStateException and insert drops the coin into the tray. In every
- * state, {@link #take} empties the tray, and in DISPENSING it also goes back to IDLE.
+ * In PAYING, select throws {@link IllegalStateException} whatever the code, insert adds to the
+ * credit (and may make a sale), and cancel drops the held coins into the tray and goes back to
+ * IDLE. In DISPENSING, select and cancel throw IllegalStateException and insert drops the coin into
+ * the tray. In every state, {@link #take} empties the tray, and in DISPENSING it also goes back to
+ * IDLE.
  *
- * <p>Selecting a code the machine doesn't know throws {@link IllegalArgumentException}, and a
- * sold-out one {@link IllegalStateException}; either leaves the machine as it was. Any other bad
- * argument (null, blank, zero or negative) throws IllegalArgumentException.
+ * <p>In IDLE and SELECTED, selecting a code the machine doesn't know throws
+ * {@link IllegalArgumentException}, and a sold-out one {@link IllegalStateException}; either leaves
+ * the machine as it was. {@link #quantity} of a code it doesn't know throws
+ * IllegalArgumentException too. Any other bad argument (null, blank, zero or negative, or a restock
+ * whose name or price doesn't match) throws IllegalArgumentException and changes nothing.
  */
 public final class VendingMachine {
     // Step 3: add your own fields here.
@@ -509,8 +515,8 @@ package vending;
 import java.util.List;
 
 /**
- * What a customer takes out of the tray: product names in the order they dropped, and coins,
- * largest first.
+ * What a customer takes out of the tray: the product that dropped, if any (a sale waits until the
+ * tray is taken, so there's at most one), and coins, largest first.
  */
 public record Tray(List<String> products, List<Coin> coins) {
     public Tray {
@@ -520,7 +526,7 @@ public record Tray(List<String> products, List<Coin> coins) {
 }
 ```
 
-Run its tests with `mvn test -Dtest='vending/*'`. Draw the state diagram first, from the spec's States paragraph: four boxes, and an arrow for every method in every state. A fair pace: by minute 30, an exact-money sale works; by minute 60, change and refunds; by minute 90, every refusal and `moneyAndProductsAddUpWhateverTheCustomerDoes`, which runs 200 random customers and checks that no coin appears or vanishes and that the machine keeps exactly each sale's price. When all 14 pass, all 37 tests pass.
+Run its tests with `mvn test -Dtest='vending/*'`. Draw the state diagram first, from the spec's States paragraph: four boxes, and an arrow for every method in every state. A fair pace: by minute 30, an exact-money sale works; by minute 60, change and refunds; by minute 90, every refusal and `moneyAndProductsAddUpWhateverTheCustomerDoes`, which runs 200 random customers and checks that no cent appears or vanishes and that the machine keeps exactly each sale's price. When all 14 pass, all 37 tests pass.
 
 <details><summary>Hint 1: the coins held for a sale</summary>
 
@@ -530,7 +536,7 @@ Keep the coins inserted for the sale in a list of their own until the sale ends.
 
 <details><summary>Hint 2: making change</summary>
 
-The change is less than one dollar, so try every count of quarters, then dimes, then nickels the machine has, and keep the combination with the fewest coins. Don't stop at the first coin that fits.
+The change is less than one dollar, so try every count of quarters, then dimes, then nickels the machine has, and keep the combination with the fewest coins. Don't commit to the first coin that fits: if the rest can't be made, try one fewer.
 
 </details>
 
@@ -544,7 +550,7 @@ git commit -m "vending core"
 cat followup/vending.md
 ```
 
-It asks for a `CardReader` interface, a constructor and a `tap` method, and gives you `VendingFollowUpTest.java`. When it passes, all 43 tests pass. Run `git diff --stat` again, and score the rubric.
+It gives you `VendingFollowUpTest.java` to copy in. When it passes, all 43 tests pass. Run `git add -A` and `git diff --stat HEAD` again, and score the rubric.
 
 ## After the timer: one good design
 
@@ -571,7 +577,7 @@ The decisions worth defending in a review:
 - **A car's state is two fields, not a pattern.** Doors and direction change on their own, so a class per combination would be six classes for no gain.
 - **The car keeps its hall calls in the order it got them.** The spec didn't need that until the follow-up, which reassigns them in that order. Keeping order costs nothing and kept the twist cheap.
 
-The follow-up changed two files. `Car` gained a flag for being in service, the methods that set and read it, and one that hands back its hall calls: 16 lines of code. `ElevatorSystem` gained the three methods and the button lock, 25 lines, and one existing line changed: the dispatcher is now given only the cars in service. `LowestCost` and the car's state machine didn't change at all. That's the result to aim for: a twist that adds a state ("out of service") touched the state it adds and the one place that chooses cars.
+The follow-up changed two files. `Car` gained a flag for being in service, the methods that set and read it, and one that hands back its hall calls: 16 lines of code. `ElevatorSystem` gained the three methods and the check that refuses the buttons of a car out of service, 24 lines, and one existing line changed: the dispatcher is now given only the cars in service. `LowestCost` and the car's state machine didn't change at all. That's the result to aim for: a twist that adds a state ("out of service") touched the state it adds and the one place that chooses cars.
 
 ### The vending machine
 
@@ -594,9 +600,9 @@ An enum and a switch would pass the same tests at this size, and in an interview
 Do each on a copy, or revert after. The counts are with both follow-ups copied in, all 43 tests.
 
 1. **Greedy change.** Make your change-maker take as many of each coin as it can, largest first, with no going back. One test fails, `changeIsFoundWhereTakingTheLargestCoinFirstFails`: `expected: <Tray[products=[Tea], coins=[DIME, DIME, DIME]]> but was: <Tray[products=[], coins=[DOLLAR]]>`. The machine refunded a dollar it could have sold against.
-2. **Stop for any hall call.** Make a car heading UP or DOWN stop for a hall call at its floor in either direction, but still serve only its own direction. Seven tests fail, and two run out of steps: `aDownCallIsPassedOnTheWayUpAndServedOnTheWayDown` reports `still busy after 1,000 steps: [CarStatus[floor=5, direction=UP, doorsOpen=true]]`. The car opens for the DOWN call, doesn't serve it, closes, and opens again, forever. The random test names the rule: `opened heading UP with no stop there that way (it should have turned first)`.
+2. **Stop for any hall call.** In the check for a stop here that the car would serve heading its way, count a hall call at its floor in either direction, but still serve only its own direction. The check decides the direction as well as the stop. Eight tests fail, and three run out of steps: `aDownCallIsPassedOnTheWayUpAndServedOnTheWayDown` reports `still busy after 1,000 steps: [CarStatus[floor=5, direction=UP, doorsOpen=true]]`. The car opens for the DOWN call, doesn't serve it, closes, and opens again, forever. The random test names the rule: `opened heading UP with no stop there that way (it should have turned first)`.
 3. **Keep the coins on cancel.** In PAYING, make cancel go back to IDLE without dropping the held coins into the tray. Four tests fail; `cancelHandsBackTheCoinsHeldForTheSale` shows `expected: <Tray[products=[], coins=[QUARTER, DIME]]> but was: <Tray[products=[], coins=[]]>`, and the random test reports `seed 1: money appeared or vanished ==> expected: <1150> but was: <1075>`.
-4. **Forget the hall calls.** In `takeOutOfService`, don't hand the car's hall calls to the other cars. Three follow-up tests fail; one shows `9 went first: car 1 7, car 2 9 ==> expected: <1> but was: <0>`, because the call is still waiting for a car that will never come.
+4. **Forget the hall calls.** In `takeOutOfService`, don't hand the car's hall calls to the other cars. Three follow-up tests fail; one shows `9 went first: car 1 7, car 2 9 ==> expected: <1> but was: <0>`, because the car out of service kept its hall calls and serves them itself, where the spec gives them to the cars still in service. `itStillTakesItsPassengersWhereTheyAreGoingAndThenWaits` shows it: `car 0 serves its car calls, not the hall call ==> expected: <[4, 6]> but was: <[4, 6, 8]>`.
 
 ## Check
 
@@ -644,7 +650,7 @@ The twist's concern was spread out: probably a rule repeated in several places, 
 
 **1. The express car.** Make one car serve only some floors, say the lobby and floors 10 and up. Pressing a floor it skips throws, and dispatch never gives it a call at a floor it skips. Then add a lowest-energy dispatcher beside `LowestCost`.
 
-Done when your own tests show both, and adding the express car edited only the dispatcher and the code that builds cars.
+Done when your own tests show both, and adding the express car edited only `Car` (which floors it serves), the dispatcher's filter and the code that builds cars, and no cost rule.
 
 <details><summary>Answer</summary>
 
@@ -662,13 +668,13 @@ Done when your tests show it turning on and off as coins are loaded and sales go
 
 <details><summary>Answer</summary>
 
-Change is always less than the last coin, and so less than 100 cents, in steps of 5: at most 19 amounts. Check whether `CoinBox` can make each one; if any fails, light the sign. You can narrow it further to the amounts some price and some last coin can produce.
+Change is always less than the last coin, and so less than 100 cents, in steps of 5: at most 19 amounts. Check whether `CoinBox` can make each one from the coins it holds; if any fails, light the sign. That's cautious: the customer's coins join the box before change is made, so a sale can still succeed while the sign is lit. You can narrow it further to the amounts some price and some last coin can produce.
 
 </details>
 
 **4. A table-driven vending machine.** Rewrite the vending machine's states as a transition table, `Map<State, Map<Event, ...>>`, with the guards and actions as functions in the table, and print it as a Mermaid state diagram.
 
-Done when all 43 tests pass and the printed diagram matches the one above. Then compare: which was easier to extend for cards, and which is easier to read?
+Done when all 43 tests pass and the printed diagram has every arrow of the one above, with the calls each box lists drawn as loops. Then compare: which was easier to extend for cards, and which is easier to read?
 
 **5. Two timed rounds.** Build AlgoMaster's [Design Coffee Vending Machine](https://algomaster.io/learn/low-level-design/design-coffee-vending-machine) and its practice problem [Design a Traffic Light](https://algomaster.io/practice/low-level-design/design-state-traffic-light) in 60 minutes each, from a blank folder, with your own tests.
 

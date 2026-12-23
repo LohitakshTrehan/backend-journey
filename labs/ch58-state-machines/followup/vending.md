@@ -25,7 +25,8 @@ public VendingMachine(CardReader reader)
  * or on a machine with no card reader, it throws IllegalStateException. It charges the price
  * once. Approved: the product drops into the tray (DISPENSING) and it returns true. Declined, or
  * the reader throws: nothing changes (still SELECTED) and it returns false. A card sale never
- * touches the coins. A null or blank card throws IllegalArgumentException.
+ * touches the coins. A null or blank card throws IllegalArgumentException, checked first, in any
+ * state.
  */
 public boolean tap(String card)
 ```
@@ -37,4 +38,5 @@ cp followup/VendingFollowUpTest.java src/test/java/vending/
 mvn test
 ```
 
-You have 30 minutes. When the tests pass, run `git diff --stat` against your core commit.
+You have 30 minutes. When the tests pass, run `git add -A` and then
+`git diff --stat HEAD`, which lists what changed since your core commit, new files included.

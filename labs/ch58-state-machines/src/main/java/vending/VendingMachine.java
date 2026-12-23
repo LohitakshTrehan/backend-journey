@@ -19,14 +19,17 @@ package vending;
  * <p><b>States.</b> In IDLE, {@link #select} chooses a product (SELECTED), {@link #insert} drops
  * the coin straight into the tray, and {@link #cancel} does nothing. In SELECTED, select chooses
  * another product, insert starts paying (PAYING, or a sale at once), and cancel goes back to IDLE.
- * In PAYING, select throws {@link IllegalStateException}, insert adds to the credit (and may make
- * a sale), and cancel drops the held coins into the tray and goes back to IDLE. In DISPENSING,
- * select and cancel throw IllegalStateException and insert drops the coin into the tray. In every
- * state, {@link #take} empties the tray, and in DISPENSING it also goes back to IDLE.
+ * In PAYING, select throws {@link IllegalStateException} whatever the code, insert adds to the
+ * credit (and may make a sale), and cancel drops the held coins into the tray and goes back to
+ * IDLE. In DISPENSING, select and cancel throw IllegalStateException and insert drops the coin into
+ * the tray. In every state, {@link #take} empties the tray, and in DISPENSING it also goes back to
+ * IDLE.
  *
- * <p>Selecting a code the machine doesn't know throws {@link IllegalArgumentException}, and a
- * sold-out one {@link IllegalStateException}; either leaves the machine as it was. Any other bad
- * argument (null, blank, zero or negative) throws IllegalArgumentException.
+ * <p>In IDLE and SELECTED, selecting a code the machine doesn't know throws
+ * {@link IllegalArgumentException}, and a sold-out one {@link IllegalStateException}; either leaves
+ * the machine as it was. {@link #quantity} of a code it doesn't know throws
+ * IllegalArgumentException too. Any other bad argument (null, blank, zero or negative, or a restock
+ * whose name or price doesn't match) throws IllegalArgumentException and changes nothing.
  */
 public final class VendingMachine {
     // Step 3: add your own fields here.

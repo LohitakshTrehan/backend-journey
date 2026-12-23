@@ -29,8 +29,9 @@ import java.util.List;
  *
  * <p>An unknown user, a user added twice, a user listed twice in one expense, no sharers, a total
  * or a payment of 0 cents or less, a zero or negative share, shares that don't add up, settling
- * with yourself, or any other bad argument throws {@link IllegalArgumentException}, and changes
- * nothing.
+ * with yourself, an expense or payment that would take a balance or a debt past what a
+ * {@code long} holds, or any other bad argument throws {@link IllegalArgumentException}, and
+ * changes nothing.
  */
 public final class Splitwise {
     // Step 5: add your own fields here.

@@ -194,7 +194,8 @@ def main():
     src, dst = (os.path.abspath(a) for a in args)
     if os.path.exists(dst):
         sys.exit(f"{dst} exists: give a new folder")
-    shutil.copytree(src, dst, ignore=shutil.ignore_patterns("target", ".idea", "*.iml"))
+    # Mutant files (such as arm-mutants.py) hold reference code: they stay on reference-solutions.
+    shutil.copytree(src, dst, ignore=shutil.ignore_patterns("target", ".idea", "*.iml", "*mutants*.py"))
     report, left_out = [], set()
     for root, _, files in os.walk(dst):
         for name in files:

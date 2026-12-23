@@ -42,6 +42,11 @@ class SplitwiseFollowUpTest {
         Splitwise s = group("ana", "ben", "cal");
         s.addExact("cal", 200, List.of(new Share("ben", 100), new Share("ana", 100)));
         assertEquals(List.of(new Debt("ana", "cal", 100), new Debt("ben", "cal", 100)), s.simplify());
+        Splitwise t = group("ana", "ben", "cal");
+        t.addExact("ana", 100, List.of(new Share("cal", 100)));
+        t.addExact("ben", 100, List.of(new Share("cal", 100)));
+        assertEquals(List.of(new Debt("cal", "ana", 100), new Debt("cal", "ben", 100)), t.simplify(),
+                "two creditors tied: the name that sorts first is paid first");
     }
 
     @Test

@@ -31,6 +31,11 @@ public final class Race {
     private static final Map<Object, Map<String, Location>> locations = new IdentityHashMap<>();
     private static final Map<Integer, Deque<Object>> held = new HashMap<>();
     private static final Set<String> races = new LinkedHashSet<>();
+    /** A view (keySet, values, an iterator, a sublist) to the collection it reads and writes. */
+    private static final Map<Object, Object> views = new IdentityHashMap<>();
+    /** A read or write lock of a ReentrantReadWriteLock to its pair of clocks and which half it is. */
+    private static final Map<Object, Object[]> rwViews = new IdentityHashMap<>();
+    private static final Map<Object, Object[]> rwPairs = new IdentityHashMap<>();
 
     /** The last write to one field of one object, and the reads since it. */
     private static final class Location {
@@ -44,8 +49,22 @@ public final class Race {
     private Race() {
     }
 
+    /**
+     * Noise, for widening a window between two steps of your code: set by a test, threads it
+     * accepts pause at random, up to a millisecond, at one in four of the accesses Race sees.
+     */
+    public static volatile java.util.function.Predicate<Thread> noisy;
+
+    private static void noise() {
+        java.util.function.Predicate<Thread> p = noisy;
+        if (p != null && !Thread.holdsLock(GUARD) && p.test(Thread.currentThread())
+                && java.util.concurrent.ThreadLocalRandom.current().nextInt(4) == 0) {
+            java.util.concurrent.locks.LockSupport.parkNanos(java.util.concurrent.ThreadLocalRandom.current().nextLong(1_000_000));
+        }
+    }
+
     /** Forgets everything, before a scenario. */
-    static void reset() {
+    public static void reset() {
         synchronized (GUARD) {
             ids.clear();
             names.clear();
@@ -56,11 +75,15 @@ public final class Race {
             locations.clear();
             held.clear();
             races.clear();
+            views.clear();
+            rwViews.clear();
+            rwPairs.clear();
+            noisy = null;
         }
     }
 
     /** The races found since the last reset, one line each. */
-    static List<String> races() {
+    public static List<String> races() {
         synchronized (GUARD) {
             return List.copyOf(races);
         }
@@ -69,6 +92,7 @@ public final class Race {
     // ---- field accesses
 
     public static void read(Object owner, String field, String site) {
+        noise();
         synchronized (GUARD) {
             int t = me();
             long[] vc = clocks.get(t);
@@ -82,6 +106,7 @@ public final class Race {
     }
 
     public static void write(Object owner, String field, String site) {
+        noise();
         synchronized (GUARD) {
             int t = me();
             long[] vc = clocks.get(t);
@@ -104,29 +129,146 @@ public final class Race {
     }
 
     /**
-     * A call that reads or writes a collection's contents. A thread-safe collection (from
-     * java.util.concurrent, a synchronized wrapper) or one that can't change (List.of, an
-     * unmodifiable view) orders itself, so it's left out.
+     * A call that reads or writes a collection's contents, or a view of it (its keySet, an iterator).
+     * A thread-safe collection (from java.util.concurrent, or a synchronized wrapper) orders itself:
+     * the call releases before and acquires after ({@link #contentsDone}), as a lock would. One that
+     * can't change (List.of, Map.copyOf) needs no ordering. Which it is depends on the object, not on
+     * the type the code declared it with.
      */
     public static void contents(Object collection, boolean write, String site) {
+        noise();
         if (collection == null) {
             return;
         }
-        String type = collection.getClass().getName();
-        if (type.startsWith("java.util.concurrent.") || type.contains("$Synchronized")
-                || type.contains("ImmutableCollections") || type.contains("$Unmodifiable")) {
+        synchronized (GUARD) {
+            Object c = canonical(collection);
+            if (selfOrdering(c)) {
+                release(c);
+                return;
+            }
+            if (immutable(c)) {
+                return;
+            }
+            String field = c.getClass().getSimpleName() + " contents";
+            if (write) {
+                write(c, field, site);
+            } else {
+                read(c, field, site);
+            }
+        }
+    }
+
+    /** After a call on a collection: a thread-safe one's call acquires what earlier calls released. */
+    public static void contentsDone(Object collection) {
+        if (collection == null) {
             return;
         }
-        String field = collection.getClass().getSimpleName() + " contents";
-        if (write) {
-            write(collection, field, site);
-        } else {
-            read(collection, field, site);
+        synchronized (GUARD) {
+            Object c = canonical(collection);
+            if (selfOrdering(c)) {
+                acquire(c);
+            }
         }
+    }
+
+    /** A collection read whole by code Race can't see, such as a copy constructor or Map.copyOf. */
+    public static void copied(Object collection, String site) {
+        contents(collection, false, site);
+        contentsDone(collection);
+    }
+
+    /** {@code view} reads and writes {@code backing}'s contents: a keySet, values, an iterator, a sublist. */
+    public static void view(Object view, Object backing) {
+        if (view == null || backing == null || view == backing) {
+            return;
+        }
+        synchronized (GUARD) {
+            views.put(view, canonical(backing));
+        }
+    }
+
+    private static Object canonical(Object o) {
+        Object c = o;
+        for (Object next = views.get(c); next != null; next = views.get(c)) {
+            c = next;
+        }
+        return c;
+    }
+
+    private static boolean selfOrdering(Object c) {
+        String type = c.getClass().getName();
+        return type.startsWith("java.util.concurrent.") || type.contains("$Synchronized");
+    }
+
+    private static boolean immutable(Object c) {
+        String type = c.getClass().getName();
+        return type.contains("ImmutableCollections") || type.equals("java.util.Collections$EmptyList")
+                || type.equals("java.util.Collections$EmptyMap") || type.equals("java.util.Collections$EmptySet")
+                || type.startsWith("java.util.Collections$Singleton");
+    }
+
+    // ---- array elements, one location each, as the memory model has them
+
+    public static void elementRead(Object array, int index, String site) {
+        read(array, element(array, index), site);
+    }
+
+    private static void elementWrite(Object array, int index, String site) {
+        write(array, element(array, index), site);
+    }
+
+    private static String element(Object array, int index) {
+        String type = array.getClass().getSimpleName();
+        return type.substring(0, type.length() - 2) + "[" + index + "]";
+    }
+
+    public static void iastore(int[] a, int i, int v, String site) {
+        a[i] = v;
+        elementWrite(a, i, site);
+    }
+
+    public static void lastore(long[] a, int i, long v, String site) {
+        a[i] = v;
+        elementWrite(a, i, site);
+    }
+
+    public static void fastore(float[] a, int i, float v, String site) {
+        a[i] = v;
+        elementWrite(a, i, site);
+    }
+
+    public static void dastore(double[] a, int i, double v, String site) {
+        a[i] = v;
+        elementWrite(a, i, site);
+    }
+
+    public static void aastore(Object[] a, int i, Object v, String site) {
+        a[i] = v;
+        elementWrite(a, i, site);
+    }
+
+    public static void bastore(Object a, int i, int v, String site) {
+        if (a instanceof byte[] b) {
+            b[i] = (byte) v;
+        } else {
+            ((boolean[]) a)[i] = (v & 1) != 0;
+        }
+        elementWrite(a, i, site);
+    }
+
+    public static void castore(char[] a, int i, char v, String site) {
+        a[i] = v;
+        elementWrite(a, i, site);
+    }
+
+    public static void sastore(short[] a, int i, short v, String site) {
+        a[i] = v;
+        elementWrite(a, i, site);
     }
 
     /** A volatile read acquires what the last volatile write to the same field released. */
     public static void volatileRead(Object owner, String field) {
+        noise();
         synchronized (GUARD) {
             int t = me();
             long[] from = volatiles.computeIfAbsent(owner, o -> new HashMap<>()).get(field);
@@ -137,6 +279,7 @@ public final class Race {
     }
 
     public static void volatileWrite(Object owner, String field) {
+        noise();
         synchronized (GUARD) {
             int t = me();
             Map<String, long[]> fields = volatiles.computeIfAbsent(owner, o -> new HashMap<>());
@@ -149,6 +292,7 @@ public final class Race {
 
     /** Entering a monitor, or anything else that acquires: see what its last release saw. */
     public static void acquire(Object sync) {
+        noise();
         synchronized (GUARD) {
             int t = me();
             long[] from = syncs.get(sync);
@@ -160,6 +304,7 @@ public final class Race {
 
     /** Leaving a monitor, or anything else that releases: publish what this thread has seen. */
     public static void release(Object sync) {
+        noise();
         synchronized (GUARD) {
             int t = me();
             syncs.put(sync, join(syncs.get(sync), clocks.get(t)));
@@ -169,7 +314,7 @@ public final class Race {
 
     public static void locked(Object lock) {
         synchronized (GUARD) {
-            acquire(lock);
+            lockAcquire(lock);
             held.computeIfAbsent(me(), k -> new ArrayDeque<>()).push(lock);
         }
     }
@@ -182,7 +327,7 @@ public final class Race {
 
     public static void unlocking(Object lock) {
         synchronized (GUARD) {
-            release(lock);
+            lockRelease(lock);
             Deque<Object> mine = held.get(me());
             if (mine != null) {
                 mine.removeFirstOccurrence(lock);
@@ -194,7 +339,7 @@ public final class Race {
     public static void awaitBefore() {
         synchronized (GUARD) {
             for (Object lock : held.getOrDefault(me(), new ArrayDeque<>())) {
-                release(lock);
+                lockRelease(lock);
             }
         }
     }
@@ -202,9 +347,47 @@ public final class Race {
     public static void awaitAfter() {
         synchronized (GUARD) {
             for (Object lock : held.getOrDefault(me(), new ArrayDeque<>())) {
-                acquire(lock);
+                lockAcquire(lock);
             }
         }
+    }
+
+    /**
+     * {@code rw.readLock()} or {@code rw.writeLock()} returned {@code view}. A read lock sees what
+     * the last write lock released, and a write lock sees that and what every read lock released;
+     * two readers don't order each other, as in the memory model.
+     */
+    public static void rwView(Object view, Object rw, boolean write) {
+        if (view == null || rw == null) {
+            return;
+        }
+        synchronized (GUARD) {
+            Object[] pair = rwPairs.computeIfAbsent(rw, k -> new Object[] {new Object(), new Object()});
+            rwViews.put(view, new Object[] {pair, write});
+        }
+    }
+
+    private static void lockAcquire(Object lock) {
+        Object[] rw = rwViews.get(lock);
+        if (rw == null) {
+            acquire(lock);
+            return;
+        }
+        Object[] pair = (Object[]) rw[0];
+        acquire(pair[0]);
+        if ((Boolean) rw[1]) {
+            acquire(pair[1]);
+        }
+    }
+
+    private static void lockRelease(Object lock) {
+        Object[] rw = rwViews.get(lock);
+        if (rw == null) {
+            release(lock);
+            return;
+        }
+        Object[] pair = (Object[]) rw[0];
+        release((Boolean) rw[1] ? pair[0] : pair[1]);
     }
 
     /** Everything a thread did before {@code start} happens before everything the new thread does. */
