@@ -69,6 +69,17 @@ class BookingFollowUpTest {
         Object shared = type.getConstructor(java.time.InstantSource.class, Duration.class).newInstance(clock, Duration.ofMinutes(10));
         type.getMethod("addShow", String.class, int.class, int.class).invoke(shared, "premiere", 2, 6);
         java.lang.reflect.Method together = type.getMethod("holdTogether", String.class, String.class, int.class);
+        java.lang.reflect.Method hold = type.getMethod("hold", String.class, String.class, List.class);
+        Thread buyer = new Thread(() -> {
+            try {
+                hold.invoke(shared, "premiere", "alice", List.of("A1"));
+            } catch (ReflectiveOperationException e) {
+                throw new IllegalStateException(e);
+            }
+        }, "buyer");
+        Race.starting(buyer);
+        buyer.start();
+        buyer.join(5_000); // a plain join orders nothing: only the classes' own locks can
         List<Thread> groups = new ArrayList<>();
         for (String user : List.of("group-a", "group-b")) {
             Thread t = new Thread(() -> {
@@ -84,7 +95,7 @@ class BookingFollowUpTest {
         }
         for (Thread t : groups) t.join(5_000);
         type.getMethod("seats", String.class).invoke(shared, "premiere");
-        assertTrue(Race.races().isEmpty(), "two groups on two threads: data races, with nothing ordering the two accesses:\n"
+        assertTrue(Race.races().isEmpty(), "a hold, then two groups, on three threads: data races, with nothing ordering the two accesses:\n"
                 + String.join("\n", Race.races()));
     }
 
