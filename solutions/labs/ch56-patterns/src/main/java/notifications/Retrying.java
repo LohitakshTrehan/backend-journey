@@ -26,7 +26,7 @@ final class Retrying implements Sender {
     @Override
     public Result send(Message message) {
         Result result = inner.send(message);
-        Duration delay = firstDelay;
+        Duration delay = firstDelay.compareTo(CAP) > 0 ? CAP : firstDelay;
         for (int attempt = 2; attempt <= attempts; attempt++) {
             if (!(result instanceof Result.Failed failed) || !failed.retryable()) {
                 return result;

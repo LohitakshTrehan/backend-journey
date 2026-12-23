@@ -1,13 +1,30 @@
-# Barrier mutants for GitHub's ARM runner: each drops one acquire or release in the ring's
-# protocol. Judged without BarrierCheckTest, so the result says what the stress tests alone
-# (two threads, two processes, jcstress) catch on real ARM. On x86 they catch none of them.
+# Barrier mutants for GitHub's ARM runner: each drops, weakens or misplaces one acquire or release
+# in the ring's protocol. Judged without BarrierCheckTest, so the result says what the stress
+# tests alone (two threads, two processes, jcstress) catch on real ARM. On x86 they catch none.
+# "offer plain acquire" can never fail on ARM: offer writes the slot only after a branch on the
+# head it read, and ARM keeps a load before a store that depends on it through a branch (herd7's
+# LB+rel+ctrl says Never). The Java memory model still requires that acquire.
+# The ones named "R ..." came from batch 12's review; BarrierCheckTest catches all of them.
 P = "src/main/java/concurrency/SpscRing.java"
 MVN_ARGS = ["-Dtest=!BarrierCheckTest", "-Dsurefire.failIfNoSpecifiedTests=false"]
 MUTANTS = [
-    ("offer plain release", P, "        LONGS.setRelease(buffer, TAIL, tail + 1);", "        LONGS.set(buffer, TAIL, tail + 1);"),
-    ("offer plain acquire", P, "        long head = (long) LONGS.getAcquire(buffer, HEAD);", "        long head = (long) LONGS.get(buffer, HEAD);"),
-    ("poll plain acquire", P, "        long tail = (long) LONGS.getAcquire(buffer, TAIL);\n        if (head == tail) {", "        long tail = (long) LONGS.get(buffer, TAIL);\n        if (head == tail) {"),
-    ("poll plain release", P, "        LONGS.setRelease(buffer, HEAD, head + 1);", "        LONGS.set(buffer, HEAD, head + 1);"),
-    ("offer opaque release", P, "        LONGS.setRelease(buffer, TAIL, tail + 1);", "        LONGS.setOpaque(buffer, TAIL, tail + 1);"),
-    ("poll opaque acquire", P, "        long tail = (long) LONGS.getAcquire(buffer, TAIL);\n        if (head == tail) {", "        long tail = (long) LONGS.getOpaque(buffer, TAIL);\n        if (head == tail) {"),
+    ('offer plain release', P, '        LONGS.setRelease(buffer, TAIL, tail + 1);', '        LONGS.set(buffer, TAIL, tail + 1);'),
+    ('offer plain acquire', P, '        long head = (long) LONGS.getAcquire(buffer, HEAD);', '        long head = (long) LONGS.get(buffer, HEAD);'),
+    ('poll plain acquire', P, '        long tail = (long) LONGS.getAcquire(buffer, TAIL);\n        if (head == tail) {', '        long tail = (long) LONGS.get(buffer, TAIL);\n        if (head == tail) {'),
+    ('poll plain release', P, '        LONGS.setRelease(buffer, HEAD, head + 1);', '        LONGS.set(buffer, HEAD, head + 1);'),
+    ('offer opaque release', P, '        LONGS.setRelease(buffer, TAIL, tail + 1);', '        LONGS.setOpaque(buffer, TAIL, tail + 1);'),
+    ('poll opaque acquire', P, '        long tail = (long) LONGS.getAcquire(buffer, TAIL);\n        if (head == tail) {', '        long tail = (long) LONGS.getOpaque(buffer, TAIL);\n        if (head == tail) {'),
+    ('R poll acquire on its own head, plain tail', P, '        long head = (long) LONGS.get(buffer, HEAD);\n        long tail = (long) LONGS.getAcquire(buffer, TAIL);', '        long head = (long) LONGS.getAcquire(buffer, HEAD);\n        long tail = (long) LONGS.get(buffer, TAIL);'),
+    ('R offer acquire on its own tail, plain head', P, '        long tail = (long) LONGS.get(buffer, TAIL);\n        long head = (long) LONGS.getAcquire(buffer, HEAD);', '        long tail = (long) LONGS.getAcquire(buffer, TAIL);\n        long head = (long) LONGS.get(buffer, HEAD);'),
+    ('R poll storeStoreFence then plain head store', P, '        LONGS.setRelease(buffer, HEAD, head + 1);', '        VarHandle.storeStoreFence();\n        LONGS.set(buffer, HEAD, head + 1);'),
+    ('R offer loadLoadFence after plain head load', P, '        long tail = (long) LONGS.get(buffer, TAIL);\n        long head = (long) LONGS.getAcquire(buffer, HEAD);', '        long tail = (long) LONGS.get(buffer, TAIL);\n        long head = (long) LONGS.get(buffer, HEAD);\n        VarHandle.loadLoadFence();'),
+    ('R poll acquireFence before the tail load', P, '        long head = (long) LONGS.get(buffer, HEAD);\n        long tail = (long) LONGS.getAcquire(buffer, TAIL);', '        long head = (long) LONGS.get(buffer, HEAD);\n        VarHandle.acquireFence();\n        long tail = (long) LONGS.get(buffer, TAIL);'),
+    ('R offer releaseFence after the plain tail store', P, '        LONGS.setRelease(buffer, TAIL, tail + 1);', '        LONGS.set(buffer, TAIL, tail + 1);\n        VarHandle.releaseFence();'),
+    ('R offer release store of old tail first, plain publish', P, [('        long tail = (long) LONGS.get(buffer, TAIL);\n        long head = (long) LONGS.getAcquire(buffer, HEAD);', '        long tail = (long) LONGS.get(buffer, TAIL);\n        long head = (long) LONGS.getAcquire(buffer, HEAD);\n        LONGS.setRelease(buffer, TAIL, tail);'), ('        LONGS.setRelease(buffer, TAIL, tail + 1);', '        LONGS.set(buffer, TAIL, tail + 1);')]),
+    ('R poll release store of old head first, plain publish', P, [('        long head = (long) LONGS.get(buffer, HEAD);\n        long tail = (long) LONGS.getAcquire(buffer, TAIL);', '        long head = (long) LONGS.get(buffer, HEAD);\n        long tail = (long) LONGS.getAcquire(buffer, TAIL);\n        LONGS.setRelease(buffer, HEAD, head);'), ('        LONGS.setRelease(buffer, HEAD, head + 1);', '        LONGS.set(buffer, HEAD, head + 1);')]),
+    ('R poll CAS publish, plain tail load', P, [('        long head = (long) LONGS.get(buffer, HEAD);\n        long tail = (long) LONGS.getAcquire(buffer, TAIL);', '        long head = (long) LONGS.get(buffer, HEAD);\n        long tail = (long) LONGS.get(buffer, TAIL);'), ('        LONGS.setRelease(buffer, HEAD, head + 1);', '        LONGS.compareAndSet(buffer, HEAD, head, head + 1);')]),
+    ('R offer getAndAdd publish, plain head load', P, [('        long tail = (long) LONGS.get(buffer, TAIL);\n        long head = (long) LONGS.getAcquire(buffer, HEAD);', '        long tail = (long) LONGS.get(buffer, TAIL);\n        long head = (long) LONGS.get(buffer, HEAD);'), ('        LONGS.setRelease(buffer, TAIL, tail + 1);', '        LONGS.getAndAdd(buffer, TAIL, 1L);')]),
+    ('R poll fullFence at the start, plain tail and head', P, [('        long head = (long) LONGS.get(buffer, HEAD);\n        long tail = (long) LONGS.getAcquire(buffer, TAIL);', '        VarHandle.fullFence();\n        long head = (long) LONGS.get(buffer, HEAD);\n        long tail = (long) LONGS.get(buffer, TAIL);'), ('        LONGS.setRelease(buffer, HEAD, head + 1);', '        LONGS.set(buffer, HEAD, head + 1);')]),
+    ('R offer publishes before writing the bytes (length first)', P, '        buffer.putInt(slot, message.length);\n        buffer.put(slot + 4, message);\n        LONGS.setRelease(buffer, TAIL, tail + 1);', '        buffer.putInt(slot, message.length);\n        LONGS.setRelease(buffer, TAIL, tail + 1);\n        buffer.put(slot + 4, message);'),
+    ('R poll publishes head after the length, before the bytes', P, '        byte[] message = new byte[buffer.getInt(slot)];\n        buffer.get(slot + 4, message);\n        LONGS.setRelease(buffer, HEAD, head + 1);', '        byte[] message = new byte[buffer.getInt(slot)];\n        LONGS.setRelease(buffer, HEAD, head + 1);\n        buffer.get(slot + 4, message);'),
 ]

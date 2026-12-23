@@ -132,7 +132,7 @@ public final class WorkerPool {
     /** Waits for every worker to exit after a shutdown; returns false if the timeout ran out first. */
     public boolean awaitTermination(Duration timeout) throws InterruptedException {
         // learner: Step 2
-        return exited.await(timeout.toNanos(), TimeUnit.NANOSECONDS);
+        return exited.await(TimeUnit.NANOSECONDS.convert(timeout), TimeUnit.NANOSECONDS);
     }
 
     // learner: begin (Step 2) add your own helpers here.

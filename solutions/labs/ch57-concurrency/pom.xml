@@ -16,6 +16,8 @@
     <jcstress.version>0.16</jcstress.version>
     <!-- How hard jcstress tries: sanity, quick, default, tough or stress. Override with -Djcstress.mode=... -->
     <jcstress.mode>quick</jcstress.mode>
+    <!-- How long StressTest lets jcstress run before it stops it. Override with -Djcstress.minutes=N. -->
+    <jcstress.minutes>20</jcstress.minutes>
   </properties>
 
   <dependencyManagement>
@@ -116,6 +118,7 @@
           <trimStackTrace>true</trimStackTrace>
           <systemPropertyVariables>
             <jcstress.mode>${jcstress.mode}</jcstress.mode>
+            <jcstress.minutes>${jcstress.minutes}</jcstress.minutes>
           </systemPropertyVariables>
         </configuration>
       </plugin>

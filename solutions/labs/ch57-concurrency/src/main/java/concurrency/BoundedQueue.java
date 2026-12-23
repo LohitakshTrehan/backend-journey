@@ -2,6 +2,7 @@ package concurrency;
 
 import java.time.Duration;
 import java.util.Objects;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -50,7 +51,7 @@ public final class BoundedQueue<T> {
     public boolean offer(T item, Duration timeout) throws InterruptedException {
         // learner: Step 1
         Objects.requireNonNull(item);
-        long nanos = timeout.toNanos();
+        long nanos = TimeUnit.NANOSECONDS.convert(timeout); // saturates, where toNanos() overflows
         lock.lockInterruptibly();
         try {
             while (count == items.length) {
@@ -83,7 +84,7 @@ public final class BoundedQueue<T> {
     /** Removes and returns the oldest item, or null if none arrives within the timeout. */
     public T poll(Duration timeout) throws InterruptedException {
         // learner: Step 1
-        long nanos = timeout.toNanos();
+        long nanos = TimeUnit.NANOSECONDS.convert(timeout); // saturates, where toNanos() overflows
         lock.lockInterruptibly();
         try {
             while (count == 0) {

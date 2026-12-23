@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import java.time.Duration;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -162,5 +163,72 @@ class QueueTest {
             }
         }
         assertEquals(0, queue.size());
+    }
+
+    @Test
+    void timedWaitsThrowWhenInterrupted() throws InterruptedException {
+        BoundedQueue<String> queue = new BoundedQueue<>(1);
+        AtomicReference<Object> got = new AtomicReference<>();
+        Thread poller = Threads.start("poller", () -> {
+            try {
+                got.set(queue.poll(Duration.ofSeconds(20)));
+            } catch (Throwable e) {
+                got.set(e);
+            }
+        });
+        Threads.awaitWaiting(poller);
+        poller.interrupt();
+        poller.join(5_000);
+        assertTrue(got.get() instanceof InterruptedException, "poll returned " + got.get());
+        queue.put("full");
+        Thread offerer = Threads.start("offerer", () -> {
+            try {
+                got.set(queue.offer("more", Duration.ofSeconds(20)));
+            } catch (Throwable e) {
+                got.set(e);
+            }
+        });
+        Threads.awaitWaiting(offerer);
+        offerer.interrupt();
+        offerer.join(5_000);
+        assertTrue(got.get() instanceof InterruptedException, "offer returned " + got.get());
+        assertEquals(1, queue.size());
+    }
+
+    @Test
+    void offerWakesATakerAndPollWakesAPutter() throws InterruptedException {
+        BoundedQueue<String> queue = new BoundedQueue<>(1);
+        AtomicReference<String> got = new AtomicReference<>();
+        Thread taker = Threads.start("taker", () -> {
+            try {
+                got.set(queue.take());
+            } catch (InterruptedException e) {
+                throw new AssertionError(e);
+            }
+        });
+        Threads.awaitWaiting(taker);
+        assertTrue(queue.offer("a", Duration.ZERO));
+        taker.join(5_000);
+        assertEquals("a", got.get(), "take didn't wake for an item added by offer");
+        queue.put("x");
+        Thread putter = Threads.start("putter", () -> {
+            try {
+                queue.put("y");
+            } catch (InterruptedException e) {
+                throw new AssertionError(e);
+            }
+        });
+        Threads.awaitWaiting(putter);
+        assertEquals("x", queue.poll(Duration.ZERO));
+        putter.join(5_000);
+        assertFalse(putter.isAlive(), "put didn't wake when poll made room");
+    }
+
+    @Test
+    void aTimeoutOfAnyLengthWorks() throws InterruptedException {
+        BoundedQueue<String> queue = new BoundedQueue<>(1);
+        Duration forever = ChronoUnit.FOREVER.getDuration();
+        assertTrue(queue.offer("a", forever), "a timeout too long for a long of nanoseconds must still work");
+        assertEquals("a", queue.poll(forever));
     }
 }

@@ -16,8 +16,9 @@ public final class NotificationRules {
     /**
      * The messages an event sends, one per recipient, each with the id {@code eventId:userId}:
      * <ul>
-     *   <li>a comment: every watcher but its author, once each, titled "New comment on " and the
-     *       note's title, with the body "{author} left a comment.";</li>
+     *   <li>a comment: every watcher but its author, once each, in the order the event lists
+     *       them, titled "New comment on " and the note's title, with the body
+     *       "{author} left a comment.";</li>
      *   <li>a password change: urgent, titled "Your password was changed", with the body
      *       "If this wasn't you, reset your password now.";</li>
      *   <li>a failed payment: titled "A payment failed", with the body "Your payment of $12.34
@@ -52,6 +53,6 @@ public final class NotificationRules {
     public static EventBus.Subscription attach(EventBus bus, Notifier notifier,
                                                Function<String, Optional<Recipient>> directory) {
         // learner: Step 4
-        return bus.subscribe(Event.class, event -> messagesFor(event, directory).forEach(notifier::notify));
+        return bus.subscribe(Event.class, event -> messagesFor(event, directory).forEach(notifier::send));
     }
 }

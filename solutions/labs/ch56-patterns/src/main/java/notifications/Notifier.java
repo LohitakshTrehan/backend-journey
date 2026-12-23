@@ -13,7 +13,8 @@ import java.util.function.UnaryOperator;
 
 /**
  * Sends a message through the channel the recipient prefers, wrapped in the behaviors the
- * builder turned on. Build one with {@link #builder()}.
+ * builder turned on. Build one with {@link #builder()}. Not thread-safe: the rate limit and your
+ * own decorators keep per-user state in plain maps, so use one notifier per thread, or guard it.
  */
 public final class Notifier {
 
@@ -23,7 +24,7 @@ public final class Notifier {
         this.chain = chain;
     }
 
-    public Result notify(Message message) {
+    public Result send(Message message) {
         return chain.send(message);
     }
 
@@ -81,32 +82,56 @@ public final class Notifier {
             return this;
         }
 
-        /** Up to {@code attempts} sends in all; the waits start at {@code firstDelay} and double, up to 2 seconds. */
+        /**
+         * Up to {@code attempts} sends in all; the waits start at {@code firstDelay} and double, and
+         * no wait is longer than 2 seconds. Throws {@link IllegalArgumentException} for fewer than 1
+         * attempt or a negative delay.
+         */
         public Builder retry(int attempts, Duration firstDelay) {
             // learner: Step 3
             if (attempts < 1) {
                 throw new IllegalArgumentException("attempts must be 1 or more");
+            }
+            if (firstDelay.isNegative()) {
+                throw new IllegalArgumentException("the first delay can't be negative");
             }
             this.attempts = attempts;
             this.firstDelay = firstDelay;
             return this;
         }
 
-        /** At most {@code limit} normal messages per user per {@code window}, refilled evenly. */
+        /**
+         * A token bucket per user: it holds up to {@code limit} tokens and refills at {@code limit}
+         * per {@code window}, evenly; a normal message takes one. Throws
+         * {@link IllegalArgumentException} for a limit below 1, a window under a millisecond, or a
+         * limit too large to count exactly over its window.
+         */
         public Builder rateLimit(int limit, Duration window) {
             // learner: Step 3
             if (limit < 1) {
                 throw new IllegalArgumentException("limit must be 1 or more");
+            }
+            if (window.toMillis() < 1) {
+                throw new IllegalArgumentException("the window must be at least a millisecond");
+            }
+            try {
+                Math.multiplyExact(window.toMillis(), limit);
+            } catch (ArithmeticException e) {
+                throw new IllegalArgumentException(limit + " per " + window + " is too many to count exactly");
             }
             this.limit = limit;
             this.window = window;
             return this;
         }
 
-        /** Holds normal messages from {@code start} to {@code end}, in each recipient's time zone. */
+        /**
+         * Holds normal messages from {@code start} to {@code end}, in each recipient's time zone.
+         * On the night the clocks skip {@code end}, quiet hours end at the jump; on the night they
+         * repeat it, the repeated time is quiet both times. Held messages say when to try again.
+         */
         public Builder quietHours(LocalTime start, LocalTime end) {
             // learner: Step 3
-            if (start.equals(end)) {
+            if (start.equals(Objects.requireNonNull(end))) {
                 throw new IllegalArgumentException("quiet hours must start and end at different times");
             }
             this.quietStart = start;

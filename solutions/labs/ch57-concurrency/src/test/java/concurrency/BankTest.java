@@ -10,6 +10,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.SplittableRandom;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -91,5 +93,84 @@ class BankTest {
         assertThrows(IllegalArgumentException.class, () -> bank.transfer(1, 2, 0));
         assertThrows(IllegalArgumentException.class, () -> bank.transfer(1, 2, -5));
         assertEquals(300, bank.total());
+    }
+
+    @Test
+    void totalNeverSeesATransferHalfDone() throws InterruptedException {
+        int accounts = 10;
+        Bank bank = new Bank(accounts, 1_000);
+        AtomicBoolean done = new AtomicBoolean();
+        ConcurrentLinkedQueue<String> problems = new ConcurrentLinkedQueue<>();
+        List<Thread> threads = new ArrayList<>();
+        for (int t = 0; t < 4; t++) {
+            SplittableRandom random = new SplittableRandom(570 + t);
+            threads.add(Threads.start("transfers-" + t, () -> {
+                try {
+                    for (int i = 0; i < 200_000; i++) {
+                        bank.transfer(random.nextInt(accounts), random.nextInt(accounts), 1 + random.nextInt(50));
+                    }
+                } catch (Throwable e) {
+                    problems.add("a transfer thread failed: " + e);
+                }
+            }));
+        }
+        Thread checker = Threads.start("total", () -> {
+            while (!done.get()) {
+                long total = bank.total();
+                if (total != accounts * 1_000L) {
+                    problems.add("total() saw " + total + ", in the middle of a transfer");
+                    return;
+                }
+            }
+        });
+        for (Thread thread : threads) {
+            thread.join(30_000);
+            if (thread.isAlive()) {
+                fail("transfers still running after 30 s; deadlocked threads: " + Threads.deadlocks());
+            }
+        }
+        done.set(true);
+        checker.join(5_000);
+        if (checker.isAlive()) {
+            fail("total() still running; deadlocked threads: " + Threads.deadlocks());
+        }
+        assertTrue(problems.isEmpty(), problems.toString());
+    }
+
+    @Test
+    void racingWithdrawalsNeverOverdraw() throws Exception {
+        int threads = 4;
+        Bank bank = new Bank(threads + 1, 100);
+        AtomicBoolean done = new AtomicBoolean();
+        AtomicLong lowest = new AtomicLong();
+        ConcurrentLinkedQueue<Throwable> errors = new ConcurrentLinkedQueue<>();
+        List<Thread> started = new ArrayList<>();
+        for (int t = 0; t < threads; t++) {
+            int mine = t + 1;
+            started.add(Threads.start("w" + t, () -> {
+                try {
+                    for (int i = 0; i < 2_000_000; i++) {
+                        if (bank.transfer(0, mine, 100)) {
+                            bank.transfer(mine, 0, 100);
+                        }
+                    }
+                } catch (Throwable e) {
+                    errors.add(e);
+                }
+            }));
+        }
+        Thread watcher = Threads.start("watcher", () -> {
+            while (!done.get()) {
+                lowest.accumulateAndGet(bank.balance(0), Math::min);
+            }
+        });
+        for (Thread thread : started) {
+            thread.join(30_000);
+        }
+        done.set(true);
+        watcher.join(5_000);
+        assertTrue(errors.isEmpty(), "a transfer thread failed: " + errors.peek());
+        assertTrue(lowest.get() >= 0, "account 0 went to " + lowest.get());
+        assertEquals((threads + 1) * 100L, bank.total());
     }
 }

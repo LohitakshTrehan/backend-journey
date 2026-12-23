@@ -2,8 +2,12 @@
 package notifications;
 
 import java.time.Clock;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.ZoneId;
 import java.time.ZonedDateTime;
+import java.time.zone.ZoneOffsetTransition;
 
 /**
  * Decorator: holds normal messages during the recipient's quiet hours, in their own time zone,
@@ -36,10 +40,20 @@ final class QuietHours implements Sender {
         if (!quiet) {
             return inner.send(message);
         }
-        ZonedDateTime until = now.with(end);
+        ZonedDateTime until = endOn(now.toLocalDate(), message.to().zone());
         if (!until.isAfter(now)) {
-            until = now.toLocalDate().plusDays(1).atTime(end).atZone(message.to().zone());
+            until = endOn(now.toLocalDate().plusDays(1), message.to().zone());
         }
         return new Result.Held(until.toInstant());
+    }
+
+    /** When quiet hours end on a day: at {@code end}, or, if the clocks skip that time, at the jump. */
+    private ZonedDateTime endOn(LocalDate day, ZoneId zone) {
+        LocalDateTime local = day.atTime(end);
+        ZoneOffsetTransition transition = zone.getRules().getTransition(local);
+        if (transition != null && transition.isGap()) {
+            return transition.getInstant().atZone(zone);
+        }
+        return local.atZone(zone);
     }
 }

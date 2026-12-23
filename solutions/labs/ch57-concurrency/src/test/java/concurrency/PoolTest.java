@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -192,5 +193,50 @@ class PoolTest {
         for (int i = 0; i < runs.length(); i++) {
             assertEquals(1, runs.get(i), "task " + i + " ran " + runs.get(i) + " times");
         }
+    }
+
+    @Test
+    void callerRunsKeepsTheExceptionInTheFutureAndHoldsNoPoolLock() throws Exception {
+        WorkerPool pool = pool(1, 1, WorkerPool.Rejection.CALLER_RUNS);
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch started = new CountDownLatch(1);
+        pool.submit(() -> {
+            started.countDown();
+            return release.await(20, TimeUnit.SECONDS);
+        });
+        assertTrue(started.await(5, TimeUnit.SECONDS));
+        pool.submit(() -> "queued");
+        Future<Object> failing = pool.submit(() -> {
+            throw new IllegalStateException("caller ran it");
+        });
+        ExecutionException e = assertThrows(ExecutionException.class, () -> failing.get(1, TimeUnit.SECONDS));
+        assertEquals("caller ran it", e.getCause().getMessage());
+        // A caller running a slow task must not hold the lock shutdown takes.
+        CountDownLatch inside = new CountDownLatch(1);
+        CountDownLatch finish = new CountDownLatch(1);
+        Thread caller = Threads.start("caller", () -> pool.submit(() -> {
+            inside.countDown();
+            return finish.await(20, TimeUnit.SECONDS);
+        }));
+        assertTrue(inside.await(5, TimeUnit.SECONDS));
+        Thread stopper = Threads.start("stopper", pool::shutdown);
+        stopper.join(2_000);
+        boolean blocked = stopper.isAlive();
+        finish.countDown();
+        release.countDown();
+        caller.join(5_000);
+        assertFalse(blocked, "shutdown() waited for a task the caller was running");
+    }
+
+    @Test
+    void awaitTerminationHonorsAFractionOfASecond() throws Exception {
+        WorkerPool pool = pool(1, 1, WorkerPool.Rejection.ABORT);
+        pool.submit(() -> {
+            Thread.sleep(100);
+            return null;
+        });
+        pool.shutdown();
+        assertTrue(pool.awaitTermination(Duration.ofMillis(900)), "the last task ended after 100 ms");
+        assertTrue(pool.awaitTermination(ChronoUnit.FOREVER.getDuration()), "any timeout, however long, must work");
     }
 }
