@@ -2,7 +2,7 @@ package shop;
 
 import java.time.Clock;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Supplier;
@@ -20,8 +20,23 @@ final class Fakes {
     private Fakes() {
     }
 
+    /** UTC+14, the earliest time zone: code that reads the day in another zone gets the day before, on any machine. */
+    private static final ZoneId FAR_EAST = ZoneId.of("Pacific/Kiritimati");
+
     static Clock on(LocalDate day) {
-        return Clock.fixed(day.atStartOfDay(ZoneOffset.UTC).toInstant(), ZoneOffset.UTC);
+        return Clock.fixed(day.atStartOfDay(FAR_EAST).toInstant(), FAR_EAST);
+    }
+
+    /**
+     * Checks that a part the composition root returns is a class from its package, not a lambda or
+     * an anonymous class written inside Shop, which would put the part's logic in the root.
+     */
+    static <T> T livesIn(String home, T part) {
+        String actual = part.getClass().getPackageName();
+        if (!actual.equals(home)) {
+            throw new AssertionError("Shop should return a class from " + home + ", not " + part.getClass().getName());
+        }
+        return part;
     }
 
     /** The legacy processor, with its day fixed through the seam it already has. */

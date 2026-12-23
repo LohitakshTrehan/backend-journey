@@ -13,13 +13,17 @@ import shop.model.Order;
  *   <li>the same arguments always give the same result;</li>
  *   <li>it never changes the order, and never throws for an order checkout accepted.</li>
  * </ul>
- *
- * @param order          the order being placed
- * @param subtotalCents  the order's price before any discount
- * @param remainingCents what is left after the rules before this one (at most the subtotal)
- * @param today          the day the order is placed
  */
 public interface DiscountRule {
 
+    /**
+     * How much this rule takes off the order.
+     *
+     * @param order          the order being placed
+     * @param subtotalCents  the order's price before any discount
+     * @param remainingCents what is left after the rules before this one (at most the subtotal)
+     * @param today          the day the order is placed
+     * @return the discount, in cents
+     */
     long discountCents(Order order, long subtotalCents, long remainingCents, LocalDate today);
 }

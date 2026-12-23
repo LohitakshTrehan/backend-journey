@@ -35,6 +35,18 @@ class PartsTest {
         assertEquals(0, discount(order("CA", Tier.REGULAR, "FLAT5", toy(2499)), MONDAY));
         assertEquals(0, discount(order("CA", Tier.REGULAR, "SAVE20", toy(2500)), MONDAY));
         assertEquals(0, discount(order("CA", Tier.REGULAR, null, toy(2500)), MONDAY));
+        // A coupon reads the subtotal, even when earlier discounts left less: 10% of 2,000, and
+        // FLAT5's minimum checked against the 2,500 subtotal, not the 2,000 left.
+        assertEquals(200, discountWithLeft(order("CA", Tier.REGULAR, "SAVE10", toy(2000)), 1500));
+        assertEquals(500, discountWithLeft(order("CA", Tier.REGULAR, "FLAT5", toy(2500)), 2000));
+        // With less left than its $5, a coupon takes what is left, as Hint 2's contract says.
+        assertEquals(300, discountWithLeft(order("CA", Tier.REGULAR, "FLAT5", toy(2500)), 300));
+        // An order copies its lines, so changing the caller's list afterward changes nothing.
+        List<Line> lines = new ArrayList<>(List.of(toy(1000)));
+        Order copied = order("CA", Tier.REGULAR, null, lines.toArray(Line[]::new));
+        Order kept = new Order("C1", "a@example.com", Tier.REGULAR, "CA", lines, null, false);
+        lines.add(toy(5000));
+        assertEquals(copied.lines(), kept.lines());
     }
 
     @Test
@@ -84,6 +96,7 @@ class PartsTest {
     void shippingIsFreeFromFiftyDollarsUnlessExpress() {
         Order standard = order("CA", Tier.REGULAR, null, toy(1000));
         Order express = new Order("C1", "a@example.com", Tier.REGULAR, "CA", List.of(toy(1000)), null, true);
+        Fakes.livesIn("shop.shipping", Shop.shipping());
         assertEquals(599, Shop.shipping().shippingCents(standard, 4999));
         assertEquals(0, Shop.shipping().shippingCents(standard, 5000));
         assertEquals(1499, Shop.shipping().shippingCents(express, 4999));
@@ -93,7 +106,7 @@ class PartsTest {
     @Test
     void theEmailCarriesTheReceipt() {
         List<String> sent = new ArrayList<>();
-        Shop.emailNotifier((to, subject, body) -> sent.add(to + "|" + subject + "|" + body))
+        Fakes.livesIn("shop.notify", Shop.emailNotifier((to, subject, body) -> sent.add(to + "|" + subject + "|" + body)))
             .orderPlaced(new PlacedOrder("ORD-1042", "C7", "grace@example.com", 1234, "the receipt\n"));
         assertEquals(List.of("grace@example.com|Order ORD-1042 confirmed|the receipt\n"), sent);
     }
@@ -106,12 +119,22 @@ class PartsTest {
         return new Order("C1", "a@example.com", tier, state, List.of(lines), coupon, false);
     }
 
+    /** Every discount rule on a Monday, each told that only {@code left} of the subtotal is left. */
+    private static long discountWithLeft(Order order, long left) {
+        long subtotal = order.lines().stream().mapToLong(Line::amountCents).sum();
+        long discount = 0;
+        for (DiscountRule rule : Shop.discountRules()) {
+            discount += rule.discountCents(order, subtotal, left, MONDAY);
+        }
+        return discount;
+    }
+
     /** Every discount rule, in the order the shop applies them. */
     private static long discount(Order order, LocalDate day) {
         long subtotal = order.lines().stream().mapToLong(Line::amountCents).sum();
         long discount = 0;
         for (DiscountRule rule : Shop.discountRules()) {
-            discount += rule.discountCents(order, subtotal, subtotal - discount, day);
+            discount += Fakes.livesIn("shop.pricing", rule).discountCents(order, subtotal, subtotal - discount, day);
         }
         return discount;
     }
@@ -119,7 +142,7 @@ class PartsTest {
     private static Charge tax(Order order) {
         List<TaxRule> rules = Shop.taxRulesAsBefore();
         assertEquals(1, rules.size(), "the legacy code had one tax rule");
-        Optional<Charge> charge = rules.get(0).charge(order, MONDAY);
+        Optional<Charge> charge = Fakes.livesIn("shop.tax", rules.get(0)).charge(order, MONDAY);
         return charge.orElseThrow(() -> new AssertionError("sales tax always shows, even when it is $0.00"));
     }
 }

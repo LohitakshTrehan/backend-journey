@@ -54,6 +54,10 @@ final class OrderGenerator {
         orders.add(edge("OR", Tier.GOLD, null, false, new Line("TO-5", Category.TOY, 1010, 1)));
         orders.add(edge("OR", Tier.GOLD, "SAVE10", false, new Line("FO-1", Category.FOOD, 1, 1)));
         orders.add(edge("ZZ", Tier.REGULAR, null, false, new Line("TO-6", Category.TOY, 1000, 1)));
+        // Two problems at once: the legacy code reports the quantity before the state.
+        orders.add(edge("ZZ", Tier.REGULAR, null, false, new Line("TO-7", Category.TOY, 1000, 0)));
+        // An em space, which String.trim() keeps and String.strip() removes.
+        orders.add(edge("CA", Tier.REGULAR, "\u2003SAVE10", false, new Line("TO-8", Category.TOY, 3000, 1)));
         return orders;
     }
 
