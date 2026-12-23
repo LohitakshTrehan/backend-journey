@@ -1,12 +1,12 @@
 # Part VII · Low-level design
 
-Part VII is optional. It takes the code design Chapter 14 started in Node and goes all the way, in Java: objects behind interfaces and all five SOLID principles, the design patterns that pay for themselves, and concurrency down to the memory model. Then it practices them as machine-coding builds, the interview round that hands you a short spec and 90 minutes. Part VII runs from week 75 to week 83.
+Part VII is optional. It takes the code design Chapter 14 started in Node and goes all the way, in Java: objects behind interfaces and all five SOLID principles, the design patterns that pay for themselves, and concurrency down to the memory model. Then it practices them as machine-coding builds, the interview round that hands you a short spec and 90 minutes. Part VII runs from week 75 to week 83. Chapter 55 runs a little over a 6 to 8 hour week, inside its own week, because it adds Java itself to the lesson.
 
 It ends with nine machine-coding builds, each finished in its time and scored by the rubric, and a timed mock interview on a prompt you have never seen.
 
 | Chapter | Estimated hours | Weeks |
 | --- | --- | --- |
-| [55 · Objects, interfaces and SOLID](55-objects-interfaces-and-solid.md) | 6–8 | 75 |
+| [55 · Objects, interfaces and SOLID](55-objects-interfaces-and-solid.md) | 8–10 | 75 |
 | [56 · Design patterns that earn their place](56-design-patterns-that-earn-their-place.md) | 6–8 | 76 |
 | [57 · Concurrency for machine coding](57-concurrency-for-machine-coding.md) | 12–16 | 77–78 |
 | [58 · Machine coding: state machines](58-machine-coding-state-machines.md) | 6–8 | 79 |

@@ -40,7 +40,7 @@ At 6 to 8 hours a week, the core plan takes 60 weeks, the optional ML part 14 mo
 | IV · System design | 25–39 | 26–49 | 149–193 | Dec 12, 2027 |
 | V · AI engineering | 40–47 | 50–60 | 70–90 | Feb 27, 2028 |
 | VI · ML foundations, optional | 48–54 | 61–74 | 84–112 | Jun 4, 2028 |
-| VII · Low-level design, optional | 55–60 | 75–83 | 54–72 | Aug 6, 2028 |
+| VII · Low-level design, optional | 55–60 | 75–83 | 56–74 | Aug 6, 2028 |
 
 Expect launches, on-call weeks and holidays to cost a few weeks a year. If you fall behind, drop a stretch goal before you drop a write-up.
 
