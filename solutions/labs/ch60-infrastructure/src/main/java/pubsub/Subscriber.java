@@ -1,0 +1,78 @@
+// learner: new file (Step 5)
+package pubsub;
+
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Consumer;
+
+/**
+ * One subscriber's mailbox. At most one delivery task per subscriber is ever queued or running
+ * ({@code scheduled}), so its handler runs on one thread at a time, in order. Each handler call
+ * holds {@code delivering} and checks {@code cancelled} first; cancel sets {@code cancelled}, then
+ * takes {@code delivering}, so it waits for a call in progress and no later call starts.
+ */
+final class Subscriber implements Subscription, Runnable {
+    private final Consumer<String> handler;
+    private final Executor executor;
+    private final Topic topic;
+    private final Queue<String> mailbox = new ConcurrentLinkedQueue<>();
+    private final AtomicBoolean scheduled = new AtomicBoolean();
+    private final ReentrantLock delivering = new ReentrantLock();
+    private volatile boolean cancelled;
+
+    Subscriber(Consumer<String> handler, Executor executor, Topic topic) {
+        this.handler = handler;
+        this.executor = executor;
+        this.topic = topic;
+    }
+
+    void offer(String message) {
+        if (cancelled) return;
+        mailbox.add(message);
+        schedule();
+    }
+
+    private void schedule() {
+        if (scheduled.compareAndSet(false, true)) executor.execute(this);
+    }
+
+    @Override
+    public void run() {
+        try {
+            String m;
+            while ((m = mailbox.poll()) != null) {
+                delivering.lock();
+                try {
+                    if (cancelled) return;
+                    try {
+                        handler.accept(m);
+                    } catch (RuntimeException e) {
+                        // A handler's failure is its own; the next message still goes.
+                    }
+                } finally {
+                    delivering.unlock();
+                }
+            }
+        } finally {
+            scheduled.set(false);
+            // A message added after the last poll, but before scheduled was cleared, found the task
+            // still scheduled and didn't start another: look once more.
+            if (!cancelled && !mailbox.isEmpty()) schedule();
+        }
+    }
+
+    @Override
+    public void cancel() {
+        cancelled = true; // first: a delivery that checks after this starts no call
+        topic.remove(this);
+        delivering.lock(); // then wait for a call in progress, if any
+        try {
+            mailbox.clear();
+        } finally {
+            delivering.unlock();
+        }
+    }
+}

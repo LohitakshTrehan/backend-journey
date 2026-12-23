@@ -1,0 +1,314 @@
+package pubsub;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+import java.util.stream.IntStream;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import racecheck.Race;
+import racecheck.Scenario;
+
+@Timeout(60)
+class BrokerTest {
+    private final List<ExecutorService> pools = new ArrayList<>();
+    private final List<CountDownLatch> gates = new ArrayList<>();
+
+    private ExecutorService pool(int threads) {
+        AtomicInteger n = new AtomicInteger();
+        ExecutorService pool = Executors.newFixedThreadPool(threads, r -> new Thread(r, "delivery-" + n.incrementAndGet()));
+        pools.add(pool);
+        return pool;
+    }
+
+    private CountDownLatch gate() {
+        CountDownLatch gate = new CountDownLatch(1);
+        gates.add(gate);
+        return gate;
+    }
+
+    @AfterEach
+    void stop() {
+        gates.forEach(CountDownLatch::countDown);
+        pools.forEach(ExecutorService::shutdownNow);
+    }
+
+    private static List<String> numbers(int from, int to) {
+        return IntStream.range(from, to).mapToObj(Integer::toString).toList();
+    }
+
+    private static void waitFor(CountDownLatch latch) {
+        try {
+            latch.await(30, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    @Test
+    void handlersRunOnTheExecutorAndPublishDoesntWaitForThem() throws Exception {
+        Broker broker = new Broker(pool(2));
+        CountDownLatch gate = gate();
+        Inbox inbox = new Inbox() {
+            @Override
+            void after(String m) {
+                waitFor(gate);
+            }
+        };
+        broker.subscribe("orders.created", inbox);
+        long start = System.nanoTime();
+        broker.publish("orders.created", "1");
+        broker.publish("orders.created", "2");
+        assertTrue(System.nanoTime() - start < 2_000_000_000L, "publish waited for a handler that blocks");
+        assertEquals(List.of("1"), inbox.await(1, 5000));
+        gate.countDown();
+        assertEquals(List.of("1", "2"), inbox.await(2, 5000));
+        assertTrue(inbox.threads().stream().allMatch(t -> t.startsWith("delivery-")), "handlers run on the executor's threads: " + inbox.threads());
+    }
+
+    @Test
+    void onlyTheTopicsSubscribersGetItsMessages() throws Exception {
+        Broker broker = new Broker(pool(2));
+        Inbox created1 = new Inbox();
+        Inbox created2 = new Inbox();
+        Inbox paid = new Inbox();
+        broker.subscribe("orders.created", created1);
+        broker.subscribe("orders.created", created2);
+        broker.subscribe("orders.paid", paid);
+        broker.publish("orders.created", "a");
+        broker.publish("orders.paid", "b");
+        broker.publish("nobody.listens", "c");
+        assertEquals(List.of("a"), created1.await(1, 5000));
+        assertEquals(List.of("a"), created2.await(1, 5000));
+        assertEquals(List.of("b"), paid.await(1, 5000));
+        Thread.sleep(100);
+        assertEquals(List.of("a"), created1.got());
+        assertEquals(List.of("b"), paid.got());
+    }
+
+    @Test
+    void aSubscriberGetsMessagesInTheOrderPublished() throws Exception {
+        Broker broker = new Broker(pool(4));
+        Inbox a = new Inbox();
+        Inbox b = new Inbox();
+        broker.subscribe("ticks", a);
+        broker.subscribe("ticks", b);
+        for (int i = 0; i < 1000; i++) broker.publish("ticks", Integer.toString(i));
+        assertEquals(numbers(0, 1000), a.await(1000, 10_000));
+        assertEquals(numbers(0, 1000), b.await(1000, 10_000));
+    }
+
+    @Test
+    void everySubscriberOfATopicGetsTheSameOrderWhenManyPublish() throws Exception {
+        for (int round = 0; round < 3; round++) {
+            Broker broker = new Broker(pool(4));
+            List<Inbox> inboxes = List.of(new Inbox(), new Inbox(), new Inbox());
+            inboxes.forEach(i -> broker.subscribe("ticks", i));
+            CountDownLatch go = new CountDownLatch(1);
+            List<Thread> publishers = new ArrayList<>();
+            for (int p = 0; p < 4; p++) {
+                int id = p;
+                publishers.add(new Thread(() -> {
+                    waitFor(go);
+                    for (int i = 0; i < 500; i++) broker.publish("ticks", id + ":" + i);
+                }));
+            }
+            publishers.forEach(Thread::start);
+            go.countDown();
+            for (Thread t : publishers) t.join(20_000);
+            List<String> first = inboxes.get(0).await(2000, 10_000);
+            assertEquals(2000, first.size());
+            for (Inbox i : inboxes) assertEquals(first, i.await(2000, 10_000), "round " + round + ": two subscribers saw different orders");
+            int[] next = new int[4];
+            for (String m : first) {
+                int p = Integer.parseInt(m.substring(0, 1));
+                assertEquals(next[p]++, Integer.parseInt(m.substring(2)), "publisher " + p + "'s messages out of order");
+            }
+        }
+    }
+
+    @Test
+    void aHandlerIsNeverCalledFromTwoThreadsAtOnce() throws Exception {
+        Broker broker = new Broker(pool(8));
+        Inbox inbox = new Inbox() {
+            @Override
+            void before(String m) {
+                Thread.onSpinWait();
+            }
+        };
+        broker.subscribe("busy", inbox);
+        Thread other = new Thread(() -> {
+            for (int i = 0; i < 1000; i++) broker.publish("busy", "o" + i);
+        });
+        other.start();
+        for (int i = 0; i < 1000; i++) broker.publish("busy", "t" + i);
+        other.join(20_000);
+        assertEquals(2000, inbox.await(2000, 10_000).size());
+        assertEquals(0, inbox.overlaps.get(), "the handler ran on two threads at once");
+        assertTrue(inbox.threads().stream().distinct().count() >= 1);
+    }
+
+    @Test
+    void aSlowSubscriberDelaysNoOther() throws Exception {
+        Broker broker = new Broker(pool(2));
+        CountDownLatch gate = gate();
+        Inbox slow = new Inbox() {
+            @Override
+            void after(String m) {
+                waitFor(gate);
+            }
+        };
+        Inbox b = new Inbox();
+        Inbox c = new Inbox();
+        broker.subscribe("news", slow);
+        broker.subscribe("news", b);
+        broker.subscribe("news", c);
+        for (int i = 0; i < 100; i++) broker.publish("news", Integer.toString(i));
+        assertEquals(numbers(0, 100), b.await(100, 5000), "a subscriber stuck in its handler held up another");
+        assertEquals(numbers(0, 100), c.await(100, 5000), "a subscriber stuck in its handler held up another");
+        assertEquals(List.of("0"), slow.got());
+        gate.countDown();
+        assertEquals(numbers(0, 100), slow.await(100, 5000), "the slow subscriber still gets everything, in order");
+    }
+
+    @Test
+    void aHandlerThatThrowsStillGetsTheMessagesAfter() throws Exception {
+        Broker broker = new Broker(pool(1));
+        Inbox inbox = new Inbox() {
+            @Override
+            void after(String m) {
+                if (m.equals("2")) throw new IllegalStateException("handler failed on 2");
+            }
+        };
+        broker.subscribe("jobs", inbox);
+        for (int i = 1; i <= 4; i++) broker.publish("jobs", Integer.toString(i));
+        assertEquals(List.of("1", "2", "3", "4"), inbox.await(4, 5000));
+        broker.publish("jobs", "5");
+        assertEquals(List.of("1", "2", "3", "4", "5"), inbox.await(5, 5000), "a message published after the failure still arrives");
+    }
+
+    @Test
+    void subscribingAndCancellingBoundWhatArrives() throws Exception {
+        Broker broker = new Broker(pool(2));
+        broker.publish("feed", "before");
+        Inbox inbox = new Inbox();
+        Subscription s = broker.subscribe("feed", inbox);
+        broker.publish("feed", "after");
+        assertEquals(List.of("after"), inbox.await(1, 5000));
+        s.cancel();
+        broker.publish("feed", "cancelled");
+        s.cancel();
+        Thread.sleep(200);
+        assertEquals(List.of("after"), inbox.got(), "a message published after cancel arrived");
+
+        AtomicReference<Subscription> self = new AtomicReference<>();
+        Inbox selfCancelling = new Inbox() {
+            @Override
+            void after(String m) {
+                if (m.equals("3")) self.get().cancel();
+            }
+        };
+        CountDownLatch subscribed = new CountDownLatch(1);
+        Inbox gated = new Inbox() {
+            @Override
+            void before(String m) {
+                waitFor(subscribed);
+            }
+        };
+        broker.subscribe("count", gated);
+        self.set(broker.subscribe("count", selfCancelling));
+        subscribed.countDown();
+        for (int i = 1; i <= 10; i++) broker.publish("count", Integer.toString(i));
+        assertEquals(numbers(1, 11), gated.await(10, 5000));
+        Thread.sleep(200);
+        assertEquals(List.of("1", "2", "3"), selfCancelling.got(), "cancel from inside the handler makes that call the last");
+    }
+
+    @Test
+    void cancelWaitsForACallInProgress() throws Exception {
+        Broker broker = new Broker(pool(2));
+        CountDownLatch gate = gate();
+        Inbox inbox = new Inbox() {
+            @Override
+            void after(String m) {
+                waitFor(gate);
+            }
+        };
+        Subscription s = broker.subscribe("feed", inbox);
+        broker.publish("feed", "1");
+        assertEquals(List.of("1"), inbox.await(1, 5000));
+        broker.publish("feed", "2");
+        CountDownLatch cancelled = new CountDownLatch(1);
+        Thread canceller = new Thread(() -> {
+            s.cancel();
+            cancelled.countDown();
+        });
+        canceller.start();
+        assertFalse(cancelled.await(300, TimeUnit.MILLISECONDS), "cancel returned while the handler was still running");
+        gate.countDown();
+        assertTrue(cancelled.await(5, TimeUnit.SECONDS), "cancel never returned after the handler did");
+        Thread.sleep(200);
+        assertEquals(List.of("1"), inbox.got(), "message 2 was waiting when cancel was called: it must never arrive");
+    }
+
+    @Test
+    void badArgumentsAreRefused() {
+        assertThrows(IllegalArgumentException.class, () -> new Broker(null));
+        Broker broker = new Broker(pool(1));
+        Consumer<String> h = m -> { };
+        for (String bad : new String[] {null, "", "a b", "a..b", ".a", "a.", "orders.*", "orders.#", "#", "*", "caf\u00e9"}) {
+            assertThrows(IllegalArgumentException.class, () -> broker.subscribe(bad, h), "subscribe to " + bad);
+            assertThrows(IllegalArgumentException.class, () -> broker.publish(bad, "m"), "publish to " + bad);
+        }
+        assertThrows(IllegalArgumentException.class, () -> broker.subscribe("a", null));
+        assertThrows(IllegalArgumentException.class, () -> broker.publish("a", null));
+        broker.subscribe("Orders_2.created-eu", h);
+        broker.publish("Orders_2.created-eu", "fine");
+    }
+
+    @Test
+    void theRaceCheckFindsNothingUnordered() throws Exception {
+        Scenario s = new Scenario("pubsub", "Subscription");
+        ExecutorService pool = pool(2);
+        java.util.concurrent.Executor told = task -> {
+            Object handoff = new Object();
+            Race.release(handoff);
+            pool.execute(() -> {
+                Race.acquire(handoff);
+                task.run();
+            });
+        };
+        Object broker = s.load("pubsub.Broker").getConstructor(java.util.concurrent.Executor.class).newInstance(told);
+        List<String> seen = new ArrayList<>();
+        CountDownLatch all = new CountDownLatch(10);
+        Consumer<String> handler = m -> {
+            Race.contents(seen, true, "the test's handler");
+            seen.add(m);
+            all.countDown();
+        };
+        Subscription sub = (Subscription) Scenario.call(broker, "subscribe", "orders", handler);
+        Thread publisher = Scenario.fork("publisher", () -> {
+            for (int i = 0; i < 5; i++) Scenario.call(broker, "publish", "orders", "p" + i);
+        });
+        for (int i = 0; i < 5; i++) Scenario.call(broker, "publish", "orders", "t" + i);
+        Scenario.join(publisher);
+        assertTrue(all.await(10, TimeUnit.SECONDS), "not every message arrived");
+        sub.cancel();
+        Scenario.call(broker, "publish", "orders", "after cancel");
+        Scenario.assertNoRaces("two publishers and one subscriber");
+        assertNotEquals(0, seen.size());
+    }
+}
