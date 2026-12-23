@@ -13,7 +13,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
@@ -39,8 +38,12 @@ class BookingRaceTest {
     private Class<?> type;
     private Object system;
 
-    @BeforeEach
-    void setUp() throws Exception {
+    /**
+     * Called first in each test, on the test's own thread: JUnit runs a timed test on a thread of
+     * its own, so a {@code @BeforeEach} would run on another one, with nothing that Race sees
+     * ordering the two.
+     */
+    private void setUp() throws Exception {
         Race.reset();
         Thread.currentThread().setName("the test");
         type = loader.loadClass("booking.BookingSystem");
@@ -52,6 +55,7 @@ class BookingRaceTest {
 
     @Test
     void aHoldMadeOnOneThreadIsSeenSafelyByAnother() throws Exception {
+        setUp();
         AtomicReference<Object> hold = new AtomicReference<>();
         Thread buyer = fork("buyer", () -> hold.set(call("hold", "premiere", "alice", List.of("A1", "A2"))));
         buyer.join(5_000);
@@ -63,6 +67,7 @@ class BookingRaceTest {
 
     @Test
     void twoBuyersAtOnceAndThenTheTest() throws Exception {
+        setUp();
         AtomicReference<Object> first = new AtomicReference<>(), second = new AtomicReference<>();
         Thread a = fork("buyer-a", () -> first.set(call("hold", "premiere", "alice", List.of("B1"))));
         Thread b = fork("buyer-b", () -> second.set(call("hold", "encore", "bob", List.of("A1"))));
@@ -76,6 +81,7 @@ class BookingRaceTest {
 
     @Test
     void twoBuyersOfOneShow() throws Exception {
+        setUp();
         Thread a = fork("buyer-a", () -> call("hold", "premiere", "alice", List.of("C1")));
         Thread b = fork("buyer-b", () -> call("hold", "premiere", "bob", List.of("C2")));
         a.join(5_000);
