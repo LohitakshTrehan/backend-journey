@@ -21,6 +21,8 @@ Read `AGENTS.md` first: "Part VII's plan" (2026-12-22) and whatever batch 12 rec
 
 ## Choices to bring to the owner (before writing that chapter's lab)
 
+**Decided on 2026-12-23** (owner, each the recommended option; see `AGENTS.md`, "Batch 13's four choices"): `step()` for 58, holds in memory for 59, and for 60 the three prompts below with Claude as the default interviewer. Don't ask again. The original text follows.
+
 Recommend one in plain words, with the reason, and wait:
 
 1. **58:** whether the elevator's simulated clock is a `step()` the tests call (recommend: deterministic, and the interview's usual shape) or real time with threads.
