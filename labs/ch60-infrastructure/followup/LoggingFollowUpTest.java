@@ -65,12 +65,26 @@ class LoggingFollowUpTest {
         assertEquals(List.of("1", "2", "3", "[async] dropped 2 lines", "6", "7"), shown(out));
         int notice = out.lines().indexOf("[async] dropped 2 lines");
         assertEquals(Level.WARN, out.levels.get(notice));
+
+        Logging ten = logging();
+        Recorder slow = new Recorder(true, 0);
+        ten.addAppender(Logging.asyncDropping(slow, 10));
+        Logger tlog = ten.logger("app");
+        tlog.info("1");
+        assertTrue(slow.held.await(5, TimeUnit.SECONDS));
+        for (int i = 2; i <= 12; i++) tlog.info(Integer.toString(i));
+        slow.release();
+        ten.close();
+        List<String> expected = new ArrayList<>();
+        for (int i = 1; i <= 11; i++) expected.add(Integer.toString(i));
+        expected.add("[async] dropped 1 line");
+        assertEquals(expected, shown(slow), "a queue of 10 holds 10 lines before it drops one: only a full queue drops");
     }
 
     @Test
     void linesDroppedAtTheEndAreReportedAtClose() throws Exception {
         Logging logging = logging();
-        Recorder out = new Recorder(true, 0);
+        Recorder out = new Recorder(true, 50_000_000); // 50 ms a line: close must wait for the notice's append too
         logging.addAppender(Logging.asyncDropping(out, 1));
         Logger log = logging.logger("app");
         log.info("1");
@@ -80,7 +94,7 @@ class LoggingFollowUpTest {
         out.release();
         logging.close();
         assertEquals(List.of("1", "2", "[async] dropped 1 line"), shown(out));
-        assertEquals(3, out.linesAtClose, "the notice comes before the target closes");
+        assertEquals(3, out.linesAtClose, "the notice is written before the target closes");
     }
 
     @Test

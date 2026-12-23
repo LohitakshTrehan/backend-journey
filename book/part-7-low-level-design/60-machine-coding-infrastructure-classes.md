@@ -6,7 +6,7 @@ The last round of Part VII: the small classes every service leans on, built to b
 
 This chapter takes weeks 82 and 83, 12 to 16 hours. A fair split: in week 82, the lesson, the rate limiter and the logger; in week 83, pub-sub, the scheduler, the reading and the mock interview. Each round works as in Chapters 58 and 59: a spec in a facade's Javadoc, a 90-minute timer, a sealed follow-up for 30 minutes, then the rubric.
 
-These four aren't products: they're the plumbing inside products. That changes what an interviewer looks for. Nobody asks whether a logger's classes model the domain well. They ask what happens when a thousand threads log at once, when the disk falls behind, and when the program exits with lines still queued. Every build here is used from many threads, and three of the four own a thread of their own, which they must start, feed and stop cleanly.
+These four aren't products: they're the plumbing inside products. That changes what an interviewer looks for. Nobody asks whether a logger's classes model the domain well. They ask what happens when a thousand threads log at once, when the disk falls behind, and when the program exits with lines still queued. Every build here is used from many threads. Three hand work to a queue that another thread empties, and two of them, the logger and the scheduler, own that thread and must start, feed and stop it cleanly.
 
 Two of the four echo earlier chapters. Chapter 27 limited requests across three app copies with Lua scripts in Redis; here the limiter is a class inside one process, and its lock is yours to choose. Chapter 57 built a bounded queue and a pool of workers; here three builds hand work to a thread through a queue like that one.
 
@@ -16,11 +16,11 @@ A frontend engineer knows this shape from the event loop: callers put work in a 
 
 | Build | What a caller hands over | The queue | Who takes from it | When it's full | How it stops |
 | --- | --- | --- | --- | --- | --- |
-| The logger's async appender | A finished line | One bounded queue, first in first out | Its own writer thread | The caller waits (the follow-up drops low-priority lines instead) | A stop marker queued behind the last line, then a join |
+| The logger's async appender | A finished line | One bounded queue, first in first out | Its own writer thread | The caller waits | A stop marker queued behind the last line, then a join |
 | Pub-sub | A message, for each subscriber of its topic | One mailbox per subscriber | A task on a shared executor, one per subscriber at a time | Never: mailboxes grow (a Hard problem bounds them) | The subscriber cancels; the executor belongs to the caller |
 | The scheduler | A task and when it's due | One priority queue, earliest due first | Its own worker threads, each waiting for the earliest task | Never: tasks wait for their time | `shutdown` lets due tasks finish; `shutdownNow` cancels them |
 
-![Three of the four builds hand work to a queue that a thread of their own empties](../images/ch60-queue-worker.png)
+![Three of the four builds hand work to a queue that another thread empties](../images/ch60-queue-worker.png)
 
 The same five questions decide each design:
 
@@ -41,7 +41,7 @@ Chapter 27 compared the ways to limit a rate. They hold in one process too, with
 | Sliding window counter | Two counts | About the limit, estimated from two windows | Small, nearly exact | An estimate; Chapter 27 built it |
 | Token bucket | A level and a time | Bursts up to the capacity, then the refill rate | Small; bursts are a feature for clients that batch | A full bucket allows a burst right after a quiet spell |
 
-The lab builds the token bucket and the sliding log behind one interface, `RateLimiter`, made by a factory, `RateLimiters`. Each keeps its state per key in a `ConcurrentHashMap`, and guards each key's state with that key's own lock. Two callers on one key wait for each other; callers on different keys never do.
+The lab builds the token bucket and the sliding log (the factory calls it `slidingWindow`) behind one interface, `RateLimiter`, made by a factory, `RateLimiters`. Each keeps its state per key in a `ConcurrentHashMap`, and guards each key's state with that key's own lock. Two callers on one key wait for each other; callers on different keys never do.
 
 **Exact arithmetic.** A token bucket refills continuously: 10 a second is a tenth of a token every 10 ms. Doubles drift, and a drifting limiter lets a request through that it shouldn't, or refuses one it should take. Keep tokens in billionths of a token, a `long`: a second at 10 a second adds 10 billion billionths, and a nanosecond adds 10. Then cap the refill before multiplying: idle nanoseconds times the rate overflows a `long` after about 106 days at 1,000 a second.
 
@@ -77,7 +77,7 @@ Chapters 26 and 32 sent events between processes through Redis Streams and Kafka
 
 The lab's broker gives each subscriber a mailbox, and runs its handler on an executor the caller provides. Three rules shape the design:
 
-- **One drain per subscriber at a time.** A subscriber's handler must never run on two threads at once, or its messages would arrive out of order. A flag, set with compare-and-set, says whether a task to drain this mailbox is queued or running. Publishing adds to the mailbox, and starts a drain only if the flag was clear. When a drain finds the mailbox empty, it clears the flag and then looks once more, because a message added in between saw the flag still set and started nothing.
+- **One drain per subscriber at a time.** A subscriber's handler must never run on two threads at once, or its messages would arrive out of order. A flag, set with compare-and-set, says whether a task to drain this mailbox is queued or running. Publishing adds to the mailbox, and starts a drain only if the flag was clear. When a drain finds the mailbox empty, it clears the flag and then looks once more, because a message added in between saw the flag still set and started nothing. If a message is there, it starts a drain only through the same compare-and-set, since a publisher may already have started one.
 - **One order per topic.** Two threads publishing to one topic at once must not leave two subscribers with different orders. Publishing holds the topic's lock while it adds the message to every subscriber's mailbox. Adding never waits for a handler, so the lock is held for microseconds.
 - **Cancel means stop.** Once `cancel` is called, no new handler call may start, and `cancel` returns only when a call in progress has ended. The reference sets a `volatile` flag first, then takes the lock that each handler call holds. Setting the flag inside the lock instead fails: a delivery thread that just finished a call can take the lock again first, and start one more.
 
@@ -85,15 +85,15 @@ The lab's broker gives each subscriber a mailbox, and runs its handler on an exe
 
 Four builds, each with its follow-up, then a mock interview:
 
-- **A rate limiter.** A token bucket and a sliding window behind one interface, per key, exact to the nanosecond, safe for many threads. **The follow-up** combines limits: 10 a second and 1,000 an hour, both at once.
-- **A logger.** Loggers by dotted name with levels inherited from the nearest name above, formatted lines, appenders, an asynchronous appender on a bounded queue, and nothing lost when the program ends. **The follow-up** never makes a request wait for a debug line.
-- **Pub-sub.** Topics, subscribers whose handlers run on an executor, one order per topic, a slow subscriber that holds up no other, and cancelling. **The follow-up** adds wildcard topics.
-- **A task scheduler.** Delayed, fixed-rate and fixed-delay tasks on worker threads, cancelling, and two ways to shut down. **The follow-up** adds tasks that wait for other tasks.
+- **A rate limiter.** A token bucket and a sliding log behind one interface, per key, exact to the nanosecond, safe for many threads. **The follow-up** is sealed in `followup/`.
+- **A logger.** Loggers by dotted name with levels inherited from the nearest name above, formatted lines, appenders, an asynchronous appender on a bounded queue, and nothing lost when the program ends. **The follow-up** is sealed in `followup/`.
+- **Pub-sub.** Topics, subscribers whose handlers run on an executor, one order per topic, a slow subscriber that holds up no other, and canceling. **The follow-up** is sealed in `followup/`.
+- **A task scheduler.** Delayed, fixed-rate and fixed-delay tasks on worker threads, canceling, and two ways to shut down. **The follow-up** is sealed in `followup/`.
 - **A mock interview.** One of three sealed problems, with Claude, a peer, or yourself as the interviewer, scored with the rubric.
 
 ## Read alongside
 
-**Core, this week:**
+**Core, these two weeks:**
 
 - **AlgoMaster** Low Level Design: [Rate Limiter](https://algomaster.io/learn/low-level-design/design-rate-limiter), [Design Logging Framework](https://algomaster.io/learn/low-level-design/design-logging-framework), [Design Pub Sub System](https://algomaster.io/learn/low-level-design/design-pub-sub) and [Design a Task Scheduler](https://algomaster.io/learn/low-level-design/design-task-scheduler), each after its build; and [How to Approach Machine Coding Interviews](https://algomaster.io/learn/low-level-design/machine-coding-approach) before the mock.
 - **AlgoMaster** Concurrency Interview: [Design Thread-Safe Rate Limiter](https://algomaster.io/learn/concurrency-interview/design-thread-safe-rate-limiter), [Design Multithreaded Pub-Sub System](https://algomaster.io/learn/concurrency-interview/design-multithreaded-pub-sub-system) and [Design Task Scheduler with Dependencies](https://algomaster.io/learn/concurrency-interview/design-task-scheduler-with-dependencies), the last after the scheduler's follow-up.
@@ -101,8 +101,8 @@ Four builds, each with its follow-up, then a mock interview:
 
 **Go deeper:**
 
-- **Jordan has no life:** [Design An Air Traffic Controller](https://www.youtube.com/watch?v=1chGrWLoK5E), episode 6 of the Low Level Design series, a design built on scheduling and shared state; and [Design a Rate Limiter](https://www.youtube.com/watch?v=VzW41m4USGs), the distributed version, beside Chapter 27.
-- **Free:** Guava's [RateLimiter](https://guava.dev/releases/snapshot-jre/api/docs/com/google/common/util/concurrent/RateLimiter.html), a token bucket whose callers wait for a permit instead of being refused. Netty's [HashedWheelTimer](https://netty.io/4.1/api/io/netty/util/HashedWheelTimer.html), and George Varghese and Tony Lauck's [Hashed and Hierarchical Timing Wheels](http://www.cs.columbia.edu/~nahum/w6998/papers/sosp87-timing-wheels.pdf), the paper behind it (Hard problem 3). Redis's [Pub/Sub](https://redis.io/docs/latest/develop/pubsub/) and [client handling](https://redis.io/docs/latest/develop/reference/clients/), on its output buffer limits. Java's [Runtime](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Runtime.html), for `addShutdownHook`, and Refactoring.Guru's [Observer](https://refactoring.guru/design-patterns/observer).
+- **Jordan has no life:** [Design An Air Traffic Controller](https://www.youtube.com/watch?v=1chGrWLoK5E), from the Low Level Design playlist, one more problem to try against a timer; and [Design a Rate Limiter](https://www.youtube.com/watch?v=VzW41m4USGs), the distributed version, beside Chapter 27.
+- **Free:** Guava's [RateLimiter](https://guava.dev/releases/snapshot-jre/api/docs/com/google/common/util/concurrent/RateLimiter.html), a token bucket whose `acquire` waits for a permit, where this lab's refuses. Netty's [HashedWheelTimer](https://netty.io/4.1/api/io/netty/util/HashedWheelTimer.html), and George Varghese and Tony Lauck's [Hashed and Hierarchical Timing Wheels](http://www.cs.columbia.edu/~nahum/w6998/papers/sosp87-timing-wheels.pdf), the paper behind it (Hard problem 3). Redis's [Pub/Sub](https://redis.io/docs/latest/develop/pubsub/) and [client handling](https://redis.io/docs/latest/develop/reference/clients/), on its output buffer limits. Java's [Runtime](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Runtime.html), for `addShutdownHook`, and Refactoring.Guru's [Observer](https://refactoring.guru/design-patterns/observer).
 
 ## Lab
 
@@ -119,7 +119,7 @@ All 45 tests fail: 9 for the rate limiter, 11 for the logger, 12 for pub-sub and
 git switch -c ch60
 ```
 
-Each concurrent build has a race check, `theRaceCheckFindsNothingUnordered`: Chapter 59's, in `src/test/java/racecheck/`, shared by all four packages. It rewrites your classes as they load, calls them from two threads, and fails with the field or collection and the two methods if nothing orders their accesses. The files are complete; you don't edit them.
+Each concurrent build has a race check, `theRaceCheckFindsNothingUnordered`: Chapter 59's, in `src/test/java/racecheck/`, shared by all four packages. It rewrites your classes as they load, calls them from two threads, and fails with the field or collection and the two methods if nothing orders their accesses. A thread-safe collection orders what goes through it, code it calls back (a `compute` function, a `getDelay`) included. The files are complete; you don't edit them.
 
 ### Step 1: the rate limiter (90 minutes)
 
@@ -175,7 +175,7 @@ public interface RateLimiter {
 }
 ```
 
-Run its tests with `mvn test -Dtest='ratelimit/*'`. A fair pace: by minute 30, a token bucket for one thread; by minute 60, the sliding window; by minute 90, a clock that steps back, exact fractions, and `manyThreadsNeverGetMoreThanTheRuleAllows`, which sends 16 threads at a stopped clock and counts every grant. When all 9 pass, 9 of the 45 tests pass.
+Run its tests with `mvn test -Dtest='ratelimit/*'`. A fair pace: by minute 30, a token bucket for one thread; by minute 60, the sliding log; by minute 90, a clock that steps back, exact fractions, and `manyThreadsNeverGetMoreThanTheRuleAllows`, which sends 16 threads at a stopped clock and counts every grant. When all 9 pass, 9 of the 45 tests pass.
 
 <details><summary>Hint 1: billionths of a token</summary>
 
@@ -199,7 +199,7 @@ git commit -m "rate limiter core"
 cat followup/ratelimit.md
 ```
 
-It asks for several limits at once, with a refused request taking nothing from any. When `RateLimiterFollowUpTest` passes, 13 of the 49 tests pass. Run `git diff --stat HEAD` after `git add -A`, and note what the twist touched.
+When `RateLimiterFollowUpTest` passes, 13 of the 49 tests pass. Run `git add -A`, then `git diff --stat HEAD`, and note what the twist touched.
 
 ### Step 3: the logger (90 minutes)
 
@@ -224,8 +224,9 @@ import java.time.InstantSource;
  * <p><b>Lines.</b> A line is {@code <time> <LEVEL> [<thread>] <logger> - <message>}: the clock's
  * time as {@link java.time.Instant#toString}, the level padded with spaces to 5 characters, the name
  * of the thread that logged, the logger's name, and the message with each "{}" replaced by the next
- * argument, as {@link String#valueOf}. Arguments left over are ignored, and a "{}" with no argument
- * left stays as it is. The time and the thread are those of the call to log.
+ * argument, as {@link String#valueOf}, the argument's text taken as it is (a "{}" or a "$" in an
+ * argument is just text). Arguments left over are ignored, and a "{}" with no argument left stays as
+ * it is. The time and the thread are those of the call to log.
  *
  * <p><b>Appenders.</b> Every line written goes to every appender added, in the order added. Lines
  * reach every appender in the same order, and one thread's lines in the order it logged them.
@@ -235,13 +236,16 @@ import java.time.InstantSource;
  * <p><b>Asynchronous appenders.</b> {@link #async} wraps an appender: its {@code append} puts the
  * line in a queue that holds {@code capacity} lines and returns, and a thread of its own takes lines
  * from the queue and appends them to the target, in order. When the queue is full, {@code append}
- * waits for room. Its thread never keeps the JVM from exiting.
+ * waits for room; a caller interrupted while it waits still has its line queued, and returns with
+ * its interrupt flag set. If the target throws, the line is lost, the failure is printed to
+ * {@link System#err}, and the next lines go on. Its thread never keeps the JVM from exiting.
  *
  * <p><b>Closing.</b> {@link #close} writes every line logged before it to every appender, waiting
- * for asynchronous appenders to empty their queues, then closes every appender once, and returns.
- * Lines logged after close are dropped. Closing twice does nothing. If the JVM shuts down first,
- * logging closes itself (a shutdown hook), so a program that ends without calling close loses no
- * line.
+ * for asynchronous appenders to empty their queues, then closes every appender once (an
+ * asynchronous one closes its target), and returns. Lines logged after close are dropped. Closing
+ * twice does nothing. If the JVM shuts down first, logging closes itself (a shutdown hook), so a
+ * program that ends without calling close loses no line; close removes that hook, so nothing keeps
+ * a closed Logging alive.
  *
  * <p>A null clock, name, level, appender or message, or a capacity below 1, throws
  * {@link IllegalArgumentException}.
@@ -350,13 +354,13 @@ Build the whole line in the logger's `log` method, before any appender sees it: 
 
 <details><summary>Hint 2: stopping the writer</summary>
 
-Give the writer thread a marker to stop at: an entry no real line can be, put on the queue by `close`. Everything queued before it is written first. Then `join` the writer, and only then close the target. Make the writer a daemon (`setDaemon(true)` before `start`), and register a shutdown hook that calls `close`.
+Use an `ArrayBlockingQueue`, the JDK's version of Chapter 57's `BoundedQueue`, or copy yours in. Give the writer thread a marker to stop at: an entry no real line can be, put on the queue by `close`. Everything queued before it is written first. Then `join` the writer, and only then close the target. Make the writer a daemon (`setDaemon(true)` before `start`), and register a shutdown hook that calls `close`.
 
 </details>
 
 ### Step 4: the logger's follow-up (30 minutes)
 
-Commit, then open `followup/logging.md`. It asks for an asynchronous appender that never makes a request wait for a debug line. When its test passes, 28 of the 53 tests pass.
+Commit, then open `followup/logging.md`. When its test passes, 28 of the 53 tests pass.
 
 ### Step 5: pub-sub (90 minutes)
 
@@ -371,8 +375,8 @@ import java.util.function.Consumer;
 /**
  * Topics and subscribers inside one process, safe for many threads at once.
  *
- * <p><b>Topics.</b> A topic is a name made of parts joined by dots, each part one or more letters,
- * digits, hyphens or underscores, such as "orders.created".
+ * <p><b>Topics.</b> A topic is a name made of parts joined by dots, each part one or more of the
+ * ASCII letters (A to Z, a to z), digits, hyphens and underscores, such as "orders.created".
  *
  * <p><b>Subscribing.</b> {@link #subscribe} adds a subscriber with its handler. Every message
  * published to the topic after subscribe returns reaches the handler; none published before
@@ -393,6 +397,11 @@ import java.util.function.Consumer;
  * <p><b>Cancelling.</b> Once {@link Subscription#cancel} is called, no new call to the handler
  * starts, and cancel returns only when a call in progress has ended. Called from inside the handler,
  * cancel returns at once, and that call is the last. Cancelling twice does nothing.
+ *
+ * <p><b>An executor that refuses.</b> If the executor throws when given a task (a
+ * RejectedExecutionException, say), publish still hands the message to every subscriber, then
+ * throws what the executor threw. The messages wait, and go out, in order, once the executor takes a
+ * later task, which the next publish to that subscriber asks for.
  *
  * <p>A null executor, topic, handler or message, or a topic that isn't a name as above, throws
  * {@link IllegalArgumentException}. The broker never shuts the executor down.
@@ -430,23 +439,23 @@ public interface Subscription {
 }
 ```
 
-Run its tests with `mvn test -Dtest='pubsub/*'`. A fair pace: by minute 30, delivery on the executor to the right subscribers; by minute 60, order, one call at a time and a slow subscriber; by minute 90, a handler that throws, and cancelling. `aMessagePublishedAsADeliveryEndsStillArrives` loads your classes rewritten, as the race check does, and makes the delivery threads pause at random, so a message often lands just as a delivery finds its mailbox empty. When all 12 pass, 40 of the 53 tests pass.
+Run its tests with `mvn test -Dtest='pubsub/*'`. A fair pace: by minute 30, delivery on the executor to the right subscribers; by minute 60, order, one call at a time and a slow subscriber; by minute 90, a handler that throws, and canceling. `aMessagePublishedAsADeliveryEndsStillArrives` loads your classes rewritten, as the race check does, and makes the delivery threads pause at random, so a message often lands just as a delivery finds its mailbox empty. When all 12 pass, 40 of the 53 tests pass.
 
 <details><summary>Hint 1: a mailbox and a flag</summary>
 
-Give each subscriber a `ConcurrentLinkedQueue` and an `AtomicBoolean` that says a drain is queued or running. `publish` adds, then starts a drain only if `compareAndSet(false, true)` succeeds. The drain takes messages until the queue is empty, clears the flag in a `finally`, and looks once more.
+Give each subscriber a `ConcurrentLinkedQueue` and an `AtomicBoolean` that says a drain is queued or running. `publish` adds, then starts a drain only if `compareAndSet(false, true)` succeeds. The drain takes messages until the queue is empty, clears the flag in a `finally`, and looks once more: if a message is there, it starts a drain through the same `compareAndSet`, never directly, since a publisher may have started one already.
 
 </details>
 
 <details><summary>Hint 2: what cancel waits for</summary>
 
-Hold a lock around each handler call, and check a `volatile` cancelled flag inside it before calling. `cancel` sets the flag first, then takes and releases the same lock: that waits out a call in progress. A `ReentrantLock` lets a handler cancel itself.
+Hold a lock around each handler call, and check a `volatile` canceled flag inside it before calling. `cancel` sets the flag first, then takes and releases the same lock: that waits out a call in progress. A `ReentrantLock` lets a handler cancel itself.
 
 </details>
 
 ### Step 6: pub-sub's follow-up (30 minutes)
 
-Commit, then open `followup/pubsub.md`. It asks for wildcard subscriptions. When its test passes, 44 of the 57 tests pass.
+Commit, then open `followup/pubsub.md`. When its test passes, 44 of the 57 tests pass.
 
 ### Step 7: the scheduler (90 minutes)
 
@@ -472,15 +481,17 @@ import java.util.concurrent.RejectedExecutionException;
  * {@link #scheduleWithFixedDelay} runs it first after {@code initialDelay}, then each time
  * {@code delay} after the previous run ends.
  *
- * <p><b>Failures.</b> A run that throws never stops a worker. A periodic task whose run throws is
- * done, and never runs again.
+ * <p><b>Failures.</b> A run that throws, an {@link Error} included, never stops a worker, and an
+ * interrupt a run leaves on its thread is cleared before the next. A periodic task whose run throws
+ * is done, and never runs again.
  *
  * <p><b>Cancelling.</b> {@link Task#cancel} stops a task. One that hasn't started leaves the queue at
  * once: {@link #pending} counts the tasks waiting to run, not runs in progress.
  *
  * <p><b>Shutting down.</b> After {@link #shutdown}, scheduling throws
  * {@link RejectedExecutionException}; one-shot tasks already scheduled still run when due, and
- * periodic tasks are cancelled. Once no task is left, the workers end. {@link #shutdownNow} also
+ * periodic tasks are cancelled (a run in progress is the last). Once no task is left, the workers
+ * end, idle ones included. {@link #shutdownNow} also
  * cancels every task waiting, interrupts runs in progress, and returns how many tasks it cancelled.
  * {@link #awaitTermination} waits until every worker has ended, and returns whether they had.
  *
@@ -551,7 +562,7 @@ public interface Task {
 }
 ```
 
-Run its tests with `mvn test -Dtest='scheduler/*'`. They run on real time, with `System.nanoTime`: a task that starts even a nanosecond early fails, and one that starts late gets hundreds of milliseconds of slack, so a busy machine doesn't fail a correct scheduler. A fair pace: by minute 30, one-shot tasks in due order; by minute 60, both kinds of periodic task and cancelling; by minute 90, failures and shutting down. When all 13 pass, all 57 tests pass.
+Run its tests with `mvn test -Dtest='scheduler/*'`. They run on real time, with `System.nanoTime`: a task that starts even a nanosecond early fails, and one that starts late gets hundreds of milliseconds of slack, so a busy machine doesn't fail a correct scheduler. A fair pace: by minute 30, one-shot tasks in due order; by minute 60, both kinds of periodic task and canceling; by minute 90, failures and shutting down. When all 13 pass, all 57 tests pass.
 
 <details><summary>Hint 1: one lock, two conditions</summary>
 
@@ -561,13 +572,13 @@ One `ReentrantLock` guards the queue and every task's state. Workers wait on one
 
 <details><summary>Hint 2: a task's state</summary>
 
-Give each task a state: waiting, running, done or cancelled. `cancel` removes a waiting task from the queue, and marks a running one cancelled, so the worker doesn't put it back after its run. `isDone` and `pending` read under the lock.
+Give each task a state: waiting, running, done or canceled. `cancel` removes a waiting task from the queue, and marks a running one canceled, so the worker doesn't put it back after its run. `isDone` and `pending` read under the lock.
 
 </details>
 
 ### Step 8: the scheduler's follow-up (30 minutes)
 
-Commit, then open `followup/scheduler.md`. It asks for tasks that wait for other tasks to finish. When its test passes, all 64 tests pass. Run `git diff --stat` once more, and score the rubric for all four builds.
+Commit, then open `followup/scheduler.md`. When its test passes, all 64 tests pass. Run `git add -A` and `git diff --stat HEAD` once more, and score the rubric for all four builds.
 
 ### Step 9: the mock interview (90 minutes)
 
@@ -577,7 +588,7 @@ Commit, then open `followup/scheduler.md`. It asks for tasks that wait for other
 pbcopy < mock/interviewer.md
 ```
 
-The interviewer picks one problem, gives a two-sentence opening, and answers your questions from details only it has. At minute 65 it gives a follow-up. At the end it asks two probing questions and scores your design with the rubric, row by row, with evidence. With a peer, the peer reads `interviewer.md` instead. Alone, you roll a number and open only that problem in `prompts.md`, and its follow-up in `followups.md` at minute 65. However you run it, score it before you look at anything else, then open `mock/after.md` for the reading on your problem.
+The interviewer picks one problem, gives a short opening, and answers your questions from details only it has. At minute 65 it gives a follow-up. At the end it asks two probing questions and scores your design with the rubric, row by row, with evidence. With a peer, the peer reads `interviewer.md` instead. Alone, you roll a number and open only that problem's file, `prompt-N.md`, and its follow-up, `followup-N.md`, at minute 65. However you run it, score it before you look at anything else, then open `mock/after-N.md` for the reading on your problem. In a mock, score Correctness on your own tests and Time against the round's 65 and 20 minutes.
 
 Build it in a new folder outside `labs/`, with a copy of this lab's `pom.xml`, and write your own tests: there are none in `mock/`, because the facade is yours to design.
 
@@ -589,7 +600,7 @@ Read this after the builds.
 
 `RateLimiters` checks arguments and makes one of two classes, `TokenBucket` or `SlidingWindow`, each a `RateLimiter`. Each keeps a `ConcurrentHashMap` from key to a small state object, a level and a time, or a deque of times, and locks that object with `synchronized` for each request. The bucket's level is in billionths; the window's deque holds the times of the requests that went, oldest first, and drops times that have left the window before it counts.
 
-The follow-up added two files and changed three. The new files are `AllOf`, 28 lines, which asks each limiter in turn, and an internal interface, `Undoable`, 4 lines: `acquire` returns a way to give the permit back, or null if refused. Each limiter's `tryAcquire` became a call to its own `acquire`, about a dozen lines added and three changed in each, and the facade gained 7. The undo matters more than it looks. A window that gives back "the latest request" instead of the refused request's own entry removes another caller's entry, and then lets one request too many through a moment later. Removing an entry with the refused request's own time is exact, because requests at the same instant are interchangeable.
+The follow-up added two files and changed three. The new files are `AllOf`, 41 lines of code, and an internal interface, `Combinable`, 9: a limiter's state for a key, a check that brings it up to the clock, a take, and a place in a lock order. Each limiter's `tryAcquire` split into those three, about 25 lines added and 6 removed in each, and the facade gained 9. `AllOf` locks every limiter's state for the key, in that one order shared by every `allOf`, so two that share limiters can't deadlock. It checks them all, and takes from all or none. The obvious alternative, taking from each in turn and giving a permit back when a later one refuses, looks simpler and is wrong. While a token is out, the bucket can refill to its capacity; giving the token back then makes one more than the bucket holds, and lets a request through that the rule refuses. The follow-up's test makes that happen on purpose.
 
 ### The logger
 
@@ -599,24 +610,24 @@ The follow-up changed two files and added none: 18 lines in and 6 out of `AsyncA
 
 ### Pub-sub
 
-`Broker` keeps a `ConcurrentHashMap` from topic name to `Topic`, which holds its subscribers in a list and one lock. `Topic.publish` holds the lock while it hands the message to each subscriber. A `Subscriber` is the mailbox, the flag, the lock each handler call holds, and the cancelled flag; it's also the `Runnable` the executor runs, and the `Subscription` the caller holds.
+`Broker` keeps a `ConcurrentHashMap` from topic name to `Topic`, which holds its subscribers in a list and one lock. `Topic.publish` holds the lock while it hands the message to each subscriber. A `Subscriber` is the mailbox, the flag, the lock each handler call holds, and the canceled flag; it's also the `Runnable` the executor runs, and the `Subscription` the caller holds.
 
 The follow-up added `TopicPattern`, 30 lines, and changed three files, 25 lines in and 9 out between them. Wildcard subscribers live in one `CopyOnWriteArrayList` on the broker, and `Topic.publish` also offers the message to each that matches, still under the topic's lock. So a topic's messages reach plain and wildcard subscribers in one order. Each `Subscriber` now takes a way to remove itself, instead of its `Topic`.
 
 ### The scheduler
 
-`Scheduler` is one `ReentrantLock` with two conditions, a `PriorityQueue` of `Job`s, and its worker threads, daemons named `scheduler-1` and on. A `Job` is the task: its action, its due time in `nanoTime`, its period (0 for one-shot, positive for a fixed rate, negative for a fixed delay), a sequence number for ties, and a state. Every field changes under the lock. The worker loop is the four steps of the lesson, and `finished` decides what a run's end means: done, failed, cancelled, or due again.
+`Scheduler` is one `ReentrantLock` with two conditions, a `PriorityQueue` of `Job`s, and its worker threads, daemons named `scheduler-1` and on. A `Job` is the task: its action, its due time in `nanoTime`, its period (0 for one-shot, positive for a fixed rate, negative for a fixed delay), a sequence number for ties, and a state. Every field changes under the lock. The worker loop is the four steps of the lesson, and `finished` decides what a run's end means: done, failed, canceled, or due again.
 
-The follow-up was the largest of the four, and still mostly added code. `Scheduler` gained about 75 lines, mostly `scheduleAfter`, and `Job` 6. A job waiting for prerequisites is BLOCKED, counted in a set the queue doesn't hold, with a count of the prerequisites still to finish. When a one-shot task ends, it counts down each task waiting for it, and releases those that reach zero, all due at the same moment. When one fails or is cancelled, it cancels them, down the chain.
+The follow-up was the largest of the four, and still mostly added code. `Scheduler` gained about 75 lines, mostly `scheduleAfter`, and `Job` 6. A job waiting for prerequisites is BLOCKED, counted in a set the queue doesn't hold, with a count of the prerequisites still to finish. When a one-shot task ends, it counts down each task waiting for it, and releases those that reach zero, all due at the same moment. When one fails or is canceled, it cancels them, down the chain.
 
 ## Break it
 
 Do each on a copy, or revert after. The counts are with all four follow-ups in, all 64 tests.
 
 1. **The writer thread isn't a daemon.** Remove `setDaemon(true)` from your asynchronous appender. One test fails, after waiting 30 seconds: `the JVM was still running 30 s after main returned: a thread that isn't a daemon keeps it alive. Is the writer thread a daemon?`.
-2. **No wake for a new earliest task.** In the scheduler, stop signalling when an added task becomes the earliest. Twelve tests fail, not one: a worker waiting on an empty queue waits with no timeout, so it never wakes for any task. `aNewEarlierTaskWakesAWaitingWorker` shows `the worker waiting for a task due in 30 s never woke for one due in 100 ms ==> expected: <true> but was: <false>`.
-3. **The cancelled flag set under the lock.** In pub-sub's `cancel`, take the lock first, then set the flag. One test fails, in each of five runs: `message 2 was waiting when cancel was called: it must never arrive ==> expected: <[1]> but was: <[1, 2]>`. The delivery thread, done with message 1, takes the lock back before `cancel` gets it, and starts message 2.
-4. **The refill before the cap.** In the token bucket, add `elapsed * rate` to the level, then cap it at the capacity. One test fails: `about 146 years at this rate: multiplied out, the refill wraps a long round to 7,919 billionths of a token ==> expected: <3> but was: <0>`.
+2. **No wake for a new earliest task.** In the scheduler, stop signaling when an added task becomes the earliest. Twelve tests fail, not one: a worker waiting on an empty queue waits with no timeout, so it never wakes for any task. `aNewEarlierTaskWakesAWaitingWorker` shows `the worker waiting for a task due in 30 s never woke for one due in 100 ms ==> expected: <true> but was: <false>`.
+3. **The canceled flag set under the lock.** In pub-sub's `cancel`, take the lock first, then set the flag. One test fails, in each of five runs: `message 2 was waiting when cancel was called: it must never arrive ==> expected: <[1]> but was: <[1, 2]>`. The delivery thread, done with message 1, takes the lock back before `cancel` gets it, and starts message 2.
+4. **The refill before the cap.** In the token bucket, add `elapsed * rate` to the level, then cap it at the capacity. One test fails: `about 146 years at this rate: multiplied out, the refill overflows a long and wraps around to 7,919 billionths of a token ==> expected: <3> but was: <0>`.
 
 ## Check
 
@@ -628,11 +639,11 @@ Because the line describes the moment of the call: its time, the thread that log
 
 </details>
 
-**2. A token bucket of 10, refilling 10 a second, and a sliding window of 10 a second. A client sends 10 requests at 0.99 s and 10 at 1.01 s. What does each allow?**
+**2. A token bucket of 10, refilling 10 a second, and a sliding log of 10 a second. A client sends 10 requests at 0.99 s and 10 at 1.01 s. What does each allow?**
 
 <details><summary>Answer</summary>
 
-The bucket, if it was full at 0.99 s, allows those 10; by 1.01 s it has refilled a fifth of a token, so it refuses the next 10. The window allows the first 10, and refuses the next 10, because all 20 fall within one second. Neither allows 20, which a fixed window starting at 1.0 s would.
+The bucket, if it was full at 0.99 s, allows those 10; by 1.01 s it has refilled a fifth of a token, so it refuses the next 10. The log allows the first 10, and refuses the next 10, because all 20 fall within one second. Neither allows 20, which a fixed window starting at 1.0 s would.
 
 </details>
 
@@ -656,7 +667,7 @@ Because under the lock, publishing only adds the message to each subscriber's ma
 
 <details><summary>Answer</summary>
 
-The poll: fixed delay. If one call takes 40 seconds, the next waits 30 seconds after it, instead of starting at once and piling onto a struggling service. The metric: fixed rate, so it stays on the minute; a late run is followed by the next on time.
+The poll: fixed delay. If one call takes 40 seconds, the next waits 30 seconds after it, instead of starting at once and piling onto a struggling service. The metric: fixed rate, so it stays on the minute: a run that starts late doesn't move the schedule, and the next is still due on the minute.
 
 </details>
 
@@ -676,13 +687,13 @@ Do the whole request inside `compute(key, (k, state) -> ...)`: the function refi
 
 Done when it passes the rate limiter's tests that don't demand exactness, and you have a table of its worst overshoot at three request patterns.
 
-**3. A timing wheel.** Replace the scheduler's priority queue with a hashed timing wheel: an array of slots, each a list of tasks, and a hand that moves one slot per tick. Scheduling and cancelling become constant time, and a task's time is rounded to the tick.
+**3. A timing wheel.** Replace the scheduler's priority queue with a hashed timing wheel: an array of slots, each a list of tasks, and a hand that moves one slot per tick. Scheduling and canceling become constant time, and a task's time is rounded to the tick.
 
 Done when your wheel passes the scheduler's core tests that allow the tick's rounding, and a benchmark schedules and cancels a million tasks with both designs, with the times compared.
 
 <details><summary>Answer</summary>
 
-A wheel of 512 slots at 10 ms covers 5.12 s; a task further out stores how many rounds it has left, and the hand decrements it each pass (Netty's `HashedWheelTimer` does this). Cancelling marks the task and lets the hand skip it, or removes it from a doubly linked slot list. The cost moves from O(log n) per operation to O(1), plus a tick thread that wakes even with nothing due.
+A wheel of 512 slots at 10 ms covers 5.12 s; a task further out stores how many rounds it has left, and the hand decrements it each pass (Netty's `HashedWheelTimer` does this). Canceling marks the task and lets the hand skip it, or removes it from a doubly linked slot list. Scheduling moves from O(log n) to O(1), and canceling from O(n), the cost of removing from a priority queue, to O(1), plus a tick thread that wakes even with nothing due.
 
 </details>
 

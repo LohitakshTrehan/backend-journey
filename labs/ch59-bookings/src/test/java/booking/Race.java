@@ -33,6 +33,12 @@ public final class Race {
     private static final Set<String> races = new LinkedHashSet<>();
     /** A view (keySet, values, an iterator, a sublist) to the collection it reads and writes. */
     private static final Map<Object, Object> views = new IdentityHashMap<>();
+    /**
+     * Per thread, the thread-safe objects whose call is in progress. Code such a call runs inside
+     * itself (a compute function, a getDelay, a compareTo) runs under the object's own lock, so it
+     * sees what was published to the object, and publishes what it does.
+     */
+    private static final Map<Integer, Deque<Object>> inside = new HashMap<>();
     /** A read or write lock of a ReentrantReadWriteLock to its pair of clocks and which half it is. */
     private static final Map<Object, Object[]> rwViews = new IdentityHashMap<>();
     private static final Map<Object, Object[]> rwPairs = new IdentityHashMap<>();
@@ -76,6 +82,7 @@ public final class Race {
             held.clear();
             races.clear();
             views.clear();
+            inside.clear();
             rwViews.clear();
             rwPairs.clear();
             noisy = null;
@@ -96,12 +103,15 @@ public final class Race {
         synchronized (GUARD) {
             int t = me();
             long[] vc = clocks.get(t);
+            catchUp(t);
+            vc = clocks.get(t);
             Location loc = location(owner, field);
             if (loc.writer >= 0 && loc.writer != t && loc.writeClock > at(vc, loc.writer)) {
                 report(field, "written in " + loc.writeSite + " by " + names.get(loc.writer), "read in " + site + " by " + names.get(t));
             }
             loc.readClocks.put(t, vc[t]);
             loc.readSites.put(t, site);
+            publishInside(t);
         }
     }
 
@@ -110,6 +120,8 @@ public final class Race {
         synchronized (GUARD) {
             int t = me();
             long[] vc = clocks.get(t);
+            catchUp(t);
+            vc = clocks.get(t);
             Location loc = location(owner, field);
             if (loc.writer >= 0 && loc.writer != t && loc.writeClock > at(vc, loc.writer)) {
                 report(field, "written in " + loc.writeSite + " by " + names.get(loc.writer), "written in " + site + " by " + names.get(t));
@@ -125,6 +137,7 @@ public final class Race {
             loc.writeSite = site;
             loc.readClocks.clear();
             loc.readSites.clear();
+            publishInside(t);
         }
     }
 
@@ -143,7 +156,7 @@ public final class Race {
         synchronized (GUARD) {
             Object c = canonical(collection);
             if (selfOrdering(c)) {
-                release(c);
+                enterFence(c);
                 return;
             }
             if (immutable(c)) {
@@ -166,9 +179,58 @@ public final class Race {
         synchronized (GUARD) {
             Object c = canonical(collection);
             if (selfOrdering(c)) {
-                acquire(c);
+                exitFence(c);
             }
         }
+    }
+
+    /** A call into a thread-safe object begins: it is ordered after the object's earlier calls. */
+    public static void enterFence(Object sync) {
+        noise();
+        synchronized (GUARD) {
+            release(sync);
+            inside.computeIfAbsent(me(), k -> new ArrayDeque<>()).push(sync);
+            acquire(sync);
+        }
+    }
+
+    /** ... and ends: what its callbacks did is published to the object, and what others published is seen. */
+    public static void exitFence(Object sync) {
+        synchronized (GUARD) {
+            Deque<Object> mine = inside.get(me());
+            if (mine != null) {
+                mine.removeFirstOccurrence(sync);
+            }
+            release(sync);
+            acquire(sync);
+        }
+        noise(); // and a pause after it, too: between an atomic's get and its set, say
+    }
+
+    /** An access made inside such calls: as under each object's lock, it catches up first ... */
+    private static void catchUp(int t) {
+        Deque<Object> mine = inside.get(t);
+        if (mine == null) {
+            return;
+        }
+        for (Object sync : mine) {
+            long[] from = syncs.get(sync);
+            if (from != null) {
+                clocks.set(t, join(clocks.get(t), from));
+            }
+        }
+    }
+
+    /** ... and publishes itself, as the object's lock would when the call releases it. */
+    private static void publishInside(int t) {
+        Deque<Object> mine = inside.get(t);
+        if (mine == null || mine.isEmpty()) {
+            return;
+        }
+        for (Object sync : mine) {
+            syncs.put(sync, join(syncs.get(sync), clocks.get(t)));
+        }
+        tick(t);
     }
 
     /** A collection read whole by code Race can't see, such as a copy constructor or Map.copyOf. */

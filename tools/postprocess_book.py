@@ -73,7 +73,7 @@ DIAGRAMS = {
     "Dispatch and each car's state machine live in separate classes": 'ch58-elevator-design.png',
     'A sale moves left to right, and every way out leads back to IDLE': 'ch58-vending-states.png',
     "A hold stays HELD until it's confirmed, released or out of time": 'ch59-booking-hold.png',
-    'Three of the four builds hand work to a queue that a thread of their own empties': 'ch60-queue-worker.png',
+    'Three of the four builds hand work to a queue that another thread empties': 'ch60-queue-worker.png',
 }
 
 

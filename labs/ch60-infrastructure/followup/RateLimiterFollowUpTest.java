@@ -6,12 +6,17 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
+import java.time.Instant;
+import java.time.InstantSource;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import racecheck.Scenario;
 import support.ManualClock;
 
 @Timeout(60)
@@ -43,7 +48,7 @@ class RateLimiterFollowUpTest {
     }
 
     @Test
-    void aRefusedRequestTakesNothingFromAnyLimit() {
+    void aRefusedRequestTakesNothingFromAnyLimit() throws Exception {
         RateLimiter bucket = RateLimiters.tokenBucket(3, 1, clock);
         RateLimiter window = RateLimiters.slidingWindow(2, Duration.ofMinutes(1), clock);
         RateLimiter bucketFirst = RateLimiters.allOf(bucket, window);
@@ -62,10 +67,55 @@ class RateLimiterFollowUpTest {
         assertTrue(window3.tryAcquire("ben"), "window3 holds a request at 0 s");
         clock.advance(Duration.ofSeconds(5));
         assertTrue(bucket3.tryAcquire("ben"));
-        assertFalse(strict.tryAcquire("ben"), "window3 grants a request at 5 s, the empty bucket refuses, and window3 gives it back");
-        assertTrue(window3.tryAcquire("ben"), "window3 holds requests at 0 s and 5 s");
+        assertFalse(strict.tryAcquire("ben"), "window3 would allow a request at 5 s, but the empty bucket refuses it");
+        assertTrue(window3.tryAcquire("ben"), "window3 holds requests at 0 s and 5 s: the refused one left no entry");
         clock.advance(Duration.ofSeconds(5));
-        assertTrue(window3.tryAcquire("ben"), "at 10 s the request at 0 s has left the window: giving one back must remove the refused request's own entry, not the oldest");
+        assertTrue(window3.tryAcquire("ben"), "at 10 s the request at 0 s has left the window, and the one at 5 s hasn't");
+        assertFalse(window3.tryAcquire("ben"));
+
+        // A refusal while another thread uses one of the limiters. The window's clock holds thread A
+        // on its first read; the bucket's doesn't. Whatever allOf does at that moment, the bucket must
+        // end as it would have been without A's request.
+        ManualClock bucketClock = new ManualClock("2027-08-02T09:00:00Z");
+        HoldingClock windowClock = new HoldingClock();
+        RateLimiter bucket4 = RateLimiters.tokenBucket(1, 1, bucketClock);
+        RateLimiter window4 = RateLimiters.slidingWindow(1, Duration.ofHours(1), windowClock);
+        assertTrue(window4.tryAcquire("cal"), "the window's one request is used");
+        RateLimiter both = RateLimiters.allOf(bucket4, window4);
+        AtomicBoolean aWent = new AtomicBoolean(true), bWent = new AtomicBoolean();
+        Thread a = new Thread(() -> aWent.set(both.tryAcquire("cal")), "A");
+        a.start();
+        assertTrue(windowClock.held.await(5, TimeUnit.SECONDS), "A never read the window's clock");
+        bucketClock.advance(Duration.ofSeconds(1));
+        Thread b = new Thread(() -> bWent.set(bucket4.tryAcquire("cal")), "B");
+        b.start();
+        b.join(300); // B may wait for A, if allOf holds the bucket's lock
+        windowClock.release.countDown();
+        a.join(5_000);
+        b.join(5_000);
+        assertFalse(aWent.get(), "the window refused A");
+        assertTrue(bWent.get(), "B, a second later, found the bucket refilled to its 1");
+        assertEquals(0, grants(bucket4, "cal", 5), "without A's request, the bucket had 1 token at 0 s, was still full at 1 s, "
+                + "and B took it: none left. A token given back after B's refill would be one more than the bucket holds");
+    }
+
+    /** A clock whose first read by thread A waits until released; every other read answers at once. */
+    static final class HoldingClock implements InstantSource {
+        final CountDownLatch held = new CountDownLatch(1), release = new CountDownLatch(1);
+        private final AtomicBoolean first = new AtomicBoolean(true);
+
+        @Override
+        public Instant instant() {
+            if (Thread.currentThread().getName().equals("A") && first.getAndSet(false)) {
+                held.countDown();
+                try {
+                    release.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            return Instant.parse("2027-08-02T09:00:00Z");
+        }
     }
 
     @Test
@@ -95,8 +145,45 @@ class RateLimiterFollowUpTest {
             assertTrue(granted.get() <= 50, "round " + round + ": " + granted.get() + " went through a window of 50");
             int more = grants(both, "hot", 100);
             assertEquals(50, granted.get() + more, "round " + round + ": once every thread is done, the window's 50 are all used");
-            assertEquals(50, grants(bucket, "hot", 200), "round " + round + ": the bucket gave exactly 50 of its 100; every refusal gave its token back");
+            assertEquals(50, grants(bucket, "hot", 200), "round " + round + ": the bucket gave exactly 50 of its 100; no refused request took one");
         }
+
+        RateLimiter a = RateLimiters.tokenBucket(1_000_000, 1, clock);
+        RateLimiter b = RateLimiters.slidingWindow(1_000_000, Duration.ofMinutes(1), clock);
+        RateLimiter ab = RateLimiters.allOf(a, b), ba = RateLimiters.allOf(b, a);
+        List<Thread> opposite = new ArrayList<>();
+        for (int t = 0; t < 8; t++) {
+            RateLimiter mine = t % 2 == 0 ? ab : ba;
+            Thread th = new Thread(() -> {
+                for (int i = 0; i < 2_000; i++) mine.tryAcquire("hot");
+            });
+            th.setDaemon(true);
+            opposite.add(th);
+        }
+        opposite.forEach(Thread::start);
+        for (Thread t : opposite) t.join(10_000);
+        assertTrue(opposite.stream().noneMatch(Thread::isAlive), "allOf(a, b) and allOf(b, a) used at once deadlocked: "
+                + "every allOf must lock its limiters in one order");
+
+        Scenario s = new Scenario("ratelimit", "RateLimiter");
+        Class<?> factory = s.load("ratelimit.RateLimiters");
+        RateLimiter bucket = (RateLimiter) Scenario.call(factory, "tokenBucket", 3, 1, clock);
+        RateLimiter window = (RateLimiter) Scenario.call(factory, "slidingWindow", 2, Duration.ofMinutes(1), clock);
+        RateLimiter both = (RateLimiter) Scenario.call(factory, "allOf", (Object) new RateLimiter[] {bucket, window});
+        Thread one = Scenario.fork("caller", () -> {
+            both.tryAcquire("ana");
+            both.tryAcquire("ana");
+        });
+        Scenario.join(one);
+        both.tryAcquire("ana");
+        bucket.tryAcquire("ana");
+        Thread two = Scenario.fork("another caller", () -> {
+            window.tryAcquire("ana");
+            both.tryAcquire("ana");
+        });
+        Scenario.join(two);
+        both.tryAcquire("ana");
+        Scenario.assertNoRaces("allOf and its limiters on one key, from three threads");
     }
 
     @Test
@@ -104,11 +191,14 @@ class RateLimiterFollowUpTest {
         RateLimiter inner = RateLimiters.allOf(RateLimiters.tokenBucket(5, 1, clock));
         RateLimiter outer = RateLimiters.allOf(inner, RateLimiters.slidingWindow(3, Duration.ofMinutes(1), clock));
         assertEquals(3, grants(outer, "ana", 10));
-        assertEquals(2, grants(inner, "ana", 10), "the inner allOf gave back what the outer refused");
+        assertEquals(2, grants(inner, "ana", 10), "the outer allOf's refusals took nothing from the inner one");
+        RateLimiter bucket = RateLimiters.tokenBucket(4, 1, clock);
+        RateLimiter again = RateLimiters.allOf(RateLimiters.allOf(bucket), bucket, bucket);
+        assertEquals(4, grants(again, "ben", 10), "a limiter that appears more than once counts each request once");
         assertThrows(IllegalArgumentException.class, () -> RateLimiters.allOf());
         assertThrows(IllegalArgumentException.class, () -> RateLimiters.allOf((RateLimiter[]) null));
         assertThrows(IllegalArgumentException.class, () -> RateLimiters.allOf(RateLimiters.tokenBucket(1, 1, clock), null));
-        assertThrows(IllegalArgumentException.class, () -> RateLimiters.allOf(key -> true), "a limiter from elsewhere can't give a permit back");
+        assertThrows(IllegalArgumentException.class, () -> RateLimiters.allOf(key -> true), "a limiter from elsewhere can't be combined");
         assertThrows(IllegalArgumentException.class, () -> outer.tryAcquire(null));
     }
 }

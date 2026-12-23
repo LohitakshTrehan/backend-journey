@@ -12,6 +12,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -77,6 +78,22 @@ class BrokerTest {
         gate.countDown();
         assertEquals(List.of("1", "2"), inbox.await(2, 5000));
         assertTrue(inbox.threads().stream().allMatch(t -> t.startsWith("delivery-")), "handlers run on the executor's threads: " + inbox.threads());
+
+        ExecutorService behind = pool(2);
+        AtomicInteger refusals = new AtomicInteger(1);
+        Broker refusing = new Broker(task -> {
+            if (refusals.getAndDecrement() > 0) throw new java.util.concurrent.RejectedExecutionException("busy, try later");
+            behind.execute(task);
+        });
+        Inbox a = new Inbox(), b = new Inbox();
+        refusing.subscribe("t", a);
+        refusing.subscribe("t", b);
+        assertThrows(java.util.concurrent.RejectedExecutionException.class, () -> refusing.publish("t", "1"),
+                "the executor refused a's task: publish says so");
+        refusing.publish("t", "2");
+        refusing.publish("t", "3");
+        assertEquals(List.of("1", "2", "3"), a.await(3, 5000), "a's first message waited for the next task the executor took");
+        assertEquals(List.of("1", "2", "3"), b.await(3, 5000), "b got message 1 too: a refusal for a doesn't skip b");
     }
 
     @Test
@@ -171,7 +188,14 @@ class BrokerTest {
             for (int threads : new int[] {1, 4}) {
                 Object broker = s.load("pubsub.Broker").getConstructor(java.util.concurrent.Executor.class).newInstance(pool(threads));
                 AtomicInteger got = new AtomicInteger();
-                Scenario.call(broker, "subscribe", "pings", (Consumer<String>) m -> got.incrementAndGet());
+                AtomicInteger inCall = new AtomicInteger();
+                List<Integer> order = java.util.Collections.synchronizedList(new ArrayList<>());
+                Scenario.call(broker, "subscribe", "pings", (Consumer<String>) m -> {
+                    if (inCall.incrementAndGet() > 1) order.add(-1); // a second call while one is in progress
+                    order.add(Integer.parseInt(m));
+                    inCall.decrementAndGet();
+                    got.incrementAndGet();
+                });
                 for (int i = 0; i < 300; i++) {
                     long pause = java.util.concurrent.ThreadLocalRandom.current().nextLong(1_500_000);
                     long start = System.nanoTime();
@@ -185,6 +209,39 @@ class BrokerTest {
                         }
                         Thread.onSpinWait();
                     }
+                }
+                // Bursts, so several messages are in the mailbox while deliveries start and end.
+                int sent = 300;
+                for (int burst = 0; burst < (threads == 1 ? 100 : 1500); burst++) {
+                    int n = 1 + java.util.concurrent.ThreadLocalRandom.current().nextInt(5);
+                    for (int k = 0; k < n; k++) Scenario.call(broker, "publish", "pings", Integer.toString(sent++));
+                    long until = System.nanoTime() + 2_000_000_000L;
+                    while (got.get() < sent) {
+                        assertTrue(System.nanoTime() < until, "a burst's messages never all arrived");
+                        Thread.onSpinWait();
+                    }
+                }
+                List<Integer> expected = new ArrayList<>();
+                for (int i = 0; i < sent; i++) expected.add(i);
+                assertEquals(expected, new ArrayList<>(order), "the handler was called out of order, or from two threads at once (-1)");
+
+                // Cancels on another thread while messages wait: no call may start once cancel returns.
+                for (int round = 0; round < 20; round++) {
+                    AtomicBoolean returned = new AtomicBoolean();
+                    AtomicBoolean late = new AtomicBoolean();
+                    Subscription sub = (Subscription) Scenario.call(broker, "subscribe", "late", (Consumer<String>) m -> {
+                        if (returned.get()) late.set(true);
+                    });
+                    for (int k = 0; k < 20; k++) Scenario.call(broker, "publish", "late", "m" + k);
+                    Thread canceller = new Thread(() -> {
+                        sub.cancel();
+                        returned.set(true);
+                    });
+                    canceller.start();
+                    canceller.join(5_000);
+                    Thread.sleep(5);
+                    assertFalse(late.get(), "round " + round + ": a call started after cancel had returned. Does a delivery check "
+                            + "the cancelled flag inside the lock that cancel takes?");
                 }
             }
         } finally {
@@ -270,29 +327,32 @@ class BrokerTest {
 
     @Test
     void cancelWaitsForACallInProgress() throws Exception {
-        Broker broker = new Broker(pool(2));
-        CountDownLatch gate = gate();
-        Inbox inbox = new Inbox() {
-            @Override
-            void after(String m) {
-                waitFor(gate);
-            }
-        };
-        Subscription s = broker.subscribe("feed", inbox);
-        broker.publish("feed", "1");
-        assertEquals(List.of("1"), inbox.await(1, 5000));
-        broker.publish("feed", "2");
-        CountDownLatch cancelled = new CountDownLatch(1);
-        Thread canceller = new Thread(() -> {
-            s.cancel();
-            cancelled.countDown();
-        });
-        canceller.start();
-        assertFalse(cancelled.await(300, TimeUnit.MILLISECONDS), "cancel returned while the handler was still running");
-        gate.countDown();
-        assertTrue(cancelled.await(5, TimeUnit.SECONDS), "cancel never returned after the handler did");
-        Thread.sleep(200);
-        assertEquals(List.of("1"), inbox.got(), "message 2 was waiting when cancel was called: it must never arrive");
+        // Ten rounds: whether a wrong cancel lets message 2 through depends on which thread wins a lock.
+        for (int round = 0; round < 10; round++) {
+            Broker broker = new Broker(pool(2));
+            CountDownLatch gate = gate();
+            Inbox inbox = new Inbox() {
+                @Override
+                void after(String m) {
+                    waitFor(gate);
+                }
+            };
+            Subscription s = broker.subscribe("feed", inbox);
+            broker.publish("feed", "1");
+            assertEquals(List.of("1"), inbox.await(1, 5000));
+            broker.publish("feed", "2");
+            CountDownLatch cancelled = new CountDownLatch(1);
+            Thread canceller = new Thread(() -> {
+                s.cancel();
+                cancelled.countDown();
+            });
+            canceller.start();
+            assertFalse(cancelled.await(100, TimeUnit.MILLISECONDS), "round " + round + ": cancel returned while the handler was still running");
+            gate.countDown();
+            assertTrue(cancelled.await(5, TimeUnit.SECONDS), "round " + round + ": cancel never returned after the handler did");
+            Thread.sleep(50);
+            assertEquals(List.of("1"), inbox.got(), "round " + round + ": message 2 was waiting when cancel was called: it must never arrive");
+        }
     }
 
     @Test
@@ -334,6 +394,9 @@ class BrokerTest {
             all.countDown();
         };
         Subscription sub = (Subscription) Scenario.call(broker, "subscribe", "orders", handler);
+        Subscription doomed = (Subscription) Scenario.call(broker, "subscribe", "orders", (Consumer<String>) m -> { });
+        // Cancels while the test publishes, with nothing but the broker to order the two.
+        Thread canceller = Scenario.fork("canceller", doomed::cancel);
         Thread publisher = Scenario.fork("publisher", () -> {
             for (int i = 0; i < 5; i++) Scenario.call(broker, "publish", "orders", "p" + i);
             // Last, so that nothing this thread does afterwards orders the new subscriber for the test.
@@ -341,12 +404,12 @@ class BrokerTest {
             Scenario.call(broker, "subscribe", "returns", (Consumer<String>) m -> { });
         });
         for (int i = 0; i < 5; i++) Scenario.call(broker, "publish", "orders", "t" + i);
-        Scenario.join(publisher);
+        Scenario.join(publisher, canceller);
         Scenario.call(broker, "publish", "returns", "after the join");
         assertTrue(all.await(10, TimeUnit.SECONDS), "not every message arrived");
         sub.cancel();
         Scenario.call(broker, "publish", "orders", "after cancel");
-        Scenario.assertNoRaces("two publishers and one subscriber");
+        Scenario.assertNoRaces("two publishers, a subscriber, and another cancelled on a third thread");
         assertNotEquals(0, seen.size());
     }
 }

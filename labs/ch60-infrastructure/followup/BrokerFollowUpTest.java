@@ -92,6 +92,28 @@ class BrokerFollowUpTest {
         assertEquals(1200, first.size());
         for (Inbox i : inboxes) assertEquals(first, i.await(1200, 10_000), "a wildcard subscriber saw the topic's messages in another order");
 
+        Inbox one = new Inbox(), two = new Inbox();
+        broker.subscribe("audit.#", one);
+        broker.subscribe("*.login", two);
+        CountDownLatch start = new CountDownLatch(1);
+        List<Thread> auditors = new ArrayList<>();
+        for (int p = 0; p < 4; p++) {
+            int id = p;
+            auditors.add(new Thread(() -> {
+                try {
+                    start.await();
+                } catch (InterruptedException e) {
+                    return;
+                }
+                for (int i = 0; i < 300; i++) broker.publish("audit.login", id + ":" + i);
+            }));
+        }
+        auditors.forEach(Thread::start);
+        start.countDown();
+        for (Thread t : auditors) t.join(20_000);
+        assertEquals(one.await(1200, 10_000), two.await(1200, 10_000),
+                "a topic with only wildcard subscribers: they saw its messages in two orders");
+
         Inbox mixed = new Inbox();
         broker.subscribe("orders.*", mixed);
         List<String> sent = new ArrayList<>();

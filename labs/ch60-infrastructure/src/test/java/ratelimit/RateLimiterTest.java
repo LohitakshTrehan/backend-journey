@@ -48,12 +48,22 @@ class RateLimiterTest {
         clock.advance(Duration.ofHours(1));
         assertEquals(10, grants(limiter, "ana", 20), "an hour's refill stops at the capacity");
 
-        RateLimiter fast = RateLimiters.tokenBucket(3, Integer.MAX_VALUE, clock);
+        // Each with a clock of its own, so no time passes the year 2262, where nanoseconds since 1970 stop fitting a long.
+        ManualClock decades = new ManualClock("2027-08-02T09:00:00Z");
+        RateLimiter fast = RateLimiters.tokenBucket(3, Integer.MAX_VALUE, decades);
         assertEquals(3, grants(fast, "ana", 10));
-        clock.advance(Duration.ofDays(365L * 200));
+        decades.advance(Duration.ofDays(365L * 200));
         assertEquals(3, grants(fast, "ana", 10), "200 years at the fastest rate still refills to the capacity, without overflowing");
-        clock.advance(Duration.ofNanos(4_611_669_012_504_371_473L));
-        assertEquals(3, grants(fast, "ana", 10), "about 146 years at this rate: multiplied out, the refill wraps a long round to 7,919 billionths of a token");
+        ManualClock wrap = new ManualClock("2027-08-02T09:00:00Z");
+        RateLimiter wraps = RateLimiters.tokenBucket(3, Integer.MAX_VALUE, wrap);
+        assertEquals(3, grants(wraps, "ana", 10));
+        wrap.advance(Duration.ofNanos(4_611_669_012_504_371_473L));
+        assertEquals(3, grants(wraps, "ana", 10), "about 146 years at this rate: multiplied out, the refill overflows a long and wraps around to 7,919 billionths of a token");
+        ManualClock tick = new ManualClock("2027-08-02T09:00:00Z");
+        RateLimiter brim = RateLimiters.tokenBucket(3, Integer.MAX_VALUE, tick);
+        assertEquals(3, grants(brim, "ana", 10));
+        tick.advance(Duration.ofNanos(2));
+        assertEquals(3, grants(brim, "ana", 10), "2 ns at 2,147,483,647 tokens a second is 4.29 tokens, which the capacity cuts to 3");
     }
 
     @Test
@@ -93,6 +103,14 @@ class RateLimiterTest {
         assertEquals(List.of(true, true, true, false, false, true, false, true, true), got,
                 "requests at 0, 1 and 2 s go; at 10 s the one at 0 s stops counting; at 11 and 12 s the ones at 1 and 2 s do");
         assertTrue(limiter.tryAcquire("ben"), "each key has a window of its own");
+
+        RateLimiter exact = RateLimiters.slidingWindow(1, Duration.ofSeconds(1), clock);
+        clock.advance(Duration.ofNanos(900_000));
+        assertTrue(exact.tryAcquire("cal"), "a request 0.9 ms into a millisecond");
+        clock.advance(Duration.ofNanos(999_600_000));
+        assertFalse(exact.tryAcquire("cal"), "999.6 ms later it is still in the window: times are kept to the nanosecond, not the millisecond");
+        clock.advance(Duration.ofNanos(400_000));
+        assertTrue(exact.tryAcquire("cal"), "exactly 1 s after it, it has left");
     }
 
     @Test

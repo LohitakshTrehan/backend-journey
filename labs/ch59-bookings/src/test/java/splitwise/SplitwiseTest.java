@@ -118,6 +118,27 @@ class SplitwiseTest {
         assertThrows(IllegalArgumentException.class, () -> s.addEqual("ana", most, List.of("ben")),
                 "a balance past what a long holds is refused, not wrapped");
         assertEquals(sorted(Map.of("ana", most / 2, "ben", -most / 2)), balances(s, "ana", "ben"), "and changes nothing");
+        Splitwise three = group("ana", "ben", "cal");
+        assertThrows(IllegalArgumentException.class, () -> three.addPercent("ana", 100, List.of(
+                new Share("ana", 6_148_914_691_236_517_239L), new Share("ben", 6_148_914_691_236_517_239L),
+                new Share("cal", 6_148_914_691_236_517_238L))), "percents whose sum wraps around a long to exactly 100");
+        assertThrows(IllegalArgumentException.class, () -> three.addExact("ana", 100, List.of(
+                new Share("ana", most), new Share("ben", most), new Share("cal", 102))),
+                "exact shares whose sum wraps around a long to exactly the total");
+        assertEquals(sorted(Map.of("ana", 0L, "ben", 0L, "cal", 0L)), balances(three, "ana", "ben", "cal"));
+        three.addExact("ana", most, List.of(new Share("ben", most)));
+        three.addExact("cal", 10, List.of(new Share("ana", 10)));
+        three.addExact("ben", 10, List.of(new Share("cal", 10)));
+        Map<String, Long> before = balances(three, "ana", "ben", "cal");
+        List<Debt> owed = three.debts();
+        assertThrows(IllegalArgumentException.class, () -> three.addExact("ana", 5, List.of(new Share("ben", 5))),
+                "ben's debt to ana would pass a long, though no balance would");
+        assertThrows(IllegalArgumentException.class, () -> three.addExact("ana", 11, List.of(new Share("cal", 11))),
+                "ana's balance alone would pass a long");
+        assertThrows(IllegalArgumentException.class, () -> three.addExact("cal", 20, List.of(new Share("ben", 20))),
+                "ben's balance alone would pass a long, below");
+        assertEquals(before, balances(three, "ana", "ben", "cal"), "and neither changes anything");
+        assertEquals(owed, three.debts());
     }
 
     @Test

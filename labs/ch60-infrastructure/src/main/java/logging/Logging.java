@@ -16,8 +16,9 @@ import java.time.InstantSource;
  * <p><b>Lines.</b> A line is {@code <time> <LEVEL> [<thread>] <logger> - <message>}: the clock's
  * time as {@link java.time.Instant#toString}, the level padded with spaces to 5 characters, the name
  * of the thread that logged, the logger's name, and the message with each "{}" replaced by the next
- * argument, as {@link String#valueOf}. Arguments left over are ignored, and a "{}" with no argument
- * left stays as it is. The time and the thread are those of the call to log.
+ * argument, as {@link String#valueOf}, the argument's text taken as it is (a "{}" or a "$" in an
+ * argument is just text). Arguments left over are ignored, and a "{}" with no argument left stays as
+ * it is. The time and the thread are those of the call to log.
  *
  * <p><b>Appenders.</b> Every line written goes to every appender added, in the order added. Lines
  * reach every appender in the same order, and one thread's lines in the order it logged them.
@@ -27,13 +28,16 @@ import java.time.InstantSource;
  * <p><b>Asynchronous appenders.</b> {@link #async} wraps an appender: its {@code append} puts the
  * line in a queue that holds {@code capacity} lines and returns, and a thread of its own takes lines
  * from the queue and appends them to the target, in order. When the queue is full, {@code append}
- * waits for room. Its thread never keeps the JVM from exiting.
+ * waits for room; a caller interrupted while it waits still has its line queued, and returns with
+ * its interrupt flag set. If the target throws, the line is lost, the failure is printed to
+ * {@link System#err}, and the next lines go on. Its thread never keeps the JVM from exiting.
  *
  * <p><b>Closing.</b> {@link #close} writes every line logged before it to every appender, waiting
- * for asynchronous appenders to empty their queues, then closes every appender once, and returns.
- * Lines logged after close are dropped. Closing twice does nothing. If the JVM shuts down first,
- * logging closes itself (a shutdown hook), so a program that ends without calling close loses no
- * line.
+ * for asynchronous appenders to empty their queues, then closes every appender once (an
+ * asynchronous one closes its target), and returns. Lines logged after close are dropped. Closing
+ * twice does nothing. If the JVM shuts down first, logging closes itself (a shutdown hook), so a
+ * program that ends without calling close loses no line; close removes that hook, so nothing keeps
+ * a closed Logging alive.
  *
  * <p>A null clock, name, level, appender or message, or a capacity below 1, throws
  * {@link IllegalArgumentException}.
