@@ -53,6 +53,28 @@ final class Show {
         }
     }
 
+    Claim holdTogether(String user, int count, InstantSource clock, Duration holdFor, Supplier<String> nextId) {
+        if (count < 1 || count > perRow) throw new IllegalArgumentException("a group is 1 to " + perRow + " seats: " + count);
+        lock.lock();
+        try {
+            Instant now = clock.instant();
+            for (int r = 0; r < rows; r++) {
+                int run = 0;
+                for (int n = 1; n <= perRow; n++) {
+                    run = available((char) ('A' + r) + String.valueOf(n), now) ? run + 1 : 0;
+                    if (run == count) {
+                        List<String> seats = new ArrayList<>();
+                        for (int k = n - count + 1; k <= n; k++) seats.add((char) ('A' + r) + String.valueOf(k));
+                        return hold(user, seats, clock, holdFor, nextId); // reentrant: the same lock again
+                    }
+                }
+            }
+            throw new SeatsUnavailableException(List.of());
+        } finally {
+            lock.unlock();
+        }
+    }
+
     Booking confirm(Claim claim, InstantSource clock) {
         lock.lock();
         try {

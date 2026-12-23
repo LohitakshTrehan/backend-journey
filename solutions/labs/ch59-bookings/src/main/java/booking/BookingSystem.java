@@ -94,6 +94,24 @@ public final class BookingSystem {
         claim.show().release(claim, clock);
     }
 
+    // learner: hidden (Step 4)
+
+    /**
+     * Holds {@code count} seats side by side in one row: the first row, from A, that has that many
+     * free seats next to each other, and in it the leftmost such seats. Like {@link #hold}, it's all
+     * or nothing, expires the same way, and is safe from many threads at once. When no row has
+     * room, it throws {@link SeatsUnavailableException} with an empty list. {@code count} goes from
+     * 1 to the show's seats per row; anything else throws IllegalArgumentException.
+     */
+    public Hold holdTogether(String show, String user, int count) {
+        Show s = show(show);
+        if (user == null || user.isBlank()) throw new IllegalArgumentException("no user");
+        Claim claim = s.holdTogether(user, count, clock, holdFor, () -> "H" + ids.incrementAndGet());
+        holds.put(claim.hold().id(), claim);
+        return claim.hold();
+    }
+    // learner: end
+
     /** Every seat of the show, row by row, with what it is now. */
     public Map<String, SeatState> seats(String show) {
         // learner: Step 3
