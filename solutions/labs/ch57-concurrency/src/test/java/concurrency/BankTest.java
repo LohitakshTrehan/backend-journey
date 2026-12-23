@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.SplittableRandom;
+import java.util.concurrent.ConcurrentLinkedQueue;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -45,13 +46,18 @@ class BankTest {
         int accounts = 10;
         Bank bank = new Bank(accounts, 1_000);
         List<Thread> threads = new ArrayList<>();
+        ConcurrentLinkedQueue<Throwable> errors = new ConcurrentLinkedQueue<>();
         for (int t = 0; t < 8; t++) {
             SplittableRandom random = new SplittableRandom(57 + t);
             threads.add(Threads.start("transfers-" + t, () -> {
-                for (int i = 0; i < 100_000; i++) {
-                    int from = random.nextInt(accounts);
-                    int to = random.nextInt(accounts);
-                    bank.transfer(from, to, 1 + random.nextInt(50));
+                try {
+                    for (int i = 0; i < 100_000; i++) {
+                        int from = random.nextInt(accounts);
+                        int to = random.nextInt(accounts);
+                        bank.transfer(from, to, 1 + random.nextInt(50));
+                    }
+                } catch (Throwable e) {
+                    errors.add(e);
                 }
             }));
         }
@@ -61,6 +67,7 @@ class BankTest {
                 fail("transfers still running after 30 s; deadlocked threads: " + Threads.deadlocks());
             }
         }
+        assertTrue(errors.isEmpty(), "a transfer thread failed: " + errors.peek());
         assertEquals(accounts * 1_000L, bank.total());
         for (int i = 0; i < accounts; i++) {
             assertTrue(bank.balance(i) >= 0, "account " + i + " went negative: " + bank.balance(i));

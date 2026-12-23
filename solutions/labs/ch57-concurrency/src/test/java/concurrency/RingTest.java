@@ -60,23 +60,31 @@ class RingTest {
         int count = 1_000_000;
         AtomicReference<String> problem = new AtomicReference<>();
         Thread producer = Threads.start("producer", () -> {
-            for (long n = 0; n < count && problem.get() == null; n++) {
-                byte[] message = RingMain.message(n);
-                while (!ring.offer(message) && problem.get() == null) {
-                    Thread.onSpinWait();
+            try {
+                for (long n = 0; n < count && problem.get() == null; n++) {
+                    byte[] message = RingMain.message(n);
+                    while (!ring.offer(message) && problem.get() == null) {
+                        Thread.onSpinWait();
+                    }
                 }
+            } catch (Throwable e) {
+                problem.compareAndSet(null, "the producer threw " + e);
             }
         });
         Thread consumer = Threads.start("consumer", () -> {
-            for (long n = 0; n < count && problem.get() == null; n++) {
-                byte[] got;
-                while ((got = ring.poll()) == null) {
-                    Thread.onSpinWait();
+            try {
+                for (long n = 0; n < count && problem.get() == null; n++) {
+                    byte[] got;
+                    while ((got = ring.poll()) == null && problem.get() == null) {
+                        Thread.onSpinWait();
+                    }
+                    String wrong = got == null ? null : RingMain.check(got, n);
+                    if (wrong != null) {
+                        problem.set(wrong);
+                    }
                 }
-                String wrong = RingMain.check(got, n);
-                if (wrong != null) {
-                    problem.set(wrong);
-                }
+            } catch (Throwable e) {
+                problem.compareAndSet(null, "the consumer threw " + e);
             }
         });
         producer.join(40_000);

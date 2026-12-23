@@ -3,6 +3,7 @@ package concurrency;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.fail;
 
+import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.TimeUnit;
@@ -24,7 +25,9 @@ class StressTest {
         String mode = System.getProperty("jcstress.mode", "quick");
         String java = ProcessHandle.current().info().command().orElse("java");
         Process jcstress = new ProcessBuilder(java, "-cp", System.getProperty("java.class.path"),
-            "org.openjdk.jcstress.Main", "-t", "concurrency\\.stress\\.", "-m", mode, "-r", "target/jcstress-results")
+            "org.openjdk.jcstress.Main", "-t", "concurrency\\.stress\\.", "-m", mode, "-r", "jcstress-results")
+            // jcstress writes its raw results file into the folder it runs in, so run it in target/
+            .directory(new File("target"))
             .redirectErrorStream(true).start();
         String output = new String(jcstress.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
         if (!jcstress.waitFor(25, TimeUnit.MINUTES)) {
