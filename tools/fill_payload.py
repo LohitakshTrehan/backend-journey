@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Print the Claude Docs update payload that fills one pending block with sections of a chapter.
 
-Usage: python3 tools/fill_payload.py RENDERED.md GROUP PENDING_ID [--diagram NODE_ID CAPTION]
+Usage: python3 tools/fill_payload.py RENDERED.md GROUP PENDING_ID [--diagram NODE_ID CAPTION]...
 
 GROUP is like 3-4 (see tools/draft_sections.py). With --diagram, a line '@@DIAGRAM ...@@' in those
-sections becomes an embed of the widget NODE_ID (create the widget first). Send the printed JSON as
+sections becomes an embed of the widget NODE_ID (create the widget first); give --diagram once per
+marker, in the order the markers appear. Send the printed JSON as
 the `payload` of an `update` on the chapter's body node, with engine prose.
 
 The connector decodes a backslash-u or backslash-x escape (such as the one Go prints for <) into the
@@ -42,12 +43,15 @@ def straight_quotes(md):
 def payload(rendered, group, pending, diagram=None):
     md = pick(pathlib.Path(rendered).read_text(), [group])
     blocks = {}
-    marker = re.search(r'^@@DIAGRAM[^\n]*@@$', md, flags=re.M)
-    if marker:
-        if not diagram:
-            sys.exit('these sections hold a @@DIAGRAM@@ marker: pass --diagram NODE_ID CAPTION')
-        md = md.replace(marker.group(0), '<?claude block dia?>')
-        blocks['dia'] = {'type': 'embed', 'ref': f'node/{diagram[0]}', 'caption': diagram[1]}
+    diagrams = diagram if isinstance(diagram, list) else ([diagram] if diagram else [])
+    markers = re.findall(r'^@@DIAGRAM[^\n]*@@$', md, flags=re.M)
+    if len(markers) != len(diagrams):
+        sys.exit(f'these sections hold {len(markers)} @@DIAGRAM@@ markers: pass --diagram NODE_ID CAPTION '
+                 f'once for each, in order ({len(diagrams)} given)')
+    for i, (marker, (node, caption)) in enumerate(zip(markers, diagrams)):
+        key = 'dia' if i == 0 else f'dia{i + 1}'
+        md = md.replace(marker, f'<?claude block {key}?>', 1)
+        blocks[key] = {'type': 'embed', 'ref': f'node/{node}', 'caption': caption}
     cleanup = []
 
     def protect(m):
@@ -72,10 +76,10 @@ def payload(rendered, group, pending, diagram=None):
 
 if __name__ == '__main__':
     args = sys.argv[1:]
-    diagram = None
-    if '--diagram' in args:
+    diagram = []
+    while '--diagram' in args:
         i = args.index('--diagram')
-        diagram = (args[i + 1], args[i + 2])
+        diagram.append((args[i + 1], args[i + 2]))
         del args[i:i + 3]
     if len(args) != 3:
         sys.exit(__doc__)

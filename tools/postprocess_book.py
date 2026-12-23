@@ -70,6 +70,8 @@ DIAGRAMS = {
     'Every dependency points at an interface, and only Shop names the classes': 'ch55-design.png',
     'A message passes through each decorator from the outside in, then its channel': 'ch56-chain.png',
     'Each side publishes its own index with a release store; the other reads it with an acquire load': 'ch57-ring.png',
+    "Dispatch and each car's state machine live in separate classes": 'ch58-elevator-design.png',
+    'A sale moves left to right, and every way out leads back to IDLE': 'ch58-vending-states.png',
 }
 
 
@@ -223,6 +225,7 @@ LINKS = {
             ('55 \u00b7 Objects, interfaces and SOLID', '55-objects-interfaces-and-solid.md'),
             ('56 \u00b7 Design patterns that earn their place', '56-design-patterns-that-earn-their-place.md'),
             ('57 \u00b7 Concurrency for machine coding', '57-concurrency-for-machine-coding.md'),
+            ('58 \u00b7 Machine coding: state machines', '58-machine-coding-state-machines.md'),
         ]
     ],
 }

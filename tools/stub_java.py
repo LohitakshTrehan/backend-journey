@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Make a Java lab's starter from its reference (Part VII on).
 
-Usage: python3 tools/stub_java.py REF_LAB DST_LAB [--check] [--through N]
+Usage: python3 tools/stub_java.py REF_LAB DST_LAB [--check] [--through N] [--drop-imports]
 
 Copies REF_LAB to DST_LAB (DST_LAB must not exist; `target/` is left out) and applies the
 markers below to every `.java` file. With --check, it then runs `mvn -q -o test-compile` in
@@ -21,6 +21,13 @@ Markers, all in the reference:
 - `// learner: begin (Step N) TEXT` ... `// learner: end`, each on its own line: the lines
   between (fields, a constructor or helpers the learner adds) become one comment,
   `// Step N: TEXT` (TEXT defaults to "add your own fields here.").
+- `// learner: hidden (Step N)` ... `// learner: end`, each on its own line: the lines between
+  (a follow-up's methods on a facade, which the learner adds only when the follow-up arrives)
+  are left out of the starter entirely, with no comment in their place.
+
+With --drop-imports, a single-type import the file no longer uses is dropped afterwards, so a
+machine-coding starter (Chapters 58 to 60), where the learner designs everything behind the facade,
+doesn't hint at the reference's classes. Teaching labs keep their imports as hints.
 - `// learner: before Step K: CODE`, right after a method's `// learner: Step N` line: with
   --through between N and K - 1, the method's body is CODE (the method as it stood before Step
   K changed it). Otherwise the line is dropped.
@@ -134,6 +141,35 @@ def stub_regions(text, path, report):
     return region.sub(replace, text)
 
 
+def hidden_regions(text, path, report):
+    region = re.compile(r"^[ \t]*// learner: hidden \(Step (\w+)\)[ \t]*\n(.*?)^[ \t]*// learner: end[ \t]*\n",
+                        re.M | re.S)
+    out, at = [], 0
+    for m in region.finditer(text):
+        before, after = text[at:m.start()], m.group(2)
+        if not kept(m.group(1)):
+            report.append(f"{path}: hidden region (Step {m.group(1)})")
+            after = ""
+            rest = text[m.end():]
+            if before.endswith("\n\n") and (rest.startswith("\n") or rest.lstrip(" \t").startswith("}")):
+                before = before[:-1]  # no doubled blank line where the region was
+        out += [before, after]
+        at = m.end()
+    out.append(text[at:])
+    return "".join(out)
+
+
+def unused_imports(text):
+    """Drops a single-type import whose class the rest of the file no longer names."""
+    def keep(line):
+        m = re.match(r"import ([\w.]+)\.(\w+);\s*$", line)
+        if not m:
+            return True
+        rest = text.replace(line, "")
+        return re.search(r"\b" + m.group(2) + r"\b", rest) is not None
+    return "".join(line for line in text.splitlines(True) if keep(line))
+
+
 def starter_lines(text, path, report):
     line = re.compile(r"^([ \t]*)\S.*?[ \t]*// starter: (.*)$", re.M)
 
@@ -149,7 +185,8 @@ def starter_lines(text, path, report):
 def main():
     args = sys.argv[1:]
     check = "--check" in args
-    args = [a for a in args if a != "--check"]
+    drop_imports = "--drop-imports" in args
+    args = [a for a in args if a not in ("--check", "--drop-imports")]
     if "--through" in args:
         i = args.index("--through")
         THROUGH[0] = int(args[i + 1])
@@ -188,7 +225,8 @@ def main():
                 left_out.add((package.group(1) + "." if package else "") + name[:-5])
                 report.append(f"{rel}: left out ({first.strip()[3:]})")
                 continue
-            new = starter_lines(stub_regions(stub_methods(text, rel, report), rel, report), rel, report)
+            new = starter_lines(stub_regions(stub_methods(hidden_regions(text, rel, report), rel, report), rel, report),
+                                rel, report)
             if new != text:
                 open(path, "w").write(new)
     for root, _, files in os.walk(dst):
@@ -198,6 +236,9 @@ def main():
                 text = open(path).read()
                 new = "".join(line for line in text.splitlines(True)
                               if not (line.startswith("import ") and line.strip()[7:-1] in left_out))
+                if drop_imports:
+                    new = unused_imports(new)
+                new = re.sub(r"\n{3,}", "\n\n", new)  # no doubled blank lines where code was taken out
                 if new != text:
                     open(path, "w").write(new)
     for line in sorted(report):
