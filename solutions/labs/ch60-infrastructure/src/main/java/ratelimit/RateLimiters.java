@@ -47,14 +47,17 @@ public final class RateLimiters {
      * A limiter that lets a request through only when every one of {@code limiters} would, such as
      * 10 a second and 1,000 an hour together. A request it refuses takes nothing from any of them:
      * once {@code tryAcquire} returns false, each limiter is as it would have been without the
-     * request. It never lets more through than any one of them allows, from many threads at once.
+     * request. It never lets more through than any one of them allows, from many threads at once, and
+     * a limiter that appears more than once (itself, or inside an allOf) counts each request once.
      * The limiters must be ones this class made, another allOf included; none, a null, or one made
      * elsewhere throws {@link IllegalArgumentException}.
      */
     public static RateLimiter allOf(RateLimiter... limiters) {
         if (limiters == null || limiters.length == 0) throw new IllegalArgumentException("no limiters");
         for (RateLimiter l : limiters) {
-            if (!(l instanceof Undoable)) throw new IllegalArgumentException("not a limiter from RateLimiters: " + l);
+            if (!(l instanceof Combinable) && !(l instanceof AllOf)) {
+                throw new IllegalArgumentException("not a limiter from RateLimiters: " + l);
+            }
         }
         return new AllOf(limiters);
     }

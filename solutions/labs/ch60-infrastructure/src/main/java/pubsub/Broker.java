@@ -11,8 +11,8 @@ import java.util.regex.Pattern;
 /**
  * Topics and subscribers inside one process, safe for many threads at once.
  *
- * <p><b>Topics.</b> A topic is a name made of parts joined by dots, each part one or more letters,
- * digits, hyphens or underscores, such as "orders.created".
+ * <p><b>Topics.</b> A topic is a name made of parts joined by dots, each part one or more of the
+ * ASCII letters (A to Z, a to z), digits, hyphens and underscores, such as "orders.created".
  *
  * <p><b>Subscribing.</b> {@link #subscribe} adds a subscriber with its handler. Every message
  * published to the topic after subscribe returns reaches the handler; none published before
@@ -33,6 +33,11 @@ import java.util.regex.Pattern;
  * <p><b>Cancelling.</b> Once {@link Subscription#cancel} is called, no new call to the handler
  * starts, and cancel returns only when a call in progress has ended. Called from inside the handler,
  * cancel returns at once, and that call is the last. Cancelling twice does nothing.
+ *
+ * <p><b>An executor that refuses.</b> If the executor throws when given a task (a
+ * RejectedExecutionException, say), publish still hands the message to every subscriber, then
+ * throws what the executor threw. The messages wait, and go out, in order, once the executor takes a
+ * later task, which the next publish to that subscriber asks for.
  *
  * <p>A null executor, topic, handler or message, or a topic that isn't a name as above, throws
  * {@link IllegalArgumentException}. The broker never shuts the executor down.

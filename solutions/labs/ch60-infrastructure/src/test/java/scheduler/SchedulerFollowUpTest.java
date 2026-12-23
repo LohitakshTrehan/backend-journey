@@ -79,6 +79,13 @@ class SchedulerFollowUpTest {
         assertTrue(e.indexOf("report start") > e.indexOf("export end"), "the report started before the export ended: " + e);
         assertTrue(e.indexOf("report start") > e.indexOf("cleanup end"), "the report started before the cleanup ended: " + e);
         assertEquals(0, s.pending());
+
+        Task slow = s.schedule(step("slow", 200), Duration.ZERO);
+        eventually("the slow task never started", () -> events().contains("slow start"));
+        Task tail = s.scheduleAfter(step("tail", 0), slow);
+        eventually("the tail never ran", () -> tail.isDone() && slow.isDone());
+        e = events();
+        assertTrue(e.indexOf("tail start") > e.indexOf("slow end"), "a prerequisite in its run isn't done: the tail started before it ended: " + e);
     }
 
     @Test
@@ -113,8 +120,17 @@ class SchedulerFollowUpTest {
         assertEquals(0, s.pending());
         Task tooLate = s.scheduleAfter(ran::incrementAndGet, fails);
         assertTrue(tooLate.isDone(), "a prerequisite that failed already cancels it at once");
-        Thread.sleep(300);
-        assertEquals(0, ran.get(), "a task whose prerequisite failed or was cancelled ran");
+
+        Task soon = s.schedule(() -> { }, Duration.ofMillis(200));
+        Task waiting = s.scheduleAfter(ran::incrementAndGet, soon);
+        Task behind = s.scheduleAfter(ran::incrementAndGet, waiting);
+        assertEquals(3, s.pending());
+        assertTrue(waiting.cancel(), "a task waiting for its prerequisites can be cancelled");
+        assertEquals(1, s.pending(), "it leaves the count at once, and so does the task waiting for it");
+        assertTrue(behind.isDone(), "cancelling a waiting task cancels the tasks that wait for it");
+        Thread.sleep(400);
+        assertTrue(soon.isDone());
+        assertEquals(0, ran.get(), "a task whose prerequisite failed or was cancelled ran, or a cancelled one ran when its prerequisite ended");
     }
 
     @Test

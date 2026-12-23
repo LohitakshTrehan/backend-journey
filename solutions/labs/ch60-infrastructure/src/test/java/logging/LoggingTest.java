@@ -53,13 +53,15 @@ class LoggingTest {
         log.error("no arguments {}");
         log.info("left over", 1, 2);
         log.error("{}{}", null, "x");
+        log.info("{} {}", "$1 {}", "\\");
         assertEquals(List.of(
                 "2027-08-02T09:00:00Z INFO  [web-1] app.db - user 42 signed in from home",
                 "2027-08-02T09:00:00Z WARN  [web-1] app.db - a 1 b {}",
                 "2027-08-02T09:00:00Z ERROR [web-1] app.db - no arguments {}",
                 "2027-08-02T09:00:00Z INFO  [web-1] app.db - left over",
-                "2027-08-02T09:00:00Z ERROR [web-1] app.db - nullx"), out.lines());
-        assertEquals(List.of(Level.INFO, Level.WARN, Level.ERROR, Level.INFO, Level.ERROR), out.levels);
+                "2027-08-02T09:00:00Z ERROR [web-1] app.db - nullx",
+                "2027-08-02T09:00:00Z INFO  [web-1] app.db - $1 {} \\"), out.lines(), "an argument's text goes in as it is");
+        assertEquals(List.of(Level.INFO, Level.WARN, Level.ERROR, Level.INFO, Level.ERROR, Level.INFO), out.levels);
     }
 
     @Test
@@ -114,6 +116,11 @@ class LoggingTest {
         assertEquals(List.of("before the second appender", "one", "two"), first.messages());
         assertEquals(List.of("one", "two"), second.messages());
         assertEquals(List.of(Level.WARN, Level.ERROR), second.levels);
+        List<String> calls = new ArrayList<>();
+        logging.addAppender((level, line) -> calls.add("third"));
+        logging.addAppender((level, line) -> calls.add("fourth"));
+        logging.logger("c").info("three");
+        assertEquals(List.of("third", "fourth"), calls, "each line goes to the appenders in the order they were added");
     }
 
     @Test
@@ -152,20 +159,43 @@ class LoggingTest {
         log.info("2");
         log.info("3");
         CountDownLatch fourth = new CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicBoolean stillInterrupted = new java.util.concurrent.atomic.AtomicBoolean();
         Thread t = new Thread(() -> {
             log.info("4");
+            stillInterrupted.set(Thread.currentThread().isInterrupted());
             fourth.countDown();
         }, "web-4");
         t.start();
         assertFalse(fourth.await(300, TimeUnit.MILLISECONDS), "with the writer busy on 1 and 2 and 3 in a queue of 2, line 4 must wait for room");
+        t.interrupt();
+        assertFalse(fourth.await(100, TimeUnit.MILLISECONDS), "an interrupt doesn't end the wait: the line still goes");
         out.release();
         assertTrue(fourth.await(5, TimeUnit.SECONDS), "line 4 never got its room");
+        assertTrue(stillInterrupted.get(), "the caller's interrupt was kept for it");
         logging.close();
         assertEquals(List.of("1", "2", "3", "4"), out.messages());
+
+        Logging failing = logging();
+        Recorder after = new Recorder();
+        failing.addAppender(Logging.async((level, line) -> {
+            if (line.endsWith("bad")) throw new IllegalStateException("the disk is full");
+            after.append(level, line);
+        }, 2));
+        Logger flog = failing.logger("app");
+        Thread caller = new Thread(() -> {
+            for (String m : List.of("good", "bad", "next", "and", "more")) flog.info(m);
+            failing.close();
+        }, "web-5");
+        caller.setDaemon(true);
+        caller.start();
+        caller.join(5_000);
+        assertFalse(caller.isAlive(), "the target threw on one line, and logging stopped: did the writer thread die, "
+                + "leaving every later line waiting for room?");
+        assertEquals(List.of("good", "next", "and", "more"), after.messages(), "a target that throws loses that line, never the writer");
     }
 
     @Test
-    void closeWritesEverythingThenClosesEachAppenderOnce() {
+    void closeWritesEverythingThenClosesEachAppenderOnce() throws Exception {
         Logging logging = logging();
         Recorder slow = new Recorder(false, 200_000);
         Recorder sync = new Recorder();
@@ -183,6 +213,26 @@ class LoggingTest {
         log.error("after close");
         assertEquals(1, slow.closes.get(), "closing twice closes nothing twice");
         assertEquals(500, sync.lines().size(), "lines logged after close are dropped");
+        assertTrue(collectedOnceClosed(), "a closed Logging is still held, by its shutdown hook? close removes the hook");
+    }
+
+    /** Closes a Logging nothing else holds, then waits for the garbage collector to take it. */
+    private boolean collectedOnceClosed() throws InterruptedException {
+        java.lang.ref.WeakReference<Logging> ref = closedLogging();
+        long until = System.nanoTime() + 10_000_000_000L;
+        while (ref.get() != null && System.nanoTime() < until) {
+            System.gc();
+            Thread.sleep(20);
+        }
+        return ref.get() == null;
+    }
+
+    private java.lang.ref.WeakReference<Logging> closedLogging() {
+        Logging l = new Logging(clock);
+        l.addAppender(Logging.async(new Recorder(), 4));
+        l.logger("app").info("one line");
+        l.close();
+        return new java.lang.ref.WeakReference<>(l);
     }
 
     @Test
@@ -276,17 +326,31 @@ class LoggingTest {
         Scenario.call(logging, "addAppender", appender);
         Logger log = (Logger) Scenario.call(logging, "logger", "app.db");
         log.info("from the test");
+        // Three threads, each touching one structure, so nothing but that structure's own
+        // ordering can order it for the test (Scenario.join tells the race check nothing).
         Thread worker = Scenario.fork("worker", () -> {
             log.info("from the worker");
-            Scenario.call(logging, "setLevel", "app", Level.WARN);
-            ((Logger) Scenario.call(logging, "logger", "app.db.pool")).warn("a new logger");
             Scenario.call(logging, "addAppender", (Appender) (level, line) -> { });
         });
+        Thread leveler = Scenario.fork("leveler", () -> Scenario.call(logging, "setLevel", "app", Level.WARN));
+        Thread maker = Scenario.fork("maker", () -> Scenario.call(logging, "logger", "app.db.pool"));
         Scenario.join(worker);
-        Scenario.call(logging, "logger", "app.db.pool");
-        log.info("after the worker set a level");
+        Scenario.join(leveler);
+        Scenario.join(maker);
+        log.info("after another thread set a level");
+        ((Logger) Scenario.call(logging, "logger", "app.db.pool")).warn("a logger another thread made");
         log.warn("and a warning");
+        // Started before close, and ordered after it only by what logging itself does.
+        Thread late = Scenario.fork("late", () -> {
+            try {
+                Thread.sleep(150);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            log.error("after close: dropped");
+        });
         Scenario.call(logging, "close");
+        Scenario.join(late);
         Scenario.assertNoRaces("loggers, levels and an appender used from two threads");
     }
 }

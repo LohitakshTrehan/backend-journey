@@ -22,15 +22,17 @@ import java.util.concurrent.locks.ReentrantLock;
  * {@link #scheduleWithFixedDelay} runs it first after {@code initialDelay}, then each time
  * {@code delay} after the previous run ends.
  *
- * <p><b>Failures.</b> A run that throws never stops a worker. A periodic task whose run throws is
- * done, and never runs again.
+ * <p><b>Failures.</b> A run that throws, an {@link Error} included, never stops a worker, and an
+ * interrupt a run leaves on its thread is cleared before the next. A periodic task whose run throws
+ * is done, and never runs again.
  *
  * <p><b>Cancelling.</b> {@link Task#cancel} stops a task. One that hasn't started leaves the queue at
  * once: {@link #pending} counts the tasks waiting to run, not runs in progress.
  *
  * <p><b>Shutting down.</b> After {@link #shutdown}, scheduling throws
  * {@link RejectedExecutionException}; one-shot tasks already scheduled still run when due, and
- * periodic tasks are cancelled. Once no task is left, the workers end. {@link #shutdownNow} also
+ * periodic tasks are cancelled (a run in progress is the last). Once no task is left, the workers
+ * end, idle ones included. {@link #shutdownNow} also
  * cancels every task waiting, interrupts runs in progress, and returns how many tasks it cancelled.
  * {@link #awaitTermination} waits until every worker has ended, and returns whether they had.
  *

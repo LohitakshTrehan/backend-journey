@@ -207,8 +207,9 @@ class SchedulerTest {
         task.cancel();
         assertTrue(r.startOf(1) - r.endOf(0) < 150 * MS, "run 1 was due at 100 ms, during run 0; it should start as run 0 ends, not "
                 + (r.startOf(1) - r.endOf(0)) / MS + " ms later");
-        assertTrue(r.startOf(3) < r.endOf(0) + 300 * MS, "runs 1 to 3 were all due by the time run 0 ended, at "
-                + r.endOf(0) / MS + " ms; run 3 started at " + r.startOf(3) / MS);
+        assertTrue(r.startOf(3) < r.endOf(0) + 150 * MS, "runs 1 to 3 were all due by the time run 0 ended, at "
+                + r.endOf(0) / MS + " ms, so they run back to back (none skipped, none timed from a late start); run 3 started at "
+                + r.startOf(3) / MS);
         assertTrue(r.startOf(4) >= 400 * MS, "run 4 is due at 400 ms, and started at " + r.startOf(4) / MS);
         for (int k = 1; k < 5; k++) assertTrue(r.startOf(k) >= r.endOf(k - 1), "runs " + (k - 1) + " and " + k + " overlapped");
     }
@@ -225,6 +226,9 @@ class SchedulerTest {
             long gap = r.startOf(k) - r.endOf(k - 1);
             assertTrue(gap >= 100 * MS, "run " + k + " started " + gap / MS + " ms after run " + (k - 1) + " ended, not 100");
         }
+        CountDownLatch first = new CountDownLatch(1);
+        s.scheduleWithFixedDelay(first::countDown, Duration.ZERO, Duration.ofSeconds(5));
+        assertTrue(first.await(1, TimeUnit.SECONDS), "an initial delay of 0 means the first run starts at once, not after the delay");
     }
 
     @Test
@@ -232,6 +236,9 @@ class SchedulerTest {
         Scheduler s = scheduler(1);
         s.schedule(() -> {
             throw new IllegalStateException("a one-shot task failed");
+        }, Duration.ZERO);
+        s.schedule(() -> {
+            throw new AssertionError("an Error, not an exception");
         }, Duration.ZERO);
         AtomicInteger runs = new AtomicInteger();
         Task periodic = s.scheduleAtFixedRate(() -> {
@@ -248,7 +255,7 @@ class SchedulerTest {
             interrupted.set(Thread.currentThread().isInterrupted());
             later.countDown();
         }, ms(151));
-        assertTrue(later.await(5, TimeUnit.SECONDS), "after a task failed, and one interrupted its thread, the worker ran no more");
+        assertTrue(later.await(5, TimeUnit.SECONDS), "after tasks failed (one with an Error), and one interrupted its thread, the worker ran no more");
         assertFalse(interrupted.get(), "a task found the interrupt another task left on the worker thread");
         assertEquals(3, runs.get(), "a periodic task whose run failed must never run again");
         assertTrue(periodic.isDone());
@@ -284,6 +291,7 @@ class SchedulerTest {
             waitFor(gate);
         }, Duration.ZERO, ms(10));
         assertTrue(inRun.await(5, TimeUnit.SECONDS));
+        assertFalse(blocked.isDone(), "a periodic task in a run will run again: it isn't done");
         assertTrue(blocked.cancel(), "cancelling a periodic task while it runs");
         assertTrue(blocked.isDone());
 
@@ -306,12 +314,15 @@ class SchedulerTest {
         Scheduler s = scheduler(1);
         CountDownLatch gate = gate();
         CountDownLatch inRun = new CountDownLatch(1);
-        s.schedule(() -> {
+        Task inProgress = s.schedule(() -> {
             inRun.countDown();
             waitFor(gate);
         }, Duration.ZERO);
         assertTrue(inRun.await(5, TimeUnit.SECONDS));
         assertEquals(0, s.pending(), "the task in progress isn't waiting");
+        assertFalse(inProgress.isDone(), "a one-shot task in its run hasn't run yet: it isn't done");
+        assertTrue(inProgress.cancel(), "so cancelling it returns true");
+        assertTrue(inProgress.isDone());
         s.schedule(() -> { }, Duration.ofSeconds(10));
         s.scheduleAtFixedRate(() -> { }, Duration.ofSeconds(10), ms(5));
         s.schedule(() -> { }, Duration.ZERO);
@@ -342,6 +353,39 @@ class SchedulerTest {
         assertTrue(s.awaitTermination(Duration.ofSeconds(5)), "the workers never ended once nothing was left");
         assertTrue(oneShot.isDone());
         assertEquals(1, periodicRuns.get(), "a periodic task ran after shutdown");
+
+        Scheduler idle = scheduler(2);
+        Thread.sleep(50);
+        idle.shutdown();
+        assertTrue(idle.awaitTermination(Duration.ofSeconds(2)), "no task was left, so the idle workers must end at shutdown");
+
+        Scheduler busy = scheduler(2);
+        CountDownLatch inRuns = new CountDownLatch(2);
+        CountDownLatch first = gate(), second = gate();
+        AtomicInteger busyRuns = new AtomicInteger();
+        busy.scheduleAtFixedRate(() -> {
+            busyRuns.incrementAndGet();
+            inRuns.countDown();
+            waitFor(first);
+        }, Duration.ZERO, ms(10));
+        busy.schedule(() -> {
+            inRuns.countDown();
+            waitFor(second);
+        }, Duration.ZERO);
+        assertTrue(inRuns.await(5, TimeUnit.SECONDS));
+        busy.shutdown();
+        Thread opener = new Thread(() -> {
+            sleep(100);
+            first.countDown();
+            sleep(200);
+            second.countDown();
+        });
+        opener.start();
+        assertTrue(busy.awaitTermination(Duration.ofSeconds(5)),
+                "both workers end, one 100 ms after shutdown and one 300 ms after: awaitTermination waits for the last, and the "
+                + "periodic task's run in progress at shutdown must be its last");
+        assertEquals(1, busyRuns.get());
+        opener.join();
     }
 
     @Test
@@ -406,8 +450,20 @@ class SchedulerTest {
         fromOther.get().cancel();
         periodic.cancel();
         Scenario.call(s, "pending");
+        AtomicReference<Throwable> refused = new AtomicReference<>();
+        // Started before the shutdown, and ordered after it only by what the scheduler itself does.
+        Thread late = Scenario.fork("late caller", () -> {
+            sleep(150);
+            try {
+                Scenario.call(s, "schedule", (Runnable) () -> { }, Duration.ZERO);
+            } catch (IllegalStateException e) {
+                refused.set(e.getCause());
+            }
+        });
         Scenario.call(s, "shutdown");
+        Scenario.join(late);
+        assertTrue(refused.get() instanceof RejectedExecutionException, "scheduling after shutdown, from another thread: " + refused.get());
         assertTrue((Boolean) Scenario.call(s, "awaitTermination", Duration.ofSeconds(5)));
-        Scenario.assertNoRaces("tasks scheduled and cancelled from two threads while two workers run them");
+        Scenario.assertNoRaces("tasks scheduled and cancelled from two threads while two workers run them, then a shutdown");
     }
 }

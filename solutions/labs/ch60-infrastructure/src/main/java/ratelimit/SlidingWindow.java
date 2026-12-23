@@ -9,11 +9,12 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /** A sliding log: the times of the requests that went, per key, oldest first. */
-final class SlidingWindow implements Undoable {
+final class SlidingWindow implements Combinable {
     private final int limit;
     private final Duration window;
     private final InstantSource clock;
     private final Map<String, Log> logs = new ConcurrentHashMap<>();
+    private final long order = ORDER.incrementAndGet();
 
     private static final class Log {
         final ArrayDeque<Instant> times = new ArrayDeque<>();
@@ -28,26 +29,38 @@ final class SlidingWindow implements Undoable {
 
     @Override
     public boolean tryAcquire(String key) {
-        return acquire(key) != null;
+        if (key == null) throw new IllegalArgumentException("no key");
+        Object log = stateFor(key);
+        synchronized (log) {
+            if (!allows(log)) return false;
+            take(log);
+            return true;
+        }
     }
 
     @Override
-    public Runnable acquire(String key) {
-        if (key == null) throw new IllegalArgumentException("no key");
-        Log log = logs.computeIfAbsent(key, k -> new Log());
-        synchronized (log) {
-            Instant now = clock.instant();
-            if (now.isBefore(log.latest)) now = log.latest; // a clock that steps back: no time passed
-            log.latest = now;
-            while (!log.times.isEmpty() && !log.times.peekFirst().plus(window).isAfter(now)) log.times.pollFirst();
-            if (log.times.size() >= limit) return null;
-            log.times.addLast(now);
-            Instant at = now;
-            return () -> {
-                synchronized (log) {
-                    log.times.removeLastOccurrence(at); // requests at one instant are alike: any of them will do
-                }
-            };
-        }
+    public Object stateFor(String key) {
+        return logs.computeIfAbsent(key, k -> new Log());
+    }
+
+    @Override
+    public boolean allows(Object state) {
+        Log log = (Log) state;
+        Instant now = clock.instant();
+        if (now.isBefore(log.latest)) now = log.latest; // a clock that steps back: no time passed
+        log.latest = now;
+        while (!log.times.isEmpty() && !log.times.peekFirst().plus(window).isAfter(now)) log.times.pollFirst();
+        return log.times.size() < limit;
+    }
+
+    @Override
+    public void take(Object state) {
+        Log log = (Log) state;
+        log.times.addLast(log.latest);
+    }
+
+    @Override
+    public long order() {
+        return order;
     }
 }

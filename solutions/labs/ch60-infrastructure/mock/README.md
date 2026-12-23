@@ -11,7 +11,7 @@ A timed machine-coding round on a problem you haven't seen. Three are sealed in 
 | 65 to 85 | The interviewer's follow-up: change the build to absorb it |
 | 85 to 90 | Walk through the design, then score it |
 
-Work in a new folder, outside `labs/`, with a copy of this lab's `pom.xml` (rename the `artifactId`) and an empty `src/`. Score yourself with the lab's `rubric.md` afterwards, before you look at anything else; then open `after-N.md` for your problem's number.
+Work in a new folder, outside `labs/`, with a copy of this lab's `pom.xml` (rename the `artifactId`) and an empty `src/`. Score yourself with the lab's `rubric.md` afterwards, before you look at anything else: score Correctness on your own tests, and Time against this round's 65 and 20 minutes. Then open `after-N.md` for your problem's number.
 
 ## Three ways to run it
 

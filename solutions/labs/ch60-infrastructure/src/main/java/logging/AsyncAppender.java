@@ -63,10 +63,19 @@ final class AsyncAppender implements Appender {
             }
             if (e.droppedBefore() > 0) {
                 long n = e.droppedBefore();
-                target.append(Level.WARN, "[async] dropped " + n + (n == 1 ? " line" : " lines"));
+                write(Level.WARN, "[async] dropped " + n + (n == 1 ? " line" : " lines"));
             }
             if (e.line() == null) return; // the stop entry: everything before it is written
-            target.append(e.level(), e.line());
+            write(e.level(), e.line());
+        }
+    }
+
+    /** One line to the target: a target that throws loses that line, never the writer. */
+    private void write(Level level, String line) {
+        try {
+            target.append(level, line);
+        } catch (RuntimeException | Error failure) {
+            System.err.println("async appender: the target failed on a line, which is lost: " + failure);
         }
     }
 

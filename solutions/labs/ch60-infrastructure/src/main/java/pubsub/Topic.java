@@ -33,14 +33,25 @@ final class Topic {
     }
 
     void publish(String topic, String message, List<Subscriber> wildcards) {
+        RuntimeException refused = null;
         lock.lock();
         try {
-            for (Subscriber s : subscribers) s.offer(message);
+            for (Subscriber s : subscribers) refused = offer(s, message, refused);
             for (Subscriber s : wildcards) {
-                if (s.matches(topic)) s.offer(message);
+                if (s.matches(topic)) refused = offer(s, message, refused);
             }
         } finally {
             lock.unlock();
+        }
+        if (refused != null) throw refused; // every subscriber has the message; the executor refused a task
+    }
+
+    private static RuntimeException offer(Subscriber s, String message, RuntimeException refused) {
+        try {
+            s.offer(message);
+            return refused;
+        } catch (RuntimeException e) {
+            return refused != null ? refused : e;
         }
     }
 }

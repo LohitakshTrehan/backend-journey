@@ -20,7 +20,9 @@ import org.objectweb.asm.Type;
  * written outside a constructor or static initializer, every volatile access, every monitor
  * entered and left (a synchronized method leaves its monitor however it ends, a throw from a callee
  * included), and every call that synchronizes: locks (a read-write lock's two halves as one lock,
- * with readers not ordering each other), conditions, latches, futures, atomics,
+ * with readers not ordering each other), conditions, latches, futures, atomics, thread-safe
+ * collections and queues (code they call back, such as a compute function or a getDelay, runs as
+ * if under the object's own lock),
  * {@code Object.wait}, {@code Thread.start} and {@code join}. Every call on one of java.util's
  * collections, and on a view of one (its keySet, values, an iterator, a sublist), counts as a read
  * or a write of that collection's contents, and so does passing it to a copy constructor,
@@ -141,7 +143,8 @@ public final class RaceInstrument {
                     case START -> hook(mv, "starting", "(Ljava/lang/Thread;)V");
                     case UNLOCK -> hook(mv, "unlocking", "(Ljava/lang/Object;)V");
                     case AWAIT -> mv.visitMethodInsn(Opcodes.INVOKESTATIC, RACE, "awaitBefore", "()V", false);
-                    case WAIT, RELEASE, FENCE -> hook(mv, "release", "(Ljava/lang/Object;)V");
+                    case WAIT, RELEASE -> hook(mv, "release", "(Ljava/lang/Object;)V");
+                    case FENCE -> hook(mv, "enterFence", "(Ljava/lang/Object;)V");
                     default -> {
                     }
                 }
@@ -172,7 +175,8 @@ public final class RaceInstrument {
                     case AWAIT -> mv.visitMethodInsn(Opcodes.INVOKESTATIC, RACE, "awaitAfter", "()V", false);
                     case JOIN -> hook(mv, "joined", "(Ljava/lang/Thread;)V");
                     case RELEASE_AFTER -> hook(mv, "release", "(Ljava/lang/Object;)V");
-                    case WAIT, ACQUIRE, FENCE -> hook(mv, "acquire", "(Ljava/lang/Object;)V");
+                    case WAIT, ACQUIRE -> hook(mv, "acquire", "(Ljava/lang/Object;)V");
+                    case FENCE -> hook(mv, "exitFence", "(Ljava/lang/Object;)V");
                     case VIEW, STATIC_VIEW -> {
                         mv.visitInsn(Opcodes.DUP);
                         mv.visitVarInsn(Opcodes.ALOAD, 0);
@@ -197,6 +201,8 @@ public final class RaceInstrument {
                             mv.visitVarInsn(Opcodes.ALOAD, slot);
                             mv.visitMethodInsn(Opcodes.INVOKESTATIC, RACE, "contentsDone", "(Ljava/lang/Object;)V", false);
                         }
+                    } else if (b.kind() == Kind.FENCE) {
+                        hook(mv, "exitFence", "(Ljava/lang/Object;)V");
                     } else {
                         hook(mv, "acquire", "(Ljava/lang/Object;)V");
                     }

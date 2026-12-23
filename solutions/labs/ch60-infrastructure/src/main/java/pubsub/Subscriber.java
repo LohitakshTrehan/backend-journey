@@ -42,7 +42,14 @@ final class Subscriber implements Subscription, Runnable {
     }
 
     private void schedule() {
-        if (scheduled.compareAndSet(false, true)) executor.execute(this);
+        if (scheduled.compareAndSet(false, true)) {
+            try {
+                executor.execute(this);
+            } catch (RuntimeException refused) {
+                scheduled.set(false); // the messages wait in the mailbox for the next task the executor takes
+                throw refused;
+            }
+        }
     }
 
     @Override
