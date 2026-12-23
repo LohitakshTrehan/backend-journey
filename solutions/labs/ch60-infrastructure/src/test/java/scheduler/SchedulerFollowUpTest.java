@@ -137,6 +137,17 @@ class SchedulerFollowUpTest {
     }
 
     @Test
+    void tasksReleasedTogetherStartInTheOrderScheduled() throws Exception {
+        Scheduler s = scheduler(1);
+        Task first = s.schedule(step("first", 20), Duration.ofMillis(50));
+        List<Task> after = new ArrayList<>();
+        for (String name : new String[] {"b", "c", "d", "e"}) after.add(s.scheduleAfter(step(name, 0), first));
+        eventually("the tasks never ran", () -> after.stream().allMatch(Task::isDone));
+        assertEquals(List.of("first start", "first end", "b start", "b end", "c start", "c end", "d start", "d end", "e start", "e end"), events(),
+                "released by one prerequisite's end, they're due at one moment: the one scheduled first starts first");
+    }
+
+    @Test
     void prerequisitesMustBeOneShotTasksOfThisScheduler() throws Exception {
         Scheduler s = scheduler(1);
         Scheduler other = scheduler(1);

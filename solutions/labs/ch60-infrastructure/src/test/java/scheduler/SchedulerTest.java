@@ -237,13 +237,17 @@ class SchedulerTest {
         Task periodic = s.scheduleAtFixedRate(() -> {
             if (runs.incrementAndGet() == 3) throw new IllegalStateException("run 3 failed");
         }, ms(10), ms(20));
-        s.schedule(() -> Thread.currentThread().interrupt(), ms(20));
+        s.schedule(() -> {
+            long until = System.nanoTime() + 20 * MS;
+            while (System.nanoTime() < until) Thread.onSpinWait();
+            Thread.currentThread().interrupt();
+        }, ms(150));
         AtomicBoolean interrupted = new AtomicBoolean(true);
         CountDownLatch later = new CountDownLatch(1);
         s.schedule(() -> {
             interrupted.set(Thread.currentThread().isInterrupted());
             later.countDown();
-        }, ms(200));
+        }, ms(151));
         assertTrue(later.await(5, TimeUnit.SECONDS), "after a task failed, and one interrupted its thread, the worker ran no more");
         assertFalse(interrupted.get(), "a task found the interrupt another task left on the worker thread");
         assertEquals(3, runs.get(), "a periodic task whose run failed must never run again");
@@ -282,11 +286,11 @@ class SchedulerTest {
         assertTrue(inRun.await(5, TimeUnit.SECONDS));
         assertTrue(blocked.cancel(), "cancelling a periodic task while it runs");
         assertTrue(blocked.isDone());
-        gate.countDown();
 
         CountDownLatch oneShot = new CountDownLatch(1);
         Task done = s.schedule(oneShot::countDown, Duration.ZERO);
-        assertTrue(oneShot.await(5, TimeUnit.SECONDS));
+        assertTrue(oneShot.await(5, TimeUnit.SECONDS), "with one of two workers busy, the other must run a task that's due");
+        gate.countDown();
         eventually("a one-shot task that ran isn't done", done::isDone);
         assertFalse(done.cancel(), "a task that already ran can't be cancelled");
 
@@ -325,19 +329,19 @@ class SchedulerTest {
             ran.countDown();
         }, ms(300));
         AtomicInteger periodicRuns = new AtomicInteger();
-        Task periodic = s.scheduleAtFixedRate(periodicRuns::incrementAndGet, Duration.ZERO, ms(20));
-        Thread.sleep(50);
+        Task periodic = s.scheduleAtFixedRate(periodicRuns::incrementAndGet, Duration.ZERO, Duration.ofSeconds(10));
+        eventually("the periodic task's first run never finished", () -> periodicRuns.get() == 1 && s.pending() == 2);
         s.shutdown();
+        assertTrue(periodic.isDone(), "shutdown cancels a periodic task waiting for its next run, at once");
+        assertEquals(1, s.pending(), "only the one-shot task is left");
         assertThrows(RejectedExecutionException.class, () -> s.schedule(() -> { }, Duration.ZERO));
         assertThrows(RejectedExecutionException.class, () -> s.scheduleWithFixedDelay(() -> { }, Duration.ZERO, ms(1)));
-        eventually("a periodic task isn't done after shutdown", periodic::isDone);
-        int runsAtShutdown = periodicRuns.get();
         assertFalse(s.awaitTermination(ms(50)), "the one-shot task due at 300 ms hasn't run yet, so the workers can't have ended");
         assertTrue(ran.await(5, TimeUnit.SECONDS), "a one-shot task scheduled before shutdown never ran");
         assertTrue(at.get() >= 300 * MS, "it ran before it was due");
         assertTrue(s.awaitTermination(Duration.ofSeconds(5)), "the workers never ended once nothing was left");
         assertTrue(oneShot.isDone());
-        assertTrue(periodicRuns.get() <= runsAtShutdown + 1, "a periodic task ran on after shutdown");
+        assertEquals(1, periodicRuns.get(), "a periodic task ran after shutdown");
     }
 
     @Test

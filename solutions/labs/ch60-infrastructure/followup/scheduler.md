@@ -7,9 +7,10 @@ Open this only when your 90 minutes on the scheduler are up.
 ```java
 /**
  * Runs action once, as soon as every one of prerequisites has run without
- * throwing; at once if they all have. If a prerequisite fails or is cancelled, this task is
- * cancelled, and so are the tasks that wait for it, down the chain. pending() counts it
- * while it waits. The prerequisites are one-shot tasks of this scheduler; none, a null, a
+ * throwing; at once if they all have. Tasks that one prerequisite's end releases are due at
+ * the same moment, so they start in the order they were scheduled. If a prerequisite fails or
+ * is cancelled, this task is cancelled, and so are the tasks that wait for it, down the chain.
+ * pending() counts it while it waits. The prerequisites are one-shot tasks of this scheduler; none, a null, a
  * periodic task or another scheduler's task throws IllegalArgumentException.
  */
 public Task scheduleAfter(Runnable action, Task... prerequisites)

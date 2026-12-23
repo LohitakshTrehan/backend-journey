@@ -85,9 +85,10 @@ public final class Scheduler {
 
     /**
      * Runs {@code action} once, as soon as every one of {@code prerequisites} has run without
-     * throwing; at once if they all have. If a prerequisite fails or is cancelled, this task is
-     * cancelled, and so are the tasks that wait for it, down the chain. {@link #pending} counts it
-     * while it waits. The prerequisites are one-shot tasks of this scheduler; none, a null, a
+     * throwing; at once if they all have. Tasks that one prerequisite's end releases are due at
+     * the same moment, so they start in the order they were scheduled. If a prerequisite fails or
+     * is cancelled, this task is cancelled, and so are the tasks that wait for it, down the chain.
+     * {@link #pending} counts it while it waits. The prerequisites are one-shot tasks of this scheduler; none, a null, a
      * periodic task or another scheduler's task throws {@link IllegalArgumentException}.
      */
     public Task scheduleAfter(Runnable action, Task... prerequisites) {
@@ -113,7 +114,7 @@ public final class Scheduler {
                 job.waitingFor++;
             }
             if (job.waitingFor == 0) {
-                release(job);
+                release(job, System.nanoTime());
             } else {
                 job.state = Job.BLOCKED;
                 blocked.add(job);
@@ -281,8 +282,9 @@ public final class Scheduler {
         }
         if (job.period == 0) {
             job.state = Job.DONE;
+            long now = System.nanoTime();
             for (Job d : job.dependents) {
-                if (d.state == Job.BLOCKED && --d.waitingFor == 0) release(d);
+                if (d.state == Job.BLOCKED && --d.waitingFor == 0) release(d, now);
             }
             return;
         }
@@ -295,9 +297,9 @@ public final class Scheduler {
         enqueue(job);
     }
 
-    private void release(Job job) {
+    private void release(Job job, long now) {
         blocked.remove(job);
-        job.due = System.nanoTime();
+        job.due = now;
         job.state = Job.WAITING;
         enqueue(job);
     }

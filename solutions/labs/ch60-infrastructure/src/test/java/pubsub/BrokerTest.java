@@ -304,6 +304,7 @@ class BrokerTest {
         };
         Subscription sub = (Subscription) Scenario.call(broker, "subscribe", "orders", handler);
         Thread publisher = Scenario.fork("publisher", () -> {
+            Scenario.call(broker, "subscribe", "orders", (Consumer<String>) m -> { });
             for (int i = 0; i < 5; i++) Scenario.call(broker, "publish", "orders", "p" + i);
         });
         for (int i = 0; i < 5; i++) Scenario.call(broker, "publish", "orders", "t" + i);

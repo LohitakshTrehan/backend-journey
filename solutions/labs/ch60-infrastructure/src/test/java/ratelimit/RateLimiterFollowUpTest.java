@@ -56,6 +56,17 @@ class RateLimiterFollowUpTest {
         RateLimiter windowFirst = RateLimiters.allOf(window2, bucket2);
         assertEquals(1, grants(windowFirst, "ana", 5), "the bucket of 1 refuses the second");
         assertEquals(4, grants(window2, "ana", 10), "the window counted 1 of its 5; the refused requests didn't count");
+
+        RateLimiter window3 = RateLimiters.slidingWindow(2, Duration.ofSeconds(10), clock);
+        RateLimiter bucket3 = RateLimiters.tokenBucket(1, 1, clock);
+        RateLimiter strict = RateLimiters.allOf(window3, bucket3);
+        assertTrue(window3.tryAcquire("ben"), "window3 holds a request at 0 s");
+        clock.advance(Duration.ofSeconds(5));
+        assertTrue(bucket3.tryAcquire("ben"));
+        assertFalse(strict.tryAcquire("ben"), "window3 grants a request at 5 s, the empty bucket refuses, and window3 gives it back");
+        assertTrue(window3.tryAcquire("ben"), "window3 holds requests at 0 s and 5 s");
+        clock.advance(Duration.ofSeconds(5));
+        assertTrue(window3.tryAcquire("ben"), "at 10 s the request at 0 s has left the window: giving one back must remove the refused request's own entry, not the oldest");
     }
 
     @Test
