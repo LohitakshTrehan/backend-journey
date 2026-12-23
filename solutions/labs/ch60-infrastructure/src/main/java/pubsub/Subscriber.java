@@ -17,16 +17,22 @@ import java.util.function.Consumer;
 final class Subscriber implements Subscription, Runnable {
     private final Consumer<String> handler;
     private final Executor executor;
-    private final Topic topic;
+    private final TopicPattern pattern;
+    private final Consumer<Subscriber> removal;
     private final Queue<String> mailbox = new ConcurrentLinkedQueue<>();
     private final AtomicBoolean scheduled = new AtomicBoolean();
     private final ReentrantLock delivering = new ReentrantLock();
     private volatile boolean cancelled;
 
-    Subscriber(Consumer<String> handler, Executor executor, Topic topic) {
+    Subscriber(Consumer<String> handler, Executor executor, TopicPattern pattern, Consumer<Subscriber> removal) {
         this.handler = handler;
         this.executor = executor;
-        this.topic = topic;
+        this.pattern = pattern;
+        this.removal = removal;
+    }
+
+    boolean matches(String topic) {
+        return pattern.matches(topic);
     }
 
     void offer(String message) {
@@ -67,7 +73,7 @@ final class Subscriber implements Subscription, Runnable {
     @Override
     public void cancel() {
         cancelled = true; // first: a delivery that checks after this starts no call
-        topic.remove(this);
+        removal.accept(this);
         delivering.lock(); // then wait for a call in progress, if any
         try {
             mailbox.clear();

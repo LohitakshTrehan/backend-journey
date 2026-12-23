@@ -32,10 +32,13 @@ final class Topic {
         }
     }
 
-    void publish(String message) {
+    void publish(String topic, String message, List<Subscriber> wildcards) {
         lock.lock();
         try {
             for (Subscriber s : subscribers) s.offer(message);
+            for (Subscriber s : wildcards) {
+                if (s.matches(topic)) s.offer(message);
+            }
         } finally {
             lock.unlock();
         }

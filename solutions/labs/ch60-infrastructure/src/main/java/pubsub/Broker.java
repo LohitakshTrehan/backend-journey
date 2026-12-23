@@ -1,7 +1,9 @@
 package pubsub;
 
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
@@ -40,6 +42,7 @@ public final class Broker {
     private static final Pattern TOPIC = Pattern.compile("[A-Za-z0-9_-]+(\\.[A-Za-z0-9_-]+)*");
     private final Executor executor;
     private final Map<String, Topic> topics = new ConcurrentHashMap<>();
+    private final List<Subscriber> wildcards = new CopyOnWriteArrayList<>();
     // learner: end
 
     /** A broker that runs handlers on {@code executor}. */
@@ -49,13 +52,30 @@ public final class Broker {
         this.executor = executor;
     }
 
+    // learner: hidden (Step 6)
+    // The follow-up changes what subscribe takes: its topic may now be a pattern.
+    //
+    //   A part that is "*" matches any one part, and "#" as the last part matches any number of
+    //   parts, none included. "orders.*" matches "orders.created" but not "orders" or
+    //   "orders.eu.created"; "orders.#" matches all three; "#" matches every topic. A subscriber gets
+    //   each matching message once. Messages published to one topic reach all its subscribers,
+    //   wildcard or not, in one order, and messages one thread publishes reach a wildcard subscriber
+    //   in the order published, whatever their topics. A "*" or "#" inside a part ("ord*"), or a "#"
+    //   before the last part, throws IllegalArgumentException; publish still takes only a plain topic.
+    // learner: end
+
     /** Subscribes {@code handler} to {@code topic}. */
     public Subscription subscribe(String topic, Consumer<String> handler) {
         // learner: Step 5
-        check(topic);
+        TopicPattern pattern = TopicPattern.of(topic);
         if (handler == null) throw new IllegalArgumentException("no handler");
+        if (pattern.isWildcard()) {
+            Subscriber s = new Subscriber(handler, executor, pattern, wildcards::remove);
+            wildcards.add(s);
+            return s;
+        }
         Topic t = topics.computeIfAbsent(topic, k -> new Topic());
-        Subscriber s = new Subscriber(handler, executor, t);
+        Subscriber s = new Subscriber(handler, executor, pattern, t::remove);
         t.add(s);
         return s;
     }
@@ -65,8 +85,8 @@ public final class Broker {
         // learner: Step 5
         check(topic);
         if (message == null) throw new IllegalArgumentException("no message");
-        Topic t = topics.get(topic);
-        if (t != null) t.publish(message);
+        Topic t = wildcards.isEmpty() ? topics.get(topic) : topics.computeIfAbsent(topic, k -> new Topic());
+        if (t != null) t.publish(topic, message, wildcards);
     }
     // learner: begin (Step 5) add your own methods and classes as you need them.
 
