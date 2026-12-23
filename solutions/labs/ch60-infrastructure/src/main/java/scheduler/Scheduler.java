@@ -1,7 +1,9 @@
 package scheduler;
 
 import java.time.Duration;
+import java.util.HashSet;
 import java.util.PriorityQueue;
+import java.util.Set;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
@@ -41,6 +43,7 @@ public final class Scheduler {
     private final Condition changed = lock.newCondition();
     private final Condition ended = lock.newCondition();
     private final PriorityQueue<Job> queue = new PriorityQueue<>();
+    private final Set<Job> blocked = new HashSet<>();
     private final Thread[] workers;
     private long sequence;
     private int alive;
@@ -78,12 +81,56 @@ public final class Scheduler {
         return add(action, nanos(initialDelay, true), -nanos(delay, false));
     }
 
+    // learner: hidden (Step 8)
+
+    /**
+     * Runs {@code action} once, as soon as every one of {@code prerequisites} has run without
+     * throwing; at once if they all have. If a prerequisite fails or is cancelled, this task is
+     * cancelled, and so are the tasks that wait for it, down the chain. {@link #pending} counts it
+     * while it waits. The prerequisites are one-shot tasks of this scheduler; none, a null, a
+     * periodic task or another scheduler's task throws {@link IllegalArgumentException}.
+     */
+    public Task scheduleAfter(Runnable action, Task... prerequisites) {
+        if (action == null) throw new IllegalArgumentException("no action");
+        if (prerequisites == null || prerequisites.length == 0) throw new IllegalArgumentException("no prerequisites");
+        for (Task t : prerequisites) {
+            if (!(t instanceof Job j) || j.scheduler != this || j.period != 0) {
+                throw new IllegalArgumentException("not a one-shot task of this scheduler: " + t);
+            }
+        }
+        lock.lock();
+        try {
+            if (shutdown) throw new RejectedExecutionException("the scheduler is shut down");
+            Job job = new Job(this, action, 0, 0, sequence++);
+            for (Task t : prerequisites) {
+                Job p = (Job) t;
+                if (p.state == Job.DONE) continue;
+                if (p.state == Job.FAILED || p.state == Job.CANCELLED) {
+                    job.state = Job.CANCELLED;
+                    return job;
+                }
+                p.dependents.add(job);
+                job.waitingFor++;
+            }
+            if (job.waitingFor == 0) {
+                release(job);
+            } else {
+                job.state = Job.BLOCKED;
+                blocked.add(job);
+            }
+            return job;
+        } finally {
+            lock.unlock();
+        }
+    }
+    // learner: end
+
     /** How many tasks are waiting to run. */
     public int pending() {
         // learner: Step 7
         lock.lock();
         try {
-            return queue.size();
+            return queue.size() + blocked.size();
         } finally {
             lock.unlock();
         }
@@ -112,9 +159,11 @@ public final class Scheduler {
         lock.lock();
         try {
             shutdown = true;
-            int n = queue.size();
+            int n = queue.size() + blocked.size();
             for (Job job : queue) job.state = Job.CANCELLED;
+            for (Job job : blocked) job.state = Job.CANCELLED;
             queue.clear();
+            blocked.clear();
             for (Thread w : workers) w.interrupt();
             changed.signalAll();
             return n;
@@ -167,9 +216,11 @@ public final class Scheduler {
     boolean cancel(Job job) {
         lock.lock();
         try {
-            if (job.state == Job.DONE || job.state == Job.CANCELLED) return false;
+            if (job.state == Job.DONE || job.state == Job.CANCELLED || job.state == Job.FAILED) return false;
             if (job.state == Job.WAITING) queue.remove(job);
+            if (job.state == Job.BLOCKED) blocked.remove(job);
             job.state = Job.CANCELLED;
+            cancelDependents(job);
             return true;
         } finally {
             lock.unlock();
@@ -179,7 +230,7 @@ public final class Scheduler {
     boolean isDone(Job job) {
         lock.lock();
         try {
-            return job.state == Job.DONE || job.state == Job.CANCELLED;
+            return job.state == Job.DONE || job.state == Job.CANCELLED || job.state == Job.FAILED;
         } finally {
             lock.unlock();
         }
@@ -223,13 +274,42 @@ public final class Scheduler {
 
     private void finished(Job job, boolean failed) {
         if (job.state == Job.CANCELLED) return;
-        if (failed || job.period == 0 || shutdown) {
-            job.state = failed || job.period == 0 ? Job.DONE : Job.CANCELLED;
+        if (failed) {
+            job.state = Job.FAILED;
+            cancelDependents(job);
+            return;
+        }
+        if (job.period == 0) {
+            job.state = Job.DONE;
+            for (Job d : job.dependents) {
+                if (d.state == Job.BLOCKED && --d.waitingFor == 0) release(d);
+            }
+            return;
+        }
+        if (shutdown) {
+            job.state = Job.CANCELLED;
             return;
         }
         job.due = job.period > 0 ? job.due + job.period : System.nanoTime() - job.period;
         job.state = Job.WAITING;
         enqueue(job);
+    }
+
+    private void release(Job job) {
+        blocked.remove(job);
+        job.due = System.nanoTime();
+        job.state = Job.WAITING;
+        enqueue(job);
+    }
+
+    private void cancelDependents(Job job) {
+        for (Job d : job.dependents) {
+            if (d.state == Job.BLOCKED) {
+                blocked.remove(d);
+                d.state = Job.CANCELLED;
+                cancelDependents(d);
+            }
+        }
     }
 
     private void awaitQuietly(long nanos) {
