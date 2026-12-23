@@ -73,6 +73,7 @@ DIAGRAMS = {
     "Dispatch and each car's state machine live in separate classes": 'ch58-elevator-design.png',
     'A sale moves left to right, and every way out leads back to IDLE': 'ch58-vending-states.png',
     "A hold stays HELD until it's confirmed, released or out of time": 'ch59-booking-hold.png',
+    'Three of the four builds hand work to a queue that a thread of their own empties': 'ch60-queue-worker.png',
 }
 
 
@@ -133,15 +134,15 @@ LINKS = {
     '00-start-here.md': [
         ('Written so far: Part I \u00b7 Behind the API (1 to 5), Part II \u00b7 Backend toolkit (6 to 14), '
          'Part III \u00b7 How systems scale (15 to 24) and Part IV \u00b7 System design (25 to 39). Also written: '
-         'Part V \u00b7 AI engineering (40 to 47) and Part VI \u00b7 ML foundations',
+         'Part V \u00b7 AI engineering (40 to 47), Part VI \u00b7 ML foundations (48 to 54) and '
+         'Part VII \u00b7 Low-level design',
          'Written so far: [Part I \u00b7 Behind the API](part-1-behind-the-api/README.md) (1 to 5), '
          '[Part II \u00b7 Backend toolkit](part-2-backend-toolkit/README.md) (6 to 14), '
          '[Part III \u00b7 How systems scale](part-3-how-systems-scale/README.md) (15 to 24) and '
          '[Part IV \u00b7 System design](part-4-system-design/README.md) (25 to 39). Also written: '
-         '[Part V \u00b7 AI engineering](part-5-ai-engineering/README.md) (40 to 47) and '
-         '[Part VI \u00b7 ML foundations](part-6-ml-foundations/README.md)'),
-        ('Under way: Part VII \u00b7 Low-level design',
-         'Under way: [Part VII \u00b7 Low-level design](part-7-low-level-design/README.md)'),
+         '[Part V \u00b7 AI engineering](part-5-ai-engineering/README.md) (40 to 47), '
+         '[Part VI \u00b7 ML foundations](part-6-ml-foundations/README.md) (48 to 54) and '
+         '[Part VII \u00b7 Low-level design](part-7-low-level-design/README.md)'),
     ],
     'part-1-behind-the-api/README.md': [
         (f'| {name} |', f'| [{name}]({file}) |') for name, file in [
@@ -228,6 +229,7 @@ LINKS = {
             ('57 \u00b7 Concurrency for machine coding', '57-concurrency-for-machine-coding.md'),
             ('58 \u00b7 Machine coding: state machines', '58-machine-coding-state-machines.md'),
             ('59 \u00b7 Machine coding: bookings and money', '59-machine-coding-bookings-and-money.md'),
+            ('60 \u00b7 Machine coding: infrastructure classes', '60-machine-coding-infrastructure-classes.md'),
         ]
     ],
 }

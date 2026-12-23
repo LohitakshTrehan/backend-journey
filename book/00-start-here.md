@@ -2,7 +2,7 @@
 
 Dec 15, 2026 · @Lohitaksh Trehan
 
-This book turns an experienced frontend engineer into someone who can own a feature across the whole stack: backend, distributed systems, system design and AI. It runs about 60 weeks at 6 to 8 hours a week, plus 21 optional weeks of machine learning foundations and low-level design, and every chapter ends in code you wrote and a note you can explain.
+This book turns an experienced frontend engineer into someone who can own a feature across the whole stack: backend, distributed systems, system design and AI. It runs about 60 weeks at 6 to 8 hours a week, plus 23 optional weeks of machine learning foundations and low-level design, and every chapter ends in code you wrote and a note you can explain.
 
 ## How to use this book
 
@@ -30,7 +30,7 @@ Each part ends in a milestone you can demonstrate. The At work row turns each pa
 
 ## Timeline
 
-At 6 to 8 hours a week, the core plan takes 60 weeks, the optional ML part 14 more, and the optional low-level design part 7 more. Dates assume you start on Monday Jan 4, 2027. Ask Claude to shift them for a different start date.
+At 6 to 8 hours a week, the core plan takes 60 weeks, the optional ML part 14 more, and the optional low-level design part 9 more. Dates assume you start on Monday Jan 4, 2027. Ask Claude to shift them for a different start date.
 
 | Part | Chapters | Weeks | Hours in total | Finish by |
 | --- | --- | --- | --- | --- |
@@ -40,18 +40,18 @@ At 6 to 8 hours a week, the core plan takes 60 weeks, the optional ML part 14 mo
 | IV · System design | 25–39 | 26–49 | 149–193 | Dec 12, 2027 |
 | V · AI engineering | 40–47 | 50–60 | 70–90 | Feb 27, 2028 |
 | VI · ML foundations, optional | 48–54 | 61–74 | 84–112 | Jun 4, 2028 |
-| VII · Low-level design, optional | 55–60 | 75–81 | 42–56 | Jul 23, 2028 |
+| VII · Low-level design, optional | 55–60 | 75–83 | 54–72 | Aug 6, 2028 |
 
 Expect launches, on-call weeks and holidays to cost a few weeks a year. If you fall behind, drop a stretch goal before you drop a write-up.
 
 ## Contents and progress
 
-The book has 60 chapters in seven parts. Part V, AI engineering, comes after Part IV. Part VI, machine learning foundations, is optional and runs from week 61 to week 74. Part VII, low-level design in detail, is optional too and runs from week 75 to week 81. Each chapter gets its own tab when you reach it, and lists its own readings from DDIA, AlgoMaster and free sources. Update the Status column as you go.
+The book has 60 chapters in seven parts. Part V, AI engineering, comes after Part IV. Part VI, machine learning foundations, is optional and runs from week 61 to week 74. Part VII, low-level design in detail, is optional too and runs from week 75 to week 83. Each chapter gets its own tab when you reach it, and lists its own readings from DDIA, AlgoMaster and free sources. Update the Status column as you go.
 
 **Tabs, in order:**
 
 1. Start here: this tab
-2. One tab per part, with its chapters nested under it. Written so far: [Part I · Behind the API](part-1-behind-the-api/README.md) (1 to 5), [Part II · Backend toolkit](part-2-backend-toolkit/README.md) (6 to 14), [Part III · How systems scale](part-3-how-systems-scale/README.md) (15 to 24) and [Part IV · System design](part-4-system-design/README.md) (25 to 39). Also written: [Part V · AI engineering](part-5-ai-engineering/README.md) (40 to 47) and [Part VI · ML foundations](part-6-ml-foundations/README.md) (48 to 54). Under way: [Part VII · Low-level design](part-7-low-level-design/README.md) (55 to 57 so far).
+2. One tab per part, with its chapters nested under it. Written so far: [Part I · Behind the API](part-1-behind-the-api/README.md) (1 to 5), [Part II · Backend toolkit](part-2-backend-toolkit/README.md) (6 to 14), [Part III · How systems scale](part-3-how-systems-scale/README.md) (15 to 24) and [Part IV · System design](part-4-system-design/README.md) (25 to 39). Also written: [Part V · AI engineering](part-5-ai-engineering/README.md) (40 to 47), [Part VI · ML foundations](part-6-ml-foundations/README.md) (48 to 54) and [Part VII · Low-level design](part-7-low-level-design/README.md) (55 to 60).
 
 | # | Part | Chapter | Lab | Read alongside | Status |
 | --- | --- | --- | --- | --- | --- |
@@ -112,9 +112,9 @@ The book has 60 chapters in seven parts. Part V, AI engineering, comes after Par
 | 55 | VII, optional | Objects, interfaces and SOLID | Split a tangled class into small parts behind interfaces, with tests | AlgoMaster LLD: one lesson per SOLID principle, Composition, Coupling and Cohesion, DRY, KISS, YAGNI and Law of Demeter; practice: Refactor Order Processing | Not started |
 | 56 | VII, optional | Design patterns that earn their place | A notification sender built with strategy, observer and decorator | AlgoMaster LLD: Strategy, Observer, Decorator, Builder and Factory Method patterns, Choosing the Right Design Patterns, Design Notification System | Not started |
 | 57 | VII, optional | Concurrency for machine coding | A thread pool and a producer-consumer queue, tested under load; then a ring buffer in memory shared between processes, kept correct by acquire and release and the memory model | AlgoMaster Concurrency Interview: Condition Variables, Producer-Consumer Pattern, Thread Pool Pattern, Deadlock, Virtual Threads, Java Memory Model; AlgoMaster Operating Systems: Shared Memory, mmap and Memory-Mapped Files, Memory Ordering, Barriers, and False Sharing | Not started |
-| 58 | VII, optional | Machine coding: state machines | An elevator and a vending machine, 90 minutes each | AlgoMaster LLD: elevator, vending machine; Jordan has no life: Elevator System | Not started |
-| 59 | VII, optional | Machine coding: bookings and money | A parking lot, a movie booking system and Splitwise | AlgoMaster LLD: parking lot, movie booking, Splitwise; Jordan has no life: Parking Garage | Not started |
-| 60 | VII, optional | Machine coding: infrastructure classes | A rate limiter class, a logger, pub-sub and a task scheduler, then a timed mock interview | AlgoMaster LLD: rate limiter, logging framework, pub-sub, task scheduler | Not started |
+| 58 | VII, optional | Machine coding: state machines | An elevator and a vending machine, 90 minutes each | AlgoMaster LLD: How to Approach Machine Coding Interviews, State Design Pattern, Design Elevator System, Design Vending Machine; Jordan has no life: Elevator System | Not started |
+| 59 | VII, optional | Machine coding: bookings and money | A parking lot, movie booking for many buyers at once, and Splitwise in cents, 90 minutes each | AlgoMaster LLD: Design Parking Lot, Design Movie Ticket Booking System, Design Splitwise; AlgoMaster Concurrency Interview: Design Ticket Booking System; Jordan has no life: Design A Parking Garage | Not started |
+| 60 | VII, optional | Machine coding: infrastructure classes | A rate limiter class, a logger, pub-sub and a task scheduler, then a timed mock interview | AlgoMaster LLD: Rate Limiter, Design Logging Framework, Design Pub Sub System, Design a Task Scheduler; AlgoMaster Concurrency Interview: Design Thread-Safe Rate Limiter, Design Multithreaded Pub-Sub System, Design Task Scheduler with Dependencies | Not started |
 
 ## Lab setup
 
@@ -142,7 +142,7 @@ export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
 
 On Linux, use your package manager's packages, whose names may differ (Java 21 is `openjdk-21-jdk` on Debian and Ubuntu), and point `JAVA_HOME` at Java 21 only if `mvn -v` names another Java.
 
-**The labs repo** is [LohitakshTrehan/backend-journey](https://github.com/LohitakshTrehan/backend-journey). Every starter file and test in the labs is already there: `labs/` for the standalone labs (Chapters 1, 2, 14, 16 to 25, 29 to 31, 33 to 35, 37, 39, 40 and 48 to 57), `notes-app/` from Chapter 3 on, and `starters/` for the files each later chapter adds. The book itself is in `book/` as Markdown. Work each chapter on its own branch, write `notes/chNN.md`, then push and open a pull request. Claude pulls it, runs the tests and reviews your code.
+**The labs repo** is [LohitakshTrehan/backend-journey](https://github.com/LohitakshTrehan/backend-journey). Every starter file and test in the labs is already there: `labs/` for the standalone labs (Chapters 1, 2, 14, 16 to 25, 29 to 31, 33 to 35, 37, 39, 40 and 48 to 60), `notes-app/` from Chapter 3 on, and `starters/` for the files each later chapter adds. The book itself is in `book/` as Markdown. Work each chapter on its own branch, write `notes/chNN.md`, then push and open a pull request. Claude pulls it, runs the tests and reviews your code.
 
 ## Companions
 

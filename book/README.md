@@ -71,7 +71,10 @@ This folder is a Markdown snapshot of the living book at https://claude.ai/artif
   55. [Objects, interfaces and SOLID](part-7-low-level-design/55-objects-interfaces-and-solid.md)
   56. [Design patterns that earn their place](part-7-low-level-design/56-design-patterns-that-earn-their-place.md)
   57. [Concurrency for machine coding](part-7-low-level-design/57-concurrency-for-machine-coding.md)
+  58. [Machine coding: state machines](part-7-low-level-design/58-machine-coding-state-machines.md)
+  59. [Machine coding: bookings and money](part-7-low-level-design/59-machine-coding-bookings-and-money.md)
+  60. [Machine coding: infrastructure classes](part-7-low-level-design/60-machine-coding-infrastructure-classes.md)
 
-Chapters 58 to 60 (Part VII) are not written yet. [Start here](00-start-here.md) lists them all.
+All 60 chapters are written. [Start here](00-start-here.md) lists them with their weeks.
 
 Known gaps and corrections: [ERRATA.md](ERRATA.md).

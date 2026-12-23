@@ -1,0 +1,413 @@
+package scheduler;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import racecheck.Scenario;
+
+/**
+ * Real time, measured with System.nanoTime. Every "not before" check is exact; every "soon after"
+ * check allows hundreds of milliseconds, so a busy machine doesn't fail a correct scheduler.
+ */
+@Timeout(60)
+class SchedulerTest {
+    private static final long MS = 1_000_000;
+    private final List<Scheduler> schedulers = new ArrayList<>();
+    private final List<CountDownLatch> gates = new ArrayList<>();
+
+    private Scheduler scheduler(int threads) {
+        Scheduler s = new Scheduler(threads);
+        schedulers.add(s);
+        return s;
+    }
+
+    private CountDownLatch gate() {
+        CountDownLatch gate = new CountDownLatch(1);
+        gates.add(gate);
+        return gate;
+    }
+
+    @AfterEach
+    void stop() {
+        gates.forEach(CountDownLatch::countDown);
+        schedulers.forEach(Scheduler::shutdownNow);
+    }
+
+    private static Duration ms(long n) {
+        return Duration.ofMillis(n);
+    }
+
+    private static void waitFor(CountDownLatch latch) {
+        try {
+            latch.await(30, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static void eventually(String what, BooleanSupplier condition) throws InterruptedException {
+        long until = System.nanoTime() + 5_000 * MS;
+        while (!condition.getAsBoolean()) {
+            assertTrue(System.nanoTime() < until, what);
+            Thread.sleep(5);
+        }
+    }
+
+    /** Start and end times of each run, in nanoseconds since {@code zero}. */
+    private static final class Runs {
+        final long zero = System.nanoTime();
+        final List<long[]> runs = new ArrayList<>();
+
+        synchronized int start() {
+            runs.add(new long[] {System.nanoTime() - zero, -1});
+            return runs.size() - 1;
+        }
+
+        synchronized void end(int k) {
+            runs.get(k)[1] = System.nanoTime() - zero;
+        }
+
+        synchronized int count() {
+            return runs.size();
+        }
+
+        synchronized long startOf(int k) {
+            return runs.get(k)[0];
+        }
+
+        synchronized long endOf(int k) {
+            return runs.get(k)[1];
+        }
+
+        /** A task body that records its run and takes {@code millis} to do it. */
+        Runnable taking(long millis) {
+            return () -> {
+                int k = start();
+                sleep(millis);
+                end(k);
+            };
+        }
+    }
+
+    private static void sleep(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    @Test
+    void aTaskRunsOnceNoSoonerThanItsDelay() throws Exception {
+        Scheduler s = scheduler(2);
+        CountDownLatch ran = new CountDownLatch(1);
+        AtomicInteger runs = new AtomicInteger();
+        AtomicReference<Long> at = new AtomicReference<>();
+        long t0 = System.nanoTime();
+        Task task = s.schedule(() -> {
+            at.set(System.nanoTime() - t0);
+            runs.incrementAndGet();
+            ran.countDown();
+        }, ms(150));
+        assertEquals(1, s.pending());
+        assertFalse(task.isDone());
+        assertTrue(ran.await(5, TimeUnit.SECONDS), "the task never ran");
+        assertTrue(at.get() >= 150 * MS, "ran " + at.get() / MS + " ms after scheduling, before its 150 ms delay");
+        assertTrue(at.get() < 1150 * MS, "ran " + at.get() / MS + " ms after scheduling, long after its 150 ms delay");
+        eventually("a one-shot task that ran isn't done", task::isDone);
+        assertEquals(0, s.pending());
+        Thread.sleep(200);
+        assertEquals(1, runs.get(), "a one-shot task ran twice");
+
+        CountDownLatch now = new CountDownLatch(1);
+        s.schedule(now::countDown, Duration.ZERO);
+        assertTrue(now.await(1, TimeUnit.SECONDS), "a task with no delay runs at once");
+    }
+
+    @Test
+    void tasksStartInTheOrderTheyreDue() throws Exception {
+        Scheduler s = scheduler(1);
+        CountDownLatch gate = gate();
+        List<String> order = new ArrayList<>();
+        s.schedule(() -> waitFor(gate), Duration.ZERO);
+        for (String[] t : new String[][] {{"C", "300"}, {"A", "100"}, {"B", "200"}, {"X", "0"}, {"Y", "0"}, {"Z", "0"}}) {
+            s.schedule(() -> {
+                synchronized (order) {
+                    order.add(t[0]);
+                }
+            }, ms(Long.parseLong(t[1])));
+        }
+        Thread.sleep(400);
+        gate.countDown();
+        eventually("not every task ran", () -> {
+            synchronized (order) {
+                return order.size() == 6;
+            }
+        });
+        assertEquals(List.of("X", "Y", "Z", "A", "B", "C"), order, "by due time, then by the order scheduled");
+    }
+
+    @Test
+    void aNewEarlierTaskWakesAWaitingWorker() throws Exception {
+        Scheduler s = scheduler(1);
+        s.schedule(() -> { }, Duration.ofSeconds(30));
+        Thread.sleep(100);
+        CountDownLatch ran = new CountDownLatch(1);
+        long t0 = System.nanoTime();
+        AtomicReference<Long> at = new AtomicReference<>();
+        s.schedule(() -> {
+            at.set(System.nanoTime() - t0);
+            ran.countDown();
+        }, ms(100));
+        assertTrue(ran.await(3, TimeUnit.SECONDS), "the worker waiting for a task due in 30 s never woke for one due in 100 ms");
+        assertTrue(at.get() >= 100 * MS, "ran after " + at.get() / MS + " ms, before its delay");
+    }
+
+    @Test
+    void aFixedRateTaskKeepsItsBeat() throws Exception {
+        Scheduler s = scheduler(2);
+        Runs r = new Runs();
+        Task task = s.scheduleAtFixedRate(r.taking(60), Duration.ZERO, ms(100));
+        eventually("a fixed-rate task stopped running", () -> r.count() >= 7);
+        task.cancel();
+        for (int k = 0; k < 7; k++) {
+            assertTrue(r.startOf(k) >= k * 100 * MS, "run " + k + " started at " + r.startOf(k) / MS + " ms, before it was due at " + k * 100);
+            if (k > 0) assertTrue(r.startOf(k) >= r.endOf(k - 1), "run " + k + " started before run " + (k - 1) + " ended");
+        }
+        assertTrue(r.startOf(6) < 850 * MS, "run 6 is due at 600 ms but started at " + r.startOf(6) / MS
+                + " ms: is the next run timed from the end of the last one? That's fixed delay, not fixed rate");
+    }
+
+    @Test
+    void aLateFixedRateRunMakesTheNextStartAtOnce() throws Exception {
+        Scheduler s = scheduler(2);
+        Runs r = new Runs();
+        AtomicInteger n = new AtomicInteger();
+        Task task = s.scheduleAtFixedRate(() -> {
+            int k = r.start();
+            sleep(n.getAndIncrement() == 0 ? 350 : 10);
+            r.end(k);
+        }, Duration.ZERO, ms(100));
+        eventually("a fixed-rate task stopped running", () -> r.count() >= 5 && r.endOf(4) >= 0);
+        task.cancel();
+        assertTrue(r.startOf(1) - r.endOf(0) < 150 * MS, "run 1 was due at 100 ms, during run 0; it should start as run 0 ends, not "
+                + (r.startOf(1) - r.endOf(0)) / MS + " ms later");
+        assertTrue(r.startOf(3) < r.endOf(0) + 300 * MS, "runs 1 to 3 were all due by the time run 0 ended, at "
+                + r.endOf(0) / MS + " ms; run 3 started at " + r.startOf(3) / MS);
+        assertTrue(r.startOf(4) >= 400 * MS, "run 4 is due at 400 ms, and started at " + r.startOf(4) / MS);
+        for (int k = 1; k < 5; k++) assertTrue(r.startOf(k) >= r.endOf(k - 1), "runs " + (k - 1) + " and " + k + " overlapped");
+    }
+
+    @Test
+    void aFixedDelayTaskWaitsAfterEachRun() throws Exception {
+        Scheduler s = scheduler(2);
+        Runs r = new Runs();
+        Task task = s.scheduleWithFixedDelay(r.taking(50), ms(20), ms(100));
+        eventually("a fixed-delay task stopped running", () -> r.count() >= 4);
+        task.cancel();
+        assertTrue(r.startOf(0) >= 20 * MS);
+        for (int k = 1; k < 4; k++) {
+            long gap = r.startOf(k) - r.endOf(k - 1);
+            assertTrue(gap >= 100 * MS, "run " + k + " started " + gap / MS + " ms after run " + (k - 1) + " ended, not 100");
+        }
+    }
+
+    @Test
+    void aTaskThatFailsNeverStopsAWorker() throws Exception {
+        Scheduler s = scheduler(1);
+        s.schedule(() -> {
+            throw new IllegalStateException("a one-shot task failed");
+        }, Duration.ZERO);
+        AtomicInteger runs = new AtomicInteger();
+        Task periodic = s.scheduleAtFixedRate(() -> {
+            if (runs.incrementAndGet() == 3) throw new IllegalStateException("run 3 failed");
+        }, ms(10), ms(20));
+        s.schedule(() -> {
+            long until = System.nanoTime() + 20 * MS;
+            while (System.nanoTime() < until) Thread.onSpinWait();
+            Thread.currentThread().interrupt();
+        }, ms(150));
+        AtomicBoolean interrupted = new AtomicBoolean(true);
+        CountDownLatch later = new CountDownLatch(1);
+        s.schedule(() -> {
+            interrupted.set(Thread.currentThread().isInterrupted());
+            later.countDown();
+        }, ms(151));
+        assertTrue(later.await(5, TimeUnit.SECONDS), "after a task failed, and one interrupted its thread, the worker ran no more");
+        assertFalse(interrupted.get(), "a task found the interrupt another task left on the worker thread");
+        assertEquals(3, runs.get(), "a periodic task whose run failed must never run again");
+        assertTrue(periodic.isDone());
+        assertEquals(0, s.pending());
+    }
+
+    @Test
+    void cancelStopsATask() throws Exception {
+        Scheduler s = scheduler(2);
+        AtomicInteger waitingRuns = new AtomicInteger();
+        Task waiting = s.schedule(waitingRuns::incrementAndGet, ms(300));
+        assertEquals(1, s.pending());
+        assertTrue(waiting.cancel());
+        assertEquals(0, s.pending(), "a cancelled task leaves the queue at once");
+        assertTrue(waiting.isDone());
+        assertFalse(waiting.cancel(), "cancelling twice");
+
+        AtomicInteger selfRuns = new AtomicInteger();
+        AtomicReference<Task> self = new AtomicReference<>();
+        CountDownLatch scheduled = new CountDownLatch(1);
+        self.set(s.scheduleAtFixedRate(() -> {
+            waitFor(scheduled);
+            if (selfRuns.incrementAndGet() == 3) self.get().cancel();
+        }, Duration.ZERO, ms(20)));
+        scheduled.countDown();
+
+        CountDownLatch gate = gate();
+        CountDownLatch inRun = new CountDownLatch(1);
+        AtomicInteger blockedRuns = new AtomicInteger();
+        Task blocked = s.scheduleWithFixedDelay(() -> {
+            blockedRuns.incrementAndGet();
+            inRun.countDown();
+            waitFor(gate);
+        }, Duration.ZERO, ms(10));
+        assertTrue(inRun.await(5, TimeUnit.SECONDS));
+        assertTrue(blocked.cancel(), "cancelling a periodic task while it runs");
+        assertTrue(blocked.isDone());
+
+        CountDownLatch oneShot = new CountDownLatch(1);
+        Task done = s.schedule(oneShot::countDown, Duration.ZERO);
+        assertTrue(oneShot.await(5, TimeUnit.SECONDS), "with one of two workers busy, the other must run a task that's due");
+        gate.countDown();
+        eventually("a one-shot task that ran isn't done", done::isDone);
+        assertFalse(done.cancel(), "a task that already ran can't be cancelled");
+
+        Thread.sleep(400);
+        assertEquals(0, waitingRuns.get(), "a cancelled task ran");
+        assertEquals(3, selfRuns.get(), "a task that cancels itself in run 3 runs 3 times");
+        assertEquals(1, blockedRuns.get(), "a periodic task cancelled during a run ran again");
+        assertEquals(0, s.pending());
+    }
+
+    @Test
+    void pendingCountsTasksWaitingButNotRunsInProgress() throws Exception {
+        Scheduler s = scheduler(1);
+        CountDownLatch gate = gate();
+        CountDownLatch inRun = new CountDownLatch(1);
+        s.schedule(() -> {
+            inRun.countDown();
+            waitFor(gate);
+        }, Duration.ZERO);
+        assertTrue(inRun.await(5, TimeUnit.SECONDS));
+        assertEquals(0, s.pending(), "the task in progress isn't waiting");
+        s.schedule(() -> { }, Duration.ofSeconds(10));
+        s.scheduleAtFixedRate(() -> { }, Duration.ofSeconds(10), ms(5));
+        s.schedule(() -> { }, Duration.ZERO);
+        assertEquals(3, s.pending(), "two tasks not yet due, and one due but with no worker free");
+    }
+
+    @Test
+    void shutdownLetsOneShotTasksRunAndCancelsPeriodicOnes() throws Exception {
+        Scheduler s = scheduler(2);
+        CountDownLatch ran = new CountDownLatch(1);
+        AtomicReference<Long> at = new AtomicReference<>();
+        long t0 = System.nanoTime();
+        Task oneShot = s.schedule(() -> {
+            at.set(System.nanoTime() - t0);
+            ran.countDown();
+        }, ms(300));
+        AtomicInteger periodicRuns = new AtomicInteger();
+        Task periodic = s.scheduleAtFixedRate(periodicRuns::incrementAndGet, Duration.ZERO, Duration.ofSeconds(10));
+        eventually("the periodic task's first run never finished", () -> periodicRuns.get() == 1 && s.pending() == 2);
+        s.shutdown();
+        assertTrue(periodic.isDone(), "shutdown cancels a periodic task waiting for its next run, at once");
+        assertEquals(1, s.pending(), "only the one-shot task is left");
+        assertThrows(RejectedExecutionException.class, () -> s.schedule(() -> { }, Duration.ZERO));
+        assertThrows(RejectedExecutionException.class, () -> s.scheduleWithFixedDelay(() -> { }, Duration.ZERO, ms(1)));
+        assertFalse(s.awaitTermination(ms(50)), "the one-shot task due at 300 ms hasn't run yet, so the workers can't have ended");
+        assertTrue(ran.await(5, TimeUnit.SECONDS), "a one-shot task scheduled before shutdown never ran");
+        assertTrue(at.get() >= 300 * MS, "it ran before it was due");
+        assertTrue(s.awaitTermination(Duration.ofSeconds(5)), "the workers never ended once nothing was left");
+        assertTrue(oneShot.isDone());
+        assertEquals(1, periodicRuns.get(), "a periodic task ran after shutdown");
+    }
+
+    @Test
+    void shutdownNowCancelsWaitingTasksAndInterruptsRuns() throws Exception {
+        Scheduler s = scheduler(2);
+        CountDownLatch inRun = new CountDownLatch(1);
+        CountDownLatch interrupted = new CountDownLatch(1);
+        s.schedule(() -> {
+            inRun.countDown();
+            try {
+                Thread.sleep(30_000);
+            } catch (InterruptedException e) {
+                interrupted.countDown();
+            }
+        }, Duration.ZERO);
+        AtomicInteger ran = new AtomicInteger();
+        List<Task> waiting = List.of(
+                s.schedule(ran::incrementAndGet, Duration.ofSeconds(1)),
+                s.scheduleAtFixedRate(ran::incrementAndGet, Duration.ofSeconds(1), ms(10)),
+                s.scheduleWithFixedDelay(ran::incrementAndGet, Duration.ofSeconds(1), ms(10)));
+        assertTrue(inRun.await(5, TimeUnit.SECONDS));
+        assertEquals(3, s.shutdownNow(), "three tasks were waiting");
+        assertTrue(interrupted.await(5, TimeUnit.SECONDS), "the run in progress wasn't interrupted");
+        assertTrue(s.awaitTermination(Duration.ofSeconds(5)), "the workers never ended");
+        assertTrue(waiting.stream().allMatch(Task::isDone));
+        Thread.sleep(1200);
+        assertEquals(0, ran.get(), "a task cancelled by shutdownNow ran");
+        assertThrows(RejectedExecutionException.class, () -> s.schedule(() -> { }, Duration.ZERO));
+    }
+
+    @Test
+    void badArgumentsAreRefused() {
+        assertThrows(IllegalArgumentException.class, () -> new Scheduler(0));
+        Scheduler s = scheduler(1);
+        Runnable r = () -> { };
+        assertThrows(IllegalArgumentException.class, () -> s.schedule(null, Duration.ZERO));
+        assertThrows(IllegalArgumentException.class, () -> s.schedule(r, null));
+        assertThrows(IllegalArgumentException.class, () -> s.schedule(r, ms(-1)));
+        assertThrows(IllegalArgumentException.class, () -> s.scheduleAtFixedRate(r, Duration.ZERO, Duration.ZERO));
+        assertThrows(IllegalArgumentException.class, () -> s.scheduleAtFixedRate(r, ms(-1), ms(10)));
+        assertThrows(IllegalArgumentException.class, () -> s.scheduleWithFixedDelay(r, Duration.ZERO, ms(-5)));
+        assertThrows(IllegalArgumentException.class, () -> s.scheduleWithFixedDelay(null, Duration.ZERO, ms(5)));
+        assertEquals(0, s.pending(), "a refused task was queued");
+    }
+
+    @Test
+    void theRaceCheckFindsNothingUnordered() throws Exception {
+        Scenario sc = new Scenario("scheduler", "Task");
+        Object s = sc.load("scheduler.Scheduler").getConstructor(int.class).newInstance(2);
+        CountDownLatch ran = new CountDownLatch(3);
+        Task first = (Task) Scenario.call(s, "schedule", (Runnable) ran::countDown, Duration.ZERO);
+        Task periodic = (Task) Scenario.call(s, "scheduleAtFixedRate", (Runnable) ran::countDown, ms(5), ms(5));
+        AtomicReference<Task> fromOther = new AtomicReference<>();
+        Thread other = Scenario.fork("another caller", () -> {
+            fromOther.set((Task) Scenario.call(s, "schedule", (Runnable) () -> { }, Duration.ofSeconds(10)));
+            Scenario.call(s, "pending");
+        });
+        Scenario.join(other);
+        assertTrue(ran.await(5, TimeUnit.SECONDS), "the tasks never ran");
+        first.isDone();
+        periodic.isDone();
+        fromOther.get().cancel();
+        periodic.cancel();
+        Scenario.call(s, "pending");
+        Scenario.call(s, "shutdown");
+        assertTrue((Boolean) Scenario.call(s, "awaitTermination", Duration.ofSeconds(5)));
+        Scenario.assertNoRaces("tasks scheduled and cancelled from two threads while two workers run them");
+    }
+}
