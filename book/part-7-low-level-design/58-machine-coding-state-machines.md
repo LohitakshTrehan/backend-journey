@@ -331,7 +331,7 @@ public record CarStatus(int floor, Direction direction, boolean doorsOpen) {
 Start the timer, then run only the elevator's tests while you work:
 
 ```bash
-mvn test -Dtest='elevator.*'
+mvn test -Dtest='elevator/*'
 ```
 
 Each test's name says what it checks. A fair pace: by minute 30, one car moves, opens and closes its doors on time (`aCarMovesOneFloorAStepAndHoldsItsDoorsOpenForOneStep`); by minute 60, it serves stops in LOOK order and turns for a DOWN call at the top; by minute 90, dispatch picks the right car and `randomTrafficIsServedAndKeepsEveryRule` passes. That last test runs 40 random buildings and checks every rule at every step. Its message names the seed, the car, the step and the rule broken. When all 16 pass, `mvn test` shows 16 passing and 14 failing.
@@ -520,7 +520,7 @@ public record Tray(List<String> products, List<Coin> coins) {
 }
 ```
 
-Run its tests with `mvn test -Dtest='vending.*'`. Draw the state diagram first, from the spec's States paragraph: four boxes, and an arrow for every method in every state. A fair pace: by minute 30, an exact-money sale works; by minute 60, change and refunds; by minute 90, every refusal and `moneyAndProductsAddUpWhateverTheCustomerDoes`, which runs 200 random customers and checks that no coin appears or vanishes and that the machine keeps exactly each sale's price. When all 14 pass, all 37 tests pass.
+Run its tests with `mvn test -Dtest='vending/*'`. Draw the state diagram first, from the spec's States paragraph: four boxes, and an arrow for every method in every state. A fair pace: by minute 30, an exact-money sale works; by minute 60, change and refunds; by minute 90, every refusal and `moneyAndProductsAddUpWhateverTheCustomerDoes`, which runs 200 random customers and checks that no coin appears or vanishes and that the machine keeps exactly each sale's price. When all 14 pass, all 37 tests pass.
 
 <details><summary>Hint 1: the coins held for a sale</summary>
 

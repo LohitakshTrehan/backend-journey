@@ -189,7 +189,7 @@ public record Ticket(String id, String plate, VehicleType type, int level, int s
 }
 ```
 
-Run its tests with `mvn test -Dtest='parking.*'`. A fair pace: by minute 30, spots chosen by the rule; by minute 60, tickets and exits; by minute 90, fees and `randomTrafficKeepsEveryRule`, which parks and frees vehicles in 100 random lots and checks every choice against its own reading of the rule. When all 10 pass, 10 of the 30 tests pass.
+Run its tests with `mvn test -Dtest='parking/*'`. A fair pace: by minute 30, spots chosen by the rule; by minute 60, tickets and exits; by minute 90, fees and `randomTrafficKeepsEveryRule`, which parks and frees vehicles in 100 random lots and checks every choice against its own reading of the rule. When all 10 pass, 10 of the 30 tests pass.
 
 <details><summary>Hint 1: the clock</summary>
 
@@ -361,7 +361,7 @@ public class HoldExpiredException extends RuntimeException {
 }
 ```
 
-Run its tests with `mvn test -Dtest='booking.*'`. Get the rules right on one thread first: by minute 45, every test but the two with many threads and the three in `BookingRaceTest`. Then make it safe: `manyBuyersAtOnceNeverShareASeat` runs 32 buyers on two shows, five times over, and checks no seat was held or booked twice; `buyersAskingForTheSameSeatsInOppositeOrdersDontDeadlock` sends 40 buyers at three seats in opposite orders. `BookingRaceTest` holds on one thread and reads on another, and fails with the field and the two methods if nothing orders them. When all 12 pass, 26 of the 34 tests pass.
+Run its tests with `mvn test -Dtest='booking/*'`. Get the rules right on one thread first: by minute 45, every test but the two with many threads and the three in `BookingRaceTest`. Then make it safe: `manyBuyersAtOnceNeverShareASeat` runs 32 buyers on two shows, five times over, and checks no seat was held or booked twice; `buyersAskingForTheSameSeatsInOppositeOrdersDontDeadlock` sends 40 buyers at three seats in opposite orders. `BookingRaceTest` holds on one thread and reads on another, and fails with the field and the two methods if nothing orders them. When all 12 pass, 26 of the 34 tests pass.
 
 `BookingRaceTest` uses `Race.java`, `RaceInstrument.java` and `Rewritten.java` beside it: Chapter 57's race check, which now also counts each call on a `java.util` collection as a read or a write of its contents. They're complete; you don't edit them.
 
@@ -484,7 +484,7 @@ public record Debt(String from, String to, long cents) {
 }
 ```
 
-Run its tests with `mvn test -Dtest='splitwise.*'`. A fair pace: by minute 30, equal and exact splits with balances; by minute 60, percent splits and refusals that change nothing. By minute 90, netted debts and `randomExpensesNeverLoseACent`, which records up to 30 random expenses in each of 200 groups. It checks every balance, that they add up to zero, and that the debts agree with them. When all 8 pass, all 39 tests pass.
+Run its tests with `mvn test -Dtest='splitwise/*'`. A fair pace: by minute 30, equal and exact splits with balances; by minute 60, percent splits and refusals that change nothing. By minute 90, netted debts and `randomExpensesNeverLoseACent`, which records up to 30 random expenses in each of 200 groups. It checks every balance, that they add up to zero, and that the debts agree with them. When all 8 pass, all 39 tests pass.
 
 <details><summary>Hint 1: check everything, then change anything</summary>
 
