@@ -35,7 +35,10 @@ class BankTest {
         List<String> deadlocked = List.of();
         while (deadlocked.isEmpty() && System.nanoTime() < deadline) {
             Thread.sleep(10);
-            deadlocked = Threads.deadlocks();
+            // Only this test's two threads: another test's deadlocked threads may still be stuck.
+            deadlocked = Threads.deadlocks().stream()
+                .filter(line -> line.startsWith("a-to-b ") || line.startsWith("b-to-a "))
+                .toList();
         }
         // The two threads stay stuck: daemon threads, so the test run can still end.
         assertEquals(2, deadlocked.size(), "expected a deadlock within 10 s, found " + deadlocked);
