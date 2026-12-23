@@ -210,7 +210,7 @@ class BrokerTest {
         for (int i = 0; i < 100; i++) broker.publish("news", Integer.toString(i));
         assertEquals(numbers(0, 100), b.await(100, 5000), "a subscriber stuck in its handler held up another");
         assertEquals(numbers(0, 100), c.await(100, 5000), "a subscriber stuck in its handler held up another");
-        assertEquals(List.of("0"), slow.got());
+        assertEquals(List.of("0"), slow.await(1, 5000), "the slow subscriber got its first message, and is stuck in its handler");
         gate.countDown();
         assertEquals(numbers(0, 100), slow.await(100, 5000), "the slow subscriber still gets everything, in order");
     }
@@ -335,11 +335,14 @@ class BrokerTest {
         };
         Subscription sub = (Subscription) Scenario.call(broker, "subscribe", "orders", handler);
         Thread publisher = Scenario.fork("publisher", () -> {
-            Scenario.call(broker, "subscribe", "orders", (Consumer<String>) m -> { });
             for (int i = 0; i < 5; i++) Scenario.call(broker, "publish", "orders", "p" + i);
+            // Last, so that nothing this thread does afterwards orders the new subscriber for the test.
+            Scenario.call(broker, "subscribe", "orders", (Consumer<String>) m -> { });
+            Scenario.call(broker, "subscribe", "returns", (Consumer<String>) m -> { });
         });
         for (int i = 0; i < 5; i++) Scenario.call(broker, "publish", "orders", "t" + i);
         Scenario.join(publisher);
+        Scenario.call(broker, "publish", "returns", "after the join");
         assertTrue(all.await(10, TimeUnit.SECONDS), "not every message arrived");
         sub.cancel();
         Scenario.call(broker, "publish", "orders", "after cancel");
