@@ -28,6 +28,23 @@ class Inbox implements Consumer<String> {
         }
     }
 
+    /** Subscribes a handler nothing else holds to {@code topic}, cancels it, and waits for the garbage collector to take it. */
+    static boolean letGoOnceCancelled(Broker broker, String topic) throws InterruptedException {
+        java.lang.ref.WeakReference<Consumer<String>> ref = cancelledHandler(broker, topic);
+        long until = System.nanoTime() + 10_000_000_000L;
+        while (ref.get() != null && System.nanoTime() < until) {
+            System.gc();
+            Thread.sleep(20);
+        }
+        return ref.get() == null;
+    }
+
+    private static java.lang.ref.WeakReference<Consumer<String>> cancelledHandler(Broker broker, String topic) {
+        Consumer<String> handler = new Inbox();
+        broker.subscribe(topic, handler).cancel();
+        return new java.lang.ref.WeakReference<>(handler);
+    }
+
     /** Runs before a message is recorded. */
     void before(String message) {
     }

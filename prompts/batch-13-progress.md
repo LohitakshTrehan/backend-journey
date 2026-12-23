@@ -22,5 +22,5 @@ The session writing batch 13 (`prompts/batch-13.md`) keeps this file current, so
 - [x] Chapter 59: lab (refsol e415b10 core, then 237f303, c39524f, 910e097, bbdc5fc, 6f887fb, e6d8812), 65 mutants (1 equivalent passes), doc tab `2ee6ef4e-4bca` (order `b59`), body `e1aa8943-4f4e`, hold widget `ee2bdcf9-3881` (`book/images/ch59-booking-hold.png`); ARM run 51279760573 started
 - [x] Chapter 60: lab (refsol 726cc66 core, then 6a319ac, 0accee9, 40a4a86, 17ca078, 0206301, 5ce40ee, 691b3ed, 904e408 and the last), 108 mutants (3 pass: 1 equivalent, 1 memory only, 1 unobservable without a hook), doc tab `a0dd080a-425e` (order `b60`), body `f6fccda3-b63d`, queue widget `ff91eae1-8c9a` (`book/images/ch60-queue-worker.png`)
 - [x] Indexes and the timeline edits (Start here, the roadmap, the Part VII page, book/README.md, README.md, labs/README.md)
-- [ ] Reviews (one technical per chapter, one reading)
-- [ ] Final report; propose Part VII's audit
+- [x] Reviews (one technical per chapter, one reading; reports in the session's scratchpad), every finding fixed (ERRATA's five rows of 2026-12-23), mutants rerun until only equivalent, alternative or nearly equivalent ones pass
+- [x] Final report; propose Part VII's audit

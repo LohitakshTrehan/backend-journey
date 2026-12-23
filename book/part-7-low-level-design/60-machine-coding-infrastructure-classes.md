@@ -73,7 +73,7 @@ Periodic tasks come in two kinds, and interviewers ask for the difference:
 
 ## Pub-sub in one process
 
-Chapters 26 and 32 sent events between processes through Redis Streams and Kafka, which store every event and let a consumer catch up. In-process pub-sub stores nothing: a message reaches whoever is subscribed when it's published, and is gone. Redis's own pub-sub works this way across processes, and it has to handle a slow subscriber too. Its documentation says a pub-sub client's output buffer has a hard limit of 32 MB, and a soft one of 8 MB for 60 seconds, beyond which Redis closes the connection.
+Chapters 26 and 32 sent events between processes through Redis Streams and Kafka, which store every event and let a consumer catch up. In-process pub-sub stores nothing: a message reaches whoever is subscribed when it's published, and is gone. Redis's own pub-sub works this way across processes, and it has to handle a slow subscriber too. Its documentation says that by default a pub-sub client's output buffer has a hard limit of 32 MB, and a soft one of 8 MB for 60 seconds, beyond which Redis closes the connection.
 
 The lab's broker gives each subscriber a mailbox, and runs its handler on an executor the caller provides. Three rules shape the design:
 
@@ -391,12 +391,14 @@ import java.util.function.Consumer;
  *       topic gets them in the same order, even when many threads publish at once;</li>
  *   <li>a handler that is slow, or never returns, delays no other subscriber, as long as the
  *       executor has a thread free;</li>
- *   <li>a handler that throws still gets the messages after.</li>
+ *   <li>a handler that throws an exception still gets the messages after, and the exception stops
+ *       at the broker: the executor never sees it.</li>
  * </ul>
  *
  * <p><b>Cancelling.</b> Once {@link Subscription#cancel} is called, no new call to the handler
  * starts, and cancel returns only when a call in progress has ended. Called from inside the handler,
- * cancel returns at once, and that call is the last. Cancelling twice does nothing.
+ * cancel returns at once, and that call is the last. Cancelling twice does nothing. Once cancel and
+ * any call in progress have ended, the broker holds no reference to the handler.
  *
  * <p><b>An executor that refuses.</b> If the executor throws when given a task (a
  * RejectedExecutionException, say), publish still hands the message to every subscriber, then
@@ -625,8 +627,8 @@ The follow-up was the largest of the four, and still mostly added code. `Schedul
 Do each on a copy, or revert after. The counts are with all four follow-ups in, all 64 tests.
 
 1. **The writer thread isn't a daemon.** Remove `setDaemon(true)` from your asynchronous appender. One test fails, after waiting 30 seconds: `the JVM was still running 30 s after main returned: a thread that isn't a daemon keeps it alive. Is the writer thread a daemon?`.
-2. **No wake for a new earliest task.** In the scheduler, stop signaling when an added task becomes the earliest. Twelve tests fail, not one: a worker waiting on an empty queue waits with no timeout, so it never wakes for any task. `aNewEarlierTaskWakesAWaitingWorker` shows `the worker waiting for a task due in 30 s never woke for one due in 100 ms ==> expected: <true> but was: <false>`.
-3. **The canceled flag set under the lock.** In pub-sub's `cancel`, take the lock first, then set the flag. One test fails, in each of five runs: `message 2 was waiting when cancel was called: it must never arrive ==> expected: <[1]> but was: <[1, 2]>`. The delivery thread, done with message 1, takes the lock back before `cancel` gets it, and starts message 2.
+2. **No wake for a new earliest task.** In the scheduler, stop signaling when an added task becomes the earliest. Twelve or thirteen tests fail, not one (13, 12 and 13 in three runs, as the timing decides whether a worker is already waiting when a task arrives): a worker waiting on an empty queue waits with no timeout, so it never wakes for any task. `aNewEarlierTaskWakesAWaitingWorker` shows `the worker waiting for a task due in 30 s never woke for one due in 100 ms ==> expected: <true> but was: <false>`.
+3. **The canceled flag set under the lock.** In pub-sub's `cancel`, take the lock first, then set the flag. One test fails, in each of five runs: `round 0: message 2 was waiting when cancel was called: it must never arrive ==> expected: <[1]> but was: <[1, 2]>`. The delivery thread, done with message 1, takes the lock back before `cancel` gets it, and starts message 2.
 4. **The refill before the cap.** In the token bucket, add `elapsed * rate` to the level, then cap it at the capacity. One test fails: `about 146 years at this rate: multiplied out, the refill overflows a long and wraps around to 7,919 billionths of a token ==> expected: <3> but was: <0>`.
 
 ## Check

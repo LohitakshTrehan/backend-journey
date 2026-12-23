@@ -2,6 +2,7 @@ package pubsub;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -41,9 +42,9 @@ class BrokerFollowUpTest {
         broker.subscribe("*.created", created);
         broker.subscribe("orders.*.created", middle);
         publishAll(broker, "orders.created", "orders.eu.created", "orders", "payments.created", "orders.paid", "orders.eu", "created",
-                "orders.end", "end.created", "orders.end.created");
-        assertEquals(List.of("orders.created", "orders.paid", "orders.eu", "orders.end"), orders.await(4, 5000));
-        assertEquals(List.of("orders.created", "payments.created", "end.created"), created.await(3, 5000));
+                "Orders.created", "end.CREATED", "orders.end", "end.created", "orders.end.created");
+        assertEquals(List.of("orders.created", "orders.paid", "orders.eu", "orders.end"), orders.await(4, 5000), "parts compare exactly, case included");
+        assertEquals(List.of("orders.created", "payments.created", "Orders.created", "end.created"), created.await(4, 5000), "parts compare exactly, case included");
         assertEquals(List.of("orders.eu.created", "orders.end.created"), middle.await(2, 5000));
     }
 
@@ -61,6 +62,7 @@ class BrokerFollowUpTest {
         assertEquals(List.of("orders", "orders.created", "orders.eu.created", "orders.zz.end"), orders.await(4, 5000));
         assertEquals(List.of(topics), everything.await(7, 5000));
         assertEquals(List.of("orders.created", "orders.eu.created", "orders.zz.end"), below.await(3, 5000));
+        assertTrue(Inbox.letGoOnceCancelled(broker, "orders.#"), "a cancelled wildcard subscription's handler is still held by the broker");
     }
 
     @Test

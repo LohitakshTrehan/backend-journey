@@ -274,11 +274,19 @@ class BrokerTest {
 
     @Test
     void aHandlerThatThrowsStillGetsTheMessagesAfter() throws Exception {
-        Broker broker = new Broker(pool(1));
+        ExecutorService pool = pool(1);
+        List<Throwable> escaped = new java.util.concurrent.CopyOnWriteArrayList<>();
+        Broker broker = new Broker(task -> pool.execute(() -> {
+            try {
+                task.run();
+            } catch (Throwable t) {
+                escaped.add(t);
+            }
+        }));
         Inbox inbox = new Inbox() {
             @Override
             void after(String m) {
-                if (m.equals("2")) throw new IllegalStateException("handler failed on 2");
+                if (m.equals("2")) throw new RuntimeException("handler failed on 2");
             }
         };
         broker.subscribe("jobs", inbox);
@@ -286,6 +294,8 @@ class BrokerTest {
         assertEquals(List.of("1", "2", "3", "4"), inbox.await(4, 5000));
         broker.publish("jobs", "5");
         assertEquals(List.of("1", "2", "3", "4", "5"), inbox.await(5, 5000), "a message published after the failure still arrives");
+        assertEquals(List.of(), escaped.stream().map(Throwable::toString).toList(),
+                "the handler's exception reached the executor: it must stop at the broker");
     }
 
     @Test
@@ -323,6 +333,7 @@ class BrokerTest {
         assertEquals(numbers(1, 11), gated.await(10, 5000));
         Thread.sleep(200);
         assertEquals(List.of("1", "2", "3"), selfCancelling.got(), "cancel from inside the handler makes that call the last");
+        assertTrue(Inbox.letGoOnceCancelled(broker, "feed"), "a cancelled subscription's handler is still held by the broker");
     }
 
     @Test
