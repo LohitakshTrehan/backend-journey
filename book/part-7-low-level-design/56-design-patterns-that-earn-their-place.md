@@ -1,6 +1,6 @@
 # 56 · Design patterns that earn their place
 
-A design pattern is a named solution to a problem that keeps coming back, and it earns its place only when the problem is really there. You'll build a notification sender with four patterns, strategy, observer, decorator and builder, and for each one say what it buys and what it costs.
+A design pattern is a named solution to a problem that keeps coming back, and it earns its place only when the problem is really there. You'll build a notification sender with four patterns: strategy, observer, decorator and builder. For each one, you'll say what it buys and what it costs.
 
 ## You already use patterns
 
@@ -33,7 +33,7 @@ public interface Channel extends Sender {
 }
 ```
 
-You've used strategies as functions: the comparator you pass to `Array.prototype.sort`. In Java, an interface with one method is a functional interface, so a lambda can be a strategy too: `Sender` is one, and the tests pass lambdas where a whole class would be noise.
+You've used strategies as functions: the comparator you pass to `Array.prototype.sort`. In Java, an interface with one abstract method is a functional interface, so a lambda can be a strategy too: `Sender` is one, and the tests pass lambdas where a whole class would be noise.
 
 | Way to vary one step | Example | Pros | Cons |
 | --- | --- | --- | --- |
@@ -51,7 +51,7 @@ Callers get a channel from `Channels.email(gateway)`, a **static factory method*
 | Creation | Example | Pros | Cons |
 | --- | --- | --- | --- |
 | A constructor | `new EmailChannel(gateway)` | Plain and obvious | Ties every caller to one class; no name says what kind of object you get |
-| A static factory method | `Channels.email(gateway)` | Named; can return a subtype or a cached instance; hides the class | One more place to look; a class reached only through its factory can't be subclassed |
+| A static factory method | `Channels.email(gateway)` | Named; can return a subtype or a cached instance; hides the class | One more place to look; a class reached only through its factory can't be subclassed; a new channel means editing `Channels`, which is why Step 5's webhook is made with `new` |
 | The factory method pattern | An abstract `NotifierFactory` whose subclasses each override `createChannel()` | Subclasses decide what gets made | A class hierarchy just to make objects: rarely worth it in application code |
 | An abstract factory | One interface that makes a whole family that must match, such as a light theme's buttons and menus | Families can't be mixed by mistake | A lot of types for a need few apps have |
 
@@ -69,7 +69,7 @@ The pattern is easy to sketch and hard to get exactly right, because four decisi
 | --- | --- | --- |
 | Which listeners hear an event | Exact type only, or the type and its subtypes | Subtypes too, as Java's `instanceof` does |
 | A listener that throws | Stop delivery; or catch it, report it and go on | Report it to `onError` and go on |
-| An event published while another is delivered | Deliver it at once, inside the first (recursion); or queue it | Queue it: each event reaches every listener before the next one starts, as the browser's event loop runs one task to completion |
+| An event published while another is delivered | Deliver it at once, inside the first (recursion); or queue it | Queue it: each event reaches every listener before the next one starts. The DOM's own `dispatchEvent` delivers at once, recursively; this is like posting the event with `queueMicrotask` instead |
 | A listener closed or added during a delivery | Use a copy of the list taken at the start; or check each listener as you go | A closed listener is never called again; a new one first hears the next event |
 
 The recursion choice is the subtle one. If a listener publishes while it's being told about event `a`, recursion delivers the new event `b` to every listener before the rest of them hear `a`. Then the second listener hears `b` before `a`: two listeners see the same events in different orders. Break it 1 shows the exact failure.
@@ -78,7 +78,7 @@ The pattern's costs are real. Control flow disappears: reading the password code
 
 ## Decorator: one behavior per wrapper
 
-A **decorator** implements the same interface as the object it wraps, and adds one behavior around each call. `Retrying` is a `Sender` that calls its inner `Sender` again after a retryable failure; `RateLimited` drops a message when the user's bucket is empty; `QuietHours` holds a message until morning. Each is small, tested alone, and combines with the others in any order. A higher-order component in React is the same idea, and so is Chapter 8's cached store.
+A **decorator** implements the same interface as the object it wraps, and adds one behavior around each call. `Retrying` is a `Sender` that calls its inner `Sender` again after a retryable failure; `RateLimited` drops a message when the user's bucket is empty. `QuietHours` holds a message until morning and returns `Held` with the time to try again; something outside the notifier, such as Chapter 32's dispatcher, must send it then. Each is small, tested alone, and can be stacked with the others in any order, though only one order is right. A higher-order component in React is the same idea, and so is Chapter 8's cached store. A decorator that keeps state per user also needs a way to forget: the rate limit's map holds a bucket for every user it has ever seen, an interviewer's natural next question.
 
 The alternative is inheritance: an `EmailWithRetries`, an `SmsWithRetriesAndQuietHours`, a class for every combination. Three behaviors on three channels make 24 classes that way; as decorators, they're six. The cost is that order matters, and nothing in the type system says which order is right:
 
@@ -92,30 +92,30 @@ The last row is the order the builder uses. A lab test fails for each of the wro
 
 ## Builder: making the order impossible to get wrong
 
-The `Notifier` has one required part, a channel, and many optional ones: a preference, a retry policy, a rate limit, quiet hours, a clock, a sleeper. A constructor with ten or more parameters, most of them null, is unreadable at the call site, and nothing stops a caller from wrapping the decorators in the wrong order. A **builder** collects the parts with named methods, checks them, and assembles the object in one `build()` call:
+The lab's `Notifier`, a class unlike Chapter 55's interface of that name, has one required part, a channel, and many optional ones: a preference, a retry policy, a rate limit, quiet hours, a clock, a sleeper. A constructor with ten or more parameters, most of them null, is unreadable at the call site, and nothing stops a caller from wrapping the decorators in the wrong order. A **builder** collects the parts with named methods, checks them, and assembles the object in one `build()` call:
 
 ```java
     void aRetryTakesNoSecondToken() {
         email.then("fail");
         Notifier notifier = Notifier.builder().channel(Channels.email(email)).clock(clock).sleeper(waits)
             .rateLimit(1, Duration.ofDays(1)).retry(3, Duration.ofMillis(100)).build();
-        assertEquals(new Result.Sent("email", "gw-1"), notifier.notify(Fakes.message("m1", Fakes.ada(), Urgency.NORMAL)));
+        assertEquals(new Result.Sent("email", "gw-1"), notifier.send(Fakes.message("m1", Fakes.ada(), Urgency.NORMAL)));
         assertEquals(2, email.calls);
-        assertEquals(new Result.Dropped("rate limited"), notifier.notify(Fakes.message("m2", Fakes.ada(), Urgency.NORMAL)));
+        assertEquals(new Result.Dropped("rate limited"), notifier.send(Fakes.message("m2", Fakes.ada(), Urgency.NORMAL)));
     }
 ```
 
 | Construction | Pros | Cons |
 | --- | --- | --- |
 | A constructor with every part | Short to write; the compiler checks every argument | Unreadable with many optional parts (`new Notifier(email, null, null, 3, null, ...)`) |
-| A record with all the parts, and `with` methods | Immutable; good for values with a few fields | No validation across fields until something reads them |
+| A record with all the parts, and methods such as `withRetry(3)` that return a changed copy | Immutable; good for values with a few fields | Each step's copy must already be a valid value, so a rule across fields can't wait for the last step |
 | A builder | Named, optional parts; checks before building; can fix how parts combine | A second class that mirrors the first; easy to forget a check |
 
 The builder earns its place here because it does more than name parameters: it owns the decorator order. A caller can't get the order wrong, because the caller never chooses it.
 
 ## When patterns don't pay
 
-Some patterns are mostly warnings now. A **singleton**, a class with one global instance, is Chapter 55's `LegacyDb.INSTANCE`: global state that tests have to reset, and that stops them running in parallel. Prefer one instance created at the composition root and passed in. A **visitor**, a double dispatch over a closed set of types, is mostly replaced in Java 21 by a sealed interface and a `switch` with pattern matching, as `NotificationRules` does for events. An **abstract factory** for a family with one member is ceremony.
+Some patterns are mostly warnings now. A **singleton**, a class with one global instance, is Chapter 55's `LegacyDb.INSTANCE`: global state that tests have to reset, and that stops them running in parallel. Prefer one instance created at the composition root and passed in. A **visitor** is a double dispatch over a closed set of types: each type's `accept` method calls the visitor's method for that type, so the call depends on two types at once. Java 21 mostly replaces it with a sealed interface and a `switch` with pattern matching, as `NotificationRules` does for events. An **abstract factory** for a family with one member is ceremony.
 
 The test is always the same: name the change the pattern makes cheap, and check that change is likely. A strategy for a step with one implementation, or a factory that only calls `new`, makes nothing cheaper; it just adds a hop.
 
@@ -129,12 +129,12 @@ The lab builds the system in the diagram above, in four steps, then gives you th
 
 **Core, this week:**
 
-- **AlgoMaster** Low Level Design: [Introduction to Design Patterns](https://algomaster.io/learn/low-level-design/design-patterns), [Strategy Design Pattern](https://algomaster.io/learn/low-level-design/strategy), [Observer Design Pattern](https://algomaster.io/learn/low-level-design/observer), [Decorator Design Pattern](https://algomaster.io/learn/low-level-design/decorator), [Builder Design Pattern](https://algomaster.io/learn/low-level-design/builder), [Factory Method Design Pattern](https://algomaster.io/learn/low-level-design/factory-method) and [Choosing the Right Design Patterns](https://algomaster.io/learn/low-level-design/choosing-design-patterns). [Design Notification System](https://algomaster.io/learn/low-level-design/design-notification-system), the same problem as this lab.
+- **AlgoMaster** Low Level Design: [Introduction to Design Patterns](https://algomaster.io/learn/low-level-design/design-patterns), [Strategy Design Pattern](https://algomaster.io/learn/low-level-design/strategy), [Observer Design Pattern](https://algomaster.io/learn/low-level-design/observer), [Decorator Design Pattern](https://algomaster.io/learn/low-level-design/decorator), [Builder Design Pattern](https://algomaster.io/learn/low-level-design/builder), [Factory Method Design Pattern](https://algomaster.io/learn/low-level-design/factory-method) and [Choosing the Right Design Patterns](https://algomaster.io/learn/low-level-design/choosing-design-patterns).
 - **Free:** Refactoring.Guru's [design pattern catalog](https://refactoring.guru/design-patterns), each pattern with its pros, cons and relations to the others: read Strategy, Observer, Decorator, Builder and Factory Method.
 
 **Go deeper:**
 
-- **AlgoMaster** Low Level Design: [Singleton Design Pattern](https://algomaster.io/learn/low-level-design/singleton), [Abstract Factory Design Pattern](https://algomaster.io/learn/low-level-design/abstract-factory), [Template Method Design Pattern](https://algomaster.io/learn/low-level-design/template-method), [Chain of Responsibility Design Pattern](https://algomaster.io/learn/low-level-design/chain-of-responsibility), [Command Design Pattern](https://algomaster.io/learn/low-level-design/command), [State Design Pattern](https://algomaster.io/learn/low-level-design/state) and [Adapter Design Pattern](https://algomaster.io/learn/low-level-design/adapter). Practice: [Design a Newsletter Publisher](https://algomaster.io/practice/low-level-design/design-newsletter-publisher) (observer) and [Implement Pizza Topping Decorators](https://algomaster.io/practice/low-level-design/implement-pizza-topping-decorators).
+- **AlgoMaster** Low Level Design: [Singleton Design Pattern](https://algomaster.io/learn/low-level-design/singleton), [Abstract Factory Design Pattern](https://algomaster.io/learn/low-level-design/abstract-factory), [Template Method Design Pattern](https://algomaster.io/learn/low-level-design/template-method), [Chain of Responsibility Design Pattern](https://algomaster.io/learn/low-level-design/chain-of-responsibility), [Command Design Pattern](https://algomaster.io/learn/low-level-design/command), [State Design Pattern](https://algomaster.io/learn/low-level-design/state) and [Adapter Design Pattern](https://algomaster.io/learn/low-level-design/adapter). Practice: [Design a Newsletter Publisher](https://algomaster.io/practice/low-level-design/design-newsletter-publisher) (observer) and [Implement Pizza Topping Decorators](https://algomaster.io/practice/low-level-design/implement-pizza-topping-decorators). After Hard problem 5, which has you design it from a blank folder first, read [Design Notification System](https://algomaster.io/learn/low-level-design/design-notification-system), the same problem as this lab.
 - **Jordan has no life** (YouTube): [Cache](https://www.youtube.com/watch?v=9wJgeze4esA), episode 2 of the Low Level Design series, if you skipped it in Chapter 14.
 - **Free:** Oracle's Java 21 guide to [Pattern Matching for switch Expressions and Statements](https://docs.oracle.com/en/java/javase/21/language/pattern-matching-switch.html), the sealed-type alternative to a visitor.
 - **Paid books:** Gamma, Helm, Johnson and Vlissides, *Design Patterns* (1994), the source. Freeman and Robson, *Head First Design Patterns*, second edition (2020), an introduction in Java. Joshua Bloch, *Effective Java*, third edition, items 1 and 2: static factories and builders.
@@ -148,7 +148,7 @@ cd labs/ch56-patterns
 mvn test
 ```
 
-All 23 tests fail. The folder holds the types the design hangs on (`Message`, `Recipient`, the sealed `Result`, `Sender`, `Channel`, `Gateway` and its checked `GatewayException`), the classes you fill in (`Channels`, `EventBus`, `Notifier`, `NotificationRules`), and the tests, with fakes for a gateway, a clock and a sleeper in `Fakes.java`. The interviewer's follow-up waits in `followup/`, outside the build, until Step 5.
+All 43 tests fail. The folder holds the types the design hangs on (`Message`, `Recipient`, the sealed `Result`, `Sender`, `Channel`, `Gateway` and its checked `GatewayException`), the classes you fill in (`Channels`, `EventBus`, `Notifier`, `NotificationRules`), and the tests, with fakes for a gateway, a clock and a sleeper in `Fakes.java`. The interviewer's follow-up waits in `followup/`, outside the build, until Step 5.
 
 ### Step 1: channels and their factory
 
@@ -180,7 +180,7 @@ public final class Channels {
 }
 ```
 
-A gateway throws `GatewayException`, a checked exception: Java won't compile a call to `deliver` that neither catches it nor declares it. Catch it in the channel and return a `Result.Failed` that keeps its `retryable` flag. `ChannelTest` passes 5 tests.
+A gateway throws `GatewayException`, a checked exception: Java won't compile a call to `deliver` that neither catches it nor declares it. Catch it in the channel and return a `Result.Failed` that keeps its `retryable` flag. `ChannelTest` passes 7 tests.
 
 <details><summary>Hint 1: three channels, one shape</summary>
 
@@ -209,7 +209,7 @@ Fill in `EventBus`, whose Javadoc states its four rules:
 public final class EventBus {
 ```
 
-`EventBusTest` checks each rule. With it, 10 tests pass.
+`EventBusTest` checks each rule. With it, 15 tests pass.
 
 <details><summary>Hint 1: one event at a time</summary>
 
@@ -219,7 +219,7 @@ Keep a queue of events and a flag that says a delivery is under way. `publish` a
 
 <details><summary>Hint 2: closing during a delivery</summary>
 
-Loop over a copy of the listener list, so adding a listener can't disturb the loop, and give each listener a `closed` flag the loop checks before calling it.
+Loop over a copy of the listener list, so adding a listener can't disturb the loop, and give each listener a `closed` flag the loop checks before calling it. To match a listener's type, keep the `Class<E>` it subscribed with: `type.isInstance(event)` checks, and `type.cast(event)` casts.
 
 </details>
 
@@ -237,7 +237,7 @@ Write `Retrying`, `RateLimited` and `QuietHours` (or your own names), each a `Se
      */
 ```
 
-`build` wraps a routing sender (which looks up the recipient's preferred channel) in the decorators that were turned on, in that order, then in each `wrap`. `DecoratorTest` checks each behavior through the builder, and `NotifierTest` checks how they combine. With them, 22 tests pass.
+`build` wraps a routing sender (which looks up the recipient's preferred channel) in the decorators that were turned on, in that order, then in each `wrap`. `DecoratorTest` checks each behavior through the builder, and `NotifierTest` checks how they combine. With them, 39 tests pass.
 
 <details><summary>Hint 1: the retry waits</summary>
 
@@ -247,7 +247,7 @@ Before the second attempt wait `firstDelay`, then double it for each attempt aft
 
 <details><summary>Hint 2: a token bucket in exact arithmetic</summary>
 
-A bucket per user holds up to `limit` tokens and refills `limit` tokens per `window`, a little at a time. Doubles round: with a limit of one an hour and a try every 10 minutes, six refills of a sixth of a token add up to 0.9999999999999999, and the test's last try is refused. Count in whole units instead: a token costs `window`'s length in nanoseconds, a full bucket holds `limit` times that, and each elapsed nanosecond adds `limit` units, capped at full.
+A bucket per user holds up to `limit` tokens and refills `limit` tokens per `window`, a little at a time. Doubles round: with a limit of one an hour and a try every 10 minutes, six refills of a sixth of a token add up to 0.9999999999999999, and the test's last try is refused. Count in whole units instead: a token costs `window`'s length in milliseconds, a full bucket holds `limit` times that, and each elapsed millisecond adds `limit` units, capped at full. If the refill is at least what's missing, the bucket is full, so you never add two numbers that could pass the largest long. In `rateLimit`, check with `Math.multiplyExact` that `limit` times the window's milliseconds fits in a `long`, and refuse the limit if not; counted in nanoseconds, 5,000 a month wouldn't fit. Store the later of the bucket's time and now, so a clock that steps back can't make the same minutes refill twice.
 
 </details>
 
@@ -259,7 +259,7 @@ Work in the recipient's zone: `ZonedDateTime.now(clock.withZone(zone))`. The hou
 
 ### Step 4: events into messages
 
-Fill in `NotificationRules.messagesFor`, whose Javadoc gives each event's message, and `attach`, which subscribes the rules to the bus. `Event` is a sealed interface, so a `switch` over it with one `case` per record needs no `default`, and the compiler will tell you if a new kind of event is ever left out. All 23 tests pass.
+Fill in `NotificationRules.messagesFor`, whose Javadoc gives each event's message, and `attach`, which subscribes the rules to the bus. `Event` is a sealed interface, so a `switch` over it with one `case` per record needs no `default`, and the compiler will tell you if a new kind of event is ever left out. All 43 tests pass.
 
 ### Step 5: the interviewer's follow-up
 
@@ -271,7 +271,7 @@ cp followup/FollowUpTest.java src/test/java/notifications/followup/
 mvn test
 ```
 
-It names two new classes in a new package, `notifications.followup`: a `Deduplicating` decorator and a `WebhookChannel`. Write both without editing any class you wrote before; the builder's `wrap` and `channel` are the only ways in. All 26 tests pass when you're done. Time yourself, as in an interview: about 20 minutes is a fair target.
+It names two new classes in a new package, `notifications.followup`: a `Deduplicating` decorator and a `WebhookChannel`. Write both, in `src/main/java/notifications/followup/`, without editing any class you wrote before; the builder's `wrap` and `channel` are the only ways in. Until both exist, `mvn test` stops with compile errors: expected. All 50 tests pass when you're done. Time yourself, as in an interview: about 20 minutes is a fair target.
 
 <details><summary>Hint 1: what counts as a duplicate</summary>
 
@@ -302,7 +302,7 @@ When the set of kinds is closed and stable, and many operations read it, as with
 
 <details><summary>Answer</summary>
 
-The new event reaches every listener before the listeners after the current one have heard the first event, so two listeners see the same two events in different orders. A listener that keeps state, such as "the latest status", can end on the wrong one. Queuing keeps one order for everyone, as the browser's event loop runs each task to completion.
+The new event reaches every listener before the listeners after the current one have heard the first event, so two listeners see the same two events in different orders. A listener that keeps state, such as "the latest status", can end on the wrong one. Queuing keeps one order for everyone. The DOM's `dispatchEvent` makes the other choice and delivers at once; the bus behaves like a page that posts each event with `queueMicrotask`.
 
 </details>
 
@@ -314,11 +314,11 @@ Each call through the rate limiter takes a token. Outside the retries, one messa
 
 </details>
 
-**4. What does the builder do here that a constructor with every parameter couldn't?**
+**4. What does the builder give you that a constructor with every parameter doesn't?**
 
 <details><summary>Answer</summary>
 
-It fixes the decorator order, so no caller can compose them wrongly, and it checks the parts before anything runs: no channel, zero attempts or quiet hours that start and end together all fail at `build` or at the option itself, with a clear message. A constructor could validate too, but it would take ten or more arguments, most of them null.
+Names at the call site, and building in steps. `retry(3, Duration.ofMillis(100))` says what 3 means, where `new Notifier(email, null, null, 3, null, ...)` doesn't, and an option you don't want is simply left out. A constructor could also fix the decorator order and check its arguments; the builder does both too, so a bad option fails when it's set, and a missing channel fails at `build`, each with a clear message.
 
 </details>
 
@@ -352,7 +352,7 @@ Done when a test with a listener that sleeps 100 ms shows `publish` returning in
 
 <details><summary>Answer</summary>
 
-You give up two things: a listener's exception can no longer reach the publisher, and the publisher can't know when delivery finished. Keeping order per listener needs one queue per listener, or a single-threaded executor per listener, not one shared pool.
+You give up more than speed costs. The publisher no longer knows when delivery finished, and events no longer reach every listener before the next one starts, the bus's third rule. Listeners and `onError` now run on other threads, so any state they share needs a lock, including the notifier's plain maps. The queues grow without limit when a listener falls behind, and events still queued at shutdown are lost unless you drain them. A listener closed while its events wait must be checked when each one runs. Keeping order per listener needs one queue per listener, or a single-threaded executor per listener, not one shared pool.
 
 </details>
 

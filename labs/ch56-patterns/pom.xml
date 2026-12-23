@@ -81,6 +81,8 @@
         <version>3.7.0</version>
         <configuration>
           <trimStackTrace>true</trimStackTrace>
+          <!-- A small heap, so code that loops adding to a list fails in seconds with OutOfMemoryError. -->
+          <argLine>-Xmx256m</argLine>
         </configuration>
       </plugin>
     </plugins>

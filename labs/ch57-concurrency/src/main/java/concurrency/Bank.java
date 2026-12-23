@@ -34,7 +34,11 @@ public final class Bank {
         }
     }
 
-    /** Every balance added up, read under every lock at once, in id order, so no transfer is half seen. */
+    /**
+     * Every balance added up, read under every lock at once, in id order, so no transfer is half
+     * seen. The recursion nests one {@code synchronized} block per account: fine for thousands of
+     * accounts, a stack overflow for tens of thousands.
+     */
     public long total() {
         return totalFrom(0);
     }

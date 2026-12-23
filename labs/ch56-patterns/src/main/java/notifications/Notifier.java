@@ -13,7 +13,8 @@ import java.util.function.UnaryOperator;
 
 /**
  * Sends a message through the channel the recipient prefers, wrapped in the behaviors the
- * builder turned on. Build one with {@link #builder()}.
+ * builder turned on. Build one with {@link #builder()}. Not thread-safe: the rate limit and your
+ * own decorators keep per-user state in plain maps, so use one notifier per thread, or guard it.
  */
 public final class Notifier {
 
@@ -23,7 +24,7 @@ public final class Notifier {
         this.chain = chain;
     }
 
-    public Result notify(Message message) {
+    public Result send(Message message) {
         return chain.send(message);
     }
 
@@ -74,17 +75,30 @@ public final class Notifier {
             return this;
         }
 
-        /** Up to {@code attempts} sends in all; the waits start at {@code firstDelay} and double, up to 2 seconds. */
+        /**
+         * Up to {@code attempts} sends in all; the waits start at {@code firstDelay} and double, and
+         * no wait is longer than 2 seconds. Throws {@link IllegalArgumentException} for fewer than 1
+         * attempt or a negative delay.
+         */
         public Builder retry(int attempts, Duration firstDelay) {
             throw new UnsupportedOperationException("retry: not written yet (Step 3)");
         }
 
-        /** At most {@code limit} normal messages per user per {@code window}, refilled evenly. */
+        /**
+         * A token bucket per user: it holds up to {@code limit} tokens and refills at {@code limit}
+         * per {@code window}, evenly; a normal message takes one. Throws
+         * {@link IllegalArgumentException} for a limit below 1, a window under a millisecond, or a
+         * limit too large to count exactly over its window.
+         */
         public Builder rateLimit(int limit, Duration window) {
             throw new UnsupportedOperationException("rateLimit: not written yet (Step 3)");
         }
 
-        /** Holds normal messages from {@code start} to {@code end}, in each recipient's time zone. */
+        /**
+         * Holds normal messages from {@code start} to {@code end}, in each recipient's time zone.
+         * On the night the clocks skip {@code end}, quiet hours end at the jump; on the night they
+         * repeat it, the repeated time is quiet both times. Held messages say when to try again.
+         */
         public Builder quietHours(LocalTime start, LocalTime end) {
             throw new UnsupportedOperationException("quietHours: not written yet (Step 3)");
         }

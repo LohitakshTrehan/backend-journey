@@ -72,4 +72,20 @@ class ChannelTest {
         assertEquals(new Result.Failed("invalid address", false), email.send(message));
         assertEquals(new Result.Sent("email", "gw-1"), email.send(message));
     }
+
+    @Test
+    void smsCutsALongTitleToo() {
+        FakeGateway gateway = new FakeGateway();
+        Channels.sms(gateway).send(new Message("m1", ADA, "T".repeat(170), "short", Urgency.NORMAL));
+        assertEquals("T".repeat(157) + "...", gateway.sent.get(0).body());
+    }
+
+    @Test
+    void aCutNeverSplitsAnEmoji() {
+        FakeGateway gateway = new FakeGateway();
+        // "T: " and 153 x's put the emoji's two chars at indexes 156 and 157, across the cut.
+        String body = "x".repeat(153) + "\uD83D\uDE00" + "y".repeat(10);
+        Channels.sms(gateway).send(new Message("m1", ADA, "T", body, Urgency.NORMAL));
+        assertEquals("T: " + "x".repeat(153) + "...", gateway.sent.get(0).body());
+    }
 }

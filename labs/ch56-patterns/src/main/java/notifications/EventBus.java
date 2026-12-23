@@ -34,10 +34,19 @@ public final class EventBus {
         this.onError = onError;
     }
 
+    /**
+     * Subscribes a listener to events of a type, subtypes included. The bus holds the listener
+     * until its subscription is closed, then lets go of it, so a closed listener can be collected.
+     */
     public <E> Subscription subscribe(Class<E> type, Consumer<? super E> listener) {
         throw new UnsupportedOperationException("subscribe: not written yet (Step 2)");
     }
 
+    /**
+     * Delivers an event, or queues it while another is being delivered. If {@code onError} itself
+     * throws, its exception reaches the publisher, the bus stays usable, and events still waiting
+     * are delivered at the next publish, before that one.
+     */
     public void publish(Object event) {
         throw new UnsupportedOperationException("publish: not written yet (Step 2)");
     }

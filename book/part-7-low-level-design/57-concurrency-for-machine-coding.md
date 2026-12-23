@@ -34,7 +34,7 @@ Java gives you three tools, and a design review will ask why you picked yours.
 
 `ReentrantLock` is a lock as an object. You call `lock()` and must call `unlock()` in a `finally`. In return it can wait with a timeout (`tryLock`), give up when interrupted (`lockInterruptibly`), serve waiters in arrival order (fair mode), and have several `Condition`s, which the queue below needs.
 
-Atomic classes such as `AtomicLong` update one variable without a lock, with the processor's **compare-and-set**: write the new value only if the variable still holds the value you read, else read again and retry.
+Atomic classes such as `AtomicLong` update one variable without a lock, with the processor's **compare-and-set**: write the new value only if the variable still holds the value you read, else read again and retry. For a plain increment, the JVM uses a single atomic-add instruction where the processor has one, as x86 and the M1 do.
 
 | Tool | Example | Pros | Cons |
 | --- | --- | --- | --- |
@@ -53,9 +53,17 @@ Two rules keep this correct.
 
 `Object.wait()` and `notify()` are the same idea for `synchronized`, with one waiting set per object. A `ReentrantLock` can have two: producers wait on `notFull` and consumers on `notEmpty`. With only one, a `signal()` meant for a consumer can wake another producer, which finds the queue still full and waits again, and the signal is gone. `signalAll()` avoids that by waking everyone, at the price of a crowd of threads that mostly go back to sleep. `java.util.concurrent.ArrayBlockingQueue` uses two conditions, and so does the lab.
 
+### Interrupts
+
+Java can't stop another thread by force. Instead, `thread.interrupt()` sets a flag on that thread, much as `controller.abort()` sets an `AbortSignal` in the browser, and the thread decides what to do about it. Three rules follow from that.
+
+- A thread blocked in `sleep`, `join`, `Condition.await`, `take` or `lockInterruptibly` wakes at once with an `InterruptedException`, and the flag is cleared.
+- A thread that's running code, not waiting, notices nothing until it checks `Thread.currentThread().isInterrupted()` or calls a blocking method. Interruption is cooperative: `shutdownNow()` can't stop a task that loops without checking.
+- Code that catches `InterruptedException` and can't throw it on should set the flag again with `Thread.currentThread().interrupt()`, so the code that called it still sees the request. Chapter 56's retry decorator does exactly that.
+
 ### A bounded queue
 
-A **producer-consumer queue** lets one set of threads hand work to another. Bounded means it has a fixed capacity: when it's full, producers wait. That's backpressure, the same idea as Chapter 28's concurrency limit: a fast producer slows to the consumer's pace instead of filling memory.
+A **producer-consumer queue** lets one set of threads hand work to another. Bounded means it has a fixed capacity: when it's full, producers wait. That's backpressure: a fast producer slows to the consumer's pace instead of filling memory. Chapter 28's concurrency limit did the opposite, refusing what didn't fit, as the pool's `ABORT` policy below does.
 
 The lab's `BoundedQueue` keeps its items in a circular array, with a lock and the two conditions. `put` and `take` wait as long as they need to; `offer` and `poll` wait at most a timeout, by calling `awaitNanos` in the loop with the time left. A thread interrupted while it waits gets an `InterruptedException`, and the queue is left as it was.
 
@@ -63,11 +71,11 @@ At work you'd use `ArrayBlockingQueue` or `LinkedBlockingQueue`. You build one h
 
 ### A thread pool
 
-Starting a platform thread asks the operating system for a thread with its own stack (1 MB reserved by default on 64-bit Linux), and a busy service can't afford thousands of them. A **thread pool** starts a few workers once and feeds them tasks through a queue. That's the shape of `ThreadPoolExecutor`, which `Executors.newFixedThreadPool` returns.
+Starting a platform thread asks the operating system for a thread with its own stack (1 MB reserved by default on x86-64 Linux; `java -XX:+PrintFlagsFinal -version` lists yours as `ThreadStackSize`, in KB), and a busy service can't afford thousands of them. A **thread pool** starts a few workers once and feeds them tasks through a queue. That's the shape of `ThreadPoolExecutor`, which `Executors.newFixedThreadPool` returns.
 
 The lab's `WorkerPool` has three parts to get right.
 
-**Results and failures.** `submit` wraps each task in a `FutureTask`, which runs it and keeps its result or its exception. A task that throws doesn't kill its worker; the caller sees the exception when it calls `get()`.
+**Results and failures.** `submit` takes a `Callable<T>`, a task that returns a value or throws, where a `Runnable` returns nothing. It wraps each task in a `FutureTask`, which runs it and keeps its result or its exception. A task that throws doesn't kill its worker; the caller sees the exception when it calls `get()`.
 
 **A full queue.** The pool needs a **rejection policy**, the same choices `ThreadPoolExecutor` offers:
 
@@ -77,7 +85,7 @@ The lab's `WorkerPool` has three parts to get right.
 | `CALLER_RUNS` | Runs the task in the caller's thread | Natural backpressure: a busy caller can't submit more | The caller's own work waits; a request thread may run a slow task |
 | `DISCARD` | Drops the task, returning a cancelled future | Never blocks or throws | Silent loss, unless something watches the count |
 
-`ThreadPoolExecutor` also has a fourth, `DiscardOldestPolicy`, which drops the oldest queued task to make room: right for stale data such as position updates, wrong for anything that must happen.
+`ThreadPoolExecutor` also has a fourth, `DiscardOldestPolicy`, which drops the oldest queued task to make room: right for stale data such as position updates, wrong for anything that must happen. And its `DiscardPolicy` isn't the lab's `DISCARD`: `submit` then returns a future that never completes, so a caller's `get()` waits forever.
 
 **Shutting down.** `shutdown()` refuses new tasks and lets the queued ones finish. `shutdownNow()` also interrupts the running tasks and returns the queued ones that never started. `awaitTermination` waits for the workers to exit. The hard part is a race: a task submitted at the same moment as `shutdown()` must either be refused or run, never accepted and then dropped. The lab checks `shutdown` and adds the task to the queue under one lock, and a worker exits only when shutdown is set and the queue is empty. Since Java 19, an `ExecutorService` is also `AutoCloseable`: `close()` shuts it down and waits, so `try (var pool = ...)` cleans up.
 
@@ -139,7 +147,7 @@ On Java 21, a virtual thread that blocks inside `synchronized` **pins** its carr
 | `synchronized` | 200 | 50 ms | 2.52 s |
 | `ReentrantLock` | 200 | 50 ms | 0.05 to 0.06 s |
 
-With `synchronized`, only 4 carriers run, so it takes 200 × 50 ms / 4 = 2.5 s. Your M1 has 8 cores, so expect about half that. Run it with `-Djdk.tracePinnedThreads=short`, and Java 21 prints each pinned thread with the line that held the monitor (`reason:MONITOR`). Java Flight Recorder records the same as `jdk.VirtualThreadPinned` events.
+With `synchronized`, only 4 carriers run, so it takes 200 × 50 ms / 4 = 2.5 s. Your M1 has 8 cores, so expect about half that. Run it with `-Djdk.tracePinnedThreads=short`, and Java 21 prints a pinned thread's stack, with the line that held the monitor (`reason:MONITOR`), once for each place that pins, not once per thread. Java Flight Recorder records the same as `jdk.VirtualThreadPinned` events.
 
 Java 24 removed this pinning (JEP 491): a virtual thread blocked in `synchronized`, or in `Object.wait()`, now unmounts. The same experiment on Java 25 took 0.05 to 0.07 s for both locks. Pinning still happens in a few places, such as native code that calls back into Java and blocks, or class initialization. The book stays on Java 21, the long-term release it installs, so prefer `ReentrantLock` around blocking calls in code that virtual threads run.
 
@@ -172,11 +180,11 @@ Processors differ in how much reordering they let other cores see, and this is w
 | Load, then store | Read a slot, then mark it free | Never | Allowed |
 | Store, then load | Write my flag, then read yours | Allowed (the store buffer) | Allowed |
 
-These are for different memory locations with no barrier between them. x86 keeps almost everything in order, a model called total store order. ARM allows all four unless the code asks for order. So code with a missing barrier can pass every test on an x86 laptop and fail on an M1 or an ARM server. An emulator doesn't help: it runs ARM instructions on the x86 host's memory system, which never reorders them.
+These are for different memory locations with no barrier or dependency between them. x86 keeps almost everything in order, a model called total store order. ARM allows all four unless the code asks for order. So code with a missing barrier can pass every test on an x86 laptop and fail on an M1 or an ARM server. An emulator doesn't help: it runs ARM instructions on the x86 host's memory system, which never shows the three reorderings ARM adds.
 
 ### Happens-before
 
-Java's answer is the **Java memory model**, chapter 17.4 of the Java Language Specification. It doesn't talk about caches or processors. It defines a relation, **happens-before**: if one action happens-before another, the second sees the effects of the first. These create it:
+Java's answer is the **Java memory model**, section 17.4 of the Java Language Specification. It doesn't talk about caches or processors. It defines a relation, **happens-before**: if one action happens-before another, the second sees the effects of the first. These create it:
 
 - **Program order:** each action in a thread happens-before the thread's later actions.
 - **Locks:** unlocking a monitor or a `Lock` happens-before every later lock of the same one.
@@ -186,7 +194,7 @@ Java's answer is the **Java memory model**, chapter 17.4 of the Java Language Sp
 
 Happens-before is transitive, which is what makes it useful. A producer writes a message with plain writes, then writes a volatile flag. A consumer reads the flag and sees it set, then reads the message. Program order, then the volatile write and read, then program order again: the message writes happen-before the message reads.
 
-Two accesses to the same variable, at least one a write, with no happens-before between them, are a **data race**. A program with a data race gets almost no guarantees: a read may see a stale value, or values from different writes mixed together.
+Two accesses to the same variable, at least one a write, with no happens-before between them, are a **data race**. A program with a data race gets few guarantees. A read may see a stale value; a `long` or `double` that isn't volatile may come half from one write and half from another; and a reference may point to an object whose fields don't look set yet. Data spread over several fields, such as a message in the ring, can mix writes.
 
 **Safe publication** is how you hand a new object to other threads so they see it fully built: store it in a volatile field, in a field guarded by a lock, in a static initializer, or in a concurrent collection. `final` fields have a guarantee of their own: once the constructor ends, any thread that sees the object sees its final fields as the constructor set them, as long as the constructor didn't let `this` escape. That's why immutable objects with final fields can be shared without locks.
 
@@ -215,7 +223,7 @@ That's the fastest way for two processes on one machine to talk: no system call 
 
 Three things change when the other side is a process, not a thread.
 
-- **Ordering is still the processor's.** The two processes run on different cores, so the same reorderings apply, and the same acquire and release fix them. The Java memory model only speaks of threads in one program, so across processes you rely on the JIT emitting the same ordering for these access modes, which the lab's two-process test checks.
+- **Ordering is still the processor's.** The two processes run on different cores, so the same reorderings apply, and the same acquire and release fix them. The Java memory model only speaks of threads in one program, so across processes you rely on the JIT emitting the same ordering for these access modes. The barrier check and runs on real ARM check that; the two-process test checks the protocol end to end.
 - **No objects.** Only bytes are shared, so the layout is a format you design, with fixed offsets.
 - **A crash is different.** If one process dies, its writes are already in the page cache, and the other process keeps reading them. Only a crash of the whole machine loses what hasn't reached disk: `MappedByteBuffer.force()` writes it, the way Chapter 16's log called fsync.
 
@@ -265,17 +273,17 @@ The layout puts head and tail 128 bytes apart. Cores move memory in cache lines,
 
 ### Testing what x86 hides
 
-A barrier bug is the hardest kind to catch: the tests pass on your machine, and the code fails somewhere else, rarely. The lab checks the ring buffer five ways, because each sees something the others miss. To measure them, the reference's six barrier mutants each drop one acquire or release, to plain or opaque.
+A barrier bug is the hardest kind to catch: the tests pass on your machine, and the code fails somewhere else, rarely. The lab checks the ring buffer five ways, because each sees something the others miss. To measure them, the reference's six barrier mutants each drop one acquire or release, to plain or opaque, and 13 subtler ones put an acquire on the wrong index, a fence in the wrong place, or a release before the slot's bytes.
 
 | Check | What it does | Barrier mutants caught | Cost |
 | --- | --- | --- | --- |
 | Two threads, then two processes | A million messages between two threads, then 200,000 each way between two processes, each one checked | 0 of 6 on x86 | Seconds |
 | jcstress (`StressTest`) | The JDK team's harness: runs two tiny actors millions of times and counts each outcome | 0 of 6 on x86; 2 of 6 on GitHub's ARM runner, in quick mode | About 35 s in quick mode |
-| The barrier check (`BarrierCheckTest`) | Reads the compiled bytecode and lists the `VarHandle` calls in `offer` and `poll` | 6 of 6, on any machine | Milliseconds |
+| The barrier check (`BarrierCheckTest`) | Records every access `offer` and `poll` make, through a rewritten copy of the compiled class, and checks each acquire's and release's index and place | All 19, on any machine | Milliseconds |
 | herd7 litmus tests | Checks the protocol, as four ARM instructions, against ARM's formal memory model | Proves plain accesses wrong and release and acquire right | Seconds, outside Maven |
 | Real ARM | Your Mac, or GitHub's ARM runner through `tools/arm-test.sh` | The truth, but only when a reordering happens | Minutes per run |
 
-On the ARM runner, with the barrier check left out, jcstress failed for only the two mutants that weakened the producer's release of tail. It missed both of the consumer's acquire loads and its release of head, and the producer's acquire. A reordering that ARM allows may still be rare on a given chip. That's why the barrier check exists, and also its limit: it checks that each method uses an acquire and a release, not that they're on the right variable. Together, the barrier check and the herd7 proof cover what the stress tests can't.
+On the ARM runner, with the barrier check left out, jcstress failed for only the two mutants that weakened the producer's release of tail. It missed both mutants of the consumer's acquire of tail, the one of its release of head, and the one of the producer's acquire of head. The producer's acquire is a special case. `offer` writes the slot only after a branch on the head it read, and ARM keeps a load in order before a store that depends on it through a branch, a control dependency. So no ARM run can catch that mutant: herd7's `LB+rel+ctrl` says `Never`. Only the Java memory model, which lets the JIT reorder, requires that acquire. The other reorderings are allowed on ARM, but may still be rare on a given chip. That's why the barrier check exists. It sees which index each acquire and release is on and where each sits around the slot's bytes, on the paths its offers and polls take; it can't see an access it doesn't record, such as one through `Unsafe`. Together with a careful read of your code against the protocol, the barrier check and the herd7 proof cover most of what the stress tests can't.
 
 jcstress's tests are short. This one checks message passing: if the consumer sees the tail, it must see the whole message.
 
@@ -319,7 +327,7 @@ uint64_t message; uint64_t tail;
 exists (1:X2=1 /\ 1:X4=0)
 ```
 
-herd7 answers `Never` for this test, and `Sometimes` for the same code with plain `STR` and `LDR`. On x86, both shapes are `Never`, which is why x86 can't find these bugs.
+herd7 answers `Never` for this test, and `Sometimes` for the same code with plain `STR` and `LDR`. The lab's `litmus/` folder also has the slot-reuse test, `LB` (load buffering). On x86, with plain moves, both `MP` and `LB` are `Never`, which is why x86 can't find these bugs.
 
 **Fray**, from Carnegie Mellon, tests lock-based code a different way: it controls the thread scheduler, runs a test under hundreds of different orders of the threads' steps, and reports the failing order. It runs in the lab's `fray` profile, on its own JDK 25. Fray found the one-condition queue's lost wakeup as a deadlock within about 100 schedules, and the pool's shutdown race within 540, a race the ordinary tests never caught. Fray reorders whole steps of threads, not memory accesses within a thread, so it can't see what ARM reorders. It fits week 1's code; jcstress and herd7 fit week 2's.
 
@@ -337,7 +345,7 @@ The book stays on Java 21. These newer features are worth knowing when you meet 
 
 ## What the lab builds
 
-Week 1 builds `BoundedQueue`, `WorkerPool` on top of it, and a deadlock-free `Bank.transfer`, then runs the virtual-thread experiments. Week 2 builds `SpscRing`'s `offer` and `poll`, which a second JVM uses through a file, and runs the checks that x86 can't do.
+Week 1 builds `BoundedQueue`, `WorkerPool` on top of it, and a deadlock-free `Bank.transfer`, then runs the virtual-thread experiments. Week 2 builds `SpscRing`'s `offer` and `poll`, which a second JVM uses through a file, and runs the checks that x86 can't do. Chapter 59's movie booking has concurrent buyers, and Chapter 60's logger hands lines to a writer thread through a queue like week 1's: both reuse what you build here.
 
 ## Read alongside
 
@@ -368,7 +376,7 @@ cd labs/ch57-concurrency
 mvn test
 ```
 
-20 of the 21 tests fail. The one that passes, `naiveTransfersInOppositeDirectionsDeadlock`, runs the complete `transferNaive` from two threads and checks that they deadlock. The first run downloads JUnit, jcstress and ASM. `StressTest` runs jcstress in a JVM of its own, which takes about half a minute once your ring works. The folder holds the classes you fill in (`BoundedQueue`, `WorkerPool`, `Bank.transfer`, and `SpscRing`'s `offer` and `poll`), complete code (`Experiments`, `RingMain`, the rest of `SpscRing` and `Bank`), the tests, the jcstress tests in `src/test/java/concurrency/stress/`, the Fray tests in `src/fray/java/`, and the litmus tests in `litmus/`.
+29 of the 30 tests fail. The one that passes, `naiveTransfersInOppositeDirectionsDeadlock`, runs the complete `transferNaive` from two threads and checks that they deadlock. The first run downloads JUnit, jcstress and ASM. Every test has a time limit and runs in a thread of its own, so a hang fails with a message instead of stopping the build. `StressTest` runs jcstress in a JVM of its own, which takes about half a minute once your ring works. The folder holds the classes you fill in (`BoundedQueue`, `WorkerPool`, `Bank.transfer`, and `SpscRing`'s `offer` and `poll`), complete code (`Experiments`, `RingMain`, the rest of `SpscRing` and `Bank`), the tests, the jcstress tests in `src/test/java/concurrency/stress/`, the Fray tests in `src/fray/java/`, and the litmus tests in `litmus/`.
 
 Every test that starts a thread or a process has a timeout, so a deadlock in your code fails with a message instead of hanging.
 
@@ -386,7 +394,7 @@ Write `BoundedQueue`: fields for the items, a lock and two conditions, then `put
 public final class BoundedQueue<T> {
 ```
 
-Keep the items in an array used as a circle, with the index of the oldest item and a count. Signal `notEmpty` after you add an item and `notFull` after you remove one. For the timed methods, keep the nanoseconds `awaitNanos` returns, and return `false` or `null` when they run out. 5 of 21 pass: the four queue tests, including 6 producers and 6 consumers moving 120,000 items through a queue of 4, and the deadlock demonstration.
+Keep the items in an array used as a circle, with the index of the oldest item and a count. Signal `notEmpty` after you add an item and `notFull` after you remove one. For the timed methods, turn the timeout into nanoseconds with `TimeUnit.NANOSECONDS.convert(timeout)`, which stops at the largest long where `toNanos()` throws. Keep what `awaitNanos` returns, and return `false` or `null` when it runs out. 8 of 30 pass: the seven queue tests, including 6 producers and 6 consumers moving 120,000 items through a queue of 4, and the deadlock demonstration.
 
 ### Step 2: the thread pool
 
@@ -414,11 +422,11 @@ public final class WorkerPool {
     public enum Rejection { ABORT, CALLER_RUNS, DISCARD }
 ```
 
-Name the workers `worker-1` and so on. In `submit`, check the shutdown flag and add the task in one critical section, with the same lock `shutdown` takes; apply the rejection policy outside it, so a caller that runs a task doesn't hold the pool's lock. A worker exits when the pool is stopped, or when it's shut down and the queue is empty. 12 of 21 pass.
+Name the workers `worker-1` and so on. In `submit`, check the shutdown flag and add the task in one critical section, with the same lock `shutdown` takes; apply the rejection policy outside it, so a caller that runs a task doesn't hold the pool's lock. Have each worker `poll` the queue with a 20 ms timeout, so an idle worker notices a shutdown. A worker exits when the pool is stopped, or when a poll finds nothing and the pool is shut down with its queue empty. 17 of 30 pass.
 
 ### Step 3: a transfer that can't deadlock
 
-Write `Bank.transfer`: lock both accounts in id order, then move the money if the source has enough. A transfer from an account to itself changes nothing. 14 of 21 pass. The test runs 8 threads of 100,000 random transfers among 10 accounts and checks that the total is the same at the end.
+Write `Bank.transfer`: lock both accounts in id order, then move the money if the source has enough. A transfer from an account to itself changes nothing. 21 of 30 pass. One test runs 8 threads of 100,000 random transfers among 10 accounts and checks that the total is the same at the end; another reads `total()` while transfers run, and a third races withdrawals from one account, which must never go below zero.
 
 ### Step 4: virtual threads
 
@@ -435,7 +443,7 @@ Check that the pinned time is about 200 × 50 ms divided by your core count. The
 java -Djdk.tracePinnedThreads=short -cp target/classes concurrency.Experiments pinning
 ```
 
-Nothing to code in this step; it's still 14 of 21.
+Nothing to code in this step; it's still 21 of 30.
 
 ### Step 5: the ring buffer
 
@@ -444,16 +452,16 @@ First run `mvn -q compile exec:java -Dexec.args=hoist`, the stop-flag loop from 
 - `offer`: refuse a message longer than `maxMessage()`. Read your own tail plainly and the consumer's head with `getAcquire`. If the ring is full, return false. Otherwise write the length and the bytes into the slot, then publish `tail + 1` with `setRelease`.
 - `poll`: read your own head plainly and the producer's tail with `getAcquire`. If they're equal, return null. Otherwise read the length and the bytes, then publish `head + 1` with `setRelease`.
 
-All 21 pass. `TwoProcessTest` starts a second JVM from the test's own classpath, sends 200,000 messages each way through a file in a temporary folder, and checks every byte.
+All 30 pass. `TwoProcessTest` starts a second JVM from the test's own classpath, sends 200,000 messages each way through a file in a temporary folder, and checks every byte.
 
 ### Step 6: prove the ordering
 
 The suite passes. On an x86 machine, only the barrier check would have noticed a missing barrier, so check the ordering in more ways. Do these on your Mac:
 
-1. Do Break it 4 and 5, and read the barrier check's message.
-2. Run `mvn test -Djcstress.mode=tough`, a run of a few minutes, and read `target/jcstress-results/index.html`.
-3. Run `mvn test -Pfray`. Its first run downloads Fray's JDK 25 into `target/fray`: about 220 MB, 800 MB once unpacked, and again after `mvn clean`.
-4. Install herdtools7 (`brew install opam`, `opam init`, then `opam install herdtools7`) and run `herd7` on each file in `litmus/`. Its `README.md` says what each should answer.
+1. Do Break it 4 and 5, and read the barrier check's and Fray's messages.
+2. Run `mvn test -Djcstress.mode=default`, about 5 minutes in the sandbox, and read `target/jcstress-results/index.html`; jcstress's own output is in `target/jcstress-output.txt`. Its `tough` mode ran for over an hour in the sandbox, so `StressTest` stops jcstress after 20 minutes unless you pass, say, `-Djcstress.minutes=180`: save it for an evening with the Mac plugged in.
+3. Run `mvn test -Pfray`. Its first run downloads Fray's JDK 25 into `target/fray`: in the sandbox, 220 MB, 800 MB once unpacked, and again after `mvn clean`. Fray ships an agent for macOS on ARM, but the profile hasn't run on a Mac yet. If it fails there, run it in a Linux container, since Fray's checks don't depend on the processor, and record what happened.
+4. Install herdtools7 (`brew install opam`, `opam init`, then `opam install herdtools7`) then open a new terminal so `herd7` is on your PATH, and run it on each file in `litmus/`. The install compiles OCaml and herdtools7, so it takes several minutes. Its `README.md` says what each should answer.
 5. From the lab's folder, run `REPEAT=5 ../../tools/arm-test.sh`. On your M1 it runs the suite five times on ARM.
 
 Record each result in your write-up.
@@ -462,11 +470,11 @@ Record each result in your write-up.
 
 Do each on a copy, or revert after.
 
-1. **`if` instead of `while`.** In `take`, wait with `if (count == 0)`. Usually `manyProducersAndConsumersLoseAndRepeatNothing` fails with a thread stuck, such as `consumer-2 is still WAITING after 20 s: a lost wakeup leaves threads waiting with work to do`: a consumer woke to an empty queue and took nothing, and the count went wrong. Under `mvn test -Pfray`, `twoConsumersOneProducer` fails in its first few schedules: `Cannot invoke "java.lang.Integer.intValue()" because the return value of "concurrency.BoundedQueue.take()" is null`.
+1. **`if` instead of `while`.** In `take`, wait with `if (count == 0)`. A consumer wakes to an empty queue and takes from it anyway, so the count goes below zero, and `manyProducersAndConsumersLoseAndRepeatNothing` fails in one of two ways. Usually a thread is left stuck, such as `consumer-2 is still WAITING after 20 s: a lost wakeup leaves threads waiting with work to do`; in about one run in three a producer crashes first, with `errors: [java.lang.ArrayIndexOutOfBoundsException: Index -3 out of bounds for length 4, ...]`. Under `mvn test -Pfray`, both queue tests fail, `twoConsumersOneProducer` in its first few schedules: `Cannot invoke "java.lang.Integer.intValue()" because the return value of "concurrency.BoundedQueue.take()" is null`.
 2. **One condition.** Make `notEmpty` the same object as `notFull`. The same load test fails with `producer-0 is still WAITING after 20 s: a lost wakeup leaves threads waiting with work to do`: a signal meant for a consumer woke a producer. Fray reports it as `org.pastalab.fray.runtime.DeadlockException` in `twoProducersTwoConsumers`.
-3. **Lock in the order given.** In `transfer`, lock the source first, as `transferNaive` does. `transfersNeverDeadlockAndConserveMoney` fails after 30 s with `transfers still running after 30 s; deadlocked threads:` and a list naming each stuck thread, the account it waits for, and the thread that holds it.
-4. **A plain release.** In `offer`, publish the tail with `LONGS.set` instead of `setRelease`. On x86, only the barrier check fails: `offer publishes its index without a release store, such as setRelease: on ARM the other side may see the index before the slot. Its VarHandle calls: [get, getAcquire, set]`.
-5. **A worker that exits too early.** In your worker loop, exit as soon as the pool is shut down and a poll finds nothing, without checking the queue again. Plain `mvn test` passes. `mvn test -Pfray` fails: `the pool accepted a task, then terminated without running it`.
+3. **Lock in the order given.** In `transfer`, lock the source first, as `transferNaive` does. `transfersNeverDeadlockAndConserveMoney` and `totalNeverSeesATransferHalfDone` each fail after 30 s with `transfers still running after 30 s; deadlocked threads:` and a list naming each stuck thread, the lock it waits for (an `Account`, shown with its identity hash, not its id), and the thread that holds it.
+4. **A plain release.** In `offer`, publish the tail with `LONGS.set` instead of `setRelease`. On x86, only the barrier check fails: `offer publishes tail with set, not a release after the slot's bytes. offer's accesses: [R get @256, R getAcquire @128, W data @384, W data @388, W set @256]`. On your M1, `StressTest` may fail too, with `jcstress (quick mode) saw an outcome it forbids`: on GitHub's ARM runner, it caught this one.
+5. **A worker that exits too early.** In your worker loop, exit as soon as the pool is shut down and a poll finds nothing, without checking the queue again. Plain `mvn test` passes. `mvn test -Pfray` fails both pool tests: `the pool terminated with a queued task that never ran`, and `the pool accepted a task, then terminated without running it`.
 
 ## Check
 
@@ -474,7 +482,7 @@ Do each on a copy, or revert after.
 
 <details><summary>Answer</summary>
 
-A woken thread isn't promised that the queue has an item. Another consumer may have taken it between the signal and the wakeup, and the JVM allows spurious wakeups with no signal at all. The `while` checks again and waits again. With an `if`, the thread removes an item that isn't there: it returns null from an emptied slot, and the count goes below zero, which later leaves other threads waiting forever.
+A woken thread isn't promised that the queue has an item. Another consumer may have taken it between the signal and the wakeup, and the JVM allows spurious wakeups with no signal at all. The `while` checks again and waits again. With an `if`, the thread removes an item that isn't there: it returns null from an emptied slot, and the count goes below zero, which later leaves other threads waiting forever or sends a producer's index out of the array.
 
 </details>
 
@@ -506,7 +514,7 @@ Volatile adds a total order of all volatile accesses, which keeps a store follow
 
 <details><summary>Answer</summary>
 
-The barrier check passed, so each method has an acquire and a release, but they may be on the wrong variable: an acquire load of your own index, say, and a plain load of the other side's. On x86, which never reorders two stores, two loads, or a load and a later store, such code behaves as if it were right. On ARM the consumer could read a new tail before the message's bytes, or the producer could overwrite a slot still being read. Find it by reading your code against the protocol the litmus tests state, then by running jcstress and the suite on the Mac. Even real ARM may not show a rare reordering: GitHub's runner caught 2 of 6 barrier mutants.
+Less than on most machines, because the barrier check doesn't depend on the processor: it saw each acquire and release on the paths its offers and polls took, on the right index and in the right place. What it can't see is an access it doesn't record, such as one through `Unsafe`, or a path those few calls didn't take. On x86, which keeps stores in order and loads in order, such a mistake usually behaves as if it were right; only the JIT's own reordering, which jcstress looks for, could show it there. On ARM the consumer could read a new tail before the message's bytes, or the producer could overwrite a slot still being read. Find it by reading your code against the protocol the litmus tests state, then by running jcstress and the suite on the Mac. Even real ARM may not show a rare reordering: GitHub's runner caught 2 of 6 barrier mutants, and a missing acquire in `offer` can't fail on ARM at all, because of the control dependency.
 
 </details>
 
