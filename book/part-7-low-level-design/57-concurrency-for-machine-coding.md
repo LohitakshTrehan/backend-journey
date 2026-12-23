@@ -194,7 +194,7 @@ Java's answer is the **Java memory model**, section 17.4 of the Java Language Sp
 
 Happens-before is transitive, which is what makes it useful. A producer writes a message with plain writes, then writes a volatile flag. A consumer reads the flag and sees it set, then reads the message. Program order, then the volatile write and read, then program order again: the message writes happen-before the message reads.
 
-Two accesses to the same variable, at least one a write, with no happens-before between them, are a **data race**. A program with a data race gets few guarantees. A read may see a stale value; a `long` or `double` that isn't volatile may come half from one write and half from another; and a reference may point to an object whose fields don't look set yet. Data spread over several fields, such as a message in the ring, can mix writes.
+Two accesses to the same variable, at least one a write, with no happens-before between them, are a **data race**. A program with a data race gets few guarantees. A read may see a stale value; a `long` or `double` that isn't volatile may come half from one write and half from another; and a reference may point to an object whose fields don't look set yet. Data spread over several fields, such as a message in the ring, can mix writes. You can't count on seeing a race happen, but you can detect one. The lab's `RaceCheckTest` rewrites the classes so that every field access, lock, volatile access and thread start is recorded. It keeps the happens-before relation with vector clocks, as race detectors such as VMLens do: each thread counts its synchronization steps, and knows how far it has seen into every other thread's. A field one thread wrote and another read with nothing ordering them fails the test, even when this machine showed the new value.
 
 **Safe publication** is how you hand a new object to other threads so they see it fully built: store it in a volatile field, in a field guarded by a lock, in a static initializer, or in a concurrent collection. `final` fields have a guarantee of their own: once the constructor ends, any thread that sees the object sees its final fields as the constructor set them, as long as the constructor didn't let `this` escape. That's why immutable objects with final fields can be shared without locks.
 
@@ -376,7 +376,7 @@ cd labs/ch57-concurrency
 mvn test
 ```
 
-35 of the 36 tests fail. The one that passes, `naiveTransfersInOppositeDirectionsDeadlock`, runs the complete `transferNaive` from two threads and checks that they deadlock. The first run downloads JUnit, jcstress and ASM. Every test has a time limit and runs in a thread of its own, so a hang fails with a message instead of stopping the build. `StressTest` runs jcstress in a JVM of its own, which takes about half a minute once your ring works. The folder holds the classes you fill in (`BoundedQueue`, `WorkerPool`, `Bank.transfer`, and `SpscRing`'s `offer` and `poll`), complete code (`Experiments`, `RingMain`, the rest of `SpscRing` and `Bank`), the tests, the jcstress tests in `src/test/java/concurrency/stress/`, the Fray tests in `src/fray/java/`, and the litmus tests in `litmus/`.
+40 of the 41 tests fail. The one that passes, `naiveTransfersInOppositeDirectionsDeadlock`, runs the complete `transferNaive` from two threads and checks that they deadlock. The first run downloads JUnit, jcstress and ASM. Every test has a time limit and runs in a thread of its own, so a hang fails with a message instead of stopping the build. `StressTest` runs jcstress in a JVM of its own, which takes about half a minute once your ring works. The folder holds the classes you fill in (`BoundedQueue`, `WorkerPool`, `Bank.transfer`, and `SpscRing`'s `offer` and `poll`), complete code (`Experiments`, `RingMain`, the rest of `SpscRing` and `Bank`), the tests, the jcstress tests in `src/test/java/concurrency/stress/`, the Fray tests in `src/fray/java/`, and the litmus tests in `litmus/`.
 
 Every test that starts a thread or a process has a timeout, so a deadlock in your code fails with a message instead of hanging.
 
@@ -394,7 +394,7 @@ Write `BoundedQueue`: fields for the items, a lock and two conditions, then `put
 public final class BoundedQueue<T> {
 ```
 
-Keep the items in an array used as a circle, with the index of the oldest item and a count. Signal `notEmpty` after you add an item and `notFull` after you remove one. For the timed methods, turn the timeout into nanoseconds with `TimeUnit.NANOSECONDS.convert(timeout)`, which stops at the largest long where `toNanos()` throws. Keep what `awaitNanos` returns, and return `false` or `null` when it runs out. Set a slot to null when you take its item, so the queue doesn't keep it alive. Read `count` under the lock in `size` too: a read without it can stay stale forever, as week 2 explains. 10 of 36 pass: the nine queue tests, including 6 producers and 6 consumers moving 120,000 items through a queue of 4, and the deadlock demonstration.
+Keep the items in an array used as a circle, with the index of the oldest item and a count. Signal `notEmpty` after you add an item and `notFull` after you remove one. For the timed methods, turn the timeout into nanoseconds with `TimeUnit.NANOSECONDS.convert(timeout)`, which stops at the largest long where `toNanos()` throws. Keep what `awaitNanos` returns, and return `false` or `null` when it runs out. Set a slot to null when you take its item, so the queue doesn't keep it alive. Read `count` under the lock in `size` too: a read without it can stay stale forever, as week 2 explains. `SpuriousWakeupTest` makes every wait wake early, at least every 10 ms, as Java allows, so a wait in an `if`, or a timed wait that starts its timeout over, fails every run. Now 13 of 41 pass: the nine queue tests, including 6 producers and 6 consumers moving 120,000 items through a queue of 4, the two early-wakeup tests, the queue's race check, and the deadlock demonstration.
 
 ### Step 2: the thread pool
 
@@ -422,11 +422,11 @@ public final class WorkerPool {
     public enum Rejection { ABORT, CALLER_RUNS, DISCARD }
 ```
 
-Name the workers `worker-1` and so on. In `submit`, check the shutdown flag and add the task in one critical section, with the same lock `shutdown` takes; apply the rejection policy outside it, so a caller that runs a task doesn't hold the pool's lock. Have each worker `poll` the queue with a 20 ms timeout, so an idle worker notices a shutdown. A worker exits when the pool is stopped, or when a poll finds nothing and the pool is shut down with its queue empty; a stray interrupt doesn't end it. `isTerminated` is true only once every worker has exited, and if `submit` catches an `InterruptedException`, it sets the flag again. 22 of 36 pass.
+Name the workers `worker-1` and so on. In `submit`, check the shutdown flag and add the task in one critical section, with the same lock `shutdown` takes; apply the rejection policy outside it, so a caller that runs a task doesn't hold the pool's lock. Have each worker `poll` the queue with a 20 ms timeout, so an idle worker notices a shutdown. A worker exits when the pool is stopped, or when a poll finds nothing and the pool is shut down with its queue empty; a stray interrupt doesn't end it. `isTerminated` is true only once every worker has exited, and if `submit` catches an `InterruptedException`, it sets the flag again. A flag the workers read outside the pool's lock must be `volatile`, or `RaceCheckTest` fails; week 2 explains how it knows. 26 of 41 pass.
 
 ### Step 3: a transfer that can't deadlock
 
-Write `Bank.transfer`: lock both accounts in id order, then move the money if the source has enough. A transfer from an account to itself changes nothing, and `balance` reads under the account's lock. 27 of 36 pass. One test runs 8 threads of 100,000 random transfers among 10 accounts and checks that the total is the same at the end; another reads `total()` while transfers run, and a third races withdrawals from one account, which must never go below zero.
+Write `Bank.transfer`: lock both accounts in id order, then move the money if the source has enough. A transfer from an account to itself changes nothing, and `balance` reads under the account's lock. 32 of 41 pass. One test runs 8 threads of 100,000 random transfers among 10 accounts and checks that the total is the same at the end; another reads `total()` while transfers run, and a third races withdrawals from one account, which must never go below zero.
 
 ### Step 4: virtual threads
 
@@ -443,7 +443,7 @@ Check that the pinned time is about 200 × 50 ms divided by your core count. The
 java -Djdk.tracePinnedThreads=short -cp target/classes concurrency.Experiments pinning
 ```
 
-Nothing to code in this step; it's still 27 of 36.
+Nothing to code in this step; it's still 32 of 41.
 
 ### Step 5: the ring buffer
 
@@ -452,7 +452,7 @@ First run `mvn -q compile exec:java -Dexec.args=hoist`, the stop-flag loop from 
 - `offer`: refuse a message longer than `maxMessage()`. Read your own tail plainly and the consumer's head with `getAcquire`. If the ring is full, return false. Otherwise write the length and the bytes into the slot, then publish `tail + 1` with `setRelease`.
 - `poll`: read your own head plainly and the producer's tail with `getAcquire`. If they're equal, return null. Otherwise read the length and the bytes, then publish `head + 1` with `setRelease`.
 
-All 36 pass. `TwoProcessTest` starts a second JVM from the test's own classpath, sends 200,000 messages each way through a file in a temporary folder, and checks every byte.
+All 41 pass. `TwoProcessTest` starts a second JVM from the test's own classpath, sends 200,000 messages each way through a file in a temporary folder, and checks every byte.
 
 ### Step 6: prove the ordering
 
@@ -470,7 +470,7 @@ Record each result in your write-up.
 
 Do each on a copy, or revert after.
 
-1. **`if` instead of `while`.** In `take`, wait with `if (count == 0)`. A consumer wakes to an empty queue and takes from it anyway, so the count goes below zero, and `manyProducersAndConsumersLoseAndRepeatNothing` fails in one of two ways. Usually a thread is left stuck, such as `consumer-2 is still WAITING after 20 s: a lost wakeup leaves threads waiting with work to do`; in about one run in three a producer crashes first, with `errors: [java.lang.ArrayIndexOutOfBoundsException: Index -3 out of bounds for length 4, ...]`. Under `mvn test -Pfray`, both queue tests fail, `twoConsumersOneProducer` in its first few schedules: `Cannot invoke "java.lang.Integer.intValue()" because the return value of "concurrency.BoundedQueue.take()" is null`.
+1. **`if` instead of `while`.** In `take`, wait with `if (count == 0)`. A consumer wakes to an empty queue and takes from it anyway, so the count goes below zero, and `manyProducersAndConsumersLoseAndRepeatNothing` fails in one of two ways. Usually a thread is left stuck, such as `consumer-2 is still WAITING after 20 s: a lost wakeup leaves threads waiting with work to do`; in about one run in three a producer crashes first, with `errors: [java.lang.ArrayIndexOutOfBoundsException: Index -3 out of bounds for length 4, ...]`. `SpuriousWakeupTest` fails every run: `take returned null from an empty queue after an early wakeup: wait in a while loop, and check the queue again each time you wake`. Under `mvn test -Pfray`, both queue tests fail, `twoConsumersOneProducer` in its first few schedules: `Cannot invoke "java.lang.Integer.intValue()" because the return value of "concurrency.BoundedQueue.take()" is null`.
 2. **One condition.** Make `notEmpty` the same object as `notFull`. The same load test fails with `producer-0 is still WAITING after 20 s: a lost wakeup leaves threads waiting with work to do`: a signal meant for a consumer woke a producer. Fray reports it as `org.pastalab.fray.runtime.DeadlockException` in `twoProducersTwoConsumers`.
 3. **Lock in the order given.** In `transfer`, lock the source first, as `transferNaive` does. `transfersNeverDeadlockAndConserveMoney` and `totalNeverSeesATransferHalfDone` each fail after 30 s with `transfers still running after 30 s; deadlocked threads:` and a list naming each stuck thread, the lock it waits for (an `Account`, shown with its identity hash, not its id), and the thread that holds it.
 4. **A plain release.** In `offer`, publish the tail with `LONGS.set` instead of `setRelease`. On x86, only the barrier check fails: `offer publishes tail with set, not a release after the slot's bytes. offer's accesses: [R get @256, R getAcquire @128, W data @384, W data @388, W set @256]`. On your M1, `StressTest` may fail too, with `jcstress (quick mode) saw an outcome it forbids`: on GitHub's ARM runner, it caught this one.
