@@ -29,7 +29,7 @@ import org.junit.jupiter.api.Timeout;
 class BookingRaceTest {
 
     /** Every class of the lab's main code in package booking, whatever you named it. */
-    private static final Predicate<String> LAB = name -> {
+    static final Predicate<String> LAB = name -> {
         if (!name.startsWith("booking.")) return false;
         URL url = BookingRaceTest.class.getClassLoader().getResource(name.replace('.', '/') + ".class");
         return url != null && !url.toString().contains("test-classes");

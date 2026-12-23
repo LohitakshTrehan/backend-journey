@@ -201,7 +201,7 @@ class ParkingTest {
                     assertTrue(lot.exit(id) >= 0, where);
                     parked.remove(id);
                 }
-                for (SpotSize size : SpotSize.values()) {
+                for (SpotSize size : List.of(SpotSize.MOTORCYCLE, SpotSize.COMPACT, SpotSize.LARGE)) {
                     long total = String.join("", levels).chars().filter(c -> c == "MCL".charAt(size.ordinal())).count();
                     long used = parked.values().stream()
                             .filter(t -> levels.get(t.level()).charAt(t.spot()) == "MCL".charAt(size.ordinal())).count();
@@ -216,7 +216,7 @@ class ParkingTest {
         String order = switch (type) {
             case MOTORCYCLE -> "MCL";
             case CAR -> "CL";
-            case TRUCK -> "L";
+            default -> "L"; // a truck (and the follow-up's new vehicle never comes here)
         };
         for (char size : order.toCharArray()) {
             for (int l = 0; l < levels.size(); l++) {
