@@ -3,22 +3,27 @@ package logging;
 
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * A queue and a writer thread. The writer stops at a sentinel, so close puts the sentinel behind
- * every line already queued, then waits for the writer to reach it.
+ * A queue and a writer thread. The writer stops at an entry with no line, so close puts that entry
+ * behind every line already queued, then waits for the writer to reach it. When dropping, each
+ * entry carries the count of lines dropped since the entry before it, so the writer reports them
+ * in their place.
  */
 final class AsyncAppender implements Appender {
-    private record Entry(Level level, String line) {
+    private record Entry(Level level, String line, long droppedBefore) {
     }
 
-    private static final Entry STOP = new Entry(null, null);
     private final Appender target;
     private final BlockingQueue<Entry> queue;
     private final Thread writer;
+    private final boolean dropping;
+    private final AtomicLong dropped = new AtomicLong();
 
-    AsyncAppender(Appender target, int capacity) {
+    AsyncAppender(Appender target, int capacity, boolean dropping) {
         this.target = target;
+        this.dropping = dropping;
         this.queue = new ArrayBlockingQueue<>(capacity);
         this.writer = new Thread(this::drain, "async-appender");
         writer.setDaemon(true);
@@ -27,7 +32,12 @@ final class AsyncAppender implements Appender {
 
     @Override
     public void append(Level level, String line) {
-        put(new Entry(level, line));
+        if (dropping && level.compareTo(Level.WARN) < 0) {
+            long before = dropped.getAndSet(0);
+            if (!queue.offer(new Entry(level, line, before))) dropped.addAndGet(before + 1);
+            return;
+        }
+        put(new Entry(level, line, dropped.getAndSet(0)));
     }
 
     private void put(Entry e) {
@@ -51,14 +61,18 @@ final class AsyncAppender implements Appender {
             } catch (InterruptedException ex) {
                 continue;
             }
-            if (e == STOP) return;
+            if (e.droppedBefore() > 0) {
+                long n = e.droppedBefore();
+                target.append(Level.WARN, "[async] dropped " + n + (n == 1 ? " line" : " lines"));
+            }
+            if (e.line() == null) return; // the stop entry: everything before it is written
             target.append(e.level(), e.line());
         }
     }
 
     @Override
     public void close() {
-        put(STOP);
+        put(new Entry(null, null, dropped.getAndSet(0)));
         boolean interrupted = false;
         while (writer.isAlive()) {
             try {

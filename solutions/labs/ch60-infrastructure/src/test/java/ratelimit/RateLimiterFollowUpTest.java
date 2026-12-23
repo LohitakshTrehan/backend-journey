@@ -56,7 +56,6 @@ class RateLimiterFollowUpTest {
         RateLimiter windowFirst = RateLimiters.allOf(window2, bucket2);
         assertEquals(1, grants(windowFirst, "ana", 5), "the bucket of 1 refuses the second");
         assertEquals(4, grants(window2, "ana", 10), "the window counted 1 of its 5; the refused requests didn't count");
-
     }
 
     @Test

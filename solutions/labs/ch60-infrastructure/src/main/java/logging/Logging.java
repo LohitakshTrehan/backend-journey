@@ -95,8 +95,23 @@ public final class Logging implements AutoCloseable {
         // learner: Step 3
         if (target == null) throw new IllegalArgumentException("no target");
         if (capacity < 1) throw new IllegalArgumentException("capacity is at least 1: " + capacity);
-        return new AsyncAppender(target, capacity);
+        return new AsyncAppender(target, capacity, false);
     }
+    // learner: hidden (Step 4)
+
+    /**
+     * Like {@link #async}, but a full queue never makes DEBUG or INFO lines wait: they are dropped
+     * at once, and counted. WARN and ERROR lines still wait for room. The first line queued after
+     * some were dropped is preceded in the target by a WARN line "[async] dropped N lines" ("line"
+     * for 1); lines dropped with none queued after them are reported the same way at close, before
+     * the target closes.
+     */
+    public static Appender asyncDropping(Appender target, int capacity) {
+        if (target == null) throw new IllegalArgumentException("no target");
+        if (capacity < 1) throw new IllegalArgumentException("capacity is at least 1: " + capacity);
+        return new AsyncAppender(target, capacity, true);
+    }
+    // learner: end
 
     /** Writes everything logged so far, closes every appender, and drops whatever is logged later. */
     @Override
