@@ -55,6 +55,7 @@ class RingTest {
         assertTrue(ring.offer(new byte[28]));
         assertThrows(IllegalArgumentException.class, () -> ring.offer(new byte[29]));
         assertThrows(IllegalArgumentException.class, () -> SpscRing.inMemory(3, 32));
+        assertThrows(IllegalArgumentException.class, () -> SpscRing.inMemory(Integer.MIN_VALUE, 32), "one bit set, but not a capacity");
         assertThrows(IllegalArgumentException.class, () -> SpscRing.inMemory(4, 20));
     }
 

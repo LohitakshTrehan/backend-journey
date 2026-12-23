@@ -376,7 +376,7 @@ cd labs/ch57-concurrency
 mvn test
 ```
 
-29 of the 30 tests fail. The one that passes, `naiveTransfersInOppositeDirectionsDeadlock`, runs the complete `transferNaive` from two threads and checks that they deadlock. The first run downloads JUnit, jcstress and ASM. Every test has a time limit and runs in a thread of its own, so a hang fails with a message instead of stopping the build. `StressTest` runs jcstress in a JVM of its own, which takes about half a minute once your ring works. The folder holds the classes you fill in (`BoundedQueue`, `WorkerPool`, `Bank.transfer`, and `SpscRing`'s `offer` and `poll`), complete code (`Experiments`, `RingMain`, the rest of `SpscRing` and `Bank`), the tests, the jcstress tests in `src/test/java/concurrency/stress/`, the Fray tests in `src/fray/java/`, and the litmus tests in `litmus/`.
+35 of the 36 tests fail. The one that passes, `naiveTransfersInOppositeDirectionsDeadlock`, runs the complete `transferNaive` from two threads and checks that they deadlock. The first run downloads JUnit, jcstress and ASM. Every test has a time limit and runs in a thread of its own, so a hang fails with a message instead of stopping the build. `StressTest` runs jcstress in a JVM of its own, which takes about half a minute once your ring works. The folder holds the classes you fill in (`BoundedQueue`, `WorkerPool`, `Bank.transfer`, and `SpscRing`'s `offer` and `poll`), complete code (`Experiments`, `RingMain`, the rest of `SpscRing` and `Bank`), the tests, the jcstress tests in `src/test/java/concurrency/stress/`, the Fray tests in `src/fray/java/`, and the litmus tests in `litmus/`.
 
 Every test that starts a thread or a process has a timeout, so a deadlock in your code fails with a message instead of hanging.
 
@@ -394,7 +394,7 @@ Write `BoundedQueue`: fields for the items, a lock and two conditions, then `put
 public final class BoundedQueue<T> {
 ```
 
-Keep the items in an array used as a circle, with the index of the oldest item and a count. Signal `notEmpty` after you add an item and `notFull` after you remove one. For the timed methods, turn the timeout into nanoseconds with `TimeUnit.NANOSECONDS.convert(timeout)`, which stops at the largest long where `toNanos()` throws. Keep what `awaitNanos` returns, and return `false` or `null` when it runs out. 8 of 30 pass: the seven queue tests, including 6 producers and 6 consumers moving 120,000 items through a queue of 4, and the deadlock demonstration.
+Keep the items in an array used as a circle, with the index of the oldest item and a count. Signal `notEmpty` after you add an item and `notFull` after you remove one. For the timed methods, turn the timeout into nanoseconds with `TimeUnit.NANOSECONDS.convert(timeout)`, which stops at the largest long where `toNanos()` throws. Keep what `awaitNanos` returns, and return `false` or `null` when it runs out. Set a slot to null when you take its item, so the queue doesn't keep it alive. Read `count` under the lock in `size` too: a read without it can stay stale forever, as week 2 explains. 10 of 36 pass: the nine queue tests, including 6 producers and 6 consumers moving 120,000 items through a queue of 4, and the deadlock demonstration.
 
 ### Step 2: the thread pool
 
@@ -422,11 +422,11 @@ public final class WorkerPool {
     public enum Rejection { ABORT, CALLER_RUNS, DISCARD }
 ```
 
-Name the workers `worker-1` and so on. In `submit`, check the shutdown flag and add the task in one critical section, with the same lock `shutdown` takes; apply the rejection policy outside it, so a caller that runs a task doesn't hold the pool's lock. Have each worker `poll` the queue with a 20 ms timeout, so an idle worker notices a shutdown. A worker exits when the pool is stopped, or when a poll finds nothing and the pool is shut down with its queue empty. 17 of 30 pass.
+Name the workers `worker-1` and so on. In `submit`, check the shutdown flag and add the task in one critical section, with the same lock `shutdown` takes; apply the rejection policy outside it, so a caller that runs a task doesn't hold the pool's lock. Have each worker `poll` the queue with a 20 ms timeout, so an idle worker notices a shutdown. A worker exits when the pool is stopped, or when a poll finds nothing and the pool is shut down with its queue empty; a stray interrupt doesn't end it. `isTerminated` is true only once every worker has exited, and if `submit` catches an `InterruptedException`, it sets the flag again. 22 of 36 pass.
 
 ### Step 3: a transfer that can't deadlock
 
-Write `Bank.transfer`: lock both accounts in id order, then move the money if the source has enough. A transfer from an account to itself changes nothing. 21 of 30 pass. One test runs 8 threads of 100,000 random transfers among 10 accounts and checks that the total is the same at the end; another reads `total()` while transfers run, and a third races withdrawals from one account, which must never go below zero.
+Write `Bank.transfer`: lock both accounts in id order, then move the money if the source has enough. A transfer from an account to itself changes nothing, and `balance` reads under the account's lock. 27 of 36 pass. One test runs 8 threads of 100,000 random transfers among 10 accounts and checks that the total is the same at the end; another reads `total()` while transfers run, and a third races withdrawals from one account, which must never go below zero.
 
 ### Step 4: virtual threads
 
@@ -443,7 +443,7 @@ Check that the pinned time is about 200 × 50 ms divided by your core count. The
 java -Djdk.tracePinnedThreads=short -cp target/classes concurrency.Experiments pinning
 ```
 
-Nothing to code in this step; it's still 21 of 30.
+Nothing to code in this step; it's still 27 of 36.
 
 ### Step 5: the ring buffer
 
@@ -452,7 +452,7 @@ First run `mvn -q compile exec:java -Dexec.args=hoist`, the stop-flag loop from 
 - `offer`: refuse a message longer than `maxMessage()`. Read your own tail plainly and the consumer's head with `getAcquire`. If the ring is full, return false. Otherwise write the length and the bytes into the slot, then publish `tail + 1` with `setRelease`.
 - `poll`: read your own head plainly and the producer's tail with `getAcquire`. If they're equal, return null. Otherwise read the length and the bytes, then publish `head + 1` with `setRelease`.
 
-All 30 pass. `TwoProcessTest` starts a second JVM from the test's own classpath, sends 200,000 messages each way through a file in a temporary folder, and checks every byte.
+All 36 pass. `TwoProcessTest` starts a second JVM from the test's own classpath, sends 200,000 messages each way through a file in a temporary folder, and checks every byte.
 
 ### Step 6: prove the ordering
 
@@ -474,7 +474,7 @@ Do each on a copy, or revert after.
 2. **One condition.** Make `notEmpty` the same object as `notFull`. The same load test fails with `producer-0 is still WAITING after 20 s: a lost wakeup leaves threads waiting with work to do`: a signal meant for a consumer woke a producer. Fray reports it as `org.pastalab.fray.runtime.DeadlockException` in `twoProducersTwoConsumers`.
 3. **Lock in the order given.** In `transfer`, lock the source first, as `transferNaive` does. `transfersNeverDeadlockAndConserveMoney` and `totalNeverSeesATransferHalfDone` each fail after 30 s with `transfers still running after 30 s; deadlocked threads:` and a list naming each stuck thread, the lock it waits for (an `Account`, shown with its identity hash, not its id), and the thread that holds it.
 4. **A plain release.** In `offer`, publish the tail with `LONGS.set` instead of `setRelease`. On x86, only the barrier check fails: `offer publishes tail with set, not a release after the slot's bytes. offer's accesses: [R get @256, R getAcquire @128, W data @384, W data @388, W set @256]`. On your M1, `StressTest` may fail too, with `jcstress (quick mode) saw an outcome it forbids`: on GitHub's ARM runner, it caught this one.
-5. **A worker that exits too early.** In your worker loop, exit as soon as the pool is shut down and a poll finds nothing, without checking the queue again. Plain `mvn test` passes. `mvn test -Pfray` fails both pool tests: `the pool terminated with a queued task that never ran`, and `the pool accepted a task, then terminated without running it`.
+5. **A worker that exits too early.** In your worker loop, exit as soon as the pool is shut down and a poll finds nothing, without checking the queue again. Plain `mvn test` passes. `mvn test -Pfray` fails two of the pool's Fray tests: `the pool terminated with a queued task that never ran`, and `the pool accepted a task, then terminated without running it`.
 
 ## Check
 

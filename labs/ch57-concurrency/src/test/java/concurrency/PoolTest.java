@@ -16,6 +16,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicIntegerArray;
@@ -238,5 +239,51 @@ class PoolTest {
         pool.shutdown();
         assertTrue(pool.awaitTermination(Duration.ofMillis(900)), "the last task ended after 100 ms");
         assertTrue(pool.awaitTermination(ChronoUnit.FOREVER.getDuration()), "any timeout, however long, must work");
+    }
+
+    @Test
+    void anInterruptedIdleWorkerKeepsWorking() throws Exception {
+        WorkerPool pool = pool(1, 4, WorkerPool.Rejection.ABORT);
+        Thread worker = pool.submit(Thread::currentThread).get(5, TimeUnit.SECONDS);
+        Threads.awaitWaiting(worker);
+        worker.interrupt(); // a stray interrupt, not a shutdownNow
+        try {
+            assertEquals("ran", pool.submit(() -> "ran").get(5, TimeUnit.SECONDS));
+        } catch (TimeoutException e) {
+            throw new AssertionError("an idle worker that was interrupted stopped taking tasks: only a stopped or "
+                + "drained pool may end a worker", e);
+        }
+    }
+
+    @Test
+    void isTerminatedWaitsForEveryRunningTask() throws Exception {
+        WorkerPool pool = pool(2, 4, WorkerPool.Rejection.ABORT);
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        pool.submit(() -> {
+            started.countDown();
+            return release.await(20, TimeUnit.SECONDS);
+        });
+        assertTrue(started.await(5, TimeUnit.SECONDS));
+        Thread idle = pool.submit(Thread::currentThread).get(5, TimeUnit.SECONDS);
+        pool.shutdown();
+        idle.join(5_000);
+        assertFalse(idle.isAlive(), "the idle worker should exit once the pool is shut down and its queue is empty");
+        assertFalse(pool.isTerminated(), "isTerminated() said true while a task was still running");
+        release.countDown();
+        assertTrue(pool.awaitTermination(Duration.ofSeconds(5)));
+        assertTrue(pool.isTerminated());
+    }
+
+    @Test
+    void submitKeepsTheCallersInterrupt() {
+        WorkerPool pool = pool(1, 4, WorkerPool.Rejection.ABORT);
+        Thread.currentThread().interrupt();
+        try {
+            pool.submit(() -> "queued or refused");
+        } catch (RejectedExecutionException refused) {
+            // refusing an interrupted caller is fine; losing its interrupt isn't
+        }
+        assertTrue(Thread.interrupted(), "submit swallowed the caller's interrupt: set it again after catching it");
     }
 }
