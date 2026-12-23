@@ -13,6 +13,7 @@ final class HourlyFee implements FeePolicy {
     private static final Map<VehicleType, long[]> RATES = Map.of(
             VehicleType.MOTORCYCLE, new long[] {100, 1_000},
             VehicleType.CAR, new long[] {250, 2_000},
+            VehicleType.ELECTRIC_CAR, new long[] {250, 2_000},
             VehicleType.TRUCK, new long[] {500, 4_000});
 
     @Override

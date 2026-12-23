@@ -40,7 +40,7 @@ public final class ParkingLot {
     private final Map<String, Ticket> byId = new HashMap<>();
     private final Map<String, Ticket> byPlate = new HashMap<>();
     private final SpotFinder finder = new SmallestFit();
-    private final FeePolicy fees = new HourlyFee();
+    private final FeePolicy fees = new ChargingFee(new HourlyFee());
     private int issued;
     // learner: end
 

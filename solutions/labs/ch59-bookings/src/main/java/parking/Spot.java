@@ -8,6 +8,7 @@ record Spot(int level, int number, SpotSize size) {
             case 'M' -> SpotSize.MOTORCYCLE;
             case 'C' -> SpotSize.COMPACT;
             case 'L' -> SpotSize.LARGE;
+            case 'E' -> SpotSize.EV;
             default -> throw new IllegalArgumentException("no spot is called " + letter);
         };
     }
