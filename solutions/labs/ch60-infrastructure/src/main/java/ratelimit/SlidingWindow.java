@@ -9,7 +9,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /** A sliding log: the times of the requests that went, per key, oldest first. */
-final class SlidingWindow implements RateLimiter {
+final class SlidingWindow implements Undoable {
     private final int limit;
     private final Duration window;
     private final InstantSource clock;
@@ -28,6 +28,11 @@ final class SlidingWindow implements RateLimiter {
 
     @Override
     public boolean tryAcquire(String key) {
+        return acquire(key) != null;
+    }
+
+    @Override
+    public Runnable acquire(String key) {
         if (key == null) throw new IllegalArgumentException("no key");
         Log log = logs.computeIfAbsent(key, k -> new Log());
         synchronized (log) {
@@ -35,10 +40,14 @@ final class SlidingWindow implements RateLimiter {
             if (now.isBefore(log.latest)) now = log.latest; // a clock that steps back: no time passed
             log.latest = now;
             while (!log.times.isEmpty() && !log.times.peekFirst().plus(window).isAfter(now)) log.times.pollFirst();
-            if (log.times.size() >= limit) return false;
+            if (log.times.size() >= limit) return null;
             log.times.addLast(now);
-            return true;
+            Instant at = now;
+            return () -> {
+                synchronized (log) {
+                    log.times.removeLastOccurrence(at); // requests at one instant are alike: any of them will do
+                }
+            };
         }
     }
-
 }

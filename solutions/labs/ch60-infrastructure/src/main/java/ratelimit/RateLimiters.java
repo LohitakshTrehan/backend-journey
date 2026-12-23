@@ -41,4 +41,22 @@ public final class RateLimiters {
         if (clock == null) throw new IllegalArgumentException("no clock");
         return new SlidingWindow(limit, window, clock);
     }
+    // learner: hidden (Step 2)
+
+    /**
+     * A limiter that lets a request through only when every one of {@code limiters} would, such as
+     * 10 a second and 1,000 an hour together. A request it refuses takes nothing from any of them:
+     * once {@code tryAcquire} returns false, each limiter is as it would have been without the
+     * request. It never lets more through than any one of them allows, from many threads at once.
+     * The limiters must be ones this class made, another allOf included; none, a null, or one made
+     * elsewhere throws {@link IllegalArgumentException}.
+     */
+    public static RateLimiter allOf(RateLimiter... limiters) {
+        if (limiters == null || limiters.length == 0) throw new IllegalArgumentException("no limiters");
+        for (RateLimiter l : limiters) {
+            if (!(l instanceof Undoable)) throw new IllegalArgumentException("not a limiter from RateLimiters: " + l);
+        }
+        return new AllOf(limiters);
+    }
+    // learner: end
 }

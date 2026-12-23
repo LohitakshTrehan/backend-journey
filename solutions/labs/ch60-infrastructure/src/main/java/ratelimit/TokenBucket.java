@@ -11,7 +11,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * Tokens kept exactly, in billionths of a token: a second's refill is {@code rate} whole tokens,
  * and a nanosecond's is {@code rate} billionths. No doubles, so no drift.
  */
-final class TokenBucket implements RateLimiter {
+final class TokenBucket implements Undoable {
     private static final long ONE = 1_000_000_000L;
     private final long full;
     private final long rate;
@@ -36,6 +36,11 @@ final class TokenBucket implements RateLimiter {
 
     @Override
     public boolean tryAcquire(String key) {
+        return acquire(key) != null;
+    }
+
+    @Override
+    public Runnable acquire(String key) {
         if (key == null) throw new IllegalArgumentException("no key");
         Bucket bucket = buckets.computeIfAbsent(key, k -> new Bucket(full, clock.instant()));
         synchronized (bucket) {
@@ -47,10 +52,13 @@ final class TokenBucket implements RateLimiter {
                 bucket.level = elapsed >= (room + rate - 1) / rate ? full : bucket.level + elapsed * rate;
                 bucket.at = now;
             }
-            if (bucket.level < ONE) return false;
+            if (bucket.level < ONE) return null;
             bucket.level -= ONE;
-            return true;
+            return () -> {
+                synchronized (bucket) {
+                    bucket.level = Math.min(full, bucket.level + ONE);
+                }
+            };
         }
     }
-
 }
