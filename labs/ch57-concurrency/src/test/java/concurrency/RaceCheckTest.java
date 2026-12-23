@@ -30,14 +30,28 @@ import org.junit.jupiter.api.Timeout;
 @Timeout(60)
 class RaceCheckTest {
 
+    // Each class with its nested classes, which must load beside it to reach its private members.
     private static final Predicate<String> LAB = name -> name.equals("concurrency.BoundedQueue")
-        || name.startsWith("concurrency.WorkerPool") || name.startsWith("concurrency.Bank");
+        || name.startsWith("concurrency.BoundedQueue$") || name.startsWith("concurrency.WorkerPool")
+        || name.startsWith("concurrency.Bank");
 
     private final ClassLoader loader = new Rewritten(LAB, next -> RaceInstrument.visitor(next, LAB));
+
+    /** What the threads this test started threw; a test fails on the first. */
+    private static final List<Throwable> FAILURES = new java.util.concurrent.CopyOnWriteArrayList<>();
 
     @BeforeEach
     void forget() {
         Race.reset();
+        FAILURES.clear();
+    }
+
+    /** Waits for a thread this test started, and fails with what it threw, if it threw. */
+    private static void finished(Thread thread) throws InterruptedException {
+        thread.join(5_000);
+        if (!FAILURES.isEmpty()) {
+            throw new AssertionError(thread.getName() + " threw", FAILURES.get(0));
+        }
     }
 
     /** Names the thread a test runs on, so a race report says "the test" rather than JUnit's name for it. */
@@ -51,7 +65,7 @@ class RaceCheckTest {
         Class<?> type = loader.loadClass("concurrency.BoundedQueue");
         Object queue = type.getConstructor(int.class).newInstance(4);
         Thread putter = fork("putter", () -> call(type.getMethod("put", Object.class), queue, "a"));
-        putter.join(5_000);
+        finished(putter);
         assertEquals(1, call(type.getMethod("size"), queue));
         assertNoRaces("BoundedQueue: read count under the lock, in size() too");
     }
@@ -62,7 +76,7 @@ class RaceCheckTest {
         Class<?> type = loader.loadClass("concurrency.Bank");
         Object bank = type.getConstructor(int.class, long.class).newInstance(2, 100L);
         Thread mover = fork("mover", () -> call(type.getMethod("transfer", int.class, int.class, long.class), bank, 0, 1, 10L));
-        mover.join(5_000);
+        finished(mover);
         assertEquals(110L, call(type.getMethod("balance", int.class), bank, 1));
         assertEquals(200L, call(type.getMethod("total"), bank));
         assertNoRaces("Bank: read a balance under its account's lock");
@@ -78,14 +92,38 @@ class RaceCheckTest {
         Method shutdown = type.getMethod("shutdown");
         Method shutdownNow = type.getMethod("shutdownNow");
         Method awaitTermination = type.getMethod("awaitTermination", Duration.class);
+        Method isShutdown = type.getMethod("isShutdown");
+        Method isTerminated = type.getMethod("isTerminated");
 
         Object pool = type.getConstructor(int.class, int.class, rejection).newInstance(2, 4, abort);
         Future<?> first = (Future<?>) call(submit, pool, (Callable<Object>) () -> 1);
         Future<?> second = (Future<?>) call(submit, pool, (Callable<Object>) () -> 2);
         assertEquals(1, first.get(5, TimeUnit.SECONDS));
         assertEquals(2, second.get(5, TimeUnit.SECONDS));
+        // A submit after the workers took those two tasks from the queue: the futures tell Race nothing,
+        // so only the queue's own lock can order this thread's look at the queue after the workers'.
+        Future<?> third = (Future<?>) call(submit, pool, (Callable<Object>) () -> 3);
+        assertEquals(3, third.get(5, TimeUnit.SECONDS));
+        // A thread started before the shutdown asks whether the pool is shut down, once the test says it
+        // returned. The test's flag tells Race nothing, so only the pool itself can order that question.
+        AtomicReference<Object> seen = new AtomicReference<>();
+        java.util.concurrent.atomic.AtomicBoolean returned = new java.util.concurrent.atomic.AtomicBoolean();
+        Thread asker = fork("asker", () -> {
+            while (!returned.get()) {
+                Thread.sleep(1);
+            }
+            seen.set(call(isShutdown, pool));
+        });
         call(shutdown, pool); // the idle workers must see this to exit
-        assertEquals(true, call(awaitTermination, pool, Duration.ofSeconds(10)));
+        returned.set(true);
+        finished(asker);
+        assertEquals(true, seen.get(), "isShutdown() said false after shutdown() returned");
+        // Spinning on isTerminated, not awaitTermination, so only the pool's own state orders the workers' exits.
+        long until = System.nanoTime() + 10_000_000_000L;
+        while (!(Boolean) call(isTerminated, pool) && System.nanoTime() < until) {
+            Thread.sleep(1);
+        }
+        assertEquals(true, call(isTerminated, pool), "the pool never terminated after shutdown");
 
         Object busy = type.getConstructor(int.class, int.class, rejection).newInstance(1, 4, abort);
         CountDownLatch running = new CountDownLatch(1);
@@ -97,7 +135,8 @@ class RaceCheckTest {
         assertTrue(running.await(5, TimeUnit.SECONDS));
         call(shutdownNow, busy); // the busy worker must see this when its task ends
         assertEquals(true, call(awaitTermination, busy, Duration.ofSeconds(10)));
-        assertNoRaces("WorkerPool: a flag the workers read without the pool's lock must be volatile");
+        assertNoRaces("WorkerPool and the BoundedQueue it uses: a field one thread writes and another reads needs the same "
+            + "lock around both, or a volatile, or another happens-before edge (a latch, a thread start)");
     }
 
     private static void assertNoRaces(String advice) {
@@ -105,14 +144,16 @@ class RaceCheckTest {
         assertTrue(found.isEmpty(), advice + ". Races found:\n  " + String.join("\n  ", found));
     }
 
-    /** Starts a thread the way {@code Thread.start} orders it, so it sees what this thread did. */
+    /**
+     * Starts a thread the way {@code Thread.start} orders it, so it sees what this thread did. What
+     * it throws is kept, and {@link #finished} fails with it.
+     */
     private static Thread fork(String name, ThrowingRunnable body) {
-        AtomicReference<Throwable> failure = new AtomicReference<>();
         Thread thread = new Thread(() -> {
             try {
                 body.run();
             } catch (Throwable e) {
-                failure.set(e);
+                FAILURES.add(e);
             }
         }, name);
         thread.setDaemon(true);

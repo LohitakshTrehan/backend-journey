@@ -43,6 +43,8 @@ class QueueTest {
         assertTrue(waited >= 90 && waited < 2_000, "poll waited " + waited + " ms for a 100 ms timeout");
         assertThrows(IllegalArgumentException.class, () -> new BoundedQueue<String>(0));
         assertThrows(NullPointerException.class, () -> queue.put(null));
+        assertThrows(NullPointerException.class, () -> queue.offer(null, Duration.ZERO));
+        assertThrows(NullPointerException.class, () -> queue.offer(null, Duration.ofMillis(10)));
         assertEquals(0, queue.size());
     }
 

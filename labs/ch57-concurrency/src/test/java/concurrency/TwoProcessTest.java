@@ -56,6 +56,9 @@ class TwoProcessTest {
                 assertNull(problem, problem);
             }
             assertEquals("produced " + COUNT, finish(child));
+            byte[] extra = ring.poll();
+            assertNull(extra, "the producer sent more than " + COUNT + " messages: the next one was "
+                + (extra == null ? "" : RingMain.check(extra, COUNT) == null ? "message " + COUNT : extra.length + " bytes"));
         }
     }
 
@@ -76,6 +79,7 @@ class TwoProcessTest {
                 }
             }
             assertEquals("consumed " + COUNT + " ok", finish(child));
+            assertEquals(0, ring.size(), "the consumer said it took all " + COUNT + " messages, but some are still in the ring");
         }
     }
 

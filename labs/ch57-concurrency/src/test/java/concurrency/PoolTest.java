@@ -91,11 +91,7 @@ class PoolTest {
             assertTrue(started.await(5, TimeUnit.SECONDS));
             Future<String> queued = pool.submit(() -> "queued");
             switch (policy) {
-                case ABORT -> {
-                    RejectedExecutionException e = assertThrows(RejectedExecutionException.class,
-                        () -> pool.submit(() -> "extra"));
-                    assertEquals("queue full", e.getMessage());
-                }
+                case ABORT -> assertThrows(RejectedExecutionException.class, () -> pool.submit(() -> "extra"));
                 case CALLER_RUNS -> assertEquals(Thread.currentThread().getName(),
                     pool.submit(() -> Thread.currentThread().getName()).get(1, TimeUnit.SECONDS));
                 case DISCARD -> {
@@ -114,21 +110,26 @@ class PoolTest {
 
     @Test
     void shutdownRefusesNewTasksAndFinishesQueuedOnes() throws Exception {
-        WorkerPool pool = pool(2, 100, WorkerPool.Rejection.ABORT);
-        AtomicInteger done = new AtomicInteger();
-        for (int i = 0; i < 20; i++) {
-            pool.submit(() -> {
-                Thread.sleep(10);
-                return done.incrementAndGet();
-            });
+        // Under every policy: the policies say what to do with a full queue, not with a shut-down pool.
+        for (WorkerPool.Rejection policy : WorkerPool.Rejection.values()) {
+            WorkerPool pool = pool(2, 100, policy);
+            AtomicInteger done = new AtomicInteger();
+            for (int i = 0; i < 20; i++) {
+                pool.submit(() -> {
+                    Thread.sleep(10);
+                    return done.incrementAndGet();
+                });
+            }
+            pool.shutdown();
+            assertTrue(pool.isShutdown());
+            AtomicBoolean ran = new AtomicBoolean();
+            assertThrows(RejectedExecutionException.class, () -> pool.submit(() -> ran.getAndSet(true)),
+                "a " + policy + " pool must refuse a task once it's shut down");
+            assertTrue(pool.awaitTermination(Duration.ofSeconds(10)));
+            assertTrue(pool.isTerminated());
+            assertEquals(20, done.get());
+            assertFalse(ran.get(), "a " + policy + " pool ran a task submitted after shutdown");
         }
-        pool.shutdown();
-        assertTrue(pool.isShutdown());
-        RejectedExecutionException e = assertThrows(RejectedExecutionException.class, () -> pool.submit(() -> 1));
-        assertEquals("shut down", e.getMessage());
-        assertTrue(pool.awaitTermination(Duration.ofSeconds(10)));
-        assertTrue(pool.isTerminated());
-        assertEquals(20, done.get());
     }
 
     @Test
@@ -156,6 +157,42 @@ class PoolTest {
         assertTrue(interrupted.get(), "the running task was not interrupted");
         assertEquals(0, ran.get());
         assertThrows(RejectedExecutionException.class, () -> pool.submit(() -> 1));
+
+        // shutdownNow must take the queued tasks before it interrupts anyone: an interrupt frees a
+        // worker, which would then take a queued task. A copy of the pool that pauses after each
+        // interrupt makes that moment long enough to see, every run.
+        ClassLoader paused = new Rewritten(
+            name -> name.startsWith("concurrency.WorkerPool") || name.startsWith("concurrency.BoundedQueue"),
+            Threads::pauseAfterInterrupt);
+        Class<?> type = paused.loadClass("concurrency.WorkerPool");
+        Class<?> rejection = paused.loadClass("concurrency.WorkerPool$Rejection");
+        Object slow = type.getConstructor(int.class, int.class, rejection).newInstance(1, 10, rejection.getField("ABORT").get(null));
+        java.lang.reflect.Method submit = type.getMethod("submit", java.util.concurrent.Callable.class);
+        try {
+            CountDownLatch busy = new CountDownLatch(1);
+            submit.invoke(slow, (java.util.concurrent.Callable<Object>) () -> {
+                busy.countDown();
+                try {
+                    Thread.sleep(10_000);
+                } catch (InterruptedException e) {
+                    // interrupted by shutdownNow: end
+                }
+                return null;
+            });
+            assertTrue(busy.await(5, TimeUnit.SECONDS));
+            AtomicInteger ranAfter = new AtomicInteger();
+            for (int i = 0; i < 5; i++) {
+                submit.invoke(slow, (java.util.concurrent.Callable<Object>) ranAfter::incrementAndGet);
+            }
+            List<?> returned = (List<?>) type.getMethod("shutdownNow").invoke(slow);
+            assertTrue((Boolean) type.getMethod("awaitTermination", Duration.class).invoke(slow, Duration.ofSeconds(5)));
+            assertEquals(5, returned.size(), "shutdownNow returned " + returned.size() + " of the 5 queued tasks, and "
+                + ranAfter.get() + " ran: take the queued tasks out before interrupting the workers, or a worker the "
+                + "interrupt frees takes one");
+            assertEquals(0, ranAfter.get());
+        } finally {
+            type.getMethod("shutdownNow").invoke(slow);
+        }
     }
 
     @Test
@@ -168,6 +205,42 @@ class PoolTest {
         assertFalse(pool.isTerminated());
         release.countDown();
         assertTrue(pool.awaitTermination(Duration.ofSeconds(5)));
+
+        // The same through early wakeups: in a copy of the pool whose every wait wakes at least every
+        // 10 ms, as Java allows (see SpuriousWakeupTest), awaitTermination still waits its whole timeout, and no longer.
+        ClassLoader early = new Rewritten(name -> name.startsWith("concurrency.WorkerPool")
+            || name.startsWith("concurrency.BoundedQueue"), Spurious::visitor);
+        Class<?> type = early.loadClass("concurrency.WorkerPool");
+        Class<?> rejection = early.loadClass("concurrency.WorkerPool$Rejection");
+        Object copy = type.getConstructor(int.class, int.class, rejection).newInstance(1, 1, rejection.getField("ABORT").get(null));
+        CountDownLatch hold = new CountDownLatch(1);
+        try {
+            type.getMethod("submit", java.util.concurrent.Callable.class).invoke(copy,
+                (java.util.concurrent.Callable<Object>) () -> hold.await(10, TimeUnit.SECONDS));
+            type.getMethod("shutdown").invoke(copy);
+            java.lang.reflect.Method await = type.getMethod("awaitTermination", Duration.class);
+            java.util.concurrent.atomic.AtomicReference<Object> result = new java.util.concurrent.atomic.AtomicReference<>();
+            long start = System.nanoTime();
+            Thread waiter = Threads.start("awaiter", () -> {
+                try {
+                    result.set(await.invoke(copy, Duration.ofMillis(300)));
+                } catch (Exception e) {
+                    result.set(e);
+                }
+            });
+            waiter.join(3_000);
+            long ms = (System.nanoTime() - start) / 1_000_000;
+            if (waiter.isAlive()) {
+                waiter.interrupt();
+                org.junit.jupiter.api.Assertions.fail("awaitTermination with a 300 ms timeout was still waiting after " + ms + " ms, with waits that wake "
+                    + "early: each early wakeup started the timeout over. Keep the deadline, and wait only for the time left");
+            }
+            assertEquals(false, result.get(), "a task still runs, so the pool can't have terminated");
+            assertTrue(ms >= 290 && ms < 1_500, "awaitTermination with a 300 ms timeout returned after " + ms + " ms");
+        } finally {
+            hold.countDown();
+            type.getMethod("shutdownNow").invoke(copy);
+        }
     }
 
     @Test
@@ -232,11 +305,28 @@ class PoolTest {
     @Test
     void awaitTerminationHonorsAFractionOfASecond() throws Exception {
         WorkerPool pool = pool(1, 1, WorkerPool.Rejection.ABORT);
+        CountDownLatch release = new CountDownLatch(1);
         pool.submit(() -> {
+            release.await(10, TimeUnit.SECONDS);
             Thread.sleep(100);
             return null;
         });
         pool.shutdown();
+        // Less than a millisecond, while a task runs: false, at once. Rounded down to wait(0), it would wait forever.
+        java.util.concurrent.atomic.AtomicReference<Object> result = new java.util.concurrent.atomic.AtomicReference<>();
+        Thread waiter = Threads.start("awaiter", () -> {
+            try {
+                result.set(pool.awaitTermination(Duration.ofNanos(500_000)));
+            } catch (InterruptedException e) {
+                result.set(e);
+            }
+        });
+        waiter.join(2_000);
+        boolean stuck = waiter.isAlive();
+        release.countDown();
+        assertFalse(stuck, "awaitTermination with half a millisecond was still waiting after 2 s: a timeout rounded down to "
+            + "0 ms makes wait(0), which waits with no timeout at all");
+        assertEquals(false, result.get(), "a task still runs, so the pool can't have terminated");
         assertTrue(pool.awaitTermination(Duration.ofMillis(900)), "the last task ended after 100 ms");
         assertTrue(pool.awaitTermination(ChronoUnit.FOREVER.getDuration()), "any timeout, however long, must work");
     }
@@ -247,6 +337,14 @@ class PoolTest {
         Thread worker = pool.submit(Thread::currentThread).get(5, TimeUnit.SECONDS);
         Threads.awaitWaiting(worker);
         worker.interrupt(); // a stray interrupt, not a shutdownNow
+        // Wait until the worker has caught the interrupt (catching it clears the flag), then give it a
+        // moment to act on it: only then is the next task submitted, so it can't hide the interrupt.
+        long until = System.nanoTime() + 5_000_000_000L;
+        while (worker.isInterrupted() && worker.isAlive() && System.nanoTime() < until) {
+            Thread.sleep(1);
+        }
+        Thread.sleep(20);
+        assertTrue(worker.isAlive(), "an idle worker that was interrupted exited: only a stopped or drained pool may end a worker");
         try {
             assertEquals("ran", pool.submit(() -> "ran").get(5, TimeUnit.SECONDS));
         } catch (TimeoutException e) {

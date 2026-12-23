@@ -24,7 +24,15 @@ public final class Trace {
     private Trace() {
     }
 
+    /** Far more accesses than one offer or poll makes: a call that passes it is waiting in a loop. */
+    static final int LIMIT = 10_000;
+
     private static void add(char kind, String mode, int offset, int length) {
+        if (EVENTS.size() >= LIMIT) {
+            throw new AssertionError("one call made more than " + LIMIT + " accesses, so it is waiting in a loop: offer "
+                + "and poll never wait, they return false or null at once. The last accesses: "
+                + EVENTS.subList(EVENTS.size() - 8, EVENTS.size()));
+        }
         EVENTS.add(new Event(kind, mode, offset, length));
     }
 

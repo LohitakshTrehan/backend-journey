@@ -188,8 +188,9 @@ Java's answer is the **Java memory model**, section 17.4 of the Java Language Sp
 
 - **Program order:** each action in a thread happens-before the thread's later actions.
 - **Locks:** unlocking a monitor or a `Lock` happens-before every later lock of the same one.
-- **`volatile`:** a write to a volatile field happens-before every read that sees the value.
+- **`volatile`:** a write to a volatile field happens-before every later read of it (all volatile accesses fall in one order), so every read that sees the value.
 - **Threads:** `Thread.start()` happens-before the started thread's first action, and a thread's last action happens-before another thread's return from `join()`.
+- **Interrupts:** interrupting a thread happens-before any point where a thread learns it was interrupted (an `InterruptedException`, `isInterrupted`, `interrupted`).
 - **The JDK's concurrent classes**, which say so in their documentation. `ExecutorService`'s says that submitting a task happens-before the task runs, which happens-before `Future.get()` returns.
 
 Happens-before is transitive, which is what makes it useful. A producer writes a message with plain writes, then writes a volatile flag. A consumer reads the flag and sees it set, then reads the message. Program order, then the volatile write and read, then program order again: the message writes happen-before the message reads.
@@ -281,7 +282,7 @@ A barrier bug is the hardest kind to catch: the tests pass on your machine, and 
 | --- | --- | --- | --- |
 | Two threads, then two processes | A million messages between two threads, then 200,000 each way between two processes, each one checked | 0 of 6 on x86 | Seconds |
 | jcstress (`StressTest`) | The JDK team's harness: runs two tiny actors millions of times and counts each outcome | 0 of 6 on x86; 2 of 6 on GitHub's ARM runner, in quick mode | About 35 s in quick mode |
-| The barrier check (`BarrierCheckTest`) | Records every access `offer` and `poll` make, through a rewritten copy of the compiled class, and checks each acquire's and release's index and place | All 19, on any machine | Milliseconds |
+| The barrier check (`BarrierCheckTest`) | Records every access `offer` and `poll` make, through a rewritten copy of the compiled class, and checks each acquire's and release's index and place, and that neither index is written before its slot is done | All 19, on any machine | Milliseconds |
 | herd7 litmus tests | Checks the protocol, as four ARM instructions, against ARM's formal memory model | Proves plain accesses wrong and release and acquire right | Seconds, outside Maven |
 | Real ARM | Your Mac, or GitHub's ARM runner through `tools/arm-test.sh` | The truth, but only when a reordering happens | Minutes per run |
 
@@ -390,13 +391,14 @@ Write `BoundedQueue`: fields for the items, a lock and two conditions, then `put
 /**
  * A first-in, first-out queue with a fixed capacity, safe for any number of threads: the
  * producer-consumer queue. {@code put} waits while the queue is full and {@code take} while it's
- * empty; {@code offer} and {@code poll} wait at most a timeout. Elements can't be null. A thread
- * interrupted while it waits gets an {@link InterruptedException}, and the queue is left as it was.
+ * empty; {@code offer} and {@code poll} wait at most a timeout, and give up only if the queue stayed
+ * full or empty all that time. Elements can't be null. A thread interrupted while it waits gets an
+ * {@link InterruptedException}, and the queue is left as it was.
  */
 public final class BoundedQueue<T> {
 ```
 
-Keep the items in an array used as a circle, with the index of the oldest item and a count. Signal `notEmpty` after you add an item and `notFull` after you remove one. For the timed methods, turn the timeout into nanoseconds with `TimeUnit.NANOSECONDS.convert(timeout)`, which stops at the largest long where `toNanos()` throws. Keep what `awaitNanos` returns, and return `false` or `null` when it runs out. Set a slot to null when you take its item, so the queue doesn't keep it alive. Read `count` under the lock in `size` too: a read without it can stay stale forever, as week 2 explains. `SpuriousWakeupTest` makes every wait wake early, at least every 10 ms, as Java allows, so a wait in an `if`, or a timed wait that starts its timeout over, fails every run. Now 13 of 41 pass: the nine queue tests, including 6 producers and 6 consumers moving 120,000 items through a queue of 4, the two early-wakeup tests, the queue's race check, and the deadlock demonstration.
+Keep the items in an array used as a circle, with the index of the oldest item and a count. Signal `notEmpty` after you add an item and `notFull` after you remove one. For the timed methods, turn the timeout into nanoseconds with `TimeUnit.NANOSECONDS.convert(timeout)`, which stops at the largest long where `toNanos()` throws. Keep what `awaitNanos` returns. Each time you wake, check the queue first, and return `false` or `null` only if it's still full or empty and no time is left: a waiter woken just as its time runs out may find the room or the item it waited for. Set a slot to null when you take its item, so the queue doesn't keep it alive. Read `count` under the lock in `size` too: a read without it can stay stale forever, as week 2 explains. `SpuriousWakeupTest` makes every wait wake early, at least every 10 ms, as Java allows, so a wait in an `if`, or a timed wait that starts its timeout over, fails every run. It also makes a woken waiter resume only at its deadline, so a timed wait that gives up without looking at the queue fails too. Now 13 of 41 pass: the nine queue tests, including 6 producers and 6 consumers moving 120,000 items through a queue of 4, the two early-wakeup tests, the queue's race check, and the deadlock demonstration.
 
 ### Step 2: the thread pool
 
@@ -411,10 +413,10 @@ Write `WorkerPool`, using your queue:
  *       kill its worker: the exception is in the future.</li>
  *   <li>When the queue is full, the policy decides: {@code ABORT} throws
  *       {@link RejectedExecutionException}, {@code CALLER_RUNS} runs the task in the submitting
- *       thread, {@code DISCARD} drops it and returns a cancelled future.</li>
- *   <li>{@code shutdown} refuses new tasks with {@link RejectedExecutionException} and lets the
- *       queued ones finish; {@code shutdownNow} also interrupts the running tasks and returns the
- *       queued ones that never started.</li>
+ *       thread, {@code DISCARD} drops it and returns a canceled future.</li>
+ *   <li>{@code shutdown} refuses new tasks with {@link RejectedExecutionException}, whatever the
+ *       policy, and lets the queued ones finish; {@code shutdownNow} also returns every queued
+ *       task, none of which will start, and interrupts the running ones.</li>
  * </ul>
  * Workers are named {@code worker-1}, {@code worker-2} and so on.
  */
@@ -424,7 +426,7 @@ public final class WorkerPool {
     public enum Rejection { ABORT, CALLER_RUNS, DISCARD }
 ```
 
-Name the workers `worker-1` and so on. In `submit`, check the shutdown flag and add the task in one critical section, with the same lock `shutdown` takes; apply the rejection policy outside it, so a caller that runs a task doesn't hold the pool's lock. Have each worker `poll` the queue with a 20 ms timeout, so an idle worker notices a shutdown. A worker exits when the pool is stopped, or when a poll finds nothing and the pool is shut down with its queue empty; a stray interrupt doesn't end it. `isTerminated` is true only once every worker has exited, and if `submit` catches an `InterruptedException`, it sets the flag again. A flag the workers read outside the pool's lock must be `volatile`, or `RaceCheckTest` fails; week 2 explains how it knows. 26 of 41 pass.
+Name the workers `worker-1` and so on. In `submit`, check the shutdown flag and add the task in one critical section, with the same lock `shutdown` takes; apply the rejection policy outside it, so a caller that runs a task doesn't hold the pool's lock. Once the pool is shut down, `submit` refuses every task, whatever the policy. In `shutdownNow`, take the queued tasks out before you interrupt the workers: an interrupt frees a worker, which would otherwise start one of them. Have each worker `poll` the queue with a 20 ms timeout, so an idle worker notices a shutdown. A worker exits when the pool is stopped, or when a poll finds nothing and the pool is shut down with its queue empty; a stray interrupt doesn't end it. `isTerminated` is true only once every worker has exited, and if `submit` catches an `InterruptedException`, it sets the flag again. A field one thread writes and another reads without the pool's lock, such as a flag, must be `volatile`, or `RaceCheckTest` fails; week 2 explains how it knows. 26 of 41 pass.
 
 ### Step 3: a transfer that can't deadlock
 
@@ -454,7 +456,7 @@ First run `mvn -q compile exec:java -Dexec.args=hoist`, the stop-flag loop from 
 - `offer`: refuse a message longer than `maxMessage()`. Read your own tail plainly and the consumer's head with `getAcquire`. If the ring is full, return false. Otherwise write the length and the bytes into the slot, then publish `tail + 1` with `setRelease`.
 - `poll`: read your own head plainly and the producer's tail with `getAcquire`. If they're equal, return null. Otherwise read the length and the bytes, then publish `head + 1` with `setRelease`.
 
-All 41 pass. `TwoProcessTest` starts a second JVM from the test's own classpath, sends 200,000 messages each way through a file in a temporary folder, and checks every byte.
+All 41 pass. `TwoProcessTest` starts a second JVM from the test's own classpath, sends 200,000 messages each way through a file in a temporary folder, and checks every byte, and that no message is left over.
 
 ### Step 6: prove the ordering
 
@@ -517,7 +519,7 @@ Volatile adds a total order of all volatile accesses, which keeps a store follow
 
 <details><summary>Answer</summary>
 
-Little that the barrier check would miss, because it doesn't depend on the processor: it saw each acquire and release on the paths its offers and polls took, on the right index and in the right place. What it can't see is an access it doesn't record, such as one through `Unsafe`, or a path those few calls didn't take. On x86, which keeps stores in order and loads in order, such a mistake usually behaves as if it were right; only the JIT's own reordering, which jcstress looks for, could show it there. On ARM the consumer could read a new tail before the message's bytes, or the producer could overwrite a slot still being read. Find it by reading your code against the protocol the litmus tests state, then by running jcstress and the suite on the Mac. Even real ARM may not show a rare reordering: GitHub's runner caught 2 of 6 barrier mutants, and a missing acquire in `offer` can't fail on ARM at all, because of the control dependency.
+Little that the barrier check would miss, because it doesn't depend on the processor: it saw each acquire and release on the paths its offers and polls took, on the right index and in the right place, with neither index written before the slot was done. What it can't see is an access it doesn't record, such as one through `Unsafe`, or a path those few calls didn't take. On x86, which keeps stores in order and loads in order, such a mistake usually behaves as if it were right; only the JIT's own reordering, which jcstress looks for, could show it there. On ARM the consumer could read a new tail before the message's bytes, or the producer could overwrite a slot still being read. Find it by reading your code against the protocol the litmus tests state, then by running jcstress and the suite on the Mac. Even real ARM may not show a rare reordering: GitHub's runner caught 2 of 6 barrier mutants, and a missing acquire in `offer` can't fail on ARM at all, because of the control dependency.
 
 </details>
 

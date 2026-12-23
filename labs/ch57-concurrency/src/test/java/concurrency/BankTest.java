@@ -24,13 +24,14 @@ class BankTest {
     @Test
     void naiveTransfersInOppositeDirectionsDeadlock() throws InterruptedException {
         Bank bank = new Bank(2, 1_000_000_000L);
+        AtomicBoolean stop = new AtomicBoolean();
         Threads.start("a-to-b", () -> {
-            while (true) {
+            while (!stop.get()) {
                 bank.transferNaive(0, 1, 1);
             }
         });
         Threads.start("b-to-a", () -> {
-            while (true) {
+            while (!stop.get()) {
                 bank.transferNaive(1, 0, 1);
             }
         });
@@ -43,7 +44,9 @@ class BankTest {
                 .filter(line -> line.startsWith("a-to-b ") || line.startsWith("b-to-a "))
                 .toList();
         }
-        // The two threads stay stuck: daemon threads, so the test run can still end.
+        // Deadlocked, the two threads stay stuck: daemon threads, so the test run can still end. If
+        // they never deadlocked, the flag stops them, so they don't spin for the rest of the run.
+        stop.set(true);
         assertEquals(2, deadlocked.size(), "expected a deadlock within 10 s, found " + deadlocked);
     }
 
@@ -70,7 +73,7 @@ class BankTest {
         for (Thread thread : threads) {
             thread.join(30_000);
             if (thread.isAlive()) {
-                fail("transfers still running after 30 s; deadlocked threads: " + Threads.deadlocks());
+                fail("transfers still running after 30 s; deadlocked threads: " + deadlocksOf("transfers-"));
             }
         }
         assertTrue(errors.isEmpty(), "a transfer thread failed: " + errors.peek());
@@ -93,6 +96,14 @@ class BankTest {
         assertEquals(100, bank.balance(2));
         assertThrows(IllegalArgumentException.class, () -> bank.transfer(1, 2, 0));
         assertThrows(IllegalArgumentException.class, () -> bank.transfer(1, 2, -5));
+        assertThrows(IllegalArgumentException.class, () -> bank.transfer(2, 2, -5), "a transfer to the same account needs a positive amount too");
+        assertThrows(IllegalArgumentException.class, () -> bank.transfer(2, 2, 0));
+        // From a higher id to a lower one, where the locks are taken in the other order.
+        assertTrue(bank.transfer(1, 0, 50));
+        assertEquals(50, bank.balance(0), "the money must go to the destination, whichever account is locked first");
+        assertEquals(150, bank.balance(1));
+        assertFalse(bank.transfer(2, 0, 101));
+        assertEquals(50, bank.balance(0));
         assertEquals(300, bank.total());
     }
 
@@ -105,7 +116,7 @@ class BankTest {
         List<Thread> threads = new ArrayList<>();
         for (int t = 0; t < 4; t++) {
             SplittableRandom random = new SplittableRandom(570 + t);
-            threads.add(Threads.start("transfers-" + t, () -> {
+            threads.add(Threads.start("mover-" + t, () -> {
                 try {
                     for (int i = 0; i < 200_000; i++) {
                         bank.transfer(random.nextInt(accounts), random.nextInt(accounts), 1 + random.nextInt(50));
@@ -127,13 +138,13 @@ class BankTest {
         for (Thread thread : threads) {
             thread.join(30_000);
             if (thread.isAlive()) {
-                fail("transfers still running after 30 s; deadlocked threads: " + Threads.deadlocks());
+                fail("transfers still running after 30 s; deadlocked threads: " + deadlocksOf("mover-"));
             }
         }
         done.set(true);
         checker.join(5_000);
         if (checker.isAlive()) {
-            fail("total() still running; deadlocked threads: " + Threads.deadlocks());
+            fail("total() still running; deadlocked threads: " + deadlocksOf("mover-", "total"));
         }
         assertTrue(problems.isEmpty(), problems.toString());
     }
@@ -173,6 +184,18 @@ class BankTest {
         assertTrue(errors.isEmpty(), "a transfer thread failed: " + errors.peek());
         assertTrue(lowest.get() >= 0, "account 0 went to " + lowest.get());
         assertEquals((threads + 1) * 100L, bank.total());
+        for (int i = 0; i <= threads; i++) {
+            assertEquals(100, bank.balance(i), "every withdrawal from account 0 was paid back, so account " + i
+                + " ends where it began: did a transfer to a lower id move the money the wrong way?");
+        }
+    }
+
+    /**
+     * The deadlocked threads whose names start with one of these, so one test's message leaves out
+     * threads another test left stuck, such as the naive demo's, which stay stuck on purpose.
+     */
+    private static List<String> deadlocksOf(String... prefixes) {
+        return Threads.deadlocks().stream().filter(line -> java.util.Arrays.stream(prefixes).anyMatch(line::startsWith)).toList();
     }
 
     @Test
