@@ -3,10 +3,12 @@ package concurrency;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
+import java.lang.ref.WeakReference;
 import java.time.Duration;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -230,5 +232,44 @@ class QueueTest {
         Duration forever = ChronoUnit.FOREVER.getDuration();
         assertTrue(queue.offer("a", forever), "a timeout too long for a long of nanoseconds must still work");
         assertEquals("a", queue.poll(forever));
+    }
+
+    @Test
+    void aTakenItemIsNotKeptAlive() throws InterruptedException {
+        BoundedQueue<Object> queue = new BoundedQueue<>(2);
+        WeakReference<Object> taken = handOut(queue, true);
+        WeakReference<Object> polled = handOut(queue, false);
+        for (int i = 0; i < 50 && (taken.get() != null || polled.get() != null); i++) {
+            System.gc();
+            Thread.sleep(20);
+        }
+        assertNull(taken.get(), "the queue still holds an item take() handed out: clear its slot");
+        assertNull(polled.get(), "the queue still holds an item poll() handed out: clear its slot");
+    }
+
+    /** Puts an object only the queue refers to, takes or polls it back, and keeps a weak reference to it. */
+    private static WeakReference<Object> handOut(BoundedQueue<Object> queue, boolean take) throws InterruptedException {
+        Object item = new byte[1 << 20];
+        queue.put(item);
+        assertSame(item, take ? queue.take() : queue.poll(Duration.ZERO));
+        return new WeakReference<>(item);
+    }
+
+    @Test
+    void sizeSeesAnotherThreadsPut() throws InterruptedException {
+        BoundedQueue<String> queue = new BoundedQueue<>(1);
+        AtomicReference<String> outcome = new AtomicReference<>();
+        Thread watcher = Threads.start("watcher", () -> {
+            long deadline = System.nanoTime() + 3_000_000_000L;
+            while (queue.size() == 0 && System.nanoTime() < deadline) {
+                // Spin. The JIT compiles this loop, and may keep a copy of a count read without the lock.
+            }
+            outcome.set(System.nanoTime() < deadline ? "saw it" : "never saw it");
+        });
+        Thread.sleep(300);
+        queue.put("x");
+        watcher.join(5_000);
+        assertEquals("saw it", outcome.get(),
+            "size() never saw an item another thread put: read the count under the lock, which makes the JIT read it again");
     }
 }

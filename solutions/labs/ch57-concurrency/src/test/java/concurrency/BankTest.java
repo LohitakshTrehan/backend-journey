@@ -12,6 +12,7 @@ import java.util.SplittableRandom;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -172,5 +173,23 @@ class BankTest {
         assertTrue(errors.isEmpty(), "a transfer thread failed: " + errors.peek());
         assertTrue(lowest.get() >= 0, "account 0 went to " + lowest.get());
         assertEquals((threads + 1) * 100L, bank.total());
+    }
+
+    @Test
+    void balanceSeesAnotherThreadsTransfer() throws InterruptedException {
+        Bank bank = new Bank(2, 100);
+        AtomicReference<String> outcome = new AtomicReference<>();
+        Thread watcher = Threads.start("watcher", () -> {
+            long deadline = System.nanoTime() + 3_000_000_000L;
+            while (bank.balance(1) == 100 && System.nanoTime() < deadline) {
+                // Spin. The JIT compiles this loop, and may keep a copy of a balance read without the lock.
+            }
+            outcome.set(System.nanoTime() < deadline ? "saw it" : "never saw it");
+        });
+        Thread.sleep(300);
+        assertTrue(bank.transfer(0, 1, 10));
+        watcher.join(5_000);
+        assertEquals("saw it", outcome.get(),
+            "balance() never saw another thread's transfer: read it under the account's lock");
     }
 }
