@@ -75,7 +75,7 @@ public final class ElevatorSystem {
         for (Car car : cars) {
             if (car.has(call)) return car.number();
         }
-        Car chosen = dispatcher.choose(cars, call);
+        Car chosen = dispatcher.choose(available(), call);
         chosen.assign(call);
         return chosen.number();
     }
@@ -85,6 +85,11 @@ public final class ElevatorSystem {
         // learner: Step 1
         checkCar(car);
         checkFloor(floor);
+        // learner: hidden (Step 2)
+        if (!cars.get(car).inService()) {
+            throw new IllegalStateException("car " + car + " is out of service: its buttons are locked");
+        }
+        // learner: end
         cars.get(car).press(floor);
     }
 
@@ -99,7 +104,43 @@ public final class ElevatorSystem {
         // learner: Step 1
         return cars.stream().map(Car::status).toList();
     }
+    // learner: hidden (Step 2)
+
+    /**
+     * Takes {@code car} out of service. Its hall calls go at once to the cars still in service, one
+     * at a time in the order they were made, by the usual cost rule. It keeps its car calls (people
+     * are inside) and serves them, then waits with its doors closed. Meanwhile it takes no hall
+     * calls, and pressing its buttons throws {@link IllegalStateException}. Taking out the last car
+     * in service throws IllegalStateException; a car already out of service is left as it is.
+     */
+    public void takeOutOfService(int car) {
+        checkCar(car);
+        Car leaving = cars.get(car);
+        if (!leaving.inService()) return;
+        if (available().size() == 1) throw new IllegalStateException("car " + car + " is the last one in service");
+        leaving.leaveService();
+        for (HallCall call : leaving.releaseHallCalls()) {
+            dispatcher.choose(available(), call).assign(call);
+        }
+    }
+
+    /** Puts {@code car} back in service: it takes hall calls and car calls again. */
+    public void returnToService(int car) {
+        checkCar(car);
+        cars.get(car).returnToService();
+    }
+
+    /** Whether {@code car} is in service. */
+    public boolean inService(int car) {
+        checkCar(car);
+        return cars.get(car).inService();
+    }
+    // learner: end
     // learner: begin (Step 1) add your own methods and classes as you need them.
+
+    private List<Car> available() {
+        return cars.stream().filter(Car::inService).toList();
+    }
 
     private void checkFloor(int floor) {
         if (floor < 0 || floor >= floors) {

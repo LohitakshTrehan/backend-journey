@@ -2,6 +2,7 @@
 package elevator;
 
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.OptionalInt;
 import java.util.Set;
 import java.util.TreeSet;
@@ -17,6 +18,7 @@ final class Car {
     private boolean doorsOpen;
     private final TreeSet<Integer> carCalls = new TreeSet<>();
     private final Set<HallCall> hallCalls = new LinkedHashSet<>(); // in the order they were given
+    private boolean inService = true;
 
     Car(int number) {
         this.number = number;
@@ -48,6 +50,25 @@ final class Car {
 
     void press(int target) {
         carCalls.add(target);
+    }
+
+    boolean inService() {
+        return inService;
+    }
+
+    void leaveService() {
+        inService = false;
+    }
+
+    void returnToService() {
+        inService = true;
+    }
+
+    /** Hands back its hall calls, in the order they were given, and forgets them. */
+    List<HallCall> releaseHallCalls() {
+        List<HallCall> released = List.copyOf(hallCalls);
+        hallCalls.clear();
+        return released;
     }
 
     void step() {
