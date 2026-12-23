@@ -116,6 +116,7 @@ class VendingFollowUpTest {
         machine.stock("A1", "Chips", 65, 1);
         machine.select("A1");
         assertThrows(IllegalStateException.class, () -> machine.tap("card-1"));
+        assertThrows(IllegalArgumentException.class, () -> machine.tap(null), "the card is checked first");
         assertEquals(State.SELECTED, machine.state());
         assertThrows(IllegalArgumentException.class, () -> new VendingMachine(null));
         VendingMachine withReader = stocked(new FakeReader());

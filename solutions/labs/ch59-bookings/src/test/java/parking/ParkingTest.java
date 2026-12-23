@@ -183,7 +183,7 @@ class ParkingTest {
             for (int i = 0; i < 80; i++) {
                 String where = "seed " + seed + " " + levels + " step " + i + ": ";
                 if (parked.isEmpty() || random.nextInt(3) > 0) {
-                    VehicleType type = VehicleType.values()[random.nextInt(3)];
+                    VehicleType type = List.of(VehicleType.MOTORCYCLE, VehicleType.CAR, VehicleType.TRUCK).get(random.nextInt(3));
                     String plate = "P" + random.nextInt(12);
                     int[] expected = expectedSpot(levels, parked, type);
                     if (parked.values().stream().anyMatch(t -> t.plate().equals(plate)) || expected == null) {
@@ -202,9 +202,11 @@ class ParkingTest {
                     parked.remove(id);
                 }
                 for (SpotSize size : List.of(SpotSize.MOTORCYCLE, SpotSize.COMPACT, SpotSize.LARGE)) {
-                    long total = String.join("", levels).chars().filter(c -> c == "MCL".charAt(size.ordinal())).count();
+                    // Each size's letter by name, not by its place in the enum, which a later change may reorder.
+                    char letter = size == SpotSize.MOTORCYCLE ? 'M' : size == SpotSize.COMPACT ? 'C' : 'L';
+                    long total = String.join("", levels).chars().filter(c -> c == letter).count();
                     long used = parked.values().stream()
-                            .filter(t -> levels.get(t.level()).charAt(t.spot()) == "MCL".charAt(size.ordinal())).count();
+                            .filter(t -> levels.get(t.level()).charAt(t.spot()) == letter).count();
                     assertEquals(total - used, lot.freeSpots(size), where + "free " + size);
                 }
             }

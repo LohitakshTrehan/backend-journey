@@ -38,7 +38,7 @@ class ElevatorFollowUpTest {
     }
 
     @Test
-    void itsWaitingHallCallsGoToTheOtherCarsOneAtATimeInTheOrderTheyWereMade() {
+    void itsWaitingHallCallsGoToTheOtherCarsOneAtATimeInTheOrderItWasGivenThem() {
         ElevatorSystem building = new ElevatorSystem(10, 3);
         building.pressButton(0, 7);
         runUntilIdle(building);
@@ -55,6 +55,19 @@ class ElevatorFollowUpTest {
         assertEquals(List.of(), stops.get(0));
         assertEquals(List.of(3, 9), floors(stops.get(1)));
         assertEquals(List.of(5), floors(stops.get(2)));
+
+        ElevatorSystem other = new ElevatorSystem(10, 3);
+        other.pressButton(0, 7);
+        runUntilIdle(other);
+        other.pressButton(1, 3);
+        steps(other, 2);
+        assertEquals(0, other.requestElevator(5, DOWN), "the same calls, given the other way round");
+        assertEquals(0, other.requestElevator(9, DOWN));
+        other.takeOutOfService(0);
+        List<List<CarStatus>> moved = runUntilIdle(other);
+        assertEquals(List.of(), moved.get(0));
+        assertEquals(List.of(3, 9, 5), floors(moved.get(1)), "5 first: car 1 costs 3; then 9: car 1 7, car 2 9");
+        assertEquals(List.of(), moved.get(2));
     }
 
     @Test
@@ -65,8 +78,7 @@ class ElevatorFollowUpTest {
         assertEquals(0, building.requestElevator(8, DOWN));
         steps(building, 2);
         building.takeOutOfService(0);
-        assertEquals(1, building.requestElevator(8, DOWN), "the hall call moved to car 1");
-        List<List<CarStatus>> stops = runUntilIdle(building);
+        List<List<CarStatus>> stops = runUntilIdle(building); // nobody presses 8 DOWN again: it moved on its own
         assertEquals(List.of(4, 6), floors(stops.get(0)), "car 0 serves its car calls, not the hall call");
         assertEquals(List.of(at(8, DOWN, true)), stops.get(1));
         steps(building, 5);
@@ -111,12 +123,13 @@ class ElevatorFollowUpTest {
 
     @Test
     void randomTrafficWithCarsGoingInAndOutOfServiceIsServed() {
-        for (long seed = 1; seed <= 40; seed++) {
+        for (long seed = 1; seed <= 200; seed++) {
             Random random = new Random(seed);
             int floorCount = 3 + random.nextInt(13), carCount = 2 + random.nextInt(3);
             ElevatorSystem building = new ElevatorSystem(floorCount, carCount);
             ElevatorTest.Tracker tracker = new ElevatorTest.Tracker(floorCount, carCount, building.positions(), seed);
             boolean[] out = new boolean[carCount];
+            // Nobody presses a moved call again: the tracker moves it where the spec says, and checks it's served there.
             for (int t = 0; t < 300 + 20 * floorCount; t++) {
                 boolean calm = t >= 300;
                 int roll = random.nextInt(12);
@@ -141,14 +154,15 @@ class ElevatorFollowUpTest {
                     if (out[car]) {
                         building.returnToService(car);
                         out[car] = false;
+                        tracker.out.remove(car);
                     } else if (countIn(out) > 1) {
                         List<List<Object>> calls = new ArrayList<>(tracker.hallCalls.get(car));
                         building.takeOutOfService(car);
                         out[car] = true;
+                        tracker.out.add(car);
                         tracker.hallCalls.get(car).clear();
-                        for (List<Object> call : calls) {
-                            int to = building.requestElevator((int) call.get(0), (Direction) call.get(1));
-                            assertFalse(out[to], "seed " + seed + ": a call moved to car " + to + ", out of service");
+                        for (List<Object> call : calls) { // in the order the car was given them
+                            int to = tracker.choose((int) call.get(0), (Direction) call.get(1));
                             tracker.hallCall((int) call.get(0), (Direction) call.get(1), to);
                         }
                     }

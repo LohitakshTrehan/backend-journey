@@ -20,9 +20,18 @@ final class Ledger {
     void record(String payer, long cents, List<Share> shares) {
         known(payer);
         for (Share s : shares) known(s.user());
-        balances.merge(payer, cents, Long::sum);
+        Map<String, Long> next = new HashMap<>();
+        try {
+            next.put(payer, Math.addExact(balances.get(payer), cents));
+            for (Share s : shares) {
+                next.put(s.user(), Math.subtractExact(next.getOrDefault(s.user(), balances.get(s.user())), s.value()));
+                if (!s.user().equals(payer)) net(s.user(), payer, s.value());
+            }
+        } catch (ArithmeticException e) {
+            throw new IllegalArgumentException("that would take a balance or a debt past what a long holds", e);
+        }
+        balances.putAll(next);
         for (Share s : shares) {
-            balances.merge(s.user(), -s.value(), Long::sum);
             if (!s.user().equals(payer)) owe(s.user(), payer, s.value());
         }
     }
@@ -40,10 +49,17 @@ final class Ledger {
         return balances;
     }
 
+    /** What {@code from} would owe {@code to} after owing it {@code cents} more; negative: the other way. */
+    private long net(String from, String to, long cents) {
+        long fromOwes = owed.getOrDefault(from, Map.of()).getOrDefault(to, 0L);
+        long toOwes = owed.getOrDefault(to, Map.of()).getOrDefault(from, 0L);
+        return Math.addExact(fromOwes - toOwes, cents); // one of the two is 0, so the subtraction can't overflow
+    }
+
     private void owe(String from, String to, long cents) {
+        long net = net(from, to, cents);
         Map<String, Long> fromOwes = owed.computeIfAbsent(from, k -> new HashMap<>());
         Map<String, Long> toOwes = owed.computeIfAbsent(to, k -> new HashMap<>());
-        long net = fromOwes.getOrDefault(to, 0L) - toOwes.getOrDefault(from, 0L) + cents; // what from owes to now
         fromOwes.remove(to);
         toOwes.remove(from);
         if (net > 0) fromOwes.put(to, net);

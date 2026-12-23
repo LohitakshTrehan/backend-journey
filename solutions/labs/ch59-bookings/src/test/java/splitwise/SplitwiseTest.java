@@ -9,6 +9,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.Random;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -22,8 +23,13 @@ class SplitwiseTest {
         return s;
     }
 
+    /** Sorted by name, so a failing test prints the same order every run (Map.of's order changes per JVM). */
+    static Map<String, Long> sorted(Map<String, Long> m) {
+        return new TreeMap<>(m);
+    }
+
     static Map<String, Long> balances(Splitwise s, String... users) {
-        Map<String, Long> b = new HashMap<>();
+        Map<String, Long> b = new TreeMap<>();
         for (String u : users) b.put(u, s.balance(u));
         return b;
     }
@@ -31,7 +37,7 @@ class SplitwiseTest {
     @Test
     void newUsersOweNothing() {
         Splitwise s = group("ana", "ben");
-        assertEquals(Map.of("ana", 0L, "ben", 0L), balances(s, "ana", "ben"));
+        assertEquals(sorted(Map.of("ana", 0L, "ben", 0L)), balances(s, "ana", "ben"));
         assertEquals(List.of(), s.debts());
         assertThrows(IllegalArgumentException.class, () -> s.addUser("ana"));
         assertThrows(IllegalArgumentException.class, () -> s.addUser(" "));
@@ -43,11 +49,11 @@ class SplitwiseTest {
     void anEqualSplitGivesTheLeftoverCentsToTheFirstListed() {
         Splitwise s = group("ana", "ben", "cal");
         s.addEqual("ana", 1_000, List.of("ana", "ben", "cal"));
-        assertEquals(Map.of("ana", 666L, "ben", -333L, "cal", -333L), balances(s, "ana", "ben", "cal"),
+        assertEquals(sorted(Map.of("ana", 666L, "ben", -333L, "cal", -333L)), balances(s, "ana", "ben", "cal"),
                 "334, 333 and 333: ana's own 334 nets out");
         assertEquals(List.of(new Debt("ben", "ana", 333), new Debt("cal", "ana", 333)), s.debts());
         s.addEqual("ben", 1_001, List.of("cal", "ana"));
-        assertEquals(Map.of("ana", 166L, "ben", 668L, "cal", -834L), balances(s, "ana", "ben", "cal"),
+        assertEquals(sorted(Map.of("ana", 166L, "ben", 668L, "cal", -834L)), balances(s, "ana", "ben", "cal"),
                 "cal 501, ana 500: the payer needn't share");
         assertEquals(List.of(new Debt("ana", "ben", 167), new Debt("cal", "ana", 333), new Debt("cal", "ben", 501)),
                 s.debts(), "ben owed ana 333, and now ana owes ben 500: netted, ana owes ben 167");
@@ -57,26 +63,26 @@ class SplitwiseTest {
     void anExactSplitMustAddUp() {
         Splitwise s = group("ana", "ben", "cal");
         s.addExact("ana", 900, List.of(new Share("ben", 600), new Share("cal", 300)));
-        assertEquals(Map.of("ana", 900L, "ben", -600L, "cal", -300L), balances(s, "ana", "ben", "cal"));
+        assertEquals(sorted(Map.of("ana", 900L, "ben", -600L, "cal", -300L)), balances(s, "ana", "ben", "cal"));
         assertThrows(IllegalArgumentException.class,
                 () -> s.addExact("ana", 900, List.of(new Share("ben", 600), new Share("cal", 299))));
         assertThrows(IllegalArgumentException.class,
                 () -> s.addExact("ana", 900, List.of(new Share("ben", 1_000), new Share("cal", -100))), "a negative share");
-        assertEquals(Map.of("ana", 900L, "ben", -600L, "cal", -300L), balances(s, "ana", "ben", "cal"), "nothing changed");
+        assertEquals(sorted(Map.of("ana", 900L, "ben", -600L, "cal", -300L)), balances(s, "ana", "ben", "cal"), "nothing changed");
     }
 
     @Test
     void aPercentSplitGivesTheLeftoverCentsToTheLargestRoundingLosses() {
         Splitwise s = group("ana", "ben", "cal", "dev");
         s.addPercent("dev", 999, List.of(new Share("ana", 10), new Share("ben", 20), new Share("cal", 70)));
-        assertEquals(Map.of("ana", -100L, "ben", -200L, "cal", -699L, "dev", 999L), balances(s, "ana", "ben", "cal", "dev"),
+        assertEquals(sorted(Map.of("ana", -100L, "ben", -200L, "cal", -699L, "dev", 999L)), balances(s, "ana", "ben", "cal", "dev"),
                 "99.9, 199.8 and 699.3: the two cents left go to 99.9 and 199.8");
         Splitwise t = group("ana", "ben");
         t.addPercent("ana", 1_001, List.of(new Share("ben", 50), new Share("ana", 50)));
         assertEquals(-501, t.balance("ben"), "500.5 each: on a tie, the first listed gets the cent");
         Splitwise u = group("ana", "ben", "cal");
         u.addPercent("ana", 100, List.of(new Share("ben", 33), new Share("cal", 34), new Share("ana", 33)));
-        assertEquals(Map.of("ana", 67L, "ben", -33L, "cal", -34L), balances(u, "ana", "ben", "cal"));
+        assertEquals(sorted(Map.of("ana", 67L, "ben", -33L, "cal", -34L)), balances(u, "ana", "ben", "cal"));
     }
 
     @Test
@@ -93,14 +99,25 @@ class SplitwiseTest {
                 () -> s.addPercent("ana", 100, List.of(new Share("ben", 100), new Share("ana", 0))),
                 () -> s.addPercent("ana", 100, List.of(new Share("ben", 101), new Share("ana", -1))),
                 () -> s.addExact("ana", 100, List.of(new Share("ben", 100), new Share("zed", 0))),
+                () -> s.addExact("ana", 100, List.of(new Share("ben", 100), new Share("ana", 0))),
                 () -> s.settle("ana", "ana", 10),
                 () -> s.settle("ana", "ben", 0),
                 () -> s.settle("ana", "zed", 10));
         for (int i = 0; i < bad.size(); i++) {
             assertThrows(IllegalArgumentException.class, bad.get(i)::run, "bad call " + i);
         }
-        assertEquals(Map.of("ana", 0L, "ben", 0L), balances(s, "ana", "ben"));
+        assertEquals(sorted(Map.of("ana", 0L, "ben", 0L)), balances(s, "ana", "ben"));
         assertEquals(List.of(), s.debts());
+        long most = Long.MAX_VALUE;
+        assertThrows(IllegalArgumentException.class,
+                () -> s.addExact("ana", most, List.of(new Share("ben", most), new Share("ana", most))), "shares past a long");
+        s.addExact("ana", most, List.of(new Share("ben", most)));
+        s.addPercent("ben", most, List.of(new Share("ana", 50), new Share("ben", 50)));
+        assertEquals(sorted(Map.of("ana", most / 2, "ben", -most / 2)), balances(s, "ana", "ben"),
+                "a percent split of the largest total, without overflow");
+        assertThrows(IllegalArgumentException.class, () -> s.addEqual("ana", most, List.of("ben")),
+                "a balance past what a long holds is refused, not wrapped");
+        assertEquals(sorted(Map.of("ana", most / 2, "ben", -most / 2)), balances(s, "ana", "ben"), "and changes nothing");
     }
 
     @Test
@@ -119,7 +136,7 @@ class SplitwiseTest {
         s.addEqual("ana", 700, List.of("ana", "ben"));
         s.settle("ben", "ana", 350);
         assertEquals(List.of(), s.debts());
-        assertEquals(Map.of("ana", 0L, "ben", 0L), balances(s, "ana", "ben"));
+        assertEquals(sorted(Map.of("ana", 0L, "ben", 0L)), balances(s, "ana", "ben"));
         s.settle("ben", "ana", 100);
         assertEquals(List.of(new Debt("ana", "ben", 100)), s.debts(), "ben paid 100 too much");
         assertEquals(100, s.balance("ben"));

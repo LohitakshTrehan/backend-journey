@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Random;
 import java.util.Set;
@@ -279,7 +280,7 @@ class ElevatorTest {
 
     @Test
     void randomTrafficIsServedAndKeepsEveryRule() {
-        for (long seed = 1; seed <= 40; seed++) {
+        for (long seed = 1; seed <= 200; seed++) {
             Random random = new Random(seed);
             int floorCount = 3 + random.nextInt(13), carCount = 1 + random.nextInt(4);
             ElevatorSystem building = new ElevatorSystem(floorCount, carCount);
@@ -311,6 +312,8 @@ class ElevatorTest {
         final long seed;
         final List<Set<Integer>> carCalls = new ArrayList<>();
         final List<Set<List<Object>>> hallCalls = new ArrayList<>();
+        /** Cars out of service (the follow-up): the cost rule leaves them out. */
+        final Set<Integer> out = new HashSet<>();
         List<CarStatus> last;
 
         Tracker(int floors, int cars, List<CarStatus> start, long seed) {
@@ -319,7 +322,7 @@ class ElevatorTest {
             this.last = start;
             for (int i = 0; i < cars; i++) {
                 carCalls.add(new HashSet<>());
-                hallCalls.add(new HashSet<>());
+                hallCalls.add(new LinkedHashSet<>()); // in the order the car was given them
             }
         }
 
@@ -333,7 +336,39 @@ class ElevatorTest {
                     fail(where(car) + "the call " + floor + " " + d + " is already waiting for car " + i);
                 }
             }
+            if (!hallCalls.get(car).contains(List.of(floor, d))) {
+                int best = choose(floor, d);
+                assertEquals(best, car, where(car) + "the call " + floor + " " + d + " should go to car " + best
+                        + " (cost " + cost(best, floor, d) + ", against " + cost(car, floor, d) + ")");
+            }
             hallCalls.get(car).add(List.of(floor, d));
+        }
+
+        /** The car the spec's cost rule picks for a new hall call: the cheapest in service, the lowest number on a tie. */
+        int choose(int floor, Direction d) {
+            int best = -1, bestCost = Integer.MAX_VALUE;
+            for (int i = 0; i < hallCalls.size(); i++) {
+                if (out.contains(i)) continue;
+                int c = cost(i, floor, d);
+                if (c < bestCost) {
+                    best = i;
+                    bestCost = c;
+                }
+            }
+            return best;
+        }
+
+        /** The spec's cost of a hall call at f, heading call, for car, from where it was after the last step. */
+        int cost(int car, int f, Direction call) {
+            int p = last.get(car).floor();
+            Direction d = last.get(car).direction();
+            if (d == IDLE) return Math.abs(p - f);
+            int sign = d == UP ? 1 : -1;
+            if (d == call && (f - p) * sign >= 0) return Math.abs(p - f);
+            int e = p;
+            for (int g : carCalls.get(car)) if ((g - e) * sign > 0) e = g;
+            for (List<Object> h : hallCalls.get(car)) if (((int) h.get(0) - e) * sign > 0) e = (int) h.get(0);
+            return Math.abs(p - e) + Math.abs(e - f);
         }
 
         String where(int car) {
@@ -345,6 +380,11 @@ class ElevatorTest {
             for (int f : carCalls.get(car)) if ((f - floor) * sign > 0) return true;
             for (List<Object> call : hallCalls.get(car)) if (((int) call.get(0) - floor) * sign > 0) return true;
             return false;
+        }
+
+        boolean stopAt(int car, int floor) {
+            return carCalls.get(car).contains(floor) || hallCalls.get(car).contains(List.of(floor, UP))
+                    || hallCalls.get(car).contains(List.of(floor, DOWN));
         }
 
         boolean any(int car) {
@@ -382,7 +422,8 @@ class ElevatorTest {
                 if (!after.doorsOpen() && after.direction() != IDLE) {
                     assertTrue(any(car), at + "heading somewhere with no stops");
                 }
-                if (!after.doorsOpen() && after.direction() == IDLE) {
+                if (!after.doorsOpen() && after.direction() == IDLE && !stopAt(car, after.floor())) {
+                    // With a stop at its own floor, an IDLE car stays IDLE (it opens next), whatever else it has.
                     assertFalse(beyond(car, after.floor(), UP) || beyond(car, after.floor(), DOWN),
                             at + "IDLE with its doors closed while it has stops elsewhere");
                 }

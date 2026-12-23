@@ -61,6 +61,10 @@ class BookingTest {
     void badArgumentsAreRefused() {
         assertThrows(IllegalArgumentException.class, () -> new BookingSystem(null, Duration.ofMinutes(1)));
         assertThrows(IllegalArgumentException.class, () -> new BookingSystem(clock, Duration.ZERO));
+        assertThrows(IllegalArgumentException.class, () -> new BookingSystem(clock, Duration.ofMinutes(-1)));
+        assertThrows(IllegalArgumentException.class, () -> new BookingSystem(clock, null));
+        assertThrows(IllegalArgumentException.class, () -> system.addShow(null, 1, 1));
+        assertThrows(IllegalArgumentException.class, () -> system.addShow(" ", 1, 1));
         system.addShow("matinee", 3, 10);
         assertThrows(IllegalArgumentException.class, () -> system.addShow("matinee", 1, 1), "added twice");
         assertThrows(IllegalArgumentException.class, () -> system.addShow("late", 0, 5));
@@ -73,6 +77,7 @@ class BookingTest {
         assertThrows(IllegalArgumentException.class, () -> system.hold("matinee", "alice", List.of()));
         assertThrows(IllegalArgumentException.class, () -> system.hold("matinee", "alice", List.of("A1", "A1")));
         assertThrows(IllegalArgumentException.class, () -> system.hold("matinee", " ", List.of("A1")));
+        assertThrows(IllegalArgumentException.class, () -> system.hold("matinee", null, List.of("A1")));
         assertThrows(IllegalArgumentException.class, () -> system.confirm("H1"));
         assertThrows(IllegalArgumentException.class, () -> system.release("H1"));
         assertThrows(IllegalArgumentException.class, () -> system.seats("late"));
@@ -122,6 +127,10 @@ class BookingTest {
         assertThrows(HoldExpiredException.class, () -> system.confirm("H1"), "still expired");
         system.release("H1");
         assertEquals(SeatState.HELD, system.seats("matinee").get("A1"), "releasing alice's old hold left bob's alone");
+        clock.advance(Duration.ofMinutes(-5));
+        assertThrows(HoldExpiredException.class, () -> system.confirm("H1"),
+                "a clock that steps back counts as no time: alice's hold stays expired, and her seat stays bob's");
+        assertEquals(SeatState.HELD, system.seats("matinee").get("A1"));
         assertEquals("H2", system.confirm(bobs.id()).id());
     }
 

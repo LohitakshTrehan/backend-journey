@@ -24,7 +24,10 @@ final class Splits {
         positive(cents);
         checkShares(given);
         long sum = 0;
-        for (Share s : given) sum = Math.addExact(sum, s.value());
+        for (Share s : given) {
+            if (s.value() > cents - sum) throw new IllegalArgumentException("the shares add up to more than " + cents);
+            sum += s.value(); // never past cents, so never past what a long holds
+        }
         if (sum != cents) throw new IllegalArgumentException("the shares add up to " + sum + ", not " + cents);
         return List.copyOf(given);
     }
@@ -41,10 +44,12 @@ final class Splits {
         long[] amounts = new long[percents.size()];
         long[] lost = new long[percents.size()];
         long given = 0;
+        long hundreds = cents / 100, rest = cents % 100;
         for (int i = 0; i < percents.size(); i++) {
-            long whole = Math.multiplyExact(cents, percents.get(i).value());
-            amounts[i] = whole / 100;
-            lost[i] = whole % 100;
+            long p = percents.get(i).value();
+            // cents * p / 100 without overflow: (100 * hundreds + rest) * p / 100
+            amounts[i] = hundreds * p + rest * p / 100;
+            lost[i] = rest * p % 100;
             given += amounts[i];
         }
         for (long left = cents - given; left > 0; left--) {

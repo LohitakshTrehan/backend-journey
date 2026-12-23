@@ -19,8 +19,9 @@ import java.util.concurrent.atomic.AtomicLong;
  * <p><b>Holds.</b> {@link #hold} keeps some seats for one user, all of them or none. If any seat
  * asked for is booked, or held by a hold that hasn't expired (anyone's, the same user's too), it
  * throws {@link SeatsUnavailableException} naming those seats in the order asked, and holds nothing.
- * A hold's id is H1, H2 and so on, in the order the holds are made. It expires {@code holdFor} after
- * it was made, by the clock: from that moment, its seats are free again.
+ * A hold's id is H1, H2 and so on, in the order the holds are made; a refused hold uses no id. It
+ * expires {@code holdFor} after it was made, by the clock: from that moment, its seats are free
+ * again. A clock that steps back counts as no time: a hold that has expired stays expired.
  *
  * <p><b>Confirming.</b> {@link #confirm} turns a hold into a booking with the hold's id, and books
  * its seats for good. It's safe to repeat: confirming a confirmed hold returns the same booking.

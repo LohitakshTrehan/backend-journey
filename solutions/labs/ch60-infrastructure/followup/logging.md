@@ -22,4 +22,5 @@ cp followup/LoggingFollowUpTest.java src/test/java/logging/
 mvn test -Dtest='logging/*'
 ```
 
-You have 30 minutes. When the tests pass, run `git diff --stat` against your core commit.
+You have 30 minutes. When the tests pass, run `git add -A` and then
+`git diff --stat HEAD`, which lists what changed since your core commit, new files included.

@@ -22,6 +22,7 @@ final class Show {
     private final int rows, perRow;
     private final ReentrantLock lock = new ReentrantLock();
     private final Map<String, Claim> claims = new HashMap<>(); // seat -> its latest claim
+    private Instant latest = Instant.MIN; // the latest time this show has seen, under the lock
 
     Show(String id, int rows, int perRow) {
         this.id = id;
@@ -36,10 +37,17 @@ final class Show {
         }
     }
 
+    /** The clock's time, or the latest time already seen if the clock stepped back. Call under the lock. */
+    private Instant now(InstantSource clock) {
+        Instant t = clock.instant();
+        if (t.isAfter(latest)) latest = t;
+        return latest;
+    }
+
     Claim hold(String user, List<String> seats, InstantSource clock, Duration holdFor, Supplier<String> nextId) {
         lock.lock();
         try {
-            Instant now = clock.instant();
+            Instant now = now(clock);
             List<String> taken = new ArrayList<>();
             for (String seat : seats) {
                 if (!available(seat, now)) taken.add(seat);
@@ -57,7 +65,7 @@ final class Show {
         if (count < 1 || count > perRow) throw new IllegalArgumentException("a group is 1 to " + perRow + " seats: " + count);
         lock.lock();
         try {
-            Instant now = clock.instant();
+            Instant now = now(clock);
             for (int r = 0; r < rows; r++) {
                 int run = 0;
                 for (int n = 1; n <= perRow; n++) {
@@ -84,7 +92,7 @@ final class Show {
                 }
                 case RELEASED -> throw new IllegalStateException(claim.hold().id() + " was released");
                 case HELD -> {
-                    if (!clock.instant().isBefore(claim.hold().expiresAt())) {
+                    if (!now(clock).isBefore(claim.hold().expiresAt())) {
                         throw new HoldExpiredException(claim.hold().id());
                     }
                     claim.become(Claim.Status.CONFIRMED);
@@ -103,7 +111,7 @@ final class Show {
             if (claim.status() == Claim.Status.CONFIRMED) {
                 throw new IllegalStateException(claim.hold().id() + " is booked");
             }
-            if (claim.status() == Claim.Status.RELEASED || !clock.instant().isBefore(claim.hold().expiresAt())) {
+            if (claim.status() == Claim.Status.RELEASED || !now(clock).isBefore(claim.hold().expiresAt())) {
                 return; // released or expired already: nothing to do
             }
             claim.become(Claim.Status.RELEASED);
@@ -116,7 +124,7 @@ final class Show {
     Map<String, SeatState> seatMap(InstantSource clock) {
         lock.lock();
         try {
-            Instant now = clock.instant();
+            Instant now = now(clock);
             Map<String, SeatState> map = new LinkedHashMap<>();
             for (String seat : allSeats()) map.put(seat, stateOf(seat, now));
             return Collections.unmodifiableMap(map);

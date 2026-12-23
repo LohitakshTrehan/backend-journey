@@ -21,6 +21,7 @@ cp followup/SplitwiseFollowUpTest.java src/test/java/splitwise/
 mvn test -Dtest='splitwise/*'
 ```
 
-You have 30 minutes. When the tests pass, run `git diff --stat` against your core commit, then
+You have 30 minutes. When the tests pass, run `git add -A` and then
+`git diff --stat HEAD`, which lists what changed since your core commit, new files included, then
 answer this: is the greedy plan always the shortest? One of the tests says no. Why is the
 shortest one hard to find?
