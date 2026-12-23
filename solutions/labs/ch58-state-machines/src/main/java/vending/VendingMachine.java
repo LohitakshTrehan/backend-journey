@@ -39,12 +39,22 @@ public final class VendingMachine {
     private final List<String> trayProducts = new ArrayList<>();
     private final List<Coin> trayCoins = new ArrayList<>();
     private Mode mode = new Idle();
+    private CardReader reader; // null: this machine takes no cards
     // learner: end
 
     /** An empty machine: no products, no coins, IDLE. */
     public VendingMachine() {
         // learner: Step 3
     }
+
+    // learner: hidden (Step 4)
+
+    /** A machine that also takes cards, through {@code reader}. */
+    public VendingMachine(CardReader reader) {
+        if (reader == null) throw new IllegalArgumentException("no card reader");
+        this.reader = reader;
+    }
+    // learner: end
 
     /** Adds {@code quantity} of a product under {@code code}, creating the code if it's new. */
     public void stock(String code, String name, int priceCents, int quantity) {
@@ -90,6 +100,24 @@ public final class VendingMachine {
         mode = mode.take();
         return tray;
     }
+
+    // learner: hidden (Step 4)
+
+    /**
+     * Pays for the selected product with {@code card}, only in SELECTED (no coins in); in any other
+     * state, or on a machine with no card reader, it throws {@link IllegalStateException}. It
+     * charges the price once. Approved: the product drops into the tray (DISPENSING) and it returns
+     * true. Declined, or the reader throws: nothing changes (still SELECTED) and it returns false.
+     * A card sale never touches the coins. A null or blank card throws
+     * {@link IllegalArgumentException}.
+     */
+    public boolean tap(String card) {
+        if (card == null || card.isBlank()) throw new IllegalArgumentException("no card");
+        if (reader == null) throw new IllegalStateException("this machine takes no cards");
+        mode = mode.tap(this, card);
+        return mode.state() == State.DISPENSING;
+    }
+    // learner: end
 
     /** What the machine is doing. */
     public State state() {
@@ -139,6 +167,20 @@ public final class VendingMachine {
         product.take();
         trayProducts.add(product.name());
         drop(change);
+        return new Dispensing();
+    }
+
+    /** Sells {@code product} by card, or stays as it was when the card is declined. */
+    Mode sellByCard(Product product, String card, Mode unchanged) {
+        boolean approved;
+        try {
+            approved = reader.charge(card, product.price());
+        } catch (RuntimeException e) {
+            approved = false;
+        }
+        if (!approved) return unchanged;
+        product.take();
+        trayProducts.add(product.name());
         return new Dispensing();
     }
     // learner: end

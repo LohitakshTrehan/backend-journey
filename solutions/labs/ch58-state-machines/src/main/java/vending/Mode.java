@@ -21,6 +21,10 @@ interface Mode {
         throw new IllegalStateException("can't cancel while " + state());
     }
 
+    default Mode tap(VendingMachine machine, String card) {
+        throw new IllegalStateException("a card pays only for a selected product with no coins in, not while " + state());
+    }
+
     default Mode take() {
         return this;
     }

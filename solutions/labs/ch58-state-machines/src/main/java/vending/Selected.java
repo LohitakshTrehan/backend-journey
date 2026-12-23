@@ -26,6 +26,11 @@ record Selected(Product product) implements Mode {
     }
 
     @Override
+    public Mode tap(VendingMachine machine, String card) {
+        return machine.sellByCard(product, card, this);
+    }
+
+    @Override
     public Mode cancel(VendingMachine machine) {
         return new Idle();
     }
