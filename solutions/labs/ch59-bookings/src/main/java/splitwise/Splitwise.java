@@ -89,4 +89,16 @@ public final class Splitwise {
         }
         return debts;
     }
+    // learner: hidden (Step 6)
+
+    /**
+     * Payments that would settle every balance, made greedily: while anyone owes, the user who owes
+     * the most pays the user who is owed the most the smaller of the two amounts; on a tie, the
+     * name that sorts first. With n users whose balance isn't 0, that's at most n - 1 payments. It
+     * changes nothing: it's a plan, not a record.
+     */
+    public List<Debt> simplify() {
+        return Simplifier.greedy(ledger.balances());
+    }
+    // learner: end
 }
