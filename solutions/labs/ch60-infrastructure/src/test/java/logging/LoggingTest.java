@@ -277,12 +277,13 @@ class LoggingTest {
         Logger log = (Logger) Scenario.call(logging, "logger", "app.db");
         log.info("from the test");
         Thread worker = Scenario.fork("worker", () -> {
-            Scenario.call(logging, "addAppender", (Appender) (level, line) -> { });
             log.info("from the worker");
             Scenario.call(logging, "setLevel", "app", Level.WARN);
             ((Logger) Scenario.call(logging, "logger", "app.db.pool")).warn("a new logger");
+            Scenario.call(logging, "addAppender", (Appender) (level, line) -> { });
         });
         Scenario.join(worker);
+        Scenario.call(logging, "logger", "app.db.pool");
         log.info("after the worker set a level");
         log.warn("and a warning");
         Scenario.call(logging, "close");

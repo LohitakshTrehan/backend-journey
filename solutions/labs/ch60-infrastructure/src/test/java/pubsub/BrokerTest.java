@@ -162,6 +162,37 @@ class BrokerTest {
     }
 
     @Test
+    void aMessagePublishedAsADeliveryEndsStillArrives() throws Exception {
+        // Your broker's classes are loaded rewritten, as for the race check, and its delivery threads
+        // pause at random, so a message often arrives just as a delivery finds its mailbox empty.
+        Scenario s = new Scenario("pubsub", "Subscription");
+        Race.noisy = t -> t.getName().startsWith("delivery-");
+        try {
+            for (int threads : new int[] {1, 4}) {
+                Object broker = s.load("pubsub.Broker").getConstructor(java.util.concurrent.Executor.class).newInstance(pool(threads));
+                AtomicInteger got = new AtomicInteger();
+                Scenario.call(broker, "subscribe", "pings", (Consumer<String>) m -> got.incrementAndGet());
+                for (int i = 0; i < 300; i++) {
+                    long pause = java.util.concurrent.ThreadLocalRandom.current().nextLong(1_500_000);
+                    long start = System.nanoTime();
+                    while (System.nanoTime() - start < pause) Thread.onSpinWait();
+                    Scenario.call(broker, "publish", "pings", Integer.toString(i));
+                    long until = System.nanoTime() + 2_000_000_000L;
+                    while (got.get() <= i) {
+                        if (System.nanoTime() > until) {
+                            throw new AssertionError("message " + i + " never arrived: published just as the delivery of " + (i - 1)
+                                    + " ended, it found a delivery still running and started none. Does a delivery look at the mailbox once more after it says it's done?");
+                        }
+                        Thread.onSpinWait();
+                    }
+                }
+            }
+        } finally {
+            Race.noisy = null;
+        }
+    }
+
+    @Test
     void aSlowSubscriberDelaysNoOther() throws Exception {
         Broker broker = new Broker(pool(2));
         CountDownLatch gate = gate();

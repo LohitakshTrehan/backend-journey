@@ -59,6 +59,8 @@ class LoggingFollowUpTest {
         assertFalse(warned.await(300, TimeUnit.MILLISECONDS), "a WARN line must wait for room, not be dropped");
         out.release();
         assertTrue(warned.await(5, TimeUnit.SECONDS));
+        long until = System.nanoTime() + 5_000_000_000L;
+        while (out.lines().size() < 5 && System.nanoTime() < until) Thread.sleep(5);
         log.info("7");
         logging.close();
         assertEquals(List.of("1", "2", "3", "[async] dropped 2 lines", "6", "7"), shown(out));

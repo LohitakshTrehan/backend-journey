@@ -44,6 +44,20 @@ public final class Race {
     private Race() {
     }
 
+    /**
+     * Noise, for widening a window between two steps of your code: set by a test, threads it
+     * accepts pause at random, up to a millisecond, at one in four of the accesses Race sees.
+     */
+    public static volatile java.util.function.Predicate<Thread> noisy;
+
+    private static void noise() {
+        java.util.function.Predicate<Thread> p = noisy;
+        if (p != null && !Thread.holdsLock(GUARD) && p.test(Thread.currentThread())
+                && java.util.concurrent.ThreadLocalRandom.current().nextInt(4) == 0) {
+            java.util.concurrent.locks.LockSupport.parkNanos(java.util.concurrent.ThreadLocalRandom.current().nextLong(1_000_000));
+        }
+    }
+
     /** Forgets everything, before a scenario. */
     public static void reset() {
         synchronized (GUARD) {
@@ -56,6 +70,7 @@ public final class Race {
             locations.clear();
             held.clear();
             races.clear();
+            noisy = null;
         }
     }
 
@@ -69,6 +84,7 @@ public final class Race {
     // ---- field accesses
 
     public static void read(Object owner, String field, String site) {
+        noise();
         synchronized (GUARD) {
             int t = me();
             long[] vc = clocks.get(t);
@@ -82,6 +98,7 @@ public final class Race {
     }
 
     public static void write(Object owner, String field, String site) {
+        noise();
         synchronized (GUARD) {
             int t = me();
             long[] vc = clocks.get(t);
@@ -109,6 +126,7 @@ public final class Race {
      * unmodifiable view) orders itself, so it's left out.
      */
     public static void contents(Object collection, boolean write, String site) {
+        noise();
         if (collection == null) {
             return;
         }
@@ -127,6 +145,7 @@ public final class Race {
 
     /** A volatile read acquires what the last volatile write to the same field released. */
     public static void volatileRead(Object owner, String field) {
+        noise();
         synchronized (GUARD) {
             int t = me();
             long[] from = volatiles.computeIfAbsent(owner, o -> new HashMap<>()).get(field);
@@ -137,6 +156,7 @@ public final class Race {
     }
 
     public static void volatileWrite(Object owner, String field) {
+        noise();
         synchronized (GUARD) {
             int t = me();
             Map<String, long[]> fields = volatiles.computeIfAbsent(owner, o -> new HashMap<>());
@@ -149,6 +169,7 @@ public final class Race {
 
     /** Entering a monitor, or anything else that acquires: see what its last release saw. */
     public static void acquire(Object sync) {
+        noise();
         synchronized (GUARD) {
             int t = me();
             long[] from = syncs.get(sync);
@@ -160,6 +181,7 @@ public final class Race {
 
     /** Leaving a monitor, or anything else that releases: publish what this thread has seen. */
     public static void release(Object sync) {
+        noise();
         synchronized (GUARD) {
             int t = me();
             syncs.put(sync, join(syncs.get(sync), clocks.get(t)));

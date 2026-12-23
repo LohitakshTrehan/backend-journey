@@ -401,9 +401,10 @@ class SchedulerTest {
         });
         Scenario.join(other);
         assertTrue(ran.await(5, TimeUnit.SECONDS), "the tasks never ran");
+        first.isDone();
+        periodic.isDone();
         fromOther.get().cancel();
         periodic.cancel();
-        first.isDone();
         Scenario.call(s, "pending");
         Scenario.call(s, "shutdown");
         assertTrue((Boolean) Scenario.call(s, "awaitTermination", Duration.ofSeconds(5)));

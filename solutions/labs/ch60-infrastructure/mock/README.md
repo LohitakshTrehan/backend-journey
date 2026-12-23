@@ -1,6 +1,6 @@
 # The mock interview
 
-A timed machine-coding round on a problem you haven't seen. Three are sealed in this folder; you'll get one of them. Don't open `prompts.md`, `followups.md` or `interviewer.md` until the round starts: reading them spoils the round.
+A timed machine-coding round on a problem you haven't seen. Three are sealed in this folder; you'll get one of them. Don't open `prompts.md`, `followups.md`, `interviewer.md` or `after.md` until the round calls for it: reading them early spoils the round.
 
 ## The round, 90 minutes
 
@@ -11,7 +11,7 @@ A timed machine-coding round on a problem you haven't seen. Three are sealed in 
 | 65 to 85 | The interviewer's follow-up: change the build to absorb it |
 | 85 to 90 | Walk through the design, then score it |
 
-Work in a new folder, outside `labs/`, with a copy of this lab's `pom.xml` (rename the `artifactId`) and an empty `src/`. Score yourself with `../rubric.md` afterwards, before you look at anything else.
+Work in a new folder, outside `labs/`, with a copy of this lab's `pom.xml` (rename the `artifactId`) and an empty `src/`. Score yourself with the lab's `rubric.md` afterwards, before you look at anything else; then open `after.md`.
 
 ## Three ways to run it
 

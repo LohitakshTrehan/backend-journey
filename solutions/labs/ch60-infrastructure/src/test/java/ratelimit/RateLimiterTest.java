@@ -52,6 +52,8 @@ class RateLimiterTest {
         assertEquals(3, grants(fast, "ana", 10));
         clock.advance(Duration.ofDays(365L * 200));
         assertEquals(3, grants(fast, "ana", 10), "200 years at the fastest rate still refills to the capacity, without overflowing");
+        clock.advance(Duration.ofNanos(4_611_669_012_504_371_473L));
+        assertEquals(3, grants(fast, "ana", 10), "about 146 years at this rate: multiplied out, the refill wraps a long round to 7,919 billionths of a token");
     }
 
     @Test
@@ -66,6 +68,15 @@ class RateLimiterTest {
             clock.advance(Duration.ofNanos(333_333_334));
             assertTrue(limiter.tryAcquire("ana"), "every 333,333,334 ns adds one more: no token lost to rounding, run " + i);
         }
+
+        RateLimiter tenths = RateLimiters.tokenBucket(1, 1, clock);
+        assertTrue(tenths.tryAcquire("ben"));
+        for (int i = 1; i < 10; i++) {
+            clock.advance(Duration.ofMillis(100));
+            assertFalse(tenths.tryAcquire("ben"), i + " tenths of a token");
+        }
+        clock.advance(Duration.ofMillis(100));
+        assertTrue(tenths.tryAcquire("ben"), "ten tenths make a whole token; as doubles, 0.1 added ten times is 0.9999999999999999");
     }
 
     @Test
@@ -100,17 +111,22 @@ class RateLimiterTest {
     void aClockThatStepsBackCountsAsNoTime() {
         RateLimiter bucket = RateLimiters.tokenBucket(2, 1, clock);
         RateLimiter window = RateLimiters.slidingWindow(1, Duration.ofSeconds(10), clock);
+        RateLimiter pair = RateLimiters.slidingWindow(2, Duration.ofSeconds(10), clock);
         assertEquals(2, grants(bucket, "ana", 2));
         assertTrue(window.tryAcquire("ana"));
+        assertTrue(pair.tryAcquire("ana"));
         var start = clock.instant();
         clock.advance(Duration.ofHours(-1));
         assertEquals(0, grants(bucket, "ana", 2), "stepping back an hour refills nothing");
         assertFalse(window.tryAcquire("ana"), "and empties no window");
+        assertTrue(pair.tryAcquire("ana"), "a request while the clock is behind counts at the latest time seen");
         clock.advance(Duration.ofMinutes(59));
         assertEquals(0, grants(bucket, "ana", 2), "time counts again only once the clock passes the latest time it showed");
         assertFalse(window.tryAcquire("ana"));
         clock.set(start.plusSeconds(1));
         assertEquals(1, grants(bucket, "ana", 2), "one second past the latest time: one token");
+        clock.set(start.plusSeconds(5));
+        assertFalse(pair.tryAcquire("ana"), "both requests count until 10 s past the latest time, though one was made with the clock an hour behind");
         clock.set(start.plusSeconds(10));
         assertTrue(window.tryAcquire("ana"), "ten seconds past the request: the window is free again");
     }
