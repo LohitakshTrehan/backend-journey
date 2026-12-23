@@ -18,7 +18,7 @@ Commit your core build first. Then copy the test in and run it:
 
 ```bash
 cp followup/SplitwiseFollowUpTest.java src/test/java/splitwise/
-mvn test -Dtest='splitwise.*'
+mvn test -Dtest='splitwise/*'
 ```
 
 You have 30 minutes. When the tests pass, run `git diff --stat` against your core commit, then

@@ -19,7 +19,7 @@ Commit your core build first. Then copy the test in and run it:
 
 ```bash
 cp followup/BookingFollowUpTest.java src/test/java/booking/
-mvn test -Dtest='booking.*'
+mvn test -Dtest='booking/*'
 ```
 
 You have 30 minutes. When the tests pass, run `git diff --stat` against your core commit.
