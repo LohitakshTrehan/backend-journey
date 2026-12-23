@@ -6,8 +6,8 @@ import java.lang.management.ThreadMXBean;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Helpers the concurrency tests share. */
-final class Threads {
+/** Helpers the concurrency tests share. Public, for the rewritten classes that call {@link #afterInterrupt}. */
+public final class Threads {
 
     private Threads() {
     }
@@ -31,6 +31,37 @@ final class Threads {
             Thread.sleep(1);
         }
         throw new AssertionError(thread.getName() + " never waited; it is " + thread.getState());
+    }
+
+    /**
+     * Called by a rewritten class right after each of its {@code Thread.interrupt()} calls: a pause,
+     * so an interrupted thread has time to act before the interrupting code goes on.
+     */
+    public static void afterInterrupt() {
+        try {
+            Thread.sleep(100);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** Sends each {@code Thread.interrupt()} call in a class through {@link #afterInterrupt} once it's made. */
+    static org.objectweb.asm.ClassVisitor pauseAfterInterrupt(org.objectweb.asm.ClassVisitor next) {
+        return new org.objectweb.asm.ClassVisitor(org.objectweb.asm.Opcodes.ASM9, next) {
+            @Override
+            public org.objectweb.asm.MethodVisitor visitMethod(int access, String name, String desc, String sig, String[] ex) {
+                return new org.objectweb.asm.MethodVisitor(org.objectweb.asm.Opcodes.ASM9, super.visitMethod(access, name, desc, sig, ex)) {
+                    @Override
+                    public void visitMethodInsn(int op, String owner, String method, String d, boolean itf) {
+                        super.visitMethodInsn(op, owner, method, d, itf);
+                        if (method.equals("interrupt") && d.equals("()V") && op == org.objectweb.asm.Opcodes.INVOKEVIRTUAL) {
+                            super.visitMethodInsn(org.objectweb.asm.Opcodes.INVOKESTATIC, "concurrency/Threads", "afterInterrupt",
+                                "()V", false);
+                        }
+                    }
+                };
+            }
+        };
     }
 
     /** The threads deadlocked right now, each with what it waits for and who holds it; empty if none. */

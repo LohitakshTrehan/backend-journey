@@ -19,10 +19,10 @@ import java.util.concurrent.TimeUnit;
  *       kill its worker: the exception is in the future.</li>
  *   <li>When the queue is full, the policy decides: {@code ABORT} throws
  *       {@link RejectedExecutionException}, {@code CALLER_RUNS} runs the task in the submitting
- *       thread, {@code DISCARD} drops it and returns a cancelled future.</li>
- *   <li>{@code shutdown} refuses new tasks with {@link RejectedExecutionException} and lets the
- *       queued ones finish; {@code shutdownNow} also interrupts the running tasks and returns the
- *       queued ones that never started.</li>
+ *       thread, {@code DISCARD} drops it and returns a canceled future.</li>
+ *   <li>{@code shutdown} refuses new tasks with {@link RejectedExecutionException}, whatever the
+ *       policy, and lets the queued ones finish; {@code shutdownNow} also returns every queued
+ *       task, none of which will start, and interrupts the running ones.</li>
  * </ul>
  * Workers are named {@code worker-1}, {@code worker-2} and so on.
  */

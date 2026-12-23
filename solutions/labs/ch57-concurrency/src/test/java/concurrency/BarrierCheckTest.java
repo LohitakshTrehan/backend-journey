@@ -16,6 +16,7 @@ import java.util.Set;
 import java.util.function.Predicate;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.ClassWriter;
@@ -31,6 +32,7 @@ import org.objectweb.asm.Opcodes;
  * polls, and checks the protocol on the recorded order: which index each acquire and release is
  * on, and where each sits relative to the slot's bytes.
  */
+@Timeout(30)
 class BarrierCheckTest {
 
     private static final Set<String> STRONG_READ = Set.of("getAcquire", "getVolatile", "compareAndSet",
@@ -149,6 +151,11 @@ class BarrierCheckTest {
             problems.add("offer's last read of head before it writes the slot is " + ev.get(head).mode()
                 + ", not an acquire: the slot it overwrites may still be being read." + seen);
         }
+        int early = last(ev, lastSlotWrite, e -> writes(e, SpscRing.TAIL));
+        if (early >= 0) {
+            problems.add("offer writes tail before it has written the whole slot: the consumer may read the slot "
+                + "between that write and the last one, and get bytes not yet written." + seen);
+        }
         int tail = last(ev, ev.size(), e -> writes(e, SpscRing.TAIL));
         if (tail < 0 || tail < lastSlotWrite) {
             problems.add("offer must publish tail after it writes the slot." + seen);
@@ -184,6 +191,11 @@ class BarrierCheckTest {
                 && !fenceBetween(ev, tail, firstSlotRead, Set.of("acquireFence", "fullFence", "loadLoadFence"))) {
             problems.add("poll's last read of tail before it reads the slot is " + ev.get(tail).mode()
                 + ", not an acquire: it may read the slot's old bytes." + seen);
+        }
+        int early = last(ev, lastSlotRead, e -> writes(e, SpscRing.HEAD));
+        if (early >= 0) {
+            problems.add("poll writes head before it has read the whole slot: the producer may overwrite the slot "
+                + "between that write and the last read." + seen);
         }
         int head = last(ev, ev.size(), e -> writes(e, SpscRing.HEAD));
         if (head < 0 || head < lastSlotRead) {

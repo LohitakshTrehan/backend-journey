@@ -64,12 +64,13 @@ class RingTest {
         SpscRing ring = SpscRing.inMemory(64, 64);
         int count = 1_000_000;
         AtomicReference<String> problem = new AtomicReference<>();
+        java.util.concurrent.atomic.AtomicLong through = new java.util.concurrent.atomic.AtomicLong();
         Thread producer = Threads.start("producer", () -> {
             try {
                 for (long n = 0; n < count && problem.get() == null; n++) {
                     byte[] message = RingMain.message(n);
-                    while (!ring.offer(message) && problem.get() == null) {
-                        Thread.onSpinWait();
+                    for (int spins = 1; !ring.offer(message) && problem.get() == null; spins++) {
+                        pause(spins);
                     }
                 }
             } catch (Throwable e) {
@@ -80,13 +81,14 @@ class RingTest {
             try {
                 for (long n = 0; n < count && problem.get() == null; n++) {
                     byte[] got;
-                    while ((got = ring.poll()) == null && problem.get() == null) {
-                        Thread.onSpinWait();
+                    for (int spins = 1; (got = ring.poll()) == null && problem.get() == null; spins++) {
+                        pause(spins);
                     }
                     String wrong = got == null ? null : RingMain.check(got, n);
                     if (wrong != null) {
                         problem.set(wrong);
                     }
+                    through.lazySet(n + 1);
                 }
             } catch (Throwable e) {
                 problem.compareAndSet(null, "the consumer threw " + e);
@@ -98,7 +100,9 @@ class RingTest {
         assertNull(problem.get(), problem.get());
         if (producer.isAlive() || consumer.isAlive()) {
             problem.set("stop");
-            fail("still running after 40 s: producer " + producer.getState() + ", consumer " + consumer.getState());
+            fail("still running after 40 s, with " + through.get() + " of " + count + " messages through (a stuck ring stops moving;"
+                    + " a machine too busy to run both threads only slows down): producer " + producer.getState()
+                    + ", consumer " + consumer.getState());
         }
         assertEquals(0, ring.size());
     }
@@ -123,6 +127,34 @@ class RingTest {
         Files.write(other, new byte[1024]);
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> SpscRing.open(other));
         assertEquals("not a ring buffer: no magic number", e.getMessage());
+        assertThrows(IllegalArgumentException.class, () -> SpscRing.create(other, Integer.MIN_VALUE, 32));
+        assertThrows(IllegalArgumentException.class, () -> SpscRing.create(other, 4, 20));
+        assertEquals(1024, Files.size(other), "create must check the shape before it touches the file");
+        // A file with the magic number but a header that doesn't fit, or cut short: refused, not read past its end.
+        Path cut = dir.resolve("cut");
+        SpscRing.create(cut, 8, 32).close();
+        try (FileChannel channel = FileChannel.open(cut, StandardOpenOption.WRITE)) {
+            channel.truncate(384 + 7 * 32);
+        }
+        assertThrows(IllegalArgumentException.class, () -> SpscRing.open(cut));
+        Path odd = dir.resolve("odd");
+        SpscRing.create(odd, 8, 32).close();
+        try (FileChannel channel = FileChannel.open(odd, StandardOpenOption.WRITE)) {
+            channel.write(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(0, 6), 8);
+        }
+        assertThrows(IllegalArgumentException.class, () -> SpscRing.open(odd));
+    }
+
+    /**
+     * What a waiting side does each time round: spin, and every 100th time let another thread run,
+     * so the test also works with one CPU, where the other side runs only when this one stops.
+     */
+    private static void pause(int spins) {
+        if (spins % 100 == 0) {
+            Thread.yield();
+        } else {
+            Thread.onSpinWait();
+        }
     }
 
     private static byte[] bytes(String text) {

@@ -57,6 +57,11 @@ public final class SpscRing implements AutoCloseable {
         }
         this.capacity = buffer.getInt(8);
         this.slotSize = buffer.getInt(12);
+        if (capacity < 1 || Integer.bitCount(capacity) != 1 || slotSize < 16 || slotSize % 8 != 0
+                || buffer.capacity() < SLOTS + (long) capacity * slotSize) {
+            throw new IllegalArgumentException("not a ring buffer: " + capacity + " slots of " + slotSize + " bytes in "
+                + buffer.capacity() + " bytes");
+        }
     }
 
     /** Creates a new, empty ring in a file, replacing what was there. */
@@ -70,10 +75,18 @@ public final class SpscRing implements AutoCloseable {
         return new SpscRing(map, channel);
     }
 
-    /** Opens a ring another process created. */
+    /**
+     * Opens a ring another process created. Throws {@link IllegalArgumentException} for a file that
+     * doesn't hold one: no magic number, a header that breaks the layout's rules, or too few bytes.
+     */
     public static SpscRing open(Path file) throws IOException {
         FileChannel channel = FileChannel.open(file, StandardOpenOption.READ, StandardOpenOption.WRITE);
-        return new SpscRing(channel.map(FileChannel.MapMode.READ_WRITE, 0, channel.size()), channel);
+        try {
+            return new SpscRing(channel.map(FileChannel.MapMode.READ_WRITE, 0, channel.size()), channel);
+        } catch (RuntimeException | IOException e) {
+            channel.close();
+            throw e;
+        }
     }
 
     /** A ring over memory this process allocated, for tests that need no file. */

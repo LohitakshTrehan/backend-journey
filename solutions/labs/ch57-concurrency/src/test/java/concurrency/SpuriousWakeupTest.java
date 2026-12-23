@@ -31,7 +31,9 @@ class SpuriousWakeupTest {
     private final Method size;
 
     SpuriousWakeupTest() throws Exception {
-        ClassLoader loader = new Rewritten(name -> name.equals("concurrency.BoundedQueue"), Spurious::visitor);
+        // The queue with its nested classes, which must load beside it to reach its private members.
+        ClassLoader loader = new Rewritten(name -> name.equals("concurrency.BoundedQueue")
+            || name.startsWith("concurrency.BoundedQueue$"), Spurious::visitor);
         queueClass = loader.loadClass("concurrency.BoundedQueue");
         create = queueClass.getConstructor(int.class);
         put = queueClass.getMethod("put", Object.class);
@@ -50,6 +52,31 @@ class SpuriousWakeupTest {
         Object empty = create.newInstance(1);
         long pollMs = timed("poll", () -> assertEquals(null, call(poll, empty, Duration.ofMillis(300))));
         assertTrue(pollMs >= 290, "poll gave up after " + pollMs + " ms of a 300 ms timeout");
+
+        // A waiter signaled before its deadline may run again only after it, as a thread the scheduler
+        // leaves waiting may: the room or the item is there, so offer and poll must still succeed.
+        ClassLoader lateLoader = new Rewritten(name -> name.equals("concurrency.BoundedQueue")
+            || name.startsWith("concurrency.BoundedQueue$"), Spurious::lateVisitor);
+        Class<?> late = lateLoader.loadClass("concurrency.BoundedQueue");
+        Method lateOffer = late.getMethod("offer", Object.class, Duration.class);
+        Method latePoll = late.getMethod("poll", Duration.class);
+        Object fullLate = late.getConstructor(int.class).newInstance(1);
+        late.getMethod("put", Object.class).invoke(fullLate, "x");
+        AtomicReference<Object> offered = new AtomicReference<>();
+        Thread offerer = Threads.start("late offerer", () -> offered.set(callQuietly(lateOffer, fullLate, "y", Duration.ofSeconds(1))));
+        Threads.awaitWaiting(offerer);
+        assertEquals("x", call(latePoll, fullLate, Duration.ZERO)); // well before the deadline
+        offerer.join(5_000);
+        assertEquals(true, offered.get(), "offer was woken with room in the queue but no time left, and gave up: when a wait "
+            + "returns, check the queue again first, and give up only if it's still full");
+        Object emptyLate = late.getConstructor(int.class).newInstance(1);
+        AtomicReference<Object> polled = new AtomicReference<>("nothing yet");
+        Thread poller = Threads.start("late poller", () -> polled.set(callQuietly(latePoll, emptyLate, Duration.ofSeconds(1))));
+        Threads.awaitWaiting(poller);
+        assertEquals(true, call(lateOffer, emptyLate, "z", Duration.ZERO));
+        poller.join(5_000);
+        assertEquals("z", polled.get(), "poll was woken with an item in the queue but no time left, and gave up: when a "
+            + "wait returns, check the queue again first, and give up only if it's still empty");
     }
 
     @Test
