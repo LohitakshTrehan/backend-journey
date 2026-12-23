@@ -184,6 +184,11 @@ class ElevatorTest {
         building.pressButton(0, 2);
         building.pressButton(0, 5);
         assertEquals(List.of(2, 5), floors(runUntilIdle(building).get(0)), "2 is 1 away, 5 is 2 away");
+        building.pressButton(0, 2);
+        building.pressButton(0, 4);
+        building.pressButton(0, 7);
+        assertEquals(List.of(4, 2, 7), floors(runUntilIdle(building).get(0)),
+                "the nearest stop is 4, 1 below; that 7 is nearer than 2 doesn't matter");
     }
 
     @Test
@@ -225,10 +230,23 @@ class ElevatorTest {
         assertEquals(0, building.requestElevator(7, UP),
                 "car 0 is heading UP toward 7 (cost 4); car 1 is 1 floor away but heading DOWN to 0 (cost 6 + 7)");
         steps(building, 2);
+        assertEquals(List.of(at(5, UP, false), at(4, DOWN, false)), building.positions());
         assertEquals(0, building.requestElevator(7, UP), "still waiting for car 0");
+        assertEquals(0, building.requestElevator(5, UP), "car 0 is at 5 heading UP: cost 0; car 1: 4 + 5 = 9");
+        assertEquals(1, building.requestElevator(4, DOWN), "car 1 is at 4 heading DOWN: cost 0; car 0: 4 + 5 = 9");
         List<List<CarStatus>> stops = runUntilIdle(building);
-        assertEquals(List.of(7, 9), floors(stops.get(0)));
-        assertEquals(List.of(0), floors(stops.get(1)));
+        assertEquals(List.of(5, 7, 9), floors(stops.get(0)));
+        assertEquals(List.of(4, 0), floors(stops.get(1)));
+
+        ElevatorSystem atTheFloor = new ElevatorSystem(10, 2);
+        atTheFloor.pressButton(1, 5);
+        runUntilIdle(atTheFloor);
+        atTheFloor.pressButton(0, 9);
+        steps(atTheFloor, 3);
+        assertEquals(List.of(at(3, UP, false), at(5, IDLE, false)), atTheFloor.positions());
+        assertEquals(0, atTheFloor.requestElevator(3, UP), "car 0 is at 3 heading UP: cost 0, not 6 + 6; car 1: 2");
+        atTheFloor.step();
+        assertEquals(at(3, UP, true), atTheFloor.positions().get(0));
     }
 
     @Test
@@ -242,7 +260,7 @@ class ElevatorTest {
         ElevatorSystem near = new ElevatorSystem(10, 2);
         near.pressButton(0, 4);
         steps(near, 2);
-        assertEquals(0, near.requestElevator(5, DOWN), "car 0: its sweep ends at the call itself: 3 + 0 = 3; car 1: 5");
+        assertEquals(0, near.requestElevator(5, DOWN), "car 0: up to 4, then on to 5: 2 + 1 = 3; car 1: 5");
         assertEquals(List.of(at(4, UP, true), at(5, DOWN, true)), runUntilIdle(near).get(0));
 
         ElevatorSystem behind = new ElevatorSystem(10, 2);
@@ -256,7 +274,7 @@ class ElevatorTest {
         behind.step();
         assertEquals(List.of(at(7, UP, false), at(8, DOWN, false)), behind.positions());
         assertEquals(1, behind.requestElevator(1, UP),
-                "car 1 heads DOWN and its sweep would end at the call: 7 + 0 = 7; car 0: up to 8, back to 1: 1 + 7 = 8");
+                "car 1 heads DOWN, down to 2, then on to 1: 6 + 1 = 7; car 0: up to 8, back to 1: 1 + 7 = 8");
     }
 
     @Test

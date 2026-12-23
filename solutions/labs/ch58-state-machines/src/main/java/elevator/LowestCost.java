@@ -20,7 +20,6 @@ final class LowestCost implements Dispatcher {
         int sign = d == Direction.UP ? 1 : -1;
         if (d == call.direction() && (f - p) * sign >= 0) return Math.abs(p - f);
         int end = car.farthestStopBeyond(d).orElse(p);
-        if ((f - p) * sign > 0 && (f - end) * sign > 0) end = f;
         return Math.abs(p - end) + Math.abs(end - f);
     }
 }

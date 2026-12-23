@@ -33,9 +33,8 @@ import java.util.List;
  * <p><b>Which car gets a hall call.</b> The car with the lowest cost, and the lowest number on a
  * tie. For a car at floor p and a call at floor f: an IDLE car costs |p - f|; a car heading the
  * call's way, with f at or beyond p in that direction, costs |p - f|; any other car costs
- * |p - e| + |e - f|, where e is the farthest floor in the car's direction among its stops beyond p,
- * and f itself if f is beyond p that way (e is p if there are none). A hall call already waiting
- * for a car isn't given again: the same car's number comes back.
+ * |p - e| + |e - f|, where e is its farthest stop beyond p in its direction (e is p if there are
+ * none). A hall call already waiting for a car isn't given again: the same car's number comes back.
  *
  * <p>Anything out of range throws {@link IllegalArgumentException}.
  */
