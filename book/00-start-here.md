@@ -111,7 +111,7 @@ The book has 60 chapters in seven parts. Part V, AI engineering, comes after Par
 | 54 | VI, optional | Ranking, recommendations and ML in production | A MovieLens recommender: candidates from BPR and two towers, a gradient-boosted ranker, served by FastAPI over a SQLite feature store, with drift checks | DDIA ch. 10, page 411-414, and ch. 11, page 452-453, 465-468 and 472-476; [Rules of ML](https://developers.google.com/machine-learning/guides/rules-of-ml); AlgoMaster ML System Design: Multi-Stage Ranking, Two-Tower Model, Feature Stores | Not started |
 | 55 | VII, optional | Objects, interfaces and SOLID | Split a tangled class into small parts behind interfaces, with tests | AlgoMaster LLD: one lesson per SOLID principle, Composition, Coupling and Cohesion, DRY, KISS, YAGNI and Law of Demeter; practice: Refactor Order Processing | Not started |
 | 56 | VII, optional | Design patterns that earn their place | A notification sender built with strategy, observer and decorator | AlgoMaster LLD: Strategy, Observer, Decorator, Builder and Factory Method patterns, Choosing the Right Design Patterns, Design Notification System | Not started |
-| 57 | VII, optional | Concurrency for machine coding | A thread pool and a producer-consumer queue, tested under load; then the same queue in memory shared between processes, kept correct by atomics and the memory model | AlgoMaster Concurrency Interview: Condition Variables, Producer-Consumer Pattern, Thread Pool Pattern, Deadlock, Virtual Threads, Java Memory Model; AlgoMaster Operating Systems: Shared Memory, mmap and Memory-Mapped Files, Memory Ordering, Barriers, and False Sharing | Not started |
+| 57 | VII, optional | Concurrency for machine coding | A thread pool and a producer-consumer queue, tested under load; then a ring buffer in memory shared between processes, kept correct by acquire and release and the memory model | AlgoMaster Concurrency Interview: Condition Variables, Producer-Consumer Pattern, Thread Pool Pattern, Deadlock, Virtual Threads, Java Memory Model; AlgoMaster Operating Systems: Shared Memory, mmap and Memory-Mapped Files, Memory Ordering, Barriers, and False Sharing | Not started |
 | 58 | VII, optional | Machine coding: state machines | An elevator and a vending machine, 90 minutes each | AlgoMaster LLD: elevator, vending machine; Jordan has no life: Elevator System | Not started |
 | 59 | VII, optional | Machine coding: bookings and money | A parking lot, a movie booking system and Splitwise | AlgoMaster LLD: parking lot, movie booking, Splitwise; Jordan has no life: Parking Garage | Not started |
 | 60 | VII, optional | Machine coding: infrastructure classes | A rate limiter class, a logger, pub-sub and a task scheduler, then a timed mock interview | AlgoMaster LLD: rate limiter, logging framework, pub-sub, task scheduler | Not started |
@@ -137,10 +137,10 @@ Labs run on a personal laptop under a personal GitHub account, not on a corp mac
 Homebrew's Maven runs on Homebrew's newest Java, not Java 21. Before Part VII, add this line to `~/.zshrc`, open a new terminal, and check that `mvn -v` names Java 21:
 
 ```bash
-export JAVA_HOME="$(brew --prefix openjdk@21)/libexec/openjdk.jdk/Contents/Home"
+export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
 ```
 
-On Linux, use your package manager's packages of the same names.
+On Linux, use your package manager's packages, whose names may differ (Java 21 is `openjdk-21-jdk` on Debian and Ubuntu), and point `JAVA_HOME` at Java 21 only if `mvn -v` names another Java.
 
 **The labs repo** is [LohitakshTrehan/backend-journey](https://github.com/LohitakshTrehan/backend-journey). Every starter file and test in the labs is already there: `labs/` for the standalone labs (Chapters 1, 2, 14, 16 to 25, 29 to 31, 33 to 35, 37, 39, 40 and 48 to 57), `notes-app/` from Chapter 3 on, and `starters/` for the files each later chapter adds. The book itself is in `book/` as Markdown. Work each chapter on its own branch, write `notes/chNN.md`, then push and open a pull request. Claude pulls it, runs the tests and reviews your code.
 
