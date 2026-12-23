@@ -18,7 +18,7 @@ Commit your core build first, so you can measure how much the twist changed. The
 
 ```bash
 cp followup/ParkingFollowUpTest.java src/test/java/parking/
-mvn test -Dtest='parking.*'
+mvn test -Dtest='parking/*'
 ```
 
 You have 30 minutes. When the tests pass, run `git diff --stat` against your core commit.
