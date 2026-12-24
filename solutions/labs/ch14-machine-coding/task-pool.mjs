@@ -36,8 +36,8 @@ export function createTaskPool({ concurrency } = {}) {
           }
           const finish = (settle) => (outcome) => {
             running--; // free the slot first, so pool.running is right when run()'s caller resumes
+            settle(outcome); // before startNext, so run()'s handlers are queued ahead of onIdle()'s
             startNext();
-            settle(outcome);
           };
           result.then(finish(resolve), finish(reject));
         },

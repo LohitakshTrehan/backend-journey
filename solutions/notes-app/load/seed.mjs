@@ -37,7 +37,11 @@ async function addNotes(pattern, perUser) {
 await addNotes('load-%@example.com', NOTES_PER_USER);
 await addNotes('other-%@example.com', 100);
 
-// One to three tags per note, picked with the 1/k skew.
+// One to three tags per note, picked with the 1/k skew. How the query does it:
+// - WITH ORDINALITY numbers the tags from 1, so k is a tag's place in TAGS, and its weight is 1/k.
+// - sum(...) OVER (ORDER BY ...) is a running total: each tag's slice of 0 to 1 is as wide as its share.
+// - LATERAL runs generate_series again for each note, so each note draws its own number of tags.
+// - Each draw r takes the first tag whose running total reaches r.
 await pool.query(`
   WITH weights AS (
     SELECT t.id, 1.0 / k AS w FROM unnest($1::text[]) WITH ORDINALITY AS x(name, k) JOIN tags t ON t.name = x.name),
