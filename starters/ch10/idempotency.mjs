@@ -13,7 +13,8 @@ export function createIdempotency({ pool, ttlHours = 24 }) {
   //   - Claim the key: INSERT ... ON CONFLICT DO NOTHING. Postgres lets only one request insert the row.
   //   - Already claimed? Look at the saved row:
   //       a different request_hash           -> 422 idempotency_key_reused
-  //       no status yet (still running)      -> 409 request_in_progress
+  //       no status yet (still running), or no row any more (the first try just failed and
+  //       released it)                       -> 409 request_in_progress
   //       otherwise                          -> replay the saved status, Location and body,
   //                                             with the header Idempotent-Replayed: true
   //   - Claimed it? Wrap res.json so that, BEFORE the response goes out, it saves the status, the
