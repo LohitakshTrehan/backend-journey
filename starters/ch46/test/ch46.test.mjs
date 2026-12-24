@@ -15,12 +15,13 @@ import { createPgStore } from '../store-pg.mjs';
 import { migrate } from '../migrate.mjs';
 import { ModelError } from '../models/errors.mjs';
 import { BudgetError } from '../ai/budget.mjs';
-import { worstCaseMicros } from '../ai/cost.mjs';
+import { worstCaseMicros, promptTokens } from '../ai/cost.mjs';
 import { createOllamaChat } from '../models/ollama-tools.mjs';
 import { TOOLS, checkArgs, createToolbox, simpleSearch, snippet } from '../agent/tools.mjs';
-import { AGENT_SYSTEM, DECLINED, advance, resume, toolMessage, agentPrompt } from '../agent/loop.mjs';
+import { AGENT_SYSTEM, DECLINED, advance, resume, toolMessage, agentPrompt, approvalKey } from '../agent/loop.mjs';
 import { createRun, saveRun, loadRun, claimWaiting, view } from '../agent/runs.mjs';
 import { agentRouter } from '../agent/routes.mjs';
+import { agentFromEnv } from '../agent/env.mjs';
 import { scoreTask, runTask, summarizeAgent, noBudget } from '../agent/evals.mjs';
 import { goldSeen, answerAgentically } from '../agent/retrieval.mjs';
 import { createMcpServer, describeTool, serveStdio, PROTOCOL_VERSIONS, LEGACY_VERSIONS, META, ERRORS } from '../mcp/server.mjs';
@@ -259,6 +260,35 @@ test('the toolbox acts only as its user, and a create run twice makes one note',
   const hung = createToolbox({ store, search: ({ signal }) => { given = signal; return new Promise(() => {}); }, ownerId: ada.ownerId, toolMs: 50 });
   assert.deepEqual(await hung.run('search_notes', { query: 'x' }), { ok: false, error: 'the tool took too long' }, 'a tool that hangs answers the model after toolMs');
   assert.equal(given.aborted, true, 'and its search was told to stop');
+  const slowWrite = createToolbox({ store: { ...store, create: () => new Promise(() => {}) }, search: simpleSearch(store), ownerId: ada.ownerId, toolMs: 50 });
+  assert.match((await slowWrite.run('create_note', { title: 'x' })).error, /may still have made the change/, 'a write that takes too long may have happened: the model must check, not just try again');
+  assert.deepEqual(await ada.toolbox.run('update_note', { id: ada.notes[1].id, body: 'x'.repeat(10_001) }), { ok: false, error: 'bad arguments: $.body: longer than 10000 characters' });
+  const odd = await ada.toolbox.run('create_note', { title: 'nul \u0000 and half a pair \ud83d', body: 'a\u0000b' });
+  assert.deepEqual([odd.ok, odd.result?.title], [true, 'nul \uFFFD and half a pair \uFFFD'], 'characters Postgres cannot store become U+FFFD');
+
+  // With seen, an update applies only to the note as the agent last saw it.
+  const { ownerId, notes: [hours, menu, other2] } = await userWithNotes([{ title: 'Hours', body: 'Opens at 8.' }, { title: 'Menu', body: 'Soup.' }, { title: 'Staff', body: 'Two.' }]);
+  const seen = {};
+  const careful = createToolbox({ store, search: simpleSearch(store), ownerId, seen });
+  const bodyOf = async (note) => (await store.get(note.id, { ownerId })).body;
+  assert.deepEqual(await careful.run('update_note', { id: hours.id, body: 'Opens at 7.' }), { ok: false, error: 'read the note before you change it' });
+  await careful.run('search_notes', { query: 'opens' });
+  await store.update(hours.id, { body: 'Opens at 9, says the owner.' }, { ownerId });
+  assert.match((await careful.run('update_note', { id: hours.id, body: 'Opens at 7.' })).error, /has changed since you read it/);
+  assert.equal(await bodyOf(hours), 'Opens at 9, says the owner.', "the user's own edit stands");
+  await careful.run('read_note', { id: hours.id });
+  assert.equal((await careful.run('update_note', { id: hours.id, body: 'Opens at 7.' })).ok, true, 'read again, it may change');
+  assert.equal((await careful.run('tag_note', { id: hours.id, add: ['shop'] })).ok, true);
+  assert.equal((await careful.run('update_note', { id: hours.id, title: 'Opening hours' })).ok, true, "the agent's own changes don't count as someone else's");
+  await careful.run('read_note', { id: menu.id });
+  await store.update(menu.id, { body: 'Stew.' }, { ownerId });
+  await careful.run('tag_note', { id: menu.id, add: ['food'] });
+  assert.equal((await careful.run('update_note', { id: menu.id, body: 'Salad.' })).ok, false, 'tagging a note is not reading it');
+  assert.equal(await bodyOf(menu), 'Stew.');
+  assert.deepEqual(await careful.run('update_note', { id: randomUUID(), body: 'x' }), { ok: false, error: 'no such note' });
+  const mine = await careful.run('create_note', { title: 'New', body: 'one' });
+  assert.equal((await careful.run('update_note', { id: mine.result.id, body: 'two' })).ok, true, 'it knows a note it made');
+  assert.equal(await bodyOf(other2), 'Two.');
 });
 
 // --- Step 3: the loop -----------------------------------------------------------------------------
@@ -297,6 +327,18 @@ test('advance: search, read, answer; each step traced, budgeted and added to the
   assert.equal(sent.messages[0].content, AGENT_SYSTEM);
   assert.equal(sent.options.num_predict, 300);
   assert.deepEqual(sent.tools.map((t) => t.function.name), TOOLS.map((t) => t.name));
+
+  assert.equal(budget.calls.settled[0].usage.inputTokens, 100, 'settled with the usage the model reported');
+  fake.next({ kind: 'calls', text: 'Let me look.', calls: [{ name: 'search_notes', arguments: { query: 'gate' }, id: 's1' }] }, { kind: 'answer', text: 'The code is', doneReason: 'length' });
+  const cut = await advance(fresh('What is it?'), { model: chat(), toolbox: ada.toolbox, budget: recordingBudget() });
+  assert.deepEqual([cut.status, cut.answer, cut.stopReason], ['done', 'The code is', 'length'], 'words beside a call are no answer; an answer cut at maxTokens says so');
+  fake.next({ kind: 'answer', text: '' });
+  const silent = await advance(fresh('What is it?'), { model: chat(), toolbox: ada.toolbox, budget: recordingBudget() });
+  assert.deepEqual([silent.status, silent.answer, silent.steps, silent.stopReason], ['done', '', 1, null], 'an empty reply ends the run');
+  const order = { tools: TOOLS, async run(name, args) { if (args.query === 'slow') await new Promise((r) => setTimeout(r, 30)); return { ok: true, result: {} }; } };
+  fake.next({ kind: 'calls', calls: [{ name: 'search_notes', arguments: { query: 'slow' }, id: 'a' }, { name: 'search_notes', arguments: { query: 'fast' }, id: 'b' }] });
+  const inOrder = await advance(fresh('x'), { model: chat(), toolbox: order, budget: recordingBudget() });
+  assert.deepEqual(inOrder.messages.filter((m) => m.role === 'tool').map((m) => m.toolCallId), ['a', 'b'], 'results go back in the order of the calls');
 });
 
 test('advance holds a reply with a write in it for approval: every call waits, and runs in order when the user decides', T, async () => {
@@ -325,6 +367,18 @@ test('advance holds a reply with a write in it for approval: every call waits, a
   assert.deepEqual(run.messages.slice(2, 7).map((m) => [m.toolCallId, JSON.parse(m.content).error ?? 'ok']), [['w1', 'ok'], ['r1', 'ok'], ['w2', 'bad arguments: $: expected at least 2 properties, got 1'], ['d1', 'there is no tool named "delete_note"'], ['w3', 'ok']], 'every result, in the order of the calls');
   assert.deepEqual(trace.slice(1, 6).map((s) => [s.kind, s.name]), [['approved', 'tag_note'], ['tool', 'read_note'], ['tool', 'tag_note'], ['tool', 'delete_note'], ['approved', 'create_note']]);
   assert.deepEqual([run.status, run.answer], ['done', 'Tagged it and made the note.']);
+
+  const write = { name: 'tag_note', arguments: { id: noteId, add: ['x'] } };
+  const lookup = { name: 'search_notes', arguments: { query: 'trip' } };
+  const invalid = { name: 'tag_note', arguments: { id: noteId } };
+  for (const calls of [[write, lookup], [write, invalid], [lookup, write], [lookup, invalid, write]]) {
+    const ran = [];
+    fake.next({ kind: 'calls', calls: calls.map((c, i) => ({ ...c, id: `c${i}` })) });
+    const held = await advance(fresh('x'), { ...deps, toolbox: { tools: TOOLS, run: async (name) => { ran.push(name); return { ok: true, result: {} }; } } });
+    assert.deepEqual([held.status, ran], ['waiting', []], `a write anywhere in the reply holds all of it: ${calls.map((c) => c.name)}`);
+  }
+  fake.next({ kind: 'calls', calls: [{ ...invalid, id: 'i' }] }, { kind: 'answer', text: 'Which tag?' });
+  assert.equal((await advance(fresh('x'), deps)).status, 'done', 'a reply whose only write is invalid has nothing to approve');
 });
 
 test('advance stops at the step limit, an empty budget, a failed call and a browser that leaves', T, async () => {
@@ -351,13 +405,17 @@ test('advance stops at the step limit, an empty budget, a failed call and a brow
   const trace = [];
   await advance(failedRun, { model: chat(), toolbox: ada.toolbox, budget, trace: (s) => trace.push(s) });
   assert.deepEqual([failedRun.status, failedRun.stopReason, failedRun.steps], ['stopped', 'model_error', 1]);
-  assert.deepEqual([budget.calls.settled[0].status, budget.calls.settled[0].costMicros], ['failed', 0], 'a failed call is settled at no cost');
+  assert.deepEqual([budget.calls.settled[0].status, budget.calls.settled[0].costMicros], ['failed', 0], 'a call the model refused costs nothing');
   assert.deepEqual(trace.map((s) => [s.kind, Object.keys(s.output)]), [['model', ['error']]]);
 
   fake.next({ kind: 'hang' });
   const slow = fresh('x');
-  await advance(slow, { model: chat(), toolbox: ada.toolbox, budget: recordingBudget(), callMs: 100 });
+  const slowBudget = recordingBudget();
+  const slowTrace = [];
+  await advance(slow, { model: chat(), toolbox: ada.toolbox, budget: slowBudget, callMs: 100, trace: (s) => slowTrace.push(s) });
   assert.deepEqual([slow.status, slow.stopReason], ['stopped', 'model_error'], 'a call past its deadline fails');
+  const read = promptTokens(agentPrompt([{ role: 'user', content: 'x' }], TOOLS));
+  assert.deepEqual([slowBudget.calls.settled[0].costMicros, slowBudget.calls.settled[0].estimated, slowBudget.calls.settled[0].usage.inputTokens, slowTrace[0].costMicros], [read, true, read, read], 'the model may have read the prompt, and billed it: charge it, estimated');
   await fake.requests.at(-1).closed;
   assert.equal(fake.requests.at(-1).aborted, true, 'and the request is aborted, so the model stops generating');
 
@@ -368,6 +426,15 @@ test('advance stops at the step limit, an empty budget, a failed call and a brow
   const leftBudget = recordingBudget();
   await advance(left, { model: chat(), toolbox: ada.toolbox, budget: leftBudget, signal: controller.signal });
   assert.deepEqual([left.status, left.stopReason, leftBudget.calls.settled[0].status], ['stopped', 'cancelled', 'cancelled'], 'a call the browser left is settled as cancelled');
+  assert.ok(leftBudget.calls.settled[0].costMicros > 0, 'and charged the prompt it may have read');
+  const sentBefore = fake.requests.length;
+  const goneBudget = recordingBudget();
+  await advance(fresh('x'), { model: chat(), toolbox: ada.toolbox, budget: goneBudget, signal: AbortSignal.abort(new Error('gone')) });
+  assert.deepEqual([fake.requests.length, goneBudget.calls.settled[0]?.costMicros ?? 0], [sentBefore, 0], 'a browser already gone costs no model call');
+  fake.next(...Array.from({ length: 9 }, looping));
+  const eight = await advance(fresh('x'), { model: chat(), toolbox: ada.toolbox, budget: recordingBudget() });
+  assert.deepEqual([eight.stopReason, eight.steps], ['step_limit', 8], 'eight model calls by default');
+  await assert.rejects(agentFromEnv({ pool, store, env: { AGENT_MAX_STEPS: 'eight' } }), /AGENT_MAX_STEPS must be a whole number/, 'a limit that is no number is no limit');
 });
 
 test('an injected instruction in a note cannot make the agent change anything without the user', T, async () => {
@@ -416,8 +483,9 @@ test('resume: an approval makes the changes once, with a key per call; a rejecti
   const notes = await store.list({ ownerId: ada.ownerId });
   const made = notes.find((n) => n.title === 'Packing list');
   assert.ok(made, 'the note was created');
-  const again = await ada.toolbox.run('create_note', { title: 'Packing list', body: 'passport' }, { key: `${run.id}:1:w2` });
-  assert.deepEqual([again.result.id, again.result.created], [made.id, false], 'the approval used the key run id:step:call id');
+  const again = await ada.toolbox.run('create_note', { title: 'Packing list', body: 'passport' }, { key: `${run.id}:1:1:w2` });
+  assert.deepEqual([again.result.id, again.result.created], [made.id, false], 'the approval used the key run id:step:index:call id');
+  assert.equal(approvalKey({ id: 'r', steps: 1 }, { id: 'w2' }, 1), 'r:1:1:w2');
   assert.deepEqual(trace.filter((s) => s.kind === 'approved').map((s) => [s.name, s.output.ok]), [['tag_note', true], ['create_note', true]]);
   assert.deepEqual(run.messages.slice(2, 4).map((m) => m.toolCallId), ['w1', 'w2'], 'each result answers its call');
 
@@ -446,6 +514,10 @@ test('resume: an approval makes the changes once, with a key per call; a rejecti
   await resume(twice, 'approve', deps);
   const titles = (await store.list({ ownerId: ada.ownerId })).map((n) => n.title);
   assert.ok(titles.includes('Shoes') && titles.includes('Socks'), `both notes were made: ${titles.join(', ')}`);
+  fake.next({ kind: 'calls', calls: [{ name: 'create_note', arguments: { title: 'Hat' }, id: 'same' }, { name: 'create_note', arguments: { title: 'Coat' }, id: 'same' }] }, { kind: 'answer', text: 'Made both.' });
+  const pair = await advance(fresh('Make two more.'), deps);
+  await resume(pair, 'approve', deps);
+  assert.deepEqual((await store.list({ ownerId: ada.ownerId })).map((n) => n.title).filter((t) => ['Hat', 'Coat'].includes(t)).sort(), ['Coat', 'Hat'], 'two calls with one id in a reply are still two');
 });
 
 // A pool whose first two queries wait for each other, so two claims read the run at the same moment.
@@ -481,6 +553,8 @@ test('claimWaiting: of two approvals sent at once, exactly one gets the run, and
   const retaken = await claimWaiting(pool, { runId: run.id, userId: ADA.id, steps: 1 });
   assert.equal(retaken?.id, run.id, 'an approval whose server died can be made again, once the run has stood still long enough');
   assert.equal(await claimWaiting(pool, { runId: run.id, userId: ADA.id, steps: 1 }), null, 'but not while it is fresh');
+  await pool.query("UPDATE agent_runs SET updated_at = now() - interval '14 minutes' WHERE id = $1", [run.id]);
+  assert.equal(await claimWaiting(pool, { runId: run.id, userId: ADA.id, steps: 1 }), null, 'fresh means less than 15 minutes: a run can take that long');
   const plain = await createRun(pool, { userId: ADA.id, task: 'x' });
   await pool.query("UPDATE agent_runs SET updated_at = now() - interval '20 minutes' WHERE id = $1", [plain.id]);
   assert.equal(await claimWaiting(pool, { runId: plain.id, userId: ADA.id, steps: 0 }), null, 'a running run with nothing pending is not an approval');
@@ -537,6 +611,33 @@ test('the routes: start a run, see it wait, approve it once, and keep runs to th
   assert.deepEqual([rejected.status, rejected.answer], ['done', 'Left it alone.']);
   assert.deepEqual((await store.get(note.id, { ownerId: ADA.id })).tags, ['holiday'], 'a rejection makes no change');
   assert.deepEqual((await (await fetch(`${base}/ai/agent/${asked.id}`, { headers: { 'x-test-user': 'ada' } })).json()).trace.map((s) => s.kind), ['model', 'rejected', 'model']);
+
+  // The user edits the note while the change waits: the approval doesn't overwrite the edit.
+  const rename = { name: 'update_note', arguments: { id: note.id, body: 'Flights on 13 October.' }, id: 'u1' };
+  const reads = { kind: 'calls', calls: [{ name: 'read_note', arguments: { id: note.id }, id: 'r1' }] };
+  let heard;
+  const listens = { kind: 'reply', fn: (body) => { heard = body.messages.at(-1).content; return { kind: 'answer', text: 'It changed; shall I look again?' }; } };
+  fake.next(reads, { kind: 'calls', calls: [rename] }, listens);
+  const waits = await (await post('/ai/agent', { task: 'Move my Osaka flight to the 13th.' })).json();
+  await store.update(note.id, { body: 'Flights on 14 October, and a hotel.' }, { ownerId: ADA.id });
+  const decided = await (await post(`/ai/agent/${waits.id}/approve`, { steps: waits.steps })).json();
+  assert.deepEqual([decided.status, (await store.get(note.id, { ownerId: ADA.id })).body], ['done', 'Flights on 14 October, and a hotel.'], "the user's edit, made while the change waited, stands");
+  assert.match(heard, /has changed since you read it/, 'and the model hears why its change was not made');
+
+  // A server dies after the write, before it saves the run; the user edits the note, then approves again.
+  fake.next(reads, { kind: 'calls', calls: [rename] }, listens);
+  const dies = await (await post('/ai/agent', { task: 'Move it to the 13th.' })).json();
+  await claimWaiting(pool, { runId: dies.id, userId: ADA.id, steps: dies.steps });
+  await store.update(note.id, { body: rename.arguments.body }, { ownerId: ADA.id }); // the write it made
+  await store.update(note.id, { body: 'Flights on 15 October.' }, { ownerId: ADA.id }); // the user's edit since
+  await pool.query("UPDATE agent_runs SET updated_at = now() - interval '20 minutes' WHERE id = $1", [dies.id]);
+  assert.equal((await post(`/ai/agent/${dies.id}/approve`, { steps: dies.steps })).status, 200);
+  assert.equal((await store.get(note.id, { ownerId: ADA.id })).body, 'Flights on 15 October.', 'an approval made again after a crash does not overwrite it either');
+
+  // Text Postgres can't store, from the user or the model, breaks nothing.
+  fake.next({ kind: 'calls', calls: [{ name: 'search_notes', arguments: { query: 'a\u0000b' }, id: 's' }] }, { kind: 'answer', text: 'Half \ud83d and \u0000 done.' });
+  const strange = await post('/ai/agent', { task: 'Find a\u0000b \ud83d' });
+  assert.deepEqual([strange.status, (await strange.json()).status], [201, 'done']);
   const none = createApp({ store, auth, log: () => {} });
   const plain = none.listen(0, '127.0.0.1');
   await new Promise((resolve) => plain.once('listening', resolve));
@@ -546,8 +647,8 @@ test('the routes: start a run, see it wait, approve it once, and keep runs to th
 
 test('the routes: a run that throws is marked failed, a browser that leaves stops its run, and the daily budget holds', T, async () => {
   const note = await store.create({ title: 'Trip to Rome', body: 'Train at 09:10.', tags: [], ownerId: ADA.id });
-  const start = async (options, user = ADA) => {
-    const auth = { router: express.Router(), requireUser: (req, res, next) => { req.user = user; next(); } };
+  const start = async ({ signInMs = 0, ...options } = {}, user = ADA) => {
+    const auth = { router: express.Router(), requireUser: async (req, res, next) => { req.user = user; if (signInMs) await new Promise((r) => setTimeout(r, signInMs)); next(); } };
     const app = createApp({ store, auth, log: () => {}, ai: agentRouter({ pool, store, model: chat(), search: simpleSearch(store), log: () => {}, ...options }) });
     const server = app.listen(0, '127.0.0.1');
     await new Promise((resolve) => server.once('listening', resolve));
@@ -575,6 +676,22 @@ test('the routes: a run that throws is marked failed, a browser that leaves stop
   assert.deepEqual([left.status, left.stop_reason], ['stopped', 'cancelled'], 'the run stops with the browser');
   await fake.requests.at(-1).closed;
   assert.equal(fake.requests.at(-1).aborted, true, 'and so does the model call');
+
+  const slowSignIn = await start({ signInMs: 200 });
+  const sent = fake.requests.length;
+  await assert.rejects(slowSignIn('/ai/agent', { task: 'Left while signing in.' }, AbortSignal.timeout(80)));
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(fake.requests.length, sent, 'a browser that left before the route began costs no model call');
+
+  // The response waits for the run to be saved, and a settle that fails doesn't fail the run.
+  const slowSave = { ...pool, connect: () => pool.connect(), query: async (sql, ...rest) => {
+    if (/^UPDATE agent_runs/.test(sql)) await new Promise((r) => setTimeout(r, 100));
+    if (/^\s*UPDATE ai_usage/.test(sql)) throw new Error('settle failed');
+    return pool.query(sql, ...rest);
+  } };
+  const saved = await start({ pool: slowSave });
+  const finished = await (await saved('/ai/agent', { task: 'Say done.' })).json();
+  assert.deepEqual([finished.status, (await loadRun(pool, { runId: finished.id, userId: ADA.id })).status], ['done', 'done'], 'saved before the answer is sent');
 
   const poor = await start({ dailyMicros: 1 }, { id: await newUser(), role: 'user' }); // dailyMicros is a new user's budget
   const before = fake.requests.length;
@@ -639,6 +756,21 @@ test('the MCP server answers JSON-RPC by the rules of the legacy revisions: init
   input.end('{"jsonrpc":"2.0","id":1,"method":"ping"}\n{"jsonrpc":"2.0","id":2,"method":"ping"}\n{"jsonrpc":"2.0","id":3,"method":"ping"}\n');
   await serving;
   assert.deepEqual(out.trim().split('\n').map((l) => JSON.parse(l)), [{ jsonrpc: '2.0', id: 1, error: { code: ERRORS.internal, message: 'internal error' } }, { jsonrpc: '2.0', id: 2, result: {} }, { jsonrpc: '2.0', id: 3, result: {} }], 'every line answered, in order');
+
+  const talk = async (toolbox, lines) => {
+    const [from, to] = [new PassThrough(), new PassThrough()];
+    let text = '';
+    to.on('data', (d) => (text += d));
+    const ended = serveStdio(createMcpServer({ toolbox }), { input: from, output: to });
+    from.end(lines.map((l) => (typeof l === 'string' ? l : JSON.stringify({ jsonrpc: '2.0', ...l }))).join('\n') + '\n');
+    await ended;
+    return text.trim().split('\n').map((l) => JSON.parse(l));
+  };
+  const ran = [];
+  const slowBox = { tools: TOOLS, async run(name, args) { ran.push(args.query); await new Promise((r) => setTimeout(r, 30)); return { ok: true, result: {} }; } };
+  const search = (id, query) => ({ id, method: 'tools/call', params: { name: 'search_notes', arguments: { query } } });
+  const answers = await talk(slowBox, [{ id: 0, method: 'initialize', params: {} }, search(1, 'one'), search(2, 'two'), { method: 'notifications/cancelled', params: { requestId: 2 } }, '{oops', search(3, 'three'), search(3, 'again'), { method: 'tools/call', params: search(4, 'silent').params }]);
+  assert.deepEqual([answers.map((a) => a.id), ran], [[0, 1, null, 3, 3], ['one', 'three', 'again']], 'a request cancelled before its turn never runs and gets no answer; nor does a tools/call sent as a notification; a bad line is answered and skipped');
 });
 
 test('the official SDK clients start the server over stdio, in both eras, list its tools and call them as one user', { timeout: 30_000 }, async () => {
@@ -714,7 +846,7 @@ test('the official SDK clients start the server over stdio, in both eras, list i
 test('the MCP server answers the current revision too: no handshake, a version on every request, server/discover', T, async () => {
   const ada = await userWithNotes([{ title: 'Office door code', body: 'The gate code is 4417.' }]);
   const server = createMcpServer({ toolbox: ada.toolbox, name: 'notes', version: '9.9.9' });
-  const meta = (v = '2026-07-28') => ({ _meta: { [META.version]: v, 'io.modelcontextprotocol/clientInfo': { name: 't', version: '1' } } });
+  const meta = (v = '2026-07-28') => ({ _meta: { [META.version]: v, 'io.modelcontextprotocol/clientInfo': { name: 't', version: '1' }, [META.capabilities]: {} } });
   const info = { [META.serverInfo]: { name: 'notes', version: '9.9.9' } };
   assert.deepEqual(PROTOCOL_VERSIONS, ['2026-07-28', '2025-11-25', '2025-06-18']);
   assert.deepEqual(await server.handle({ jsonrpc: '2.0', id: 1, method: 'server/discover', params: meta() }), {
@@ -734,8 +866,16 @@ test('the MCP server answers the current revision too: no handshake, a version o
     assert.deepEqual(await server.handle({ jsonrpc: '2.0', id: 7, method, params: meta() }), { jsonrpc: '2.0', id: 7, error: { code: ERRORS.methodNotFound, message: `method not found: ${method}` } }, `the current revision removed ${method}`);
   }
   const legacy = createMcpServer({ toolbox: ada.toolbox, name: 'notes', version: '9.9.9' });
-  assert.deepEqual((await legacy.handle({ jsonrpc: '2.0', id: 8, method: 'server/discover' })).result, { resultType: 'complete', supportedVersions: PROTOCOL_VERSIONS, capabilities: { tools: {} }, ttlMs: 3_600_000, cacheScope: 'private', _meta: info }, 'every server answers server/discover, even before any handshake');
+  const invalid = async (method, params, key) => assert.deepEqual(await legacy.handle({ jsonrpc: '2.0', id: 8, method, ...(params && { params }) }), { jsonrpc: '2.0', id: 8, error: { code: ERRORS.invalidParams, message: `params._meta must have ${key}` } }, `${method} ${JSON.stringify(params)}`);
+  await invalid('server/discover', undefined, META.version); // only modern revisions have it, and they require both keys
+  await invalid('server/discover', { _meta: { [META.capabilities]: {} } }, META.version);
+  await invalid('tools/list', { _meta: { [META.version]: 7, [META.capabilities]: {} } }, META.version);
+  for (const none of [undefined, null, [], 'x']) await invalid('tools/list', { _meta: { [META.version]: '2026-07-28', [META.capabilities]: none } }, META.capabilities);
+  assert.equal((await legacy.handle({ jsonrpc: '2.0', id: 8, method: 'tools/list', params: { _meta: { [META.version]: '2030-01-01' } } })).error.code, ERRORS.unsupportedVersion, "a revision we don't speak may have other rules: its version is the first thing to say");
+  assert.equal((await legacy.handle({ jsonrpc: '2.0', id: 8, method: 'server/discover', params: meta() })).result.resultType, 'complete', 'no handshake is needed');
   assert.equal((await legacy.handle({ jsonrpc: '2.0', id: 9, method: 'tools/list' })).error.message, 'not initialized', 'a legacy request still needs the handshake');
+  await legacy.handle({ jsonrpc: '2.0', id: 10, method: 'initialize', params: { protocolVersion: '2025-11-25' } });
+  assert.deepEqual(Object.keys((await legacy.handle({ jsonrpc: '2.0', id: 11, method: 'tools/list' })).result), ['tools'], 'a legacy list has no ttlMs, cacheScope or resultType');
 });
 
 // --- Agent evals (complete) ------------------------------------------------------------------------
