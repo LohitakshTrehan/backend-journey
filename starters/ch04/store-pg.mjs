@@ -11,7 +11,8 @@ export function createPgStore(pool) {
     async get(id) {},
     // TODO: insert the note and its tags in ONE transaction. Reuse a tag row if the name exists.
     async create({ title, body, tags = [] }) {},
-    // TODO: change only the fields given; replace all tags when tags is given. null when missing.
+    // TODO: change only the fields given, and updated_at. Replace all tags when tags is given ([] removes
+    // them all). In ONE transaction, like create. null when missing.
     async update(id, { title, body, tags }) {},
     // TODO: true when a note was deleted, false when it didn't exist.
     async remove(id) {},
