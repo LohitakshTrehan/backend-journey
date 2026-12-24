@@ -17,6 +17,18 @@ The session running `prompts/audit-parts-5-6.md` ticks each item as it finishes,
 - [ ] Chapter 54: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Tier 1 rerun: every count as AGENTS.md lists, every Break it reproduced, AGENTS.md updated
 
+## Clarity (the owner's requirement of 2026-12-24, for Chapters 41, 43, 46, 47 and 54 only)
+
+Obscure words defined in plain words at first use or linked, and thin passages expanded, as ready text from clarity reviewers; every definition checked against a primary source, every new link loaded; each chapter's ERRATA row counts them.
+
+- [x] Clarity reviewers started: 41, 43 and 46; 47 and 54
+- [ ] Chapter 41: terms defined or linked, passages expanded, counted
+- [ ] Chapter 43: terms defined or linked, passages expanded, counted
+- [ ] Chapter 46: terms defined or linked, passages expanded, counted
+- [ ] Chapter 47: terms defined or linked, passages expanded, counted
+- [ ] Chapter 54: terms defined or linked, passages expanded, counted
+- [ ] Estimated hours still hold for each chapter (otherwise show the owner the exact timeline edits and wait)
+
 ## Tier 2 (only with budget left)
 
 - [ ] Chapters 42, 44 and 45

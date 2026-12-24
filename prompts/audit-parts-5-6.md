@@ -23,6 +23,10 @@ Work tier by tier, and finish a tier completely (fixed, rerun, exported, committ
 
 A reading review of the text was done twice for both parts. Skip it unless tiers 1 to 3 are done and the budget allows; then give one reviewer the changed chapters only.
 
+## Clarity, for Chapters 41, 43, 46, 47 and 54 only (added by the owner on 2026-12-24)
+
+One clarity reviewer per two or three chapters, reading as the owner will (a frontend engineer with 8 years of experience, new to backend and AI, reading in order), reports every term of art, acronym, tool or code name that the book doesn't define at first use or link, and every passage that explains too little. Fix each inline: a definition in plain words, a pointer back to the chapter that defined it, a link that loads with its real title, or the missing step with an example. No glossary, no moved sections, nothing that gives away a lab, a Check answer or a Hard problem. If a chapter outgrows its week, show the owner the exact timeline edits and wait. Each chapter's ERRATA row counts the terms defined or linked and the passages expanded, with the worst examples.
+
 ## The budget
 
 The owner's weekly allowance is limited. As of 2026-12-24 about two thirds of the week was left, resetting on 2026-12-25 at 04:00 UTC; the session that wrote batch 13's fixes and the whole Part VII audit used about a third. Tier 1 is smaller than that session. Before each tier, and before starting a fresh round of reviewers, ask the owner to check `/usage` if you can't see it, and stop at the tier boundary when the allowance runs low. Keep `prompts/audit-parts-5-6-progress.md` current, so a later session can pick up exactly where this one stopped.
