@@ -23,7 +23,7 @@ A reading review of the text was done twice for both parts. Skip it unless the f
 
 ## Running beside the other prompt
 
-The other ten chapters' session (`prompts/audit-parts-5-6-rest.md`) shares `book/ERRATA.md`, `AGENTS.md`, `main` and `reference-solutions` with this one. If both run at once, fetch and merge before every commit (`git fetch origin main && git merge --no-edit FETCH_HEAD`, and the same for `reference-solutions`), keep ERRATA rows to your own chapters, and never force-push.
+The other ten chapters' session (`prompts/audit-parts-5-6-rest.md`) and Part IV's (`prompts/audit-part-4.md`) share `book/ERRATA.md`, `AGENTS.md`, `main` and `reference-solutions` with this one, and Part IV's shares the notes app too. After a merge that brings in another session's notes-app changes, rerun the whole notes-app suite. If both run at once, fetch and merge before every commit (`git fetch origin main && git merge --no-edit FETCH_HEAD`, and the same for `reference-solutions`), keep ERRATA rows to your own chapters, and never force-push.
 
 ## The budget
 

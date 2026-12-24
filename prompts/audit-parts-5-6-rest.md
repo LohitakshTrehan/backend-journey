@@ -10,7 +10,7 @@ Read `AGENTS.md` first. It holds the chapter format, the verification standard, 
 
 ## Running beside the other prompt
 
-The two prompts touch different chapters but share `book/ERRATA.md`, `AGENTS.md`, `main` and `reference-solutions`.
+The two prompts touch different chapters but share `book/ERRATA.md`, `AGENTS.md`, `main` and `reference-solutions`, as does Part IV's (`prompts/audit-part-4.md`), which also shares the notes app: after a merge that brings in another session's notes-app changes, rerun the whole notes-app suite.
 
 - **Best:** run this one after the other prompt's session has finished, so the two don't spend the owner's allowance at once.
 - **If they do run at the same time:** fetch and merge before every commit (`git fetch origin main && git merge --no-edit FETCH_HEAD`, and the same for `reference-solutions`), keep ERRATA rows to your own chapters, and never force-push.
