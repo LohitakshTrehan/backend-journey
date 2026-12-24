@@ -42,6 +42,7 @@ export function createApp({ store, log = console.log }) {
   app.use((err, req, res, next) => {
     if (err.type === 'entity.parse.failed') return res.status(400).json({ error: { code: 'invalid_json', message: 'Body is not valid JSON' } });
     if (err.code === '22021') return invalid(res, "Text can't hold a NUL character"); // Postgres's text type can't store one
+    if (err.status >= 400 && err.status < 500) return res.status(err.status).json({ error: { code: err.code ?? 'invalid_request', message: err.message } });
     log(err.stack);
     res.status(500).json({ error: { code: 'internal', message: 'Something went wrong' } });
   });

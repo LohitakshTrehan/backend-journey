@@ -5,7 +5,8 @@ export function loadConfig(env = process.env) {
   if (!env.DATABASE_URL) problems.push('DATABASE_URL is required');
   else if (!/^postgres(ql)?:\/\//.test(env.DATABASE_URL)) problems.push('DATABASE_URL must start with postgres://');
   const shutdownTimeoutMs = Number(env.SHUTDOWN_TIMEOUT_MS ?? 10000);
-  if (!Number.isInteger(shutdownTimeoutMs) || shutdownTimeoutMs < 0) problems.push('SHUTDOWN_TIMEOUT_MS must be a whole number of milliseconds');
+  // setTimeout can't count past 2^31 - 1 ms: it would fire at once.
+  if (!Number.isInteger(shutdownTimeoutMs) || shutdownTimeoutMs < 1 || shutdownTimeoutMs > 2 ** 31 - 1) problems.push('SHUTDOWN_TIMEOUT_MS must be a whole number of milliseconds, 1 or more');
   const publicUrl = env.PUBLIC_URL ?? `http://localhost:${port}`;
   if (!/^https?:\/\/[^/]+$/.test(publicUrl)) problems.push('PUBLIC_URL must look like https://notes.example.com, with no path or trailing slash');
   const secureCookies = env.SECURE_COOKIES !== 'false';
