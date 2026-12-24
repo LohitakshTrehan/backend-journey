@@ -16,8 +16,14 @@ export async function fetchTitle(input) {
     const retryable = page.status >= 500 || page.status === 408 || page.status === 429;
     throw retryable ? new Error(`The page answered ${page.status}`) : new PermanentError(`The page answered ${page.status}`);
   }
-  const html = (await page.text()).slice(0, 1_000_000);
-  const title = (/<title[^>]*>([^<]*)<\/title>/i.exec(html)?.[1] ?? '').trim().slice(0, 200) || url.hostname;
+  // Reads at most about 1 MB, counted after decompression: leaving the loop closes the connection.
+  const decoder = new TextDecoder();
+  let html = '';
+  for await (const chunk of page.body ?? []) {
+    html += decoder.decode(chunk, { stream: true });
+    if (html.length >= 1_000_000) break;
+  }
+  const title = (/<title[^<>]*>([^<]*)<\/title>/i.exec(html)?.[1] ?? '').trim().slice(0, 200) || url.hostname;
   return { url, title };
 }
 
