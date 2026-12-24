@@ -4,7 +4,7 @@
 // consumers, and each consumer commits the offset it has handled up to.
 import { Kafka, logLevel } from 'kafkajs';
 
-export function createKafkaBus({ brokers, topic = 'notes.events', partitions = 3, clientId = 'notes', log = console.log }) {
+export function createKafkaBus({ brokers, topic = 'notes.events', partitions = 3, clientId = 'notes', retryMs = 10_000, log = console.log }) {
   const kafka = new Kafka({ clientId, brokers, logLevel: logLevel.NOTHING });
   const producer = kafka.producer();
   let connected = false;
@@ -29,12 +29,13 @@ export function createKafkaBus({ brokers, topic = 'notes.events', partitions = 3
 
   // Calls handler(event) for each event, and commits its offset only after the handler resolves:
   // at-least-once. A handler that throws commits nothing and pauses its partition, so that
-  // partition's later events wait too (their order matters); after a restart, they all come back.
+  // partition's later events wait too (their order matters). retryMs later it goes back to the event
+  // that failed and reads on from there, as it does after a restart.
   async function subscribe({ group, handler }) {
     const consumer = kafka.consumer({ groupId: group });
     await consumer.connect();
     await consumer.subscribe({ topic, fromBeginning: true });
-    const stuck = new Set();
+    const stuck = new Map(); // the partitions paused after a failure, each with its failed event's offset
     await consumer.run({
       autoCommit: false,
       eachMessage: async ({ partition, message, pause }) => {
@@ -43,13 +44,24 @@ export function createKafkaBus({ brokers, topic = 'notes.events', partitions = 3
           await handler(JSON.parse(message.value.toString()));
           await consumer.commitOffsets([{ topic, partition, offset: (BigInt(message.offset) + 1n).toString() }]);
         } catch (err) {
-          stuck.add(partition);
+          stuck.set(partition, message.offset);
           pause();
           log(`event at ${partition}/${message.offset} failed, not committed: ${err.message}`);
         }
       },
     });
-    return { stop: () => consumer.disconnect() };
+    const retry = setInterval(() => {
+      for (const [partition, offset] of stuck) {
+        stuck.delete(partition);
+        consumer.seek({ topic, partition, offset });
+        consumer.resume([{ topic, partitions: [partition] }]);
+      }
+    }, retryMs);
+    async function stop() {
+      clearInterval(retry);
+      await consumer.disconnect();
+    }
+    return { stop };
   }
 
   // Deletes the topic and everything in it.

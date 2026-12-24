@@ -30,6 +30,7 @@ const logger = createLogger();
 // Chapter 38: with DB_TIMEOUT_MS, a connection or a query that Postgres doesn't answer in time fails.
 const pool = new pg.Pool({ connectionString: config.databaseUrl, ...postgresTimeouts(Number(process.env.DB_TIMEOUT_MS ?? 0)) });
 pool.on('error', (err) => logger.error('idle database client failed', { error: err })); // or it crashes the process
+pool.on('connect', (client) => client.on('error', () => {})); // a client in use: its query fails, not the process
 const auth = createAuth({ pool, secureCookies: config.secureCookies });
 if (config.google) auth.router.use(googleSignIn({ auth, pool, secureCookies: config.secureCookies, ...config.google }));
 

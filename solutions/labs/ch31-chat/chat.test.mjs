@@ -555,7 +555,7 @@ test('end to end: a server process dies, and no message is lost or doubled', T, 
   later(() => children.forEach((child) => child.kill('SIGKILL')));
   async function serverProcess(serverId) {
     const child = spawn(process.execPath, [new URL('./server.mjs', import.meta.url).pathname], {
-      env: { ...process.env, PORT: '0', DATABASE_URL: databaseUrl, REDIS_URL: TEST_REDIS_URL, PREFIX: prefix, SERVER_ID: serverId, PRESENCE_TTL_MS: '500' },
+      env: { ...process.env, PORT: '0', DATABASE_URL: databaseUrl, PGAPPNAME: serverId, REDIS_URL: TEST_REDIS_URL, PREFIX: prefix, SERVER_ID: serverId, PRESENCE_TTL_MS: '500' },
       stdio: ['ignore', 'pipe', 'inherit'],
     });
     children.push(child);
@@ -571,8 +571,26 @@ test('end to end: a server process dies, and no message is lost or doubled', T, 
   const id = await store.createConversation('crash', [ann, bo]);
   const boInbox = [];
   const annClient = client({ urls: [pa.url, pb.url], userId: ann });
-  const boClient = client({ urls: [pb.url], userId: bo, onMessage: (m) => boInbox.push(m) });
+  const boClient = client({ urls: [pb.url], userId: bo, onMessage: (m) => m.conversationId === id && boInbox.push(m) });
   await Promise.all([annClient.ready(), boClient.ready()]);
+  // Postgres ends server B's connections: first the idle ones, then the one that is storing a message. The
+  // server must outlive both.
+  const side = await store.createConversation('side', [bo]);
+  const drop = async (where) => (await admin.query(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND application_name = 'PB' AND ${where}`)).rowCount;
+  const admin = new pg.Pool({ connectionString: databaseUrl, max: 2 });
+  later(() => admin.end());
+  await within(boClient.send(side, 'one'), 10_000, () => "bo's first message never acked");
+  assert.ok(await drop('true') >= 1, "server B had an idle connection to lose");
+  await within(boClient.send(side, 'two'), 10_000, () => `after an idle connection was lost, server B ${pb.child.exitCode === null ? 'never acked' : 'was dead: a pool needs an error listener'}`);
+  const holder = await admin.connect();
+  await holder.query('BEGIN');
+  await holder.query('SELECT 1 FROM conversations WHERE id = $1 FOR UPDATE', [side]);
+  const three = boClient.send(side, 'three');
+  await waitFor(() => drop("wait_event_type = 'Lock'"), 'server B to wait for the conversation');
+  await holder.query('ROLLBACK');
+  holder.release();
+  await within(three, 10_000, () => `after a connection in use was lost, server B ${pb.child.exitCode === null ? 'never acked' : 'was dead: a client taken from the pool needs an error listener of its own'}`);
+  assert.deepEqual((await store.since(side, 0)).map((m) => m.body), ['one', 'two', 'three'], 'each stored once');
   boClient.join(id);
   const fayA = await rawSocket(pa.url, fay);
   later(() => fayA.close());

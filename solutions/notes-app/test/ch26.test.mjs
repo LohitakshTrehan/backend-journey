@@ -1,6 +1,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import net from 'node:net';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { createPgStore } from '../store-pg.mjs';
@@ -9,6 +10,7 @@ import { toEvent } from '../outbox.mjs';
 import { createPollingRelay } from '../relay.mjs';
 import { servicePool } from '../pools.mjs';
 import { createRedisBus } from '../bus-redis.mjs';
+import { busFromEnv } from '../buses.mjs';
 import { applyEvent, historyOf, migrateHistory, tagCounts } from '../history/store.mjs';
 import { createHistoryApp } from '../history/app.mjs';
 import { TEST_USER } from './helpers.mjs';
@@ -277,7 +279,7 @@ test('a failed publish marks nothing, and the next run publishes the same events
   const own = servicePool(pool.options.connectionString, { name: 'relay', log: (line) => lines.push(line), application_name: 'ch26_dropped' });
   const drop = async () => {
     const before = lines.length;
-    await onOwnConnection((probe) => probe.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = 'ch26_dropped'"));
+    await onOwnConnection((probe) => probe.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND application_name = 'ch26_dropped'"));
     for (let i = 0; i < 100 && lines.length === before; i++) await sleep(20);
   };
   try {
@@ -442,6 +444,28 @@ test('an event with a field this version doesn\'t know still applies; an unknown
   assert.deepEqual((await historyOf(historyPool, n, ADA.id)).map((v) => v.type), ['note.created']);
 });
 
+// A way to Redis that the test can cut: cut() ends every connection made through it, as a Redis restart does.
+async function cuttableRedis() {
+  const url = new URL(process.env.TEST_REDIS_URL ?? 'redis://localhost:6379');
+  const target = { host: url.hostname, port: Number(url.port || 6379) };
+  const sockets = new Set();
+  const proxy = net.createServer((client) => {
+    const server = net.connect(target);
+    for (const [from, to] of [[client, server], [server, client]]) {
+      sockets.add(from);
+      from.pipe(to);
+      from.on('error', () => {});
+      from.on('close', () => { sockets.delete(from); to.destroy(); });
+    }
+  });
+  proxy.listen(0, '127.0.0.1');
+  await once(proxy, 'listening');
+  const cut = () => { for (const s of sockets) s.destroy(); };
+  url.hostname = '127.0.0.1';
+  url.port = String(proxy.address().port);
+  return { url: url.toString(), cut, close: () => { proxy.close(); cut(); } };
+}
+
 test('end to end on a Redis stream: outbox, relay, bus, history service', { timeout: 20_000 }, async () => {
   await reset();
   const store = createPgStore(pool, { outbox: true });
@@ -488,4 +512,51 @@ test('end to end on a Redis stream: outbox, relay, bus, history service', { time
   } finally {
     server.close();
   }
+
+  // Without a restart, an event that failed comes back after retryMs, and again if it fails again.
+  const patient = createRedisBus({ redis, stream: `${prefix}retry.events`, retryMs: 200, log: () => {} });
+  const tried = [];
+  sub = await patient.subscribe({
+    group: 'history',
+    handler: async (e) => {
+      tried.push({ id: e.id, at: Date.now() });
+      if (e.id === '2' && tried.length < 5) throw new Error('database is down');
+    },
+  });
+  try {
+    await patient.publish([{ id: '1' }, { id: '2' }, { id: '3' }]);
+    for (let i = 0; i < 250 && tried.length < 5; i++) await sleep(20);
+    await sleep(300); // time enough for one try too many
+  } finally {
+    await sub.stop();
+  }
+  assert.deepEqual(tried.map((t) => t.id), ['1', '2', '3', '2', '2'], 'event 2 comes back until it works, and holds nothing else up');
+  assert.ok(tried[3].at - tried[1].at >= 190 && tried[4].at - tried[3].at >= 190, 'it waits retryMs before each try');
+
+  // A service outlives its connections to Redis. They go while event 2 is being handled, before its ack.
+  const link = await cuttableRedis();
+  const lines = [];
+  const service = await busFromEnv({ REDIS_URL: link.url }, { name: `${prefix}cut.events`, log: (line) => lines.push(line) });
+  const got = [];
+  const times = (id) => got.filter((g) => g === id).length;
+  const arrives = async (id, n, why) => {
+    for (let i = 0; i < 250 && times(id) < n; i++) await sleep(20);
+    assert.ok(times(id) >= n, `${why}\n${lines.join('\n')}`);
+  };
+  sub = await service.subscribe({ group: 'history', handler: async (e) => { got.push(e.id); if (e.id === '2' && times('2') === 1) link.cut(); } });
+  try {
+    await service.publish([{ id: '1' }, { id: '2' }]);
+    await arrives('2', 2, "event 2's ack never reached Redis, so it comes back once the consumer reconnects");
+    await redis.del(`${prefix}cut.events`); // the stream and its group go, as when Redis restarts without persistence
+    await service.publish([{ id: '3' }]);
+    await arrives('3', 1, 'the consumer makes its group again, and reads on');
+    link.close(); // now Redis is down, and stays down
+    await sleep(100);
+    await assert.rejects(within(2000, service.publish([{ id: '4' }]), 'publish'), (err) => !/no answer/.test(err.message), 'while Redis is down, a publish fails at once instead of waiting');
+  } finally {
+    link.close();
+    await within(3000, Promise.all([sub.stop(), service.close()]), 'stopping while Redis is down');
+  }
+  assert.ok(lines.some((line) => line.startsWith('redis: ')), 'each lost connection is logged');
+  assert.ok(lines.some((line) => line.startsWith('reading ')), 'and each read that failed');
 });
