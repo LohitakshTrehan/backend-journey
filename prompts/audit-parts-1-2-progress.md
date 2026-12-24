@@ -22,7 +22,7 @@ Wrong implementations run with `tools/mutate_node.py`, added for this audit.
 
 ## Group B: Chapters 8, 9, 11 and 13
 
-- [ ] Reviewers started: 8 with 9, 11 alone, 13 alone
+- [x] Reviewers started 2026-12-24: 8 with 9, 11 alone, 13 alone; clarity reviewers for 8 with 9 and 11 with 13
 - [ ] Chapter 8: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 9: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 11: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
