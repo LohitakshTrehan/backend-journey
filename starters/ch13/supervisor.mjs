@@ -3,6 +3,7 @@
 //   COPIES=3 BASE_PORT=8081 node supervisor.mjs server.mjs
 // That runs three copies of `node server.mjs`, on ports 8081, 8082 and 8083. SIGTERM stops them all.
 import { spawn } from 'node:child_process';
+import { realpathSync } from 'node:fs';
 
 export function supervise({
   command,
@@ -18,9 +19,9 @@ export function supervise({
 }) {
   // TODO: start `copies` copies of the program, and keep them running.
   //   - Copy i runs spawn(command, args, { env: { ...process.env, ...env(i) }, stdio }).
-  //   - When a copy exits by itself, restart it after backoffMs(n) milliseconds, where n counts that
-  //     copy's restarts within the last windowMs: 1 for the first, 2 for the second... A copy that
-  //     ran for a whole window without crashing starts again from 1.
+  //   - When a copy exits by itself, whatever its exit code or signal, restart it after backoffMs(n)
+  //     milliseconds, where n counts that copy's exits within the last windowMs, this one included: 1
+  //     for the first, 2 for the second... An exit leaves the count once it is windowMs old.
   //   - A copy that would need more than maxRestarts restarts within windowMs is crash-looping:
   //     log it and give up on it (state 'failed') instead of restarting it.
   //   - A failed spawn, such as a command that doesn't exist, can emit both 'error' and 'exit':
@@ -36,15 +37,16 @@ export function supervise({
 }
 
 // Run as a program: supervise COPIES copies of `node <args>`, and stop them all on SIGTERM or Ctrl-C.
-if (import.meta.filename === process.argv[1]) {
+if (process.argv[1] && import.meta.filename === realpathSync(process.argv[1])) { // also through a symbolic link
   const basePort = process.env.BASE_PORT ? Number(process.env.BASE_PORT) : null;
+  // Before the first copy starts: a signal that finds no handler kills the supervisor and leaves its copies running.
+  for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => supervisor.stop('SIGTERM'));
   const supervisor = supervise({
     command: process.execPath,
     args: process.argv.slice(2),
     copies: Number(process.env.COPIES ?? 1),
     env: (i) => ({ COPY: String(i), ...(basePort && { PORT: String(basePort + i) }) }),
   });
-  for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => supervisor.stop('SIGTERM'));
   const { code } = await supervisor.done;
   console.log(`supervisor exiting with code ${code}`);
   process.exit(code);
