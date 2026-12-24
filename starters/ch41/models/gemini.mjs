@@ -31,7 +31,7 @@ export function createGeminiModel({ apiKey, model, url = GEMINI_URL, price = { i
       } catch (err) {
         throw networkError(err, signal);
       }
-      if (!res.ok) throw errorFromResponse(res, await res.text());
+      if (!res.ok) throw errorFromResponse(res, await res.text().catch(() => '')); // the status counts, even if the body breaks off
       let usage = null;
       let finishReason = null;
       try {

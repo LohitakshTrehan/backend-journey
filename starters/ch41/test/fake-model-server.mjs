@@ -11,10 +11,13 @@
 //   { kind: 'error-line', after }                  Ollama only: `after` tokens, then {"error": ...}
 //   { kind: 'silent' }                             sends the headers, then nothing at all
 //   { kind: 'hang' }                               sends nothing, not even the headers
-// An 'ok' step also takes blankLines (Ollama: a blank line before each line) and doneReason
-// (Ollama's done_reason, 'stop' by default); for Gemini, thoughts (parts marked thought: true, sent
-// before the tokens), noFinish (the last chunk carries no finishReason) and blockReason (one chunk
-// with promptFeedback.blockReason and no candidates, as Gemini answers a blocked prompt, and the end).
+// A 'status' step with cutBody: true drops the connection partway through the error's body. An 'ok' step
+// also takes blankLines (Ollama: a blank line before each line), doneReason (Ollama's done_reason,
+// 'stop' by default), doneText (Ollama: text on the done line itself, where Ollama puts what its parser
+// held back) and thoughts (sent before the tokens: Ollama's message.thinking lines, or Gemini's parts
+// marked thought: true). For Gemini, a token that is an array is one chunk with several parts, noFinish
+// leaves the finishReason out of the last chunk, and blockReason sends one chunk with
+// promptFeedback.blockReason and no candidates, as Gemini answers a blocked prompt, and the end.
 // requests holds one record per request: { protocol, path, headers, body, aborted, closed }. aborted
 // becomes true if the client closed the connection before the answer was complete; closed resolves
 // when the connection is closed, either way. reset() empties the script.
@@ -57,6 +60,11 @@ export async function startFakeModelServer() {
         ? { error: `fake error ${step.status}` }
         : { error: { code: step.status, message: `fake error ${step.status}`, status: step.status === 429 ? 'RESOURCE_EXHAUSTED' : 'UNAVAILABLE' } });
       record.finished = true;
+      if (step.cutBody) {
+        res.writeHead(step.status, { ...headers, 'content-length': '1000' }).write('{"error":');
+        await sleep(20); // let the status leave first
+        return res.socket.destroy();
+      }
       return res.writeHead(step.status, headers).end(JSON.stringify(errorBody));
     }
 
@@ -69,8 +77,9 @@ export async function startFakeModelServer() {
       record.finished = true;
       return res.end(`data: ${JSON.stringify({ promptFeedback: { blockReason: step.blockReason }, usageMetadata: { promptTokenCount: 21, totalTokenCount: 21 } })}${eol}${eol}`);
     }
-    if (protocol === 'gemini') {
-      for (const thought of step.thoughts ?? []) res.write(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: thought, thought: true }], role: 'model' }, index: 0 }] })}${eol}${eol}`);
+    for (const thought of step.thoughts ?? []) {
+      if (protocol === 'ollama') res.write(JSON.stringify({ model: body?.model, created_at: new Date().toISOString(), message: { role: 'assistant', content: '', thinking: thought }, done: false }) + '\n');
+      else res.write(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: thought, thought: true }], role: 'model' }, index: 0 }] })}${eol}${eol}`);
     }
     const count = step.kind === 'ok' ? tokens.length : (step.after ?? 0);
     const usage = step.usage ?? { input: 21, output: tokens.length, thoughts: 0, cached: 0 };
@@ -82,7 +91,7 @@ export async function startFakeModelServer() {
         if (step.blankLines) res.write('\n');
         res.write(JSON.stringify({ model: body?.model, created_at: new Date().toISOString(), message: { role: 'assistant', content: text }, done: false }) + '\n');
       } else {
-        const chunk = { candidates: [{ content: { parts: [{ text }], role: 'model' }, index: 0 }], usageMetadata: { promptTokenCount: usage.input, totalTokenCount: usage.input + i + 1 } };
+        const chunk = { candidates: [{ content: { parts: [text].flat().map((t) => ({ text: t })), role: 'model' }, index: 0 }], usageMetadata: { promptTokenCount: usage.input, totalTokenCount: usage.input + i + 1 } };
         res.write(`data: ${JSON.stringify(chunk)}${eol}${eol}`);
       }
     }
@@ -98,7 +107,7 @@ export async function startFakeModelServer() {
     }
     record.finished = true;
     if (protocol === 'ollama') {
-      res.end(JSON.stringify({ model: body?.model, created_at: new Date().toISOString(), message: { role: 'assistant', content: '' }, done: true, done_reason: step.doneReason ?? 'stop', prompt_eval_count: usage.input, eval_count: usage.output }) + '\n');
+      res.end(JSON.stringify({ model: body?.model, created_at: new Date().toISOString(), message: { role: 'assistant', content: step.doneText ?? '' }, done: true, done_reason: step.doneReason ?? 'stop', prompt_eval_count: usage.input, eval_count: usage.output }) + '\n');
     } else {
       const last = {
         candidates: [{ content: { parts: [{ text: '' }], role: 'model' }, ...(!step.noFinish && { finishReason: 'STOP' }), index: 0 }],

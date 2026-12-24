@@ -34,8 +34,23 @@ export function maxPromptTokens({ system = '', messages }) {
   return bytes(system) + messages.reduce((n, m) => n + bytes(m.content), 0) + 8 * (messages.length + (system ? 1 : 0));
 }
 
-// The most a call can cost, for its reservation: the prompt at maxPromptTokens, and the whole answer at
-// maxTokens.
-export function worstCaseMicros(prompt, maxTokens, price) {
-  return costMicros({ inputTokens: maxPromptTokens(prompt), outputTokens: maxTokens }, price);
+// The most a call can cost, for its reservation: the prompt at maxPromptTokens, once for each try, since
+// a try that times out may have been read and billed already, and the whole answer at maxTokens.
+export function worstCaseMicros(prompt, maxTokens, price, tries = 1) {
+  return costMicros({ inputTokens: tries * maxPromptTokens(prompt), outputTokens: maxTokens }, price);
+}
+
+// What an ended call is charged: { usage, costMicros, estimated }. usage is the model's own count, if it
+// finished. If it began to answer and didn't finish (began), it never reported its usage, so the prompt
+// and the words that arrived (text) are estimated. unanswered lists the prices of the tries that may
+// have been read without an answer (openStream's onUnanswered): each is charged the prompt, estimated.
+export function chargeFor({ prompt, price, usage = null, began = false, text = '', unanswered = [] }) {
+  const promptCount = promptTokens(prompt);
+  const answer = usage ?? (began ? { inputTokens: promptCount, outputTokens: estimateTokens(text) } : { inputTokens: 0, outputTokens: 0 });
+  const answerCost = usage || began ? costMicros(answer, price) : 0;
+  return {
+    usage: { ...answer, inputTokens: answer.inputTokens + promptCount * unanswered.length },
+    costMicros: unanswered.reduce((sum, p) => sum + costMicros({ inputTokens: promptCount }, p), answerCost),
+    estimated: (!usage && began) || unanswered.length > 0,
+  };
 }

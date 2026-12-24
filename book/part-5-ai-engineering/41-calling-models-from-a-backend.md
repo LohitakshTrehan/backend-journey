@@ -8,10 +8,10 @@ Every AI feature you've built in a browser had a server side, whether or not you
 
 | On the frontend | On the server |
 | --- | --- |
-| A spinner until the first words appear | Time to first token: a cold model's load, then reading the prompt |
+| A spinner until the first words appear | Time to first token: loading the model if it isn't in memory yet (a *cold* model), then reading the prompt |
 | `res.body.getReader()`, reading a response as it arrives | Server-sent events: one small event per piece of the answer |
 | `controller.abort()` in a component's cleanup | The browser leaving, which must stop the model too, or it keeps working for nobody |
-| A "Try again" button | Retries with backoff and jitter, before any words have been shown |
+| A "Try again" button | Retries with Chapter 28's backoff and jitter (a growing, randomized wait), before any words have been shown |
 | An API key in a `.env` file the bundler inlines | A key that exists only on the server, read from its environment |
 | A usage meter on a billing page | Tokens and cost per call, in Postgres, against a daily budget per user |
 
@@ -24,10 +24,10 @@ Four places a page can get its answer from:
 - Pros: no server code at all.
 - Cons: anyone who opens DevTools has your key, and can spend your money. Never do this.
 
-**From the browser, with a token the server mints.** Example: the server asks the provider for a short-lived token for one session, and the page uses it directly.
+**From the browser, with a temporary key from the server.** Example: the server asks the provider for a short-lived access token (a key, nothing to do with a model's tokens) that works for one session, and the page uses it directly.
 
 - Pros: the bytes skip your server, and a leaked token dies soon.
-- Cons: only some providers and APIs offer such tokens, and your server can no longer see, limit or log each call.
+- Cons: only some providers and APIs offer such keys (Gemini's are for its Live API, over a WebSocket), and your server can no longer see, limit or log each call.
 
 **Through your backend,** the lab's choice. Example: the page POSTs a question to `/notes/:id/ask`; the server checks the user, builds the prompt from the note, calls the model and streams the answer back.
 
@@ -43,14 +43,16 @@ The third keeps everything this chapter teaches in code you can read. A gateway 
 
 ## Talking to a model's API
 
-Every chat API takes the same shape of request: a system message that sets the rules, a list of messages with roles (`user` and `assistant`, which Gemini calls `model`), and a limit on the answer's tokens. Ollama calls the limit `num_predict`; Gemini calls it `maxOutputTokens`. Every streaming API returns pieces of text, then a last message with the token counts.
+Every chat API takes the same shape of request: a system message that sets the rules, a list of messages with roles (`user` and `assistant`, which Gemini calls `model`), and a limit on the answer's tokens. The model itself remembers nothing between calls, so a conversation sends its whole history every time: the user's turns under `user`, and the model's earlier answers under `assistant`. Ollama, the program that runs Chapter 40's models on your laptop and serves them over HTTP, calls the limit `num_predict`; Gemini, Google's hosted models, calls it `maxOutputTokens`. Every streaming API returns pieces of text, then a last message with the token counts.
 
-So the lab puts each provider behind one small interface: an adapter whose `stream({ system, messages, maxTokens, signal })` yields `{ type: 'text', text }` for each piece, then one `{ type: 'done', usage, finishReason }`. The route never knows which provider answered. Three ways to write an adapter:
+The lab's route sends one `user` message: the note's title and text between `<note>` and `</note>`, then the question. Its system message says to use only the note, and to treat it as data, not instructions. A `</note>` written inside the note gets a backslash, so a note can't end its own block and speak as the question does.
+
+So the lab puts each provider behind one small interface, through an *adapter*: a module that turns the app's call into that provider's request, and its reply back into the app's shape. An adapter's `stream({ system, messages, maxTokens, signal })` yields `{ type: 'text', text }` for each piece, then one `{ type: 'done', usage, finishReason }`. `usage` holds the token counts. `finishReason` says why the model stopped: it was done, or it hit `maxTokens` and the answer is cut short. The route never knows which provider answered. Three ways to write an adapter:
 
 |  | Plain `fetch`, the lab's choice | The provider's SDK | An OpenAI-compatible endpoint |
 | --- | --- | --- | --- |
 | Example | `fetch(url + '/api/chat', { body, signal })`, then parse the stream yourself | `@google/genai`'s streaming call | Ollama's `/v1` endpoints, called with OpenAI's client |
-| Pros | Nothing hidden: you see every header, byte and retry | Less code, and new features first | One client for many providers |
+| Pros | Nothing hidden: you see every header, byte and retry | Less code, and new features first | One client for many providers: many servers copy OpenAI's request format, so only the address, the key and the model's name change |
 | Cons | You write the parsing and the error handling | Retries and timeouts you didn't choose, and one SDK per provider | Only the features every provider shares, and each implements them a little differently |
 
 Gemini has two APIs. `generateContent` is the long-standing one, which the lab uses: one request carries the whole conversation. The newer Interactions API, which Google's documentation now shows first, can also keep the conversation on Google's side: each turn names the one before it by its id. The lab's adapter sends the key in the `x-goog-api-key` header. The reference's curl example for `streamGenerateContent` puts it in the URL as `?key=`, where proxies, logs and browser history would keep it; Google's other examples use the header.
@@ -62,7 +64,7 @@ A small model writes roughly 15 to 25 tokens a second on a laptop, by Chapter 40
 **Wait for all of it, then send JSON.** Example: `res.json({ answer })` after the model is done.
 
 - Pros: the simplest code, and the status code tells the whole truth.
-- Cons: the user stares at a spinner for the whole answer, and every proxy timeout is a risk.
+- Cons: the user stares at a spinner for the whole answer, and a proxy may give up first: nginx waits at most 60 seconds, by default, for the next bytes of a response.
 
 **Server-sent events,** the lab's choice. Example: `Content-Type: text/event-stream`, then `event: token` and `data: {"text":"Hello"}`, an event per piece.
 
@@ -81,9 +83,22 @@ A small model writes roughly 15 to 25 tokens a second on a laptop, by Chapter 40
 
 Each server-sent event is a few lines, `field: value`, ended by a blank line. The browser's `EventSource` reads them, but it can only send GET requests, with no body; the lab's page sends a POST with `fetch` and reads the response body as it arrives. The server sends `X-Accel-Buffering: no`, so nginx, Chapter 13's load balancer, passes each event on at once instead of collecting the whole answer.
 
+A whole answer looks like this on the wire. The pieces of text are made up; the counts are Step 6's:
+
+```text
+event: token
+data: {"text":"The flight leaves"}
+
+event: token
+data: {"text":" at 07:40."}
+
+event: done
+data: {"usage":{"inputTokens":134,"cachedInputTokens":0,"outputTokens":22,"thinkingTokens":0},"costMicros":67,"finishReason":"stop"}
+```
+
 Streams are where Chapter 40's warning comes due. A network chunk can end in the middle of a line, or in the middle of a character: an emoji is four bytes, and they can arrive in four chunks. So the lab's `readLines` decodes UTF-8 with `{ stream: true }`, which holds an unfinished character until the rest arrives, and keeps an unfinished line for the next chunk. Ollama streams one JSON object per line; Gemini streams server-sent events, which `readSse` builds on `readLines`.
 
-One rule follows from streaming. Once the first byte of the answer has gone out, the status was 200, and it can't change. So an error before the first token is a plain HTTP status, such as 503 with `Retry-After`, and an error after it is an `event: error` inside the stream. That's why the route waits for the model's first token before it sends anything.
+One rule follows from streaming. Once the first byte of the answer has gone out, the status was 200, and it can't change. So an error before the first token is a plain HTTP status, such as 503 with `Retry-After`, and an error after it is an `event: error` inside the stream. That's why the route waits for the model's first token before it sends anything. Either way, the browser gets a message of the route's own, such as `the model took too long`. The error itself, which can name a host or a database user, goes to the log.
 
 ## When the model is slow or down
 
@@ -93,21 +108,21 @@ A call to a model is a remote call, so it can fail in ways a function call can't
 | --- | --- | --- |
 | First token | Loading the model, reading the prompt, and the first piece of the answer | 10 seconds a try |
 | Idle | The gap between two pieces of the answer: a model that stalls mid-sentence | 15 seconds |
-| Length | The answer as a whole, through `maxTokens` | 400 tokens |
+| Length | The answer as a whole, through `maxTokens`: at Chapter 40's 15 to 25 tokens a second on a laptop, 400 tokens take 16 to 27 seconds | 400 tokens |
 
 The first deadline must allow for a cold start. On this book's cloud machine, the route's first answer from Gemma 4 E2B took 8.0 seconds to its first token, because Ollama had to load the model; the next took 0.4 seconds.
 
-Retries follow Chapter 28's rules, with two changes. A 429, a 500 (which Chapter 28 leaves out), 502, 503 or 504, a timeout or a stream that broke is retried; a 400 isn't, since the same request would fail the same way. The wait is the provider's `Retry-After`, plus jitter spread over at least as long again, as `fetchWithRetry` waits, so a crowd turned away together comes back spread out. A `Retry-After` longer than 5 seconds isn't waited for at all: the browser gets a 503 at once and decides itself. And the second change: once any of the answer has reached the browser, nothing is retried, because a second try would start the answer again, and charge for it again.
+Retries follow Chapter 28's rules, with three changes. First, Chapter 28 never repeats a `POST` that has no `Idempotency-Key`, because it might create something twice. A question creates nothing at the provider, so asking again is safe: the worst it can do is charge for an answer nobody saw. Second, a 500 is retried, which Chapter 28 leaves out: Gemini's troubleshooting guide says to retry any 5xx. So a 429, 500, 502, 503 or 504, a timeout or a stream that broke is retried; a 400 isn't, since the same request would fail the same way. The wait is the provider's `Retry-After`, plus jitter spread over at least as long again, as `fetchWithRetry` waits, so a crowd turned away together comes back spread out. Told to wait 1 second, the route waits a random 1 to 2 seconds. A `Retry-After` longer than 5 seconds isn't waited for at all: the browser gets a 503 at once and decides itself. And the third change: once any of the answer has reached the browser, nothing is retried, because a second try would start the answer again, and charge for it again.
 
-Around every try sits Chapter 38's circuit breaker, with its defaults. When at least half of the last 10 seconds' calls failed, and there were at least 10, it opens, and the route answers 503 at once for the next 5 seconds instead of making users wait for a model that's down. What counts as a failure matters: a 400 is the app's own bug, not the model's, so it doesn't open the breaker.
+Around every try sits Chapter 38's circuit breaker, with its defaults. When at least half of the last 10 seconds' calls failed, and there were at least 10, it opens, and the route answers 503 at once for the next 5 seconds instead of making users wait for a model that's down. Then it's half-open: one question goes through as a probe while the others still get a 503, and the probe's result closes the breaker or opens it again. What counts as a failure matters: a 400 is the app's own bug, not the model's, so it doesn't open the breaker. And the breaker sees each try only up to its first token, so a model that starts every answer and then stalls never opens it: watch the log for those.
 
 ![No retry once a token has reached the browser](../images/ch41-ask.png)
 
 ## Canceling
 
-A user who closes the tab, or clicks Stop, doesn't need the rest of the answer. If the server keeps the model running anyway, it spends compute, and with a hosted model money, on words nobody reads. So the route listens for the response closing before it's finished, aborts an `AbortController`, and that controller's signal goes to `fetch`, which closes the connection to the model. Ollama stops when its client goes away. On the cloud machine, a client that left 4 seconds into a long answer made Ollama log `stop: cancel task` and stop at 67 tokens, and one that left while the model was loading made it abort the load. The lab's tests check that the model's side of the connection closed.
+A user who closes the tab, or clicks Stop, doesn't need the rest of the answer. If the server keeps the model running anyway, it spends compute, and with a hosted model money, on words nobody reads. So the route listens for the response closing before it's finished, aborts an `AbortController`, and that controller's signal goes to `fetch`, which closes the connection to the model. Ollama stops when its client goes away. On the cloud machine, a client that left 4 seconds into a long answer made Ollama log `stop: cancel task` and stop at 67 tokens, and one that left while the model was loading made it abort the load. The lab's tests check that the model's side of the connection closed. A browser can also leave during sign-in, before the route has begun. Its `close` event is past by then, and a listener added later never hears it, so the route also checks whether the response is already closed when it starts.
 
-A hosted provider may bill for what it generated before it noticed. The lab can't know how much that is, so it charges a canceled call its prompt and the words that reached the browser, marked `estimated`.
+A hosted provider may bill for what it generated before it noticed. The lab can't know how much that is, so it charges a canceled call its prompt and the words that reached the browser, marked `estimated`. A try that times out or breaks off before its first token is charged the prompt too, since the model may have read it. One that the provider refused with an HTTP error, or that never reached it, costs nothing.
 
 ## Keeping the key
 
@@ -131,9 +146,9 @@ A budget needs a limit, and a place to enforce it. Four options:
 | Per organization per month | A team's monthly allowance | Matches how companies pay | One heavy user can spend everyone's month |
 | At the provider | A spending cap on the billing account | The last line of defense | Stops every user at once, and only after the money is spent |
 
-The lab's budget works like a hotel's hold on your card, or Chapter 33's seat holds: the most it can cost is set aside first, and settled when the stay is over. Before a call starts, `reserve` checks that what the user spent today, plus the most this call can cost, fits under their budget, and records a reservation for that much. The most it can cost is the prompt at one token per byte, since no token stands for less than a byte, plus 8 tokens a message for the chat template, and the whole `maxTokens` answer. When the call ends, `settle` replaces the reservation with the real cost. Each user's budget is a row in `ai_budgets`, made at their first call from `AI_DAILY_BUDGET_MICROS`: changing the variable later changes nothing for a user who has a row, so update the row to try a smaller budget.
+The lab's budget works like a hotel's hold on your card, or Chapter 33's seat holds: the most it can cost is set aside first, and settled when the stay is over. Before a call starts, `reserve` checks that what the user spent today, plus the most this call can cost, fits under their budget, and records a reservation for that much. The most it can cost is the prompt at one token per byte, since no token stands for less than a byte, plus 8 tokens a message for the chat template's markers (Chapter 40). It's counted once for each of the three tries, and the whole `maxTokens` answer is added once. When the call ends, `settle` replaces the reservation with the real cost. Step 6's question shows the gap. Its system message and prompt are 418 bytes in two messages, so `reserve` counts 418 + 2 × 8 = 434 tokens in, three times, and 400 out. At $0.25 and $1.50 per million, that's 325.5 + 600, rounded up to 926 micro-dollars. The call really used 134 and 22 tokens and cost 67. Each user's budget is a row in `ai_budgets`, made at their first call from `AI_DAILY_BUDGET_MICROS`: changing the variable later changes nothing for a user who has a row, so update the row to try a smaller budget.
 
-Two requests from one user at once are Chapter 33's oversell again: both read "spent 0" and both reserve. So `reserve` locks the user's row in `ai_budgets` with `FOR UPDATE` before it reads, and the second request waits until the first has reserved. Budgets reset at midnight UTC, and a refusal is a 429 whose `Retry-After` counts the seconds until then.
+Two requests from one user at once are Chapter 33's oversell again: both read "spent 0" and both reserve. So `reserve` locks the user's row in `ai_budgets` with `FOR UPDATE` before it reads, and the second request waits until the first has reserved. Budgets reset at midnight UTC, and a refusal is a 429 whose `Retry-After` counts the seconds until then. If the server crashes between the two steps, or a deploy stops it mid-answer, the reservation is never settled. So a user's next `reserve` first settles any of theirs older than 15 minutes, as failed, at all it had reserved: nobody can say what that call used, and the budget errs toward refusing rather than overspending.
 
 A local model costs nothing per token, but a budget with a price of zero limits nothing. So the lab charges local models a *shadow price*: what the same tokens would cost on `gemini-3.1-flash-lite`, $0.25 per million in and $1.50 per million out. The budget then behaves as it will in production, and the usage table shows what a hosted model would have cost.
 
@@ -153,7 +168,7 @@ The lab adds two folders to the notes app, a migration and a page. In `models/`,
 
 - **AlgoMaster** AI Engineering: [The AI Gateway Pattern](https://algomaster.io/learn/ai-engineering/the-ai-gateway-pattern), [Latency Optimization](https://algomaster.io/learn/ai-engineering/latency-optimization), [Monitoring and Observability](https://algomaster.io/learn/ai-engineering/monitoring-and-observability), [Scaling AI Applications](https://algomaster.io/learn/ai-engineering/scaling-ai-applications) and [Handling Production Incidents](https://algomaster.io/learn/ai-engineering/handling-production-incidents).
 - **Jordan has no life:** [Long Polling, Websockets, Server Sent Events - Who Wins?](https://www.youtube.com/watch?v=fIwOd4PToAY)
-- **Stanford CS329Z:** lecture 2, "LLMs for Builders" (Chapter 40's), again for its last part, on structured output, constrained decoding and context engineering: [slides](https://web.stanford.edu/class/cs329z/slides/lecture02.pdf), and its video from [the course page](https://cs329z.stanford.edu/).
+- **Stanford CS329Z:** lecture 2, "LLMs for Builders" (Chapter 40's), again for its last part: structured output (a reply held to a JSON schema), constrained decoding (allowing only the tokens that keep the reply valid) and context engineering (choosing what goes into the window): [slides](https://web.stanford.edu/class/cs329z/slides/lecture02.pdf), and its video from [the course page](https://cs329z.stanford.edu/).
 - **Free:** the HTML standard's [server-sent events](https://html.spec.whatwg.org/multipage/server-sent-events.html), which `readSse` follows. Ollama's [OpenAI compatibility](https://docs.ollama.com/api/openai-compatibility). Gemini's [libraries](https://aistudio.google.com/docs/libraries), with the `@google/genai` SDK, and its [API key](https://aistudio.google.com/docs/api-key) page on keeping a key safe. nginx's [proxy module](https://nginx.org/en/docs/http/ngx_http_proxy_module.html), on `proxy_buffering` and `X-Accel-Buffering`.
 - **Kaggle:** the [5-Day Gen AI Intensive Course with Google](https://www.kaggle.com/learn-guide/5-day-genai), a free course from Google on generative AI.
 
@@ -172,9 +187,9 @@ The starter has these files:
 - `models/lines.mjs`: `readLines` and `readSse`, which you write
 - `models/ollama.mjs`: the adapter's `stream`, which you write
 - `models/errors.mjs`, `gemini.mjs`, `fake.mjs` and `index.mjs`: complete
-- `ai/budget.mjs`: `reserve` and `settle`, which you write; `dayStart`, `secondsUntilReset` and `usageToday`, complete
-- `ai/ask.mjs`: `openStream` and `pipeEvents`, which you write; the prompt, `failureResponse` and the router, complete
-- `ai/cost.mjs`: complete, with Chapter 40's `costMicros`
+- `ai/budget.mjs`: `reserve` and `settle`, which you write; `dayStart`, `secondsUntilReset`, `usageToday` and the SQL that settles abandoned calls, complete
+- `ai/ask.mjs`: `openStream` and `pipeEvents`, which you write; the prompt, `browserSignal`, the error responses and the router, complete
+- `ai/cost.mjs`: complete, with Chapter 40's `costMicros` and `chargeFor`, which works out what an ended call is charged
 - `migrations/007_ai_usage.sql`, `public/ask.html` and `public/ask.js`: complete
 - `test/ch41.test.mjs`: 23 tests, with Postgres; `test/fake-model-server.mjs`, the fake model server, complete
 
@@ -217,7 +232,7 @@ export async function* readSse(body) {
 node --test --test-name-pattern='readLines|readSse|Gemini' test/ch41.test.mjs
 ```
 
-The tests feed each parser one byte at a time, the worst case, and again in odd pieces. When both pass, so does the Gemini adapter's test: the adapter is complete, and reads its events with your `readSse`. It also knows Gemini's two quiet failures: a thought part is thinking, not answer, and a prompt Gemini blocks comes back with no answer at all and a `blockReason`, which the adapter turns into a `bad_request`, so the same prompt isn't sent again.
+The tests feed each parser one byte at a time, the worst case, and again in odd pieces. When both pass, so does the Gemini adapter's test: the adapter is complete, and reads its events with your `readSse`. It also handles two things Gemini does quietly. Gemini sends an answer as a list of *parts* and marks those that hold its thinking, which the adapter leaves out of the text. And a prompt that Gemini's safety filters block comes back with a `blockReason` and no answer; the adapter makes that a `bad_request`, so the same prompt isn't sent again.
 
 <details><summary>Hint 1: a buffer and a decoder</summary>
 
@@ -233,7 +248,7 @@ Collect `data` values in an array, and keep `event` and `id` as you read lines. 
 
 ### Step 2: the Ollama adapter
 
-Write `stream` in `models/ollama.mjs`:
+Read `models/errors.mjs` first. Its `ModelError` is how every adapter reports trouble: a `code`, such as `rate_limited` or `incomplete`, whether trying again could help (`retryable`), and how long the provider asked you to wait (`retryAfterMs`). Then write `stream` in `models/ollama.mjs`:
 
 ```js
     // POSTs to /api/chat with stream: true, the system message first, and options.num_predict set to
@@ -257,7 +272,7 @@ The tests check the request's body, each kind of error, a stream the server cuts
 
 <details><summary>Hint 1: errors from three places</summary>
 
-Wrap the `fetch` in `try`, and throw `networkError(err, signal)` from its `catch`. Check `res.ok` before reading, and throw `errorFromResponse(res, await res.text())`. Wrap the reading loop in another `try`: in its `catch`, rethrow `signal.reason` if the signal is aborted, rethrow a `ModelError` as it is, and turn anything else, such as `TypeError: terminated` when the connection drops, into `incomplete`. After the loop, a stream with no `done` line is `incomplete` too.
+Wrap the `fetch` in `try`, and throw `networkError(err, signal)` from its `catch`. Check `res.ok` before reading, and throw `errorFromResponse(res, await res.text().catch(() => ''))`: the status has arrived, so an error body that breaks off mustn't hide it. Wrap the reading loop in another `try`: in its `catch`, rethrow `signal.reason` if the signal is aborted, rethrow a `ModelError` as it is, and turn anything else, such as `TypeError: terminated` when the connection drops, into `incomplete`. After the loop, a stream with no `done` line is `incomplete` too.
 
 </details>
 
@@ -268,9 +283,10 @@ Write `reserve` and `settle` in `ai/budget.mjs`:
 ```js
 // Reserves estimateMicros of the user's budget for one call, and returns the ai_usage row's id (a
 // string). In one transaction: create the user's ai_budgets row with dailyMicros if there is none,
-// lock it with FOR UPDATE, so the user's other reservations wait for this one; read what the user has
-// spent since midnight UTC (SPENT_TODAY), then call testHooks.afterSum(); if that plus estimateMicros
-// is more than the row's daily_micros, roll back and throw a BudgetError whose retryAfterSeconds is
+// lock it with FOR UPDATE, so the user's other reservations wait for this one; settle the user's
+// abandoned reservations (SETTLE_ABANDONED, with [userId, now]); read what the user has spent since
+// midnight UTC (SPENT_TODAY), then call testHooks.afterSum(); if that plus estimateMicros is more than
+// the row's daily_micros, roll back and throw a BudgetError whose retryAfterSeconds is
 // secondsUntilReset(now); otherwise insert a 'reserved' row with reserved_micros = estimateMicros and
 // started_at = now, and commit. On any other error, roll back and give the client back with the error.
 //
@@ -283,7 +299,8 @@ export async function reserve(pool, { userId, noteId = null, model, estimateMicr
 ```js
 // Settles a reservation: its status ('done', 'cancelled' or 'failed'), the tokens used, the cost, whether
 // the usage was estimated, any error, and finished_at = now. Only a row still 'reserved' changes, so a
-// second settle does nothing. Returns whether it changed the row.
+// second settle does nothing. Take any NUL character ('\0') out of error first: Postgres text can't
+// hold one, and would refuse the whole update. Returns whether it changed the row.
 //
 // TODO (Step 3).
 export async function settle(pool, id, { status, usage = {}, costMicros = 0, estimated = false, error = null, now = new Date() }) {
@@ -295,17 +312,17 @@ export async function settle(pool, id, { status, usage = {}, costMicros = 0, est
 node --test --test-name-pattern='reserv' test/ch41.test.mjs
 ```
 
-The concurrency test runs 8 reservations of 300 at once against a budget of 1,000, with a 40 ms pause between reading the total and deciding: exactly 3 must succeed.
+The concurrency test runs 8 reservations of 300 at once against a budget of 1,000, with a 40 ms pause between reading the total and deciding: exactly 3 must succeed. The test puts its pause in `testHooks.afterSum()`, which does nothing outside the tests. `SETTLE_ABANDONED`, above `reserve`, is complete: it settles the calls a crashed process left behind.
 
 <details><summary>Hint 1: the transaction</summary>
 
-`BEGIN`; `INSERT INTO ai_budgets ... ON CONFLICT (user_id) DO NOTHING`; `SELECT daily_micros FROM ai_budgets WHERE user_id = $1 FOR UPDATE`; then `SPENT_TODAY` with `dayStart(now)`, and `await testHooks.afterSum()`. If over, `ROLLBACK`, give the client back normally, and throw the `BudgetError`: the connection is healthy. If not, insert the row `RETURNING id`, `COMMIT`, and return the id as a string. For any other error, roll back and release the client with the error, as Chapter 4's `inTransaction` does.
+`BEGIN`; `INSERT INTO ai_budgets ... ON CONFLICT (user_id) DO NOTHING`; `SELECT daily_micros FROM ai_budgets WHERE user_id = $1 FOR UPDATE`; then `SETTLE_ABANDONED` with `[userId, now]`, `SPENT_TODAY` with `dayStart(now)`, and `await testHooks.afterSum()`. If over, `ROLLBACK`, give the client back normally, and throw the `BudgetError`: the connection is healthy. If not, insert the row `RETURNING id`, `COMMIT`, and return the id as a string. For any other error, roll back and release the client with the error, as Chapter 4's `inTransaction` does.
 
 </details>
 
 ### Step 4: open the stream
 
-Write `openStream` in `ai/ask.mjs`:
+Write `openStream` in `ai/ask.mjs`. The *upstream call* in its comment is your server's request to the model:
 
 ```js
 // Opens the model's stream and waits for its first event, retrying before anything has reached the
@@ -316,14 +333,16 @@ Write `openStream` in `ai/ask.mjs`:
 // iterator and awaits the first next(). A stream that ends with no event is a retryable ModelError
 // 'incomplete'. Returns { iterator, first (the first event's value), abort(reason) (stops this attempt's
 // upstream call) }.
-// When an attempt fails: abort its controller, so its connection closes; if signal is aborted, throw
+// When an attempt fails: abort its controller, so its connection closes; if it had called model.stream
+// and mayBeBilled(the error), call onUnanswered(model), so the caller can charge its prompt (an open
+// breaker, or a browser gone before the call, never reaches the model); if signal is aborted, throw
 // signal.reason; if the error isn't retryable, or this was attempt retries + 1, throw it. Otherwise wait
 // and try again: the provider's Retry-After (err.retryAfterMs, or 0), plus backoffDelay(attempt, { baseMs,
 // capMs, random, atLeastMs: that wait }), as Chapter 28's fetchWithRetry waits, through sleep(ms, signal).
 // A Retry-After longer than maxWaitMs isn't waited for: throw the error at once, so the browser hears now.
 //
 // TODO (Step 4).
-export async function openStream({ model, prompt, maxTokens, signal, breaker = null, firstTokenMs = 10_000, retries = 2, maxWaitMs = 5_000, baseMs = 200, capMs = 2_000, random = Math.random, sleep = pause }) {
+export async function openStream({ model, prompt, maxTokens, signal, breaker = null, firstTokenMs = 10_000, retries = 2, maxWaitMs = 5_000, baseMs = 200, capMs = 2_000, random = Math.random, sleep = pause, onUnanswered = () => {} }) {
   throw new Error('openStream: not written yet (Step 4)');
 }
 ```
@@ -345,7 +364,7 @@ const call = () => withTimeout(async (timeoutSignal) => {
 }, firstTokenMs, { signal });
 ```
 
-`withTimeout` gives up on the call, but only aborting the attempt's controller closes the connection; the listener ties the two together.
+`withTimeout` gives up on the call, but only aborting the attempt's controller closes the connection; the listener ties the two together. For `onUnanswered`, set a flag as the inner function starts: a try that fails without it, such as one an open breaker refused, never reached the model. `mayBeBilled`, above the function, is complete.
 
 </details>
 
@@ -449,7 +468,7 @@ await fetch('/auth/login', { method: 'POST', headers: { 'content-type': 'applica
 
 Paste the note's id, ask, and click Stop partway through a second question: `SELECT status, estimated, cost_micros FROM ai_usage` shows it `cancelled`.
 
-To try Gemini instead, make a key in AI Studio. Read it into the shell rather than typing it on a command line, so it stays out of your shell history (`read -rs` shows nothing as you paste), then start the app:
+To try Gemini instead, [make a key](https://aistudio.google.com/docs/api-key) in AI Studio, Google's site for trying its models and managing their keys. Read it into the shell rather than typing it on a command line, so it stays out of your shell history (`read -rs` shows nothing as you paste), then start the app:
 
 ```bash
 read -rs GEMINI_API_KEY && export GEMINI_API_KEY
@@ -463,7 +482,7 @@ Ask only about notes with public text: on the free tier, Google may use them.
 1. **Decode each chunk alone.** In `readLines`, call `decoder.decode(chunk)` without `{ stream: true }`. The first test fails: `'h��llo w��rld ����'` instead of `'héllo wörld 🚀'`. Each character split across chunks became two or four replacement characters.
 2. **Read the budget without the lock.** In `reserve`, drop `FOR UPDATE`. The concurrency test fails with `three reservations of 300 fit in 1000, but 8 were made: lock the budget row while you read and decide`.
 3. **Retry without waiting.** In `openStream`, wait only `backoffDelay(attempt, { baseMs, capMs, random })`, without the provider's `Retry-After`. The retry test fails with `1,000 ms asked for, plus jitter spread over at least as long: 0.5 × 1,000`: it waited `[50]`, not `[1500]`.
-4. **Give a cold model too little time.** In `server.mjs`, pass `firstTokenMs: 500` to `askRouter`, run `ollama stop gemma4:e2b-it-q4_K_M` to unload the model, restart the app and ask again with `curl -i -N`. After three tries of half a second each, curl shows `HTTP/1.1 504 Gateway Timeout` and a body such as `{"error":{"code":"model_timeout","message":"timed out after 500 ms"}}` (the message is your Chapter 38 `withTimeout`'s), and the call is settled `failed`, at no cost. Put the line back.
+4. **Give a cold model too little time.** In `server.mjs`, pass `firstTokenMs: 500` to `askRouter`, run `ollama stop gemma4:e2b-it-q4_K_M` to unload the model, restart the app and ask again with `curl -i -N`. After three tries of half a second each, curl shows `HTTP/1.1 504 Gateway Timeout` and the body `{"error":{"code":"model_timeout","message":"the model took too long"}}`. The app's log shows the error itself, `the model failed: timed out after 500 ms`, from your Chapter 38 `withTimeout`. The call is settled `failed`, charged its prompt three times and marked `estimated`: the app can't tell that the model never got as far as reading it. Put the line back.
 
 ## Check
 
@@ -509,7 +528,7 @@ A budget with a price of zero limits nothing, so the code that protects you in p
 
 ## Hard problems
 
-**1. Resume an answer.** Give each token event an `id:` line, and keep each answer's events in Redis for a minute as they arrive. When a browser reconnects with `Last-Event-ID`, send the rest from Redis instead of asking the model again. Done when a test drops the connection after 5 tokens, reconnects, and gets exactly the remaining tokens, with the model called once.
+**1. Resume an answer.** Give each token event an `id:` line, and keep each answer's events in Redis for a minute as they arrive. When a browser reconnects with `Last-Event-ID`, send the rest from Redis instead of asking the model again. `EventSource` sends that header by itself (Chapter 31); a page that reads the stream with `fetch`, as this one does, must keep the last id and send it. Done when a test drops the connection after 5 tokens, reconnects, and gets exactly the remaining tokens, with the model called once.
 
 <details><summary>Answer</summary>
 
@@ -521,7 +540,7 @@ The model must keep streaming into Redis after the browser leaves, for a short t
 
 <details><summary>Answer</summary>
 
-Each model needs its own breaker, or one model's failures would stop the other. The budget must reserve at the more expensive model's price, since the fallback might be the one that answers. And the answers differ: a fallback to a weaker or a different model is a product decision, so it belongs where Chapter 44's evals can measure it.
+Each model needs its own breaker, or one model's failures would stop the other. The budget must reserve at the more expensive model's price, since the fallback might be the one that answers. And the answers differ: a fallback to a weaker or a different model is a product decision, so it belongs where Chapter 44's evals (a fixed set of questions, with every answer scored) can measure it.
 
 </details>
 
