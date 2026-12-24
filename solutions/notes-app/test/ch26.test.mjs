@@ -7,6 +7,7 @@ import { createPgStore } from '../store-pg.mjs';
 import { migrate } from '../migrate.mjs';
 import { toEvent } from '../outbox.mjs';
 import { createPollingRelay } from '../relay.mjs';
+import { servicePool } from '../pools.mjs';
 import { createRedisBus } from '../bus-redis.mjs';
 import { applyEvent, historyOf, migrateHistory, tagCounts } from '../history/store.mjs';
 import { createHistoryApp } from '../history/app.mjs';
@@ -268,6 +269,29 @@ test('a failed publish marks nothing, and the next run publishes the same events
   assert.equal(await relayLockFree(), true, 'once the pool closed the connection, its transaction ended, and the relay lock with it');
   assert.equal((await outboxRows()).filter((r) => r.published_at === null).length, 1, 'the failed run marked nothing');
   assert.equal(await relay.runOnce(), 1, 'the next run publishes the event that failed');
+
+  // Postgres ends the relay's connection while it waits for the bus, then again while it lies idle in the
+  // pool. With servicePool, neither crashes the process: the first run fails, and the next one works.
+  await store.create({ body: '', title: 'Four', ownerId: ADA.id });
+  const lines = [];
+  const own = servicePool(pool.options.connectionString, { name: 'relay', log: (line) => lines.push(line), application_name: 'ch26_dropped' });
+  const drop = async () => {
+    const before = lines.length;
+    await onOwnConnection((probe) => probe.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = 'ch26_dropped'"));
+    for (let i = 0; i < 100 && lines.length === before; i++) await sleep(20);
+  };
+  try {
+    const dropped = createPollingRelay({ pool: own, bus: { publish: drop }, log: () => {} });
+    await assert.rejects(dropped.runOnce(), 'the connection went away before the rows were marked');
+    assert.equal((await outboxRows()).filter((r) => r.published_at === null).length, 1);
+    const again = createPollingRelay({ pool: own, bus, log: () => {} });
+    assert.equal(await again.runOnce(), 1, 'on a new connection, the next run publishes it');
+    await drop();
+    assert.equal(await again.runOnce(), 0, 'an idle connection lost: the pool opens another');
+    assert.deepEqual(lines, Array(2).fill('relay database connection lost: terminating connection due to administrator command'), 'each lost connection logged once');
+  } finally {
+    await own.end();
+  }
 });
 
 test('one relay publishes at a time, so two relays never send the same rows', { timeout: 10_000 }, async () => {

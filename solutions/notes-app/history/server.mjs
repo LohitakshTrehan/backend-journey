@@ -2,12 +2,12 @@
 // history. It has its own database, and knows the notes app only through the events.
 //   HISTORY_DATABASE_URL=postgres://localhost/notes_history REDIS_URL=redis://localhost:6379 node history/server.mjs
 // Set KAFKA_BROKERS=localhost:9092 to consume from Kafka instead (week 2). PORT defaults to 8081.
-import pg from 'pg';
 import { busFromEnv } from '../buses.mjs';
+import { servicePool } from '../pools.mjs';
 import { applyEvent, migrateHistory } from './store.mjs';
 import { createHistoryApp } from './app.mjs';
 
-const pool = new pg.Pool({ connectionString: process.env.HISTORY_DATABASE_URL });
+const pool = servicePool(process.env.HISTORY_DATABASE_URL, { name: 'history' });
 await migrateHistory(pool);
 const bus = await busFromEnv(process.env);
 const subscription = await bus.subscribe({ group: 'history', handler: (event) => applyEvent(pool, event) });

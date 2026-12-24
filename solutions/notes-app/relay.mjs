@@ -2,8 +2,8 @@
 // order, and marks them published. Run it as its own process next to the app:
 //   DATABASE_URL=... REDIS_URL=... node relay.mjs
 // or, in week 2, with KAFKA_BROKERS=localhost:9092 to publish to Kafka instead.
-import pg from 'pg';
 import { toEvent } from './outbox.mjs';
+import { servicePool } from './pools.mjs';
 
 const RELAY_LOCK = 26_026; // an advisory lock id: one relay publishes at a time, so events keep their order
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -83,7 +83,7 @@ if (import.meta.filename === process.argv[1]) {
     process.once('SIGTERM', shutdown);
     process.once('SIGINT', shutdown);
   } else {
-    const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+    const pool = servicePool(process.env.DATABASE_URL, { name: 'notes' });
     const relay = createPollingRelay({ pool, bus });
     relay.start();
     const shutdown = async () => { await relay.stop(); await pool.end(); await bus.close(); };

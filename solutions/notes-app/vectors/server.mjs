@@ -4,14 +4,14 @@
 //   VECTORS_DATABASE_URL=postgres://postgres:dev@localhost:5442/notes_vectors \
 //   SEARCH_DATABASE_URL=postgres://localhost/notes_search REDIS_URL=redis://localhost:6379 node vectors/server.mjs
 // EMBED_PROVIDER chooses the embedder (models/embeddings.mjs). PORT defaults to 8084.
-import pg from 'pg';
 import { busFromEnv } from '../buses.mjs';
+import { servicePool } from '../pools.mjs';
 import { embedderFromEnv } from '../models/embeddings.mjs';
 import { applyEvent, migrateVectors } from './store.mjs';
 import { createVectorsApp } from './app.mjs';
 
-const vectorsPool = new pg.Pool({ connectionString: process.env.VECTORS_DATABASE_URL });
-const searchPool = new pg.Pool({ connectionString: process.env.SEARCH_DATABASE_URL });
+const vectorsPool = servicePool(process.env.VECTORS_DATABASE_URL, { name: 'vectors' });
+const searchPool = servicePool(process.env.SEARCH_DATABASE_URL, { name: 'search' });
 await migrateVectors(vectorsPool);
 const embedder = embedderFromEnv(process.env);
 // One index, one model: vectors from two models aren't comparable, so refuse to mix them.

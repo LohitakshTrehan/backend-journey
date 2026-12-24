@@ -3,12 +3,12 @@
 // when a reindex reads a snapshot (search/reindex.mjs).
 //   SEARCH_DATABASE_URL=postgres://localhost/notes_search REDIS_URL=redis://localhost:6379 node search/server.mjs
 // Set KAFKA_BROKERS=localhost:9092 to consume from Kafka instead. PORT defaults to 8083.
-import pg from 'pg';
 import { busFromEnv } from '../buses.mjs';
+import { servicePool } from '../pools.mjs';
 import { applyEvent, migrateSearch } from './store.mjs';
 import { createSearchApp } from './app.mjs';
 
-const pool = new pg.Pool({ connectionString: process.env.SEARCH_DATABASE_URL });
+const pool = servicePool(process.env.SEARCH_DATABASE_URL, { name: 'search' });
 await migrateSearch(pool);
 const bus = await busFromEnv(process.env);
 const subscription = await bus.subscribe({ group: 'search', handler: (event) => applyEvent(pool, event) });

@@ -3,14 +3,14 @@
 // the events.
 //   NOTIFICATIONS_DATABASE_URL=postgres://localhost/notes_notifications REDIS_URL=redis://localhost:6379 node notifications/server.mjs
 // PORT defaults to 8082. The providers are the fakes, which print what they'd send.
-import pg from 'pg';
 import { busFromEnv } from '../buses.mjs';
+import { servicePool } from '../pools.mjs';
 import { migrateNotifications } from './store.mjs';
 import { createDispatcher, consume } from './dispatcher.mjs';
 import { createNotificationsApp } from './app.mjs';
 import { fakeProviders } from './providers.mjs';
 
-const pool = new pg.Pool({ connectionString: process.env.NOTIFICATIONS_DATABASE_URL });
+const pool = servicePool(process.env.NOTIFICATIONS_DATABASE_URL, { name: 'notifications' });
 await migrateNotifications(pool);
 const providers = fakeProviders();
 for (const provider of Object.values(providers)) {
