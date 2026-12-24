@@ -3,14 +3,15 @@
 // services that Chapter 26's events already keep up to date.
 import { hybridSearch } from '../vectors/hybrid.mjs';
 
-// A note's text cut to its first maxBytes bytes of UTF-8, at a word, with " ..." after it. The corpus's
+// A note's text cut to its first maxBytes bytes of UTF-8, with " ..." after it: at a word, unless the last
+// word break is far back, as in a language that writes without spaces, or a long URL. The corpus's
 // chunks are short, but an ordinary note can run to 10,000 characters: whole, it would never fit the
 // prompt's budget, and selectEvidence would stop at it. Hard problem 4 picks a better part of it.
 export function excerpt(text, maxBytes = 3000) {
   if (Buffer.byteLength(text) <= maxBytes) return text;
   const cut = Buffer.from(text).subarray(0, maxBytes).toString('utf8').replace(/\uFFFD+$/, ''); // a character cut in two
-  const lastSpace = cut.search(/\s\S*$/); // end at a word, if there's a word break to end at
-  return `${(lastSpace > 0 ? cut.slice(0, lastSpace) : cut).trimEnd()} ...`;
+  const lastSpace = cut.search(/\s\S*$/);
+  return `${(lastSpace > Math.max(0, cut.length - 100) ? cut.slice(0, lastSpace) : cut).trimEnd()} ...`;
 }
 
 // Returns retrieve({ ownerId, q, signal }), which resolves to up to `candidates` passages, best first:

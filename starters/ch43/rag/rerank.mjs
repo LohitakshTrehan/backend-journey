@@ -27,10 +27,11 @@ export function createCrossEncoder({ model = 'mixedbread-ai/mxbai-rerank-xsmall-
     name: `cross-encoder:${model}`,
     minScore,
     load,
-    async rank(question, passages) {
+    async rank(question, passages, { signal } = {}) {
       const { tokenizer, scorer } = await load();
       const scores = [];
       for (let i = 0; i < passages.length; i += batchSize) {
+        signal?.throwIfAborted(); // a browser that left, or a deadline: stop between batches
         const batch = passages.slice(i, i + batchSize);
         const inputs = tokenizer(batch.map(() => question), { text_pair: batch.map((p) => `${p.title}\n${p.text}`), padding: true, truncation: true });
         const { logits } = await scorer(inputs);

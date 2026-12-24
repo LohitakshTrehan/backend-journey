@@ -11,7 +11,7 @@ The session running `prompts/audit-parts-5-6.md` ticks each item as it finishes,
 
 - [x] Reviewers started: 41 with 43, 46 with 47, 54 alone
 - [x] Chapter 41: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
-- [ ] Chapter 43: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
+- [x] Chapter 43: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 46: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 47: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 54: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
@@ -23,7 +23,7 @@ Obscure words defined in plain words at first use or linked, and thin passages e
 
 - [x] Clarity reviewers started: 41, 43 and 46; 47 and 54
 - [x] Chapter 41: 13 terms defined or linked, 11 passages expanded
-- [ ] Chapter 43: terms defined or linked, passages expanded, counted
+- [x] Chapter 43: 17 terms defined or linked, 6 passages expanded
 - [ ] Chapter 46: terms defined or linked, passages expanded, counted
 - [ ] Chapter 47: terms defined or linked, passages expanded, counted
 - [ ] Chapter 54: terms defined or linked, passages expanded, counted
