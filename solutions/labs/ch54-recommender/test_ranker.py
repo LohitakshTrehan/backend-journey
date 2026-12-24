@@ -7,7 +7,7 @@ import pipeline
 from data import DAY
 from features import FEATURES, ItemState, UserState, feature_matrix, pair_features, replay
 from ranker import build_rows, candidate_lists, rerank
-from split import window
+from split import truth, window
 
 TINY = dict(dim=8, mf_epochs=2, lr=0.05, lam=0.01, tower_epochs=1, candidates=10)
 
@@ -22,6 +22,7 @@ def test_candidate_lists():
     assert seen == {6: {1}}, "candidate_lists leaves the caller's seen unchanged: copy a user's set before adding to it"
     assert got[6] == [2, 3, 7, 6, 5, 4], "the best 2 of each source in turn, skipping what was seen or already given"
     assert got[7] == [1, 2, 3, 6], "a source that can't score the user is skipped, and the sources after it still count"
+    assert candidate_lists([5], [lambda u: None], {}, n=2) == {5: []}, "a user nobody can score gets an empty list"
 
 
 def test_build_rows_and_rerank():
@@ -55,6 +56,13 @@ def test_the_ranker_beats_its_sources(trained):
         "the ranker's rows describe each user as of t_label, when its labels' window opens")
     assert np.isnan(X[:, FEATURES.index("mf_score")]).any(), "cold users have no factor score"
     result = pipeline.evaluate(stage, ranker, window(data, start=t_test), 10, {**pipeline.SETTINGS, "candidates": 30})
+    want = truth(window(data, end=t_test), window(data, start=t_test))
+    warm = set(window(data, end=t_test).user.tolist())
+    for m, r in result.items():
+        assert (r["all"]["users"], r["warm"]["users"], r["cold"]["users"]) == (
+            len(want), len(set(want) & warm), len(set(want) - warm)), f"{m}: warm users rated something before the test"
+    assert result["mf"]["cold"] == result["popularity"]["cold"], "a user without factors gets the popular movies"
+    assert "recall@5" in pipeline.evaluate(stage, None, window(data, start=t_test), 5)["popularity"]["all"]
     recall = {m: r["all"]["recall@10"] for m, r in result.items()}
     best_single = max(recall[m] for m in ("popularity", "mf", "towers"))
     assert recall["ranker"] > 1.4 * recall["popularity"], recall

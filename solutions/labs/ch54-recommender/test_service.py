@@ -169,13 +169,14 @@ def test_the_service(served, monkeypatch):
 
     monkeypatch.setattr(store, "connect", connect)
     client = TestClient(create_app(art, db, clock=lambda: now["t"]))
-    assert client.get("/health").json() == {"status": "ok", "model": "test"}
+    assert client.get("/health").json() == {"status": "ok", "model": art.name}, (
+        "the model is the saved set's folder, which switch_to takes")
     nothing = client.get("/drift")
     assert nothing.status_code == 200 and nothing.json()["user_age"] == {"psi": None, "status": "no data", "n": 0}, (
         nothing.text)
     u = int(data.user[data.time < t_test][0])
     first = client.get(f"/recommendations/{u}?k=5").json()
-    assert first["model"] == "test", "each answer names the model that made it"
+    assert first["model"] == art.name, "each answer names the model that made it"
     items = [r["item"] for r in first["items"]]
     scores = [r["score"] for r in first["items"]]
     assert len(items) == 5 and scores == sorted(scores, reverse=True)
@@ -196,20 +197,39 @@ def test_the_service(served, monkeypatch):
         assert (answer.status_code, answer.json()["detail"]["code"]) == (404, code), answer.text
     future = client.post("/ratings", json={"user": u, "item": items[1], "rating": 3, "time": t_test + 1})
     assert (future.status_code, future.json()["detail"]["code"]) == (422, "future_time")
+    good = {"user": u, "item": items[1], "rating": 3}
+    for field, value in [("time", "NaN"), ("user", "Infinity"), ("user", '"\\ud800"'), ("item", "1" + "0" * 30), ("time", "-5")]:
+        body = json.dumps(good)[:-1] + f', "{field}": {value}}}'
+        answer = client.post("/ratings", content=body, headers={"content-type": "application/json"})
+        assert answer.status_code == 422 and answer.json()["detail"][0]["loc"][-1] == field, (field, value, answer.text)
+    assert [client.get(path).status_code for path in (f"/recommendations/{10**30}", f"/drift?since={10**30}")] == [422, 422]
     timed = client.post("/ratings", json={"user": u, "item": items[1], "rating": 3, "time": t_test - 777})
     assert timed.status_code == 201
     assert conn.execute("SELECT rating, time FROM ratings WHERE user_id = ? AND item_id = ?", (u, items[1])).fetchone() == (
         3, t_test - 777), "a rating sent with a time is stored at that time"
     assert store.read_user(conn, u).last_time == t_test, "a late rating doesn't move last_time back"
+    unseen = [i for i in range(1, data.n_items + 1) if i not in store.seen_items(conn, u)]
+    for item, when in zip(unseen, (0, t_test)):
+        assert client.post("/ratings", json={"user": u, "item": item, "rating": 3, "time": when}).status_code == 201
+        assert conn.execute("SELECT time FROM ratings WHERE user_id = ? AND item_id = ?", (u, item)).fetchone() == (when,)
     assert client.get("/recommendations/99999").status_code == 404
     assert [client.get(f"/recommendations/{u}?k={k}").status_code for k in (0, 1, 100, 101)] == [422, 200, 200, 422]
     now["t"] = t_test + 3600
-    assert client.get(f"/recommendations/{u}").status_code == 200
+    assert len(client.get(f"/recommendations/{u}").json()["items"]) == 10, "ten movies unless k says otherwise"
     drift = client.get("/drift").json()
     assert set(drift) == {"user_count", "user_mean_rating", "days_since_last", "user_age"}
-    assert drift["user_age"]["n"] == 5
+    assert (drift["user_age"]["n"], drift["user_age"]["status"]) == (5, "too few")
     assert client.get(f"/drift?since={t_test + 3600}").json()["user_age"]["n"] == 1, (
         "since: only requests from then on, one at since included")
+    for i in range(1, data.n_items + 1):
+        if i not in store.seen_items(conn, u):
+            store.record_rating(conn, u, i, 3, t_test)
+    n = conn.execute("SELECT count(*) FROM requests").fetchone()
+    assert client.get(f"/recommendations/{u}").json()["items"] == [], "a user who has rated every movie: nothing left"
+    assert conn.execute("SELECT count(*) FROM requests").fetchone() == n, "and nothing to log"
+    monkeypatch.setattr("service.recommend_for", lambda *args: {}["a bug"])
+    with pytest.raises(KeyError, match="a bug"):
+        client.get(f"/recommendations/{u}")  # not a 404: the user exists
     conn.close()
     left_open = [c for c in opened if is_open(c)]
     assert opened and not left_open, f"{len(left_open)} of {len(opened)} requests left their connection open"
@@ -243,11 +263,25 @@ def test_it_answers_on_a_real_port(served, saved, trained, monkeypatch):
         "the drift reference counts each user once, from the user's first row")
     other = dataclasses.replace(stage, mf=dataclasses.replace(stage.mf, P=stage.mf.P + 1))
     synced, real_fsync = [], pipeline.os.fsync
-    monkeypatch.setattr(pipeline.os, "fsync", lambda fd: (synced.append(fd), real_fsync(fd))[1])
+    monkeypatch.setattr(pipeline.os, "fsync", lambda fd: (synced.append(pipeline.os.fstat(fd).st_ino), real_fsync(fd))[1])
     second = pipeline.save(other, ranker, rows, saved, "test", SMALL)
     monkeypatch.undo()
     assert len(synced) >= 10, "save syncs each of the six files, the new folder, and current, each with its folder"
+    assert synced[-1] == saved.stat().st_ino, "the switch isn't on disk until the folder that holds current is synced"
     assert (saved / "current").read_text() == second != first
+    interrupted, names = threading.Event(), []
+
+    def overlapping(source, target, real=pipeline.os.replace):  # another switch runs in the middle of this one
+        names.append(str(source))
+        if not interrupted.is_set():
+            interrupted.set()
+            pipeline.switch_to(saved, first)
+        return real(source, target)
+
+    monkeypatch.setattr(pipeline.os, "replace", overlapping)
+    pipeline.switch_to(saved, second)
+    monkeypatch.undo()
+    assert len(set(names)) == 2 and (saved / "current").read_text() == second, "two switches at once: the last one wins, whole"
     assert np.array_equal(load_artifacts(saved).P, stage.mf.P + 1), "load_artifacts loads the set current names"
     for name in (first, second):
         assert sorted(p.name for p in (saved / name).iterdir()) == files, "each set holds its six files and nothing else"
@@ -265,6 +299,10 @@ def test_it_answers_on_a_real_port(served, saved, trained, monkeypatch):
     loaded = load_artifacts(saved)
     assert np.array_equal(loaded.P, stage.mf.P + 1) and loaded.meta["version"] == "test", (
         "after a failed save, everything loaded is the last whole set's")
+    meta = json.loads((saved / second / "meta.json").read_text())
+    (saved / second / "meta.json").write_text(json.dumps({**meta, "features": FEATURES[::-1]}))
+    with pytest.raises(ValueError, match="features"):
+        load_artifacts(saved)
     pipeline.switch_to(saved, first)  # a rollback
     assert np.array_equal(load_artifacts(saved).P, stage.mf.P)
     with pytest.raises(FileNotFoundError):

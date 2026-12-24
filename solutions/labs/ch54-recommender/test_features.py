@@ -5,6 +5,7 @@ import time
 import numpy as np
 
 from conftest import made_up
+from data import DAY
 from features import FEATURES, ItemState, UserState, apply_rating, pair_features, replay
 
 
@@ -62,6 +63,13 @@ def test_pair_features(monkeypatch):
     assert math.isnan(cold[0]) and math.isnan(cold[3]) and math.isnan(cold[4]) and math.isnan(cold[6])
     assert math.isnan(cold[7]) and math.isnan(cold[8]), "no ratings: unknown, not 0"
     assert cold[5] == 0 and cold[2] == 0
+    odd = pair_features(UserState(20, 0, 1, 4, 0), ItemState(1999, [0] * 19), now, 0.5, 0.25)
+    assert odd[FEATURES.index("days_since_last")] == now / DAY, "a user is without ratings when count is 0, not when last_time is"
+    assert odd[FEATURES.index("item_age_years")] == -1, "1998 - 1999: not cut off at 0"
+    later = UserState(20, 0, 1, 4, now + 2 * DAY)  # a replay asks about a moment before the user's last rating
+    assert pair_features(later, item, now, 0.5, 0.25)[FEATURES.index("days_since_last")] == -2
+    no_genre = pair_features(UserState(20, 0, 1, 4, now), ItemState(1990, [1] + [0] * 18), now, 0.5, 0.25)
+    assert math.isnan(no_genre[FEATURES.index("genre_match")]), "one rating, of a movie with no genres: no shares to match"
     monkeypatch.setenv("TZ", "Pacific/Kiritimati")  # 14 hours ahead of UTC
     time.tzset()
     try:

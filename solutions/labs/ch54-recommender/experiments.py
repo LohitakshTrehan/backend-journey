@@ -95,15 +95,20 @@ def leak():
     splits = [("Random 20%", *random_split(data, 0.2, seed=0)),
               ("Last 20% by time", window(data, end=t_test), window(data, start=t_test))]
     for name, train, test in splits:
-        want = truth(train, test)
+        everyone = truth(train, test)
         mf, _ = pipeline.fit_bpr(train, data.n_users, data.n_items, dim=32, epochs=40, seed=0)
         known = set(train.user.tolist())
         before = seen(train)
-        popular = recommend_popular(train, want, 10)
-        mf_recs = {u: top_k(mf.scores(u), before.get(u, set()), 10) if u in known else popular[u] for u in want}
-        rows.append([name, f"{len(want):,}", f"{sum(u in known for u in want):,}",
-                     f"{score(popular, want)['recall@10']:.3f}", f"{score(mf_recs, want)['recall@10']:.3f}"])
-    table(["Split", "Test users", "With history", "Popularity recall@10", "Factorization recall@10"], rows)
+        popular = recommend_popular(train, everyone, 10)
+        mf_recs = {u: top_k(mf.scores(u), before.get(u, set()), 10) if u in known else popular[u] for u in everyone}
+        warm = {u: movies for u, movies in everyone.items() if u in known}
+        for group, want in [(name, everyone)] + ([(f"{name}, users with history", warm)] if len(warm) < len(everyone) else []):
+            best = statistics.mean(min(10, len(movies)) / len(movies) for movies in want.values())
+            rows.append([group, f"{len(want):,}", f"{sum(u in known for u in want):,}", f"{best:.2f}",
+                         f"{score(popular, want)['recall@10']:.3f}", f"{score(mf_recs, want)['recall@10']:.3f}"])
+    print("The best possible recall@10 is below 1 because ten slots can't hold every movie of a user who rated more.\n")
+    table(["Split", "Test users", "With history", "Best possible recall@10", "Popularity recall@10",
+           "Factorization recall@10"], rows)
 
 
 def towers():

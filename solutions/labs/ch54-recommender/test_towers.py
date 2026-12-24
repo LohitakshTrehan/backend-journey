@@ -23,6 +23,8 @@ def test_in_batch_loss():
     assert torch.isclose(in_batch_loss(u, v, dup, 0.1), F.cross_entropy(masked, torch.arange(4))), (
         "rows 0 and 2 hold the same movie: neither may count the other's column as a wrong answer")
     assert torch.isclose(in_batch_loss(u, v, ids, 0.5), F.cross_entropy(u @ v.T / 0.5, torch.arange(4)))
+    assert torch.isclose(in_batch_loss(u[:2], v[:2], ids[:2], 0.1), F.cross_entropy(u[:2] @ v[:2].T / 0.1, torch.arange(2))), (
+        "the mean over the rows, whatever the batch size")
     log_q = torch.log(torch.tensor([0.1] * 10 + [0.5, 0.2, 0.05, 0.15]))
     corrected = logits - log_q[ids][None, :]
     assert torch.isclose(in_batch_loss(u, v, ids, 0.1, log_q), F.cross_entropy(corrected, torch.arange(4))), (
@@ -70,7 +72,7 @@ def test_towers_score_users_they_never_saw(monkeypatch):
     data, _, t_test = made_up()
     train, test = window(data, end=t_test), window(data, start=t_test)
     uf, itf = user_features(data), item_features(data)
-    calls, ids = [], {"user": [], "item": []}
+    calls, ids, features = [], {"user": [], "item": []}, {"user": [], "item": []}
     real = {"loss": towers.in_batch_loss, "user": TwoTower.user_vectors, "item": TwoTower.item_vectors}
 
     def loss(u, v, item_ids, temperature, log_q=None):
@@ -80,6 +82,7 @@ def test_towers_score_users_they_never_saw(monkeypatch):
     def spy(kind):
         def vectors(self, i, feats):
             ids[kind].append(i.clone())
+            features[kind].append(feats.clone())
             return real[kind](self, i, feats)
         return vectors
 
@@ -98,6 +101,8 @@ def test_towers_score_users_they_never_saw(monkeypatch):
     for kind in ("user", "item"):
         dropped = float((torch.cat(ids[kind]) == 0).float().mean())
         assert 0.08 < dropped < 0.12, f"about a tenth of the {kind} ids become 0 in training, not {dropped:.3f}"
+        unknown = torch.cat(features[kind])[torch.cat(ids[kind]) == 0]
+        assert len(unknown.unique(dim=0)) > 5, f"a {kind} whose id became 0 keeps their own features: that's what id 0 learns from"
     known = set(train.user.tolist())
     cold = {u: v for u, v in truth(train, test).items() if u not in known}
     users = sorted(cold)

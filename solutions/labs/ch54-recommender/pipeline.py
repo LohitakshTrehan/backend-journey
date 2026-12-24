@@ -143,7 +143,7 @@ def replace_file(target, write):
     """Writes target's new content beside it (write gets the open file), syncs it to disk, then moves
     it into place with os.replace, so a reader finds the old file or the new one, never half of one."""
     target = pathlib.Path(target)
-    building = target.with_name(f".{target.name}.building")
+    building = target.with_name(f".{target.name}.{secrets.token_hex(4)}")  # its own name: two saves can overlap
     try:
         with open(building, "wb") as f:
             write(f)

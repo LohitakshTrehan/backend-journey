@@ -1,3 +1,4 @@
+import math
 import re
 import sqlite3
 import threading
@@ -19,6 +20,7 @@ def fresh(tmp_path, until):
 
 def test_streamed_ratings_match_a_replay(tmp_path, monkeypatch):
     data, _, t_test = made_up()
+    (tmp_path / "store.db").touch()  # what a job killed before its first commit leaves: a file with no tables
     data, conn = fresh(tmp_path, t_test)
     after = data.time >= t_test
     for u, i, r, t in zip(data.user[after].tolist(), data.item[after].tolist(), data.rating[after].tolist(),
@@ -30,7 +32,10 @@ def test_streamed_ratings_match_a_replay(tmp_path, monkeypatch):
     assert store.read_items(conn)[1:] == items[1:]
     assert len(store.seen_items(conn, int(data.user[-1]))) == users[int(data.user[-1])].count
     assert conn.execute("PRAGMA journal_mode").fetchone() == ("wal",), "store.connect turns on write-ahead logging"
-    store.log_request(conn, t_test, 1, {"user_age": 30.0}, [1, 2])
+    assert conn.execute("PRAGMA synchronous").fetchone() == (1,), "NORMAL: the log is synced at checkpoints, never not at all"
+    store.log_request(conn, t_test, 1, {"user_age": 30.0, "user_mean_rating": math.nan}, [1, 2])
+    logged = store.served_values(conn, ["user_age", "user_mean_rating"])
+    assert logged["user_age"] == [30.0] and math.isnan(logged["user_mean_rating"][0]), "a missing value comes back missing"
     # The batch job catches up: a later batch, whose cutoff lands on a rating's own time, while this
     # connection, holding the streamed ratings, is open. One user's age was wrong in the store.
     later = np.sort(data.time[after])
@@ -38,17 +43,20 @@ def test_streamed_ratings_match_a_replay(tmp_path, monkeypatch):
     conn.execute("UPDATE users SET age = 99 WHERE user_id = 1")
     old = totals(conn)
     batch_users, batch_items = replay(data, until)
-    seen_totals, watcher, real = set(), store.connect(tmp_path / "store.db"), store.connect
+    seen_totals, begun, watcher, real = set(), [], store.connect(tmp_path / "store.db"), store.connect
 
     def watched(path):
         c = real(path)
         c.set_progress_handler(lambda: seen_totals.add(totals(watcher)), 500)
+        c.set_trace_callback(lambda sql: begun.append(sql) if sql.startswith("BEGIN") else None)
         return c
 
     monkeypatch.setattr(store, "connect", watched)
     store.rebuild(tmp_path / "store.db", data, batch_users, batch_items, until)
     monkeypatch.undo()
     watcher.close()
+    assert begun == ["BEGIN IMMEDIATE"], (
+        "one transaction that takes the write lock before it reads, so no rating lands between its reads and its writes")
     other = store.connect(tmp_path / "store.db")
     for c in (other, conn):
         assert all(store.read_user(c, u) == users[u] for u in range(1, data.n_users + 1)), (
@@ -76,6 +84,16 @@ def test_streamed_ratings_match_a_replay(tmp_path, monkeypatch):
         everything = replay(data, int(data.time.max()) + 1)
         store.rebuild(tmp_path / "new.db", data, *everything, int(data.time.max()) + 1)
         assert store.read_user(c, u) == everything[0][u], "a rating the batch already holds counts once"
+        # A rating that arrives late, dated before the cutoff of a batch that never saw it.
+        late = next(i for i in range(1, data.n_items + 1) if i not in store.seen_items(c, u))
+        user, item = store.record_rating(c, u, late, 5, int(data.time.min()) + 5)
+        store.rebuild(tmp_path / "new.db", data, *everything, int(data.time.max()) + 1)
+        assert late in store.seen_items(c, u) and (store.read_user(c, u), store.read_item(c, late)) == (user, item), (
+            "a rebuild keeps a rating that arrived late: the batch never read it, whatever its date")
+        c.execute("CREATE TRIGGER full BEFORE INSERT ON items WHEN NEW.item_id = 3 BEGIN SELECT RAISE(ROLLBACK, 'disk full'); END")
+        with pytest.raises(sqlite3.IntegrityError, match="disk full"):  # the first error, not "no transaction is active"
+            store.rebuild(tmp_path / "new.db", data, *everything, int(data.time.max()) + 1)
+        assert store.read_user(c, u) == user, "a rebuild that fails leaves the old store"
 
 
 def totals(conn):
@@ -103,6 +121,12 @@ def test_record_rating_is_all_or_nothing(tmp_path):
     assert store.read_user(conn, u) == before, "a failed rating changes nothing: roll the whole transaction back"
     assert store.read_item(conn, fresh_item).count == replay(data, t_test)[1][fresh_item].count
     assert not conn.in_transaction
+    full = sqlite3.connect(tmp_path / "store.db", isolation_level=None, factory=FullDisk)
+    with pytest.raises(sqlite3.OperationalError, match="disk is full"):
+        store.record_rating(full, u, fresh_item, 4, t_test)
+    assert not full.in_transaction and store.read_user(full, u) == before, (
+        "the COMMIT failed, and the transaction is still open: roll back after that error too")
+    full.close()
     try:
         store.record_rating(conn, u, fresh_item, 1, t_test)
     except sqlite3.IntegrityError:
@@ -118,6 +142,15 @@ def test_record_rating_is_all_or_nothing(tmp_path):
     assert (user.count, user.last_time) == (before.count + 1, t_test + 123), "returns the new states"
     stored = conn.execute("SELECT rating, time FROM ratings WHERE user_id = ? AND item_id = ?", (u, fresh_item)).fetchone()
     assert stored == (4, t_test + 123), f"the rating is stored with its stars and its time: {stored}"
+
+
+class FullDisk(sqlite3.Connection):
+    """A connection whose COMMIT fails, as on a full disk."""
+
+    def execute(self, sql, *args):
+        if sql.strip().upper().startswith("COMMIT"):
+            raise sqlite3.OperationalError("database or disk is full")
+        return super().execute(sql, *args)
 
 
 class Paused(sqlite3.Connection):

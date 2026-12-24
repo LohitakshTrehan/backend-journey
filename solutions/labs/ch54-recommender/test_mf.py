@@ -51,15 +51,15 @@ def test_fit_bpr_beats_popularity():
     ours = score(recs, warm)["recall@10"]
     popular = score(recommend_popular(train, warm, 10), warm)["recall@10"]
     assert ours > popular + 0.03, f"for users it knows, BPR should beat popularity: {ours:.3f} against {popular:.3f}"
-    got, got_history = fit_bpr(train, data.n_users, data.n_items, dim=4, epochs=2, batch_size=100, seed=3)
+    got, got_history = fit_bpr(train, data.n_users, data.n_items, dim=4, epochs=2, lr=0.03, lam=0.2, batch_size=100, seed=3)
     mine, rng, mine_history = MF.start(data.n_users, data.n_items, 4, 3), np.random.default_rng(3), []
     for _ in range(2):
         order, results = rng.permutation(len(train.user)), []
         for start in range(0, len(order), 100):
             rows = order[start:start + 100]
             negatives = rng.integers(1, data.n_items + 1, len(rows))
-            results.append(bpr_step(mine, train.user[rows], train.item[rows], negatives, 0.05, 0.01))
+            results.append(bpr_step(mine, train.user[rows], train.item[rows], negatives, 0.03, 0.2))
         mine_history.append(float(np.mean(results)))
     assert np.array_equal(got.P, mine.P) and np.array_equal(got.Q, mine.Q) and got_history == mine_history, (
-        "one rng, in this order: a permutation of the ratings each epoch, then one rng.integers(1, n_items + 1) "
+        "fit_bpr's own lr and lam, and one rng, in this order: a permutation of the ratings each epoch, then one rng.integers(1, n_items + 1) "
         "per batch (movie 0 is the unknown id, never a negative)")
