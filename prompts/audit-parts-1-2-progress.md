@@ -30,6 +30,14 @@ Wrong implementations run with `tools/mutate_node.py`, added for this audit.
 - [ ] Group B clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
 - [ ] Group B rerun: every count as AGENTS.md lists, every Break it reproduced
 
+### Noted for Group B (2026-12-24, before it starts)
+
+- The owner said there is allowance for Group B. Ask again before Group C.
+- Chapter 8: "Keeping Systems in Sync" is DDIA 452-453, not 452-454, in the text and in Read alongside.
+- Chapter 13: `supervisor.mjs` line 39 compares `import.meta.filename` with `process.argv[1]`, so it does nothing when run through a symbolic link, as `migrate.mjs` did before Chapter 4's fix.
+- Chapter 9: Group A already changed `jobs.mjs` (`fetchTitle` reads about 1 MB as a stream, with a pattern that can't backtrack). Its reviewer starts from that version.
+- Give the reviewers starting states built after commit 872f184, because Chapters 4's and 6's tests changed last.
+
 ## Group C: Chapters 1, 2, 3, 5, 12 and 14, Start here, the part pages, the reading
 
 - [ ] Reviewers started: 1 with 2, 3 with 5, 12 with 14, Start here with the part pages, reading reviewer for Start here and Chapters 1 to 5
