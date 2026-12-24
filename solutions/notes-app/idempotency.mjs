@@ -29,7 +29,7 @@ export function createIdempotency({ pool, ttlHours = 24 }) {
     res.json = (body) => {
       res.json = send;
       const saving = res.statusCode >= 500
-        ? pool.query('DELETE FROM idempotency_keys WHERE owner_id = $1 AND key = $2', [ownerId, key])
+        ? pool.query('DELETE FROM idempotency_keys WHERE owner_id = $1 AND key = $2', [ownerId, key]).catch(() => {}) // the client still gets its 5xx; the key answers 409 until it expires
         : pool.query('UPDATE idempotency_keys SET status = $3, location = $4, body = $5 WHERE owner_id = $1 AND key = $2',
             [ownerId, key, res.statusCode, res.get('Location') ?? null, JSON.stringify(body)]);
       saving.then(() => send(body), next);

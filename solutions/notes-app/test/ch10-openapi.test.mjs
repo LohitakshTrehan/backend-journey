@@ -53,6 +53,14 @@ test('every operation has an operationId, and every error response uses the shar
     }
   }
   for (const id of ['listNotes', 'createNote', 'getNote']) assert.ok(ids.has(id), `the spec documents ${id}`);
+  const { get: list, post: create } = api.paths['/notes'];
+  for (const name of ['tag', 'limit', 'cursor']) assert.ok(list.parameters?.some((p) => p.name === name && p.in === 'query' && !p.required), `GET /notes documents ?${name}=`);
+  assert.equal(list.parameters.find((p) => p.name === 'limit').schema.type, 'integer');
+  assert.ok(create.parameters?.some((p) => p.name === 'Idempotency-Key' && p.in === 'header' && !p.required), 'POST /notes documents Idempotency-Key, which is optional');
+  assert.equal(create.requestBody?.content['application/json'].schema, api.components.schemas.NewNote, 'POST /notes takes a NewNote');
+  for (const status of [200, 400, 401]) assert.ok(list.responses[status], `GET /notes documents ${status}`);
+  for (const status of [201, 400, 401, 403, 409, 415, 422]) assert.ok(create.responses[status], `POST /notes documents ${status}`);
+  assert.deepEqual(Object.keys(create.responses[201].headers ?? {}).sort(), ['Idempotent-Replayed', 'Location'], 'the headers of a 201');
 });
 
 test("the app's real responses match the schemas the spec documents", async () => {
@@ -68,6 +76,7 @@ test("the app's real responses match the schemas the spec documents", async () =
     const documented = api.paths[template]?.[method.toLowerCase()]?.responses?.[res.status];
     assert.ok(documented, `${method} ${template} answered ${res.status}, which the spec doesn't document`);
     const schema = documented.content?.['application/json']?.schema;
+    assert.ok(schema || res.status === 204, `${method} ${template} ${res.status} documents no schema`);
     if (schema) {
       const validate = ajv.compile(schema);
       assert.ok(validate(json), `${method} ${template} ${res.status} doesn't match its schema: ${ajv.errorsText(validate.errors)}`);
@@ -84,6 +93,9 @@ test("the app's real responses match the schemas the spec documents", async () =
   await check('POST', '/notes', '/notes', { title: '' });
   await check('POST', '/notes', '/notes', { title: 'once' }, { 'Idempotency-Key': 'spec-key' });
   assert.equal((await check('POST', '/notes', '/notes', { title: 'twice' }, { 'Idempotency-Key': 'spec-key' })).status, 422);
+  assert.equal(typeof (await check('GET', '/notes', '/notes?limit=1')).json.nextCursor, 'string', 'a page that has a next one');
+  const page = ajv.compile(api.paths['/notes'].get.responses[200].content['application/json'].schema);
+  for (const wrong of [{ notes: [], next_cursor: null }, { notes: [], nextCursor: 5 }, { notes: [{}] }]) assert.ok(!page(wrong), `the spec for GET /notes accepts ${JSON.stringify(wrong)}`);
   await check('POST', '/imports', '/imports', { url: 'http://127.0.0.1/' });
   await check('GET', '/jobs/{id}', '/jobs/00000000-0000-4000-8000-00000000beef');
   await check('DELETE', '/notes/{id}', `/notes/${note.id}`);

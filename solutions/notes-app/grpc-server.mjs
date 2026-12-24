@@ -35,6 +35,7 @@ function unary(handler, log) {
       (reply) => callback(null, reply),
       (err) => {
         if (err.grpcCode !== undefined) return callback({ code: err.grpcCode, details: err.message });
+        if (err.code === '22021') return callback({ code: grpc.status.INVALID_ARGUMENT, details: "Text can't hold a NUL character" }); // as app.mjs does
         if (err.status >= 400 && err.status < 500) return callback({ code: FROM_HTTP[err.status] ?? grpc.status.INVALID_ARGUMENT, details: err.message });
         log(err.stack);
         callback({ code: grpc.status.INTERNAL, details: 'internal error' });

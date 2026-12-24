@@ -22,7 +22,7 @@ export async function handleCallback({ query, saved, tokenEndpoint, jwksUri, iss
   if (!res.ok) throw fail(`token endpoint answered ${res.status}`);
   const claims = await verifyIdToken((await res.json()).id_token, { jwksUri, issuers, clientId });
   if (claims.nonce !== saved.nonce) throw fail('nonce mismatch');
-  return { sub: claims.sub, email: claims.email, emailVerified: claims.email_verified === true };
+  return { sub: claims.sub, email: claims.email, emailVerified: claims.email_verified === true, hostedDomain: claims.hd ?? null };
 }
 export async function verifyIdToken(token, { jwksUri, issuers, clientId, now = Date.now() }) {
   const [h, p, s] = String(token).split('.');

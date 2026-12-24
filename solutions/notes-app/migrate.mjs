@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import pg from 'pg';
 
@@ -33,6 +34,10 @@ export async function migrate(databaseUrl, { log = console.log } = {}) {
 }
 
 // Run directly: DATABASE_URL=postgres://... node migrate.mjs
-if (import.meta.filename === process.argv[1]) {
+if (process.argv[1] && import.meta.filename === realpathSync(process.argv[1])) {
+  if (!process.env.DATABASE_URL) {
+    console.error('Set DATABASE_URL, for example postgres://localhost/notes_dev');
+    process.exit(1);
+  }
   await migrate(process.env.DATABASE_URL);
 }

@@ -9,7 +9,11 @@ export function createApp({ store, log = console.log }) {
   });
   app.use(express.json());
   app.get('/health', (req, res) => res.json({ ok: true }));
-  app.get('/notes', async (req, res) => res.json({ notes: await store.list({ tag: req.query.tag?.toLowerCase() }) }));
+  app.get('/notes', async (req, res) => {
+    const { tag } = req.query;
+    if (tag !== undefined && typeof tag !== 'string') return invalid(res, 'Send tag once'); // ?tag=a&tag=b arrives as an array
+    res.json({ notes: await store.list({ tag: tag?.toLowerCase() }) });
+  });
   app.post('/notes', async (req, res) => {
     const problem = validate(req.body, { partial: false });
     if (problem) return invalid(res, problem);
@@ -37,6 +41,7 @@ export function createApp({ store, log = console.log }) {
   app.use((req, res) => notFound(res));
   app.use((err, req, res, next) => {
     if (err.type === 'entity.parse.failed') return res.status(400).json({ error: { code: 'invalid_json', message: 'Body is not valid JSON' } });
+    if (err.code === '22021') return invalid(res, "Text can't hold a NUL character"); // Postgres's text type can't store one
     log(err.stack);
     res.status(500).json({ error: { code: 'internal', message: 'Something went wrong' } });
   });
@@ -54,7 +59,7 @@ function validate(input, { partial }) {
   if (body !== undefined && (typeof body !== 'string' || body.length > 10000)) return 'body must be a string of at most 10,000 characters';
   if (tags !== undefined) {
     if (!Array.isArray(tags) || tags.length > 10) return 'tags must be an array of at most 10 strings';
-    if (tags.some((t) => typeof t !== 'string' || t.trim().length < 1 || t.trim().length > 30)) return 'each tag must be 1 to 30 characters';
+    if (tags.some((t) => typeof t !== 'string' || t.trim().length < 1 || t.trim().toLowerCase().length > 30)) return 'each tag must be 1 to 30 characters';
   }
   return null;
 }

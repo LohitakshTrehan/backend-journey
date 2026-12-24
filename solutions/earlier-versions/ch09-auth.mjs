@@ -2,7 +2,8 @@ import express from 'express';
 import { createHash, randomBytes } from 'node:crypto';
 import { hashPassword, verifyPassword } from './passwords.mjs';
 const SESSION_SECONDS = 7 * 24 * 60 * 60;
-const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+// At most 254 characters, checked first: without the limit, a crafted 100 KB email keeps this regex busy for many seconds.
+const EMAIL = /^(?=.{1,254}$)[^@\s\0]+@[^@\s\0]+\.[^@\s\0]+$/;
 export const sha256 = (value) => createHash('sha256').update(value).digest();
 export function parseCookies(header = '') {
   const cookies = {};
@@ -22,10 +23,17 @@ export function createAuth({ pool, secureCookies = true }) {
   const router = express.Router();
   const fail = (res, status, code, message) => res.status(status).json({ error: { code, message } });
   const publicUser = (u) => ({ id: u.id, email: u.email, role: u.role });
-  async function startSession(res, userId) {
+  // With a passwordHash, starts the session only if it's still the user's: Google sign-in may have switched it off
+  // while scrypt ran. FOR KEY SHARE makes this wait for a Google sign-in that is linking the account right now.
+  // Returns whether it started one.
+  async function startSession(res, userId, passwordHash = null) {
     const token = randomBytes(32).toString('base64url');
-    await pool.query('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, now() + make_interval(secs => $3))', [sha256(token), userId, SESSION_SECONDS]);
+    const { rowCount } = await pool.query(`INSERT INTO sessions (token_hash, user_id, expires_at)
+      SELECT $1, id, now() + make_interval(secs => $3) FROM users
+      WHERE id = $2 AND ($4::text IS NULL OR password_hash = $4) FOR KEY SHARE`, [sha256(token), userId, SESSION_SECONDS, passwordHash]);
+    if (rowCount === 0) return false;
     res.append('Set-Cookie', sessionCookie(token, { secure: secureCookies, maxAgeSeconds: SESSION_SECONDS }));
+    return true;
   }
   async function requireUser(req, res, next) {
     const token = parseCookies(req.headers.cookie).sid;
@@ -45,21 +53,21 @@ export function createAuth({ pool, secureCookies = true }) {
     if (!EMAIL.test(email)) return fail(res, 400, 'invalid_request', 'A valid email is required');
     if (password.length < 12 || password.length > 200) return fail(res, 400, 'invalid_request', 'Password must be 12 to 200 characters');
     let user;
+    const passwordHash = await hashPassword(password);
     try {
-      ({ rows: [user] } = await pool.query('INSERT INTO users (email, password_hash) VALUES ($1, $2) RETURNING id, email, role', [email, await hashPassword(password)]));
+      ({ rows: [user] } = await pool.query('INSERT INTO users (email, password_hash) VALUES ($1, $2) RETURNING id, email, role', [email, passwordHash]));
     } catch (err) {
       if (err.code === '23505') return fail(res, 409, 'email_taken', 'That email already has an account');
       throw err;
     }
-    await startSession(res, user.id);
+    await startSession(res, user.id, passwordHash);
     res.status(201).json(publicUser(user));
   });
   router.post('/auth/login', async (req, res) => {
     const { email, password } = credentials(req.body);
     const { rows: [user] } = await pool.query('SELECT id, email, role, password_hash FROM users WHERE email = $1', [email]);
     const ok = user?.password_hash ? await verifyPassword(password, user.password_hash) : (await hashPassword(password), false);
-    if (!ok) return fail(res, 401, 'invalid_credentials', 'Wrong email or password');
-    await startSession(res, user.id);
+    if (!ok || !(await startSession(res, user.id, user.password_hash))) return fail(res, 401, 'invalid_credentials', 'Wrong email or password');
     res.json(publicUser(user));
   });
   router.post('/auth/logout', async (req, res) => {

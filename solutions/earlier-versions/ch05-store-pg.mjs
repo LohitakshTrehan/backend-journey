@@ -16,7 +16,7 @@ export function createPgStore(pool) {
   }
   async function setTags(client, noteId, tags) {
     await client.query('DELETE FROM note_tags WHERE note_id = $1', [noteId]);
-    for (const name of new Set(tags)) {
+    for (const name of [...new Set(tags)].sort()) { // in one order everywhere, or two writers taking the same tags could deadlock
       const { rows } = await client.query('INSERT INTO tags (name) VALUES ($1) ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name RETURNING id', [name]);
       await client.query('INSERT INTO note_tags (note_id, tag_id) VALUES ($1, $2)', [noteId, rows[0].id]);
     }

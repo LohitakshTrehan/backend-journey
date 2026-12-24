@@ -22,6 +22,7 @@ export function createApp({ store, auth, log = console.log, allowedOrigins = [],
   if (rateLimit?.requests) app.use('/notes', rateLimit.requests); // Chapter 27: per user, after sign-in
   const mine = (req) => ({ ownerId: req.user.id });
   app.get('/notes', async (req, res) => {
+    if (req.query.tag !== undefined && typeof req.query.tag !== 'string') return invalid(res, 'Send tag once'); // ?tag=a&tag=b arrives as an array
     const tag = req.query.tag?.toLowerCase();
     // Without limit or cursor, the answer is exactly what it was before Chapter 10: every note.
     if (req.query.limit === undefined && req.query.cursor === undefined) return res.json({ notes: await store.list({ tag, ...mine(req) }) });
@@ -38,10 +39,21 @@ export function createApp({ store, auth, log = console.log, allowedOrigins = [],
   });
   app.post('/notes/import', async (req, res) => {
     const { url } = await checkUrl(req.body?.url);
-    const page = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(5000) });
-    if (!page.ok) return res.status(422).json({ error: { code: 'fetch_failed', message: `The page answered ${page.status}` } });
-    const html = (await page.text()).slice(0, 1_000_000);
-    const title = (/<title[^>]*>([^<]*)<\/title>/i.exec(html)?.[1] ?? '').trim().slice(0, 200) || url.hostname;
+    const failed = (message) => res.status(422).json({ error: { code: 'fetch_failed', message } });
+    let html;
+    try {
+      const page = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(5000) });
+      if (!page.ok) return failed(`The page answered ${page.status}`);
+      // Reads at most about 1 MB, counted after decompression: leaving the loop closes the connection.
+      const decoder = new TextDecoder();
+      html = '';
+      for await (const chunk of page.body ?? []) {
+        html += decoder.decode(chunk, { stream: true });
+        if (html.length >= 1_000_000) break;
+      }
+      html = html.slice(0, 1_000_000);
+    } catch { return failed('The page could not be fetched'); } // refused, reset, or slower than 5 seconds: not our bug, so not a 500
+    const title = (/<title[^<>]*>([^<]*)<\/title>/i.exec(html)?.[1] ?? '').trim().slice(0, 200) || url.hostname;
     const note = await store.create({ title, body: url.toString(), tags: ['imported'], ...mine(req) });
     res.status(201).location(`/notes/${note.id}`).json(note);
   });
@@ -87,6 +99,7 @@ export function createApp({ store, auth, log = console.log, allowedOrigins = [],
   app.use((req, res) => notFound(res));
   app.use((err, req, res, next) => {
     if (err.type === 'entity.parse.failed') return res.status(400).json({ error: { code: 'invalid_json', message: 'Body is not valid JSON' } });
+    if (err.code === '22021') return invalid(res, "Text can't hold a NUL character"); // Postgres's text type can't store one
     if (err.status >= 400 && err.status < 500) return res.status(err.status).json({ error: { code: err.code ?? 'invalid_request', message: err.message } });
     if (telemetry) reportError(telemetry, err);
     else log(err.stack);
@@ -106,7 +119,7 @@ function validate(input, { partial }) {
   if (body !== undefined && (typeof body !== 'string' || body.length > 10000)) return 'body must be a string of at most 10,000 characters';
   if (tags !== undefined) {
     if (!Array.isArray(tags) || tags.length > 10) return 'tags must be an array of at most 10 strings';
-    if (tags.some((t) => typeof t !== 'string' || t.trim().length < 1 || t.trim().length > 30)) return 'each tag must be 1 to 30 characters';
+    if (tags.some((t) => typeof t !== 'string' || t.trim().length < 1 || t.trim().toLowerCase().length > 30)) return 'each tag must be 1 to 30 characters';
   }
   return null;
 }
