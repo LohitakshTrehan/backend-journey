@@ -1,16 +1,18 @@
 # Progress: audit of Parts I and II
 
-The session running `prompts/audit-parts-1-2.md` ticks each item as it finishes, so a later session can resume. Nothing has started yet.
+The session running `prompts/audit-parts-1-2.md` ticks each item as it finishes, so a later session can resume. Started 2026-12-24, on branch `claude/brave-dirac-takbfs`.
 
 ## Setup
 
-- [ ] Postgres, Redis, Docker with images through mirrors, `reference-solutions` worktree
-- [ ] DDIA PDF uploaded by the owner (for the page-range recheck)
-- [ ] Baseline: Chapters 1 to 14's starting states and references as AGENTS.md lists; the notes-app suite serially and at concurrency 7, with `DOCKER_TESTS=1` and the later opt-ins; `npm audit` on the app and the standalone labs
+- [x] Postgres, Redis, Docker with images through mirrors, `reference-solutions` worktree
+- [x] DDIA PDF uploaded by the owner (for the page-range recheck), 2026-12-24
+- [x] Baseline: Chapters 1 to 14's starting states and references as AGENTS.md lists; the notes-app suite serially and at concurrency 7, with `DOCKER_TESTS=1` and the later opt-ins; `npm audit` on the app and the standalone labs. Every count matched AGENTS.md; with every opt-in but Docker the app passes 329 of 333 (4 skipped) one file at a time and at concurrency 7, and Chapter 13's 4 Docker tests pass; `npm audit` finds nothing in the app or the labs of Chapters 30 and 31 (Chapters 1, 2 and 14 have no packages)
+
+Wrong implementations run with `tools/mutate_node.py`, added for this audit.
 
 ## Group A: Chapters 4, 6, 7 and 10
 
-- [ ] Reviewers started: 4, 6, 7 and 10, each alone
+- [x] Reviewers started: 4, 6, 7 and 10, each alone; clarity reviewers for 4 with 6 and 7 with 10
 - [ ] Chapter 4: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 6: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 7: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
@@ -39,7 +41,7 @@ The session running `prompts/audit-parts-1-2.md` ticks each item as it finishes,
 - [ ] Chapter 14: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Start here (Lab setup for an M1 Mac, timeline, contents) and the part pages: fixed, exported, committed
 - [ ] Reading review of Start here and Chapters 1 to 5: fixes in, exported, committed
-- [ ] DDIA page ranges of Chapters 1 to 14 rechecked by the range rule
+- [ ] DDIA page ranges of Chapters 1 to 14 rechecked by the range rule. Checked 2026-12-24: three sections end a page early, because the next one starts at the top of a page. To fix with their chapters: "The Slippery Concept of a Transaction" is 222-232 (Chapter 4), "Keeping Systems in Sync" 452-453 (Chapter 8, twice), "Thrift and Protocol Buffers" 117-121 (Chapter 10)
 - [ ] Group C clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
 - [ ] Group C rerun: every count as AGENTS.md lists, every Break it reproduced
 
