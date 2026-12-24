@@ -91,6 +91,9 @@ def test_serving_matches_training(served, monkeypatch):
     assert [r["item"] for r in three] == offline["ranker"][users[0]][:3]
     assert json.loads(conn.execute("SELECT items FROM requests ORDER BY id DESC").fetchone()[0]) == [
         r["item"] for r in three], "with k = 3, the log holds the 3 movies returned"
+    recommend_for(conn, dataclasses.replace(art, meta={**art.meta, "candidates": 4}), users[0], 10, t_test)
+    assert len(art.ranker.calls[-1][0]) == 4 * (3 if users[0] in art.mf_users else 2), (
+        "art.meta says how many candidates each source gives: the number the ranker was trained with")
     with pytest.raises(KeyError):
         recommend_for(conn, art, 99_999, 10, t_test)
     assert not conn.in_transaction, "an unknown user still ends the read transaction"
