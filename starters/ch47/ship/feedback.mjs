@@ -1,12 +1,16 @@
 // Every answer logged, and users' thumbs turned into labels (Chapter 47): the same labels Chapter 44's
 // calibrate.mjs reads, so real traffic checks the judge, not only the eval set.
 import { answerHash } from '../evals/label.mjs';
+import { storableJson } from '../agent/tools.mjs';
 import { REFUSAL } from './grounding.mjs';
+
+// Text as Postgres can store it: with no NUL character, which a model or a user can write.
+export const storableText = (text) => text?.replaceAll('\0', '\uFFFD') ?? null;
 
 export async function logAnswer(pool, { userId, question, answer = null, outcome, sources = [], model = null, grounded = null }) {
   const { rows: [row] } = await pool.query(
     'INSERT INTO ai_answers (user_id, question, answer, outcome, sources, model, grounded) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id',
-    [userId, question, answer, outcome, JSON.stringify(sources), model, grounded]);
+    [userId, storableText(question), storableText(answer), outcome, storableJson(sources), model, grounded]);
   return row.id;
 }
 
@@ -17,7 +21,7 @@ export async function recordFeedback(pool, { answerId, userId, rating, reason = 
     `INSERT INTO ai_feedback (answer_id, user_id, rating, reason, comment)
      SELECT id, user_id, $3, $4, $5 FROM ai_answers WHERE id = $1 AND user_id = $2
      ON CONFLICT (answer_id, user_id) DO UPDATE SET rating = excluded.rating, reason = excluded.reason, comment = excluded.comment, created_at = now()`,
-    [answerId, userId, rating, reason, comment]);
+    [answerId, userId, rating, reason, storableText(comment)]);
   return rowCount === 1;
 }
 
@@ -59,6 +63,14 @@ export async function exportFeedback(pool, { since = new Date(0) } = {}) {
     labels.push({ id: r.id, answerHash: answerHash(shown), ...label });
   }
   return { records, labels, misses };
+}
+
+// The labels to add to a file that holds `have`: those that differ from the last one there for the same
+// answer, or have none. A user who changes a thumbs up to "wrong" adds a label, and the last one counts.
+export function newLabels(have, labels) {
+  const same = (l) => JSON.stringify(Object.entries(l).sort(([a], [b]) => (a < b ? -1 : 1)));
+  const last = new Map(have.map((l) => [`${l.id}:${l.answerHash}`, same(l)]));
+  return labels.filter((l) => last.get(`${l.id}:${l.answerHash}`) !== same(l));
 }
 
 // Deletes what the feature keeps of users' questions and answers after `days` (their ratings with

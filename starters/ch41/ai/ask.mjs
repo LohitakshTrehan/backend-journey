@@ -23,6 +23,13 @@ export function buildPrompt(note, question) {
   return { system: SYSTEM, messages: [{ role: 'user', content: `<note>\nTitle: ${safe(note.title)}\n\n${safe(note.body)}\n</note>\n\nQuestion: ${question}` }] };
 }
 
+// The question in a request's body, trimmed, or null unless it's 1 to 500 characters. NUL characters and
+// halves of surrogate pairs go: nobody types them, and Postgres can't store them.
+export function questionOf(body) {
+  const question = typeof body?.question === 'string' ? body.question.replaceAll('\0', '').toWellFormed().trim() : '';
+  return question.length >= 1 && question.length <= 500 ? question : null;
+}
+
 // A signal that aborts when the browser leaves before the response is finished. Sign-in and the rate
 // limit run before the route, so the browser may have left already, and its close event is past: then the
 // signal is aborted from the start.
@@ -133,8 +140,8 @@ export function askRouter({
     // The browser leaving closes the response before it's finished: that aborts the model's stream too.
     // Listen from the start, so a browser that leaves while the budget waits for its lock is noticed.
     const signal = browserSignal(res);
-    const question = typeof req.body?.question === 'string' ? req.body.question.trim() : '';
-    if (question.length < 1 || question.length > 500) return res.status(400).json({ error: { code: 'invalid_request', message: 'question must be 1 to 500 characters' } });
+    const question = questionOf(req.body);
+    if (question === null) return res.status(400).json({ error: { code: 'invalid_request', message: 'question must be 1 to 500 characters' } });
     const note = await store.get(req.params.id, { ownerId: req.user.id });
     if (!note) return res.status(404).json({ error: { code: 'not_found', message: 'No such note or route' } });
     const prompt = buildPrompt(note, question);

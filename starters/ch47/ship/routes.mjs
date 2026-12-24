@@ -14,8 +14,8 @@ import express from 'express';
 import { pause } from '../backoff.mjs';
 import { withTimeout } from '../resilience.mjs';
 import { reserve, settle, BudgetError, DEFAULT_DAILY_MICROS } from '../ai/budget.mjs';
-import { costMicros, estimateTokens, promptTokens, worstCaseMicros } from '../ai/cost.mjs';
-import { pipeEvents, writeEvent, failureResponse } from '../ai/ask.mjs';
+import { chargeFor, costMicros, estimateTokens, promptTokens, worstCaseMicros } from '../ai/cost.mjs';
+import { browserSignal, questionOf, mayBeBilled, pipeEvents, writeEvent, writeFailure, sendFailure } from '../ai/ask.mjs';
 import { selectEvidence, buildRagPrompt, checkCitations } from '../rag/answer.mjs';
 import { formPrompt, validateNote, TAGS } from '../finetune/form.mjs';
 import { createRestorer } from './redact.mjs';
@@ -24,7 +24,8 @@ import { searchNotes } from '../search/store.mjs';
 import { fencePassages, safeLinks } from './fence.mjs';
 import { checkGrounding, REFUSAL } from './grounding.mjs';
 import { generateStructured, StructuredError } from './structured.mjs';
-import { logAnswer, recordFeedback } from './feedback.mjs';
+import { logAnswer, recordFeedback, storableText } from './feedback.mjs';
+import { storableJson } from '../agent/tools.mjs';
 
 export { REFUSAL };
 
@@ -71,6 +72,43 @@ export function keywordRetriever({ searchPool, store, candidates = 20, maxBytes 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const publicSource = (s, i, cited = []) => ({ n: i + 1, noteId: s.noteId, title: s.title, score: s.score, cited: cited.includes(i + 1) });
 
+// Wraps an adapter to keep count of what its calls cost, whatever becomes of them. generateStructured
+// makes up to two, and a deadline or a browser that leaves gives up on it from outside, before it can
+// say what they used. charge(err) is what they come to so far, for settle: each finished call at its own
+// usage, and one cut short at its prompt and the text that arrived, estimated, unless err says the
+// provider refused it.
+export function counting(model) {
+  const spent = { usage: { inputTokens: 0, outputTokens: 0 }, costMicros: 0, estimated: false };
+  let open = null; // the call in progress, or cut short
+  return {
+    model: {
+      ...model,
+      async *stream(options) {
+        open = { prompt: options, text: '' };
+        for await (const event of model.stream(options)) {
+          if (event.type === 'text') open.text += event.text;
+          if (event.type === 'done') {
+            spent.usage.inputTokens += event.usage.inputTokens;
+            spent.usage.outputTokens += event.usage.outputTokens + (event.usage.thinkingTokens ?? 0);
+            spent.costMicros += costMicros(event.usage, model.price);
+            open = null;
+          }
+          yield event;
+        }
+      },
+    },
+    charge(err) {
+      if (!open || !(open.text || mayBeBilled(err))) return spent;
+      const cut = { inputTokens: promptTokens(open.prompt), outputTokens: estimateTokens(open.text) };
+      return {
+        usage: { inputTokens: spent.usage.inputTokens + cut.inputTokens, outputTokens: spent.usage.outputTokens + cut.outputTokens },
+        costMicros: spent.costMicros + costMicros(cut, model.price),
+        estimated: true,
+      };
+    },
+  };
+}
+
 // How long retrieval may take, hybrid search and then keywords alone, before the route stops waiting:
 // longer than the embedding call's own deadline (EMBED_MS in env.mjs), so that one fires first and its
 // breaker counts the failure.
@@ -85,21 +123,14 @@ export function shipRouter({
 }) {
   const router = express.Router();
   const hidden = (res) => res.status(404).json({ error: { code: 'not_found', message: 'No such note or route' } });
-  const browserSignal = (res) => {
-    const browser = new AbortController();
-    res.on('close', () => {
-      if (!res.writableFinished) browser.abort(new Error('the browser went away'));
-    });
-    return browser.signal;
-  };
 
   // The question, checked, and the evidence for it: retrieved (by keywords alone if the hybrid search
   // fails or takes longer than retrieveMs, which bounds the keyword search too: 504 search_timeout),
   // re-ranked, screened, then chosen. Resolves to null when it has already answered (a bad question,
   // a failed re-rank, a search that timed out, a browser gone).
   async function evidence(req, res, signal) {
-    const question = typeof req.body?.question === 'string' ? req.body.question.trim() : '';
-    if (question.length < 1 || question.length > 500) {
+    const question = questionOf(req.body);
+    if (question === null) {
       res.status(400).json({ error: { code: 'invalid_request', message: 'question must be 1 to 500 characters' } });
       return null;
     }
@@ -126,9 +157,7 @@ export function shipRouter({
         ranked = await withTimeout((s) => reranker.rank(question, passages, { signal: s }), rerankMs, { signal });
       } catch (err) {
         if (signal.aborted) return null;
-        const failure = failureResponse(err);
-        if (failure.retryAfter) res.set('Retry-After', String(failure.retryAfter));
-        res.status(failure.status).json({ error: { code: failure.code, message: err.message } });
+        sendFailure(res, err, { what: 'the re-ranker', log });
         return null;
       }
     }
@@ -154,7 +183,9 @@ export function shipRouter({
     }
 
     const prompt = buildRagPrompt(question, sources);
-    const worst = Math.max(...chain.links.map((l) => worstCaseMicros(prompt, maxTokens, l.model.price)));
+    // Every link may read the prompt, and be billed for it, before one of them answers.
+    const prompts = chain.links.reduce((sum, l) => sum + worstCaseMicros(prompt, 0, l.model.price, (l.retries ?? 0) + 1), 0);
+    const worst = prompts + Math.max(...chain.links.map((l) => costMicros({ outputTokens: maxTokens }, l.model.price)));
     let usageId;
     try {
       usageId = await reserve(pool, { userId: req.user.id, model: chain.links.map((l) => l.model.name).join(' > '), estimateMicros: worst, dailyMicros, now: now() });
@@ -163,22 +194,24 @@ export function shipRouter({
       return res.status(429).set('Retry-After', String(err.retryAfterSeconds)).json({ error: { code: 'budget_exceeded', message: err.message } });
     }
 
-    let outcome = { status: 'failed', text: '', error: new Error('no outcome'), beforeFirstToken: true };
-    let link = null;
+    let outcome = { status: 'failed', error: new Error('no outcome') };
+    let link = null; // the link that began to answer
+    const unanswered = []; // the price of each try that may be billed without an answer, as in Chapter 41
+    const charge = () => chargeFor({ prompt, price: link?.model.price, usage: outcome.usage, began: link !== null, text: outcome.text, unanswered });
     let respond = () => {}; // what's sent once the usage is settled, so the caller never sees it unsettled
     try {
-      const chosen = await chain.open({ prompt, maxTokens, signal, firstTokenMs, baseMs, capMs, random, sleep }).catch((err) => {
+      const chosen = await chain.open({ prompt, maxTokens, signal, firstTokenMs, baseMs, capMs, random, sleep, onUnanswered: (tried) => unanswered.push(tried.price) }).catch((err) => {
         if (signal.aborted) return null;
         throw err;
       });
       if (!chosen) {
-        outcome = { status: 'cancelled', text: '', beforeFirstToken: true };
+        outcome = { status: 'cancelled' };
         await logAnswer(pool, { userId: req.user.id, question, outcome: 'cancelled' });
         return;
       }
       if (!chosen.link) {
         // No model answered: show what search found, and say so.
-        outcome = { status: 'failed', text: '', error: new Error('every model failed'), beforeFirstToken: true };
+        outcome = { status: 'failed', error: new Error('every model failed') };
         const answerId = await logAnswer(pool, { userId: req.user.id, question, outcome: 'search_only', sources: sources.map((s, i) => publicSource(s, i)) });
         respond = () => res.json({ answerId, answer: null, reason: 'model_unavailable', tried: chosen.tried, sources: sources.map((s, i) => ({ ...publicSource(s, i), text: s.text })), withheld: shownWithheld });
         return;
@@ -187,6 +220,9 @@ export function shipRouter({
       const opened = restoring(chosen.opened, chosen.entities);
       outcome = await pipeEvents({ res, opened, idleMs, signal });
       opened.iterator.return?.().catch(() => {});
+      // The breaker counted this call as a success at its first token. An answer that then stalls or
+      // breaks is a failure too: without this, a model that gives one token and hangs never opens it.
+      if (outcome.status === 'failed') link.breaker?.call(() => Promise.reject(outcome.error)).catch(() => {});
       if (outcome.status === 'done') {
         const { text, removed } = safeLinks(outcome.text, { allowedHosts });
         const grounding = checkGrounding(text, sources);
@@ -197,23 +233,16 @@ export function shipRouter({
         // The answer as it may be shown: the streamed text, with links and images removed. The page
         // replaces what it streamed with this, or with the refusal.
         writeEvent(res, 'grounding', { grounded: grounding.grounded, text, unsupported: grounding.sentences.filter((s) => !s.ok).map((s) => s.text), refusal: grounding.grounded ? null : REFUSAL, removedLinks: removed });
-        writeEvent(res, 'done', { answerId, model: link.model.name, fallback: chosen.tried, usage: outcome.usage, costMicros: costMicros(outcome.usage, link.model.price), finishReason: outcome.finishReason });
+        writeEvent(res, 'done', { answerId, model: link.model.name, fallback: chosen.tried, usage: outcome.usage, costMicros: charge().costMicros, finishReason: outcome.finishReason });
       } else {
         await logAnswer(pool, { userId: req.user.id, question, outcome: outcome.status === 'cancelled' ? 'cancelled' : 'failed', model: link.model.name });
-        if (outcome.status === 'failed') writeEvent(res, 'error', { code: outcome.error?.code === 'stalled' ? 'model_stalled' : 'model_error', message: outcome.error?.message ?? 'failed' });
+        if (outcome.status === 'failed') writeFailure(res, outcome.error, { log });
       }
       respond = () => {
         if (!signal.aborted) res.end();
       };
     } finally {
-      let usage = outcome.usage;
-      let estimated = false;
-      if (!usage) {
-        usage = outcome.beforeFirstToken ? {} : { inputTokens: promptTokens(prompt), outputTokens: estimateTokens(outcome.text ?? '') };
-        estimated = !outcome.beforeFirstToken;
-      }
-      const cost = outcome.beforeFirstToken || !link ? 0 : costMicros({ inputTokens: 0, outputTokens: 0, ...usage }, link.model.price);
-      await settle(pool, usageId, { status: outcome.status, usage, costMicros: cost, estimated, error: outcome.error?.message ?? null, now: now() })
+      await settle(pool, usageId, { status: outcome.status, ...charge(), error: outcome.error?.message ?? null, now: now() })
         .catch((err) => log(`settling AI usage ${usageId} failed: ${err.message}`));
       // The row was reserved under the whole chain's name; it records the model that answered.
       if (link) await pool.query('UPDATE ai_usage SET model = $2 WHERE id = $1', [usageId, link.model.name]).catch((err) => log(`naming AI usage ${usageId} failed: ${err.message}`));
@@ -244,13 +273,13 @@ export function shipRouter({
     if (!UUID.test(req.params.id)) return hidden(res);
     const { rows: [row] } = await pool.query("SELECT sources FROM ai_answers WHERE id = $1 AND user_id = $2 AND outcome = 'pending'", [req.params.id, req.user.id]);
     if (!row) return hidden(res);
-    const { text, removed } = safeLinks(answer.trim(), { allowedHosts });
+    const { text, removed } = safeLinks(storableText(answer.trim()), { allowedHosts });
     const grounding = checkGrounding(text, row.sources);
     const { cited } = checkCitations(text, row.sources.length);
     const shown = row.sources.map((s, i) => publicSource(s, i, cited));
     const { rowCount } = await pool.query(
       "UPDATE ai_answers SET answer = $3, outcome = $4, grounded = $5, model = 'gemini-nano (device)', sources = $6 WHERE id = $1 AND user_id = $2 AND outcome = 'pending'",
-      [req.params.id, req.user.id, text, grounding.grounded ? 'answered' : 'refused', grounding.grounded, JSON.stringify(shown)]);
+      [req.params.id, req.user.id, text, grounding.grounded ? 'answered' : 'refused', grounding.grounded, storableJson(shown)]);
     if (rowCount === 0) return res.status(409).json({ error: { code: 'already_answered', message: 'This answer was already checked' } });
     res.json({ grounded: grounding.grounded, text, unsupported: grounding.sentences.filter((s) => !s.ok).map((s) => s.text), refusal: grounding.grounded ? null : REFUSAL, removedLinks: removed, sources: shown });
   });
@@ -283,8 +312,9 @@ export function shipRouter({
     let result = null;
     let error = null;
     let respond = () => {};
+    const counted = counting(suggestModel);
     try {
-      const generate = () => withTimeout((s) => generateStructured({ model: suggestModel, prompt, validate: (v) => validateNote(v, { tags }), maxTokens: 300, repairs: 1, signal: s }), suggestMs, { signal });
+      const generate = () => withTimeout((s) => generateStructured({ model: counted.model, prompt, validate: (v) => validateNote(v, { tags }), maxTokens: 300, repairs: 1, signal: s }), suggestMs, { signal });
       result = await (suggestBreaker ? suggestBreaker.call(generate, { signal }) : generate());
       respond = () => res.json({ suggestion: result.value, attempts: result.attempts });
     } catch (err) {
@@ -294,14 +324,10 @@ export function shipRouter({
         respond = () => res.status(502).json({ error: { code: 'invalid_output', message: err.message, problems: err.errors } });
         return;
       }
-      const failure = failureResponse(err);
-      respond = () => {
-        if (failure.retryAfter) res.set('Retry-After', String(failure.retryAfter));
-        res.status(failure.status).json({ error: { code: failure.code, message: err.message } });
-      };
+      respond = () => sendFailure(res, err, { log });
     } finally {
-      const usage = result?.usage ?? error?.usage ?? {}; // a reply that failed, or failed validation, still cost its tokens
-      await settle(pool, usageId, { status: result ? 'done' : signal.aborted ? 'cancelled' : 'failed', usage, costMicros: costMicros({ inputTokens: 0, outputTokens: 0, ...usage }, suggestModel.price), error: error?.message ?? null, now: now() })
+      // Every try cost its tokens: one that failed validation, and one cut short, too.
+      await settle(pool, usageId, { status: result ? 'done' : signal.aborted ? 'cancelled' : 'failed', ...counted.charge(error), error: error?.message ?? null, now: now() })
         .catch((err) => log(`settling AI usage ${usageId} failed: ${err.message}`));
       respond();
     }

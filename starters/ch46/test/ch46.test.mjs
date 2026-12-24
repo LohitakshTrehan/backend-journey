@@ -558,6 +558,8 @@ test('claimWaiting: of two approvals sent at once, exactly one gets the run, and
   const plain = await createRun(pool, { userId: ADA.id, task: 'x' });
   await pool.query("UPDATE agent_runs SET updated_at = now() - interval '20 minutes' WHERE id = $1", [plain.id]);
   assert.equal(await claimWaiting(pool, { runId: plain.id, userId: ADA.id, steps: 0 }), null, 'a running run with nothing pending is not an approval');
+  await pool.query("UPDATE agent_runs SET status = 'failed', updated_at = now() - interval '20 minutes' WHERE id = $1", [run.id]);
+  assert.equal(await claimWaiting(pool, { runId: run.id, userId: ADA.id, steps: 1 }), null, 'a run that failed is over, whatever it had pending');
   for (const runId of ['not-a-uuid', '-'.repeat(36), randomUUID()]) {
     assert.equal(await claimWaiting(pool, { runId, userId: ADA.id, steps: 1 }), null, runId);
     assert.equal(await loadRun(pool, { runId, userId: ADA.id }), null, runId);
@@ -727,6 +729,8 @@ test('the MCP server answers JSON-RPC by the rules of the legacy revisions: init
   assert.deepEqual(await req(7, 'tools/call', { name: 'read_note', arguments: { id: 'x', extra: 1 } }), { jsonrpc: '2.0', id: 7, result: { content: [{ type: 'text', text: badText }], isError: true } }, 'arguments that break the schema are a result the model can correct');
   assert.deepEqual(await req(8, 'tools/call', { name: 'read_note' }), { jsonrpc: '2.0', id: 8, result: { content: [{ type: 'text', text: 'bad arguments: $: missing "id"' }], isError: true } }, 'arguments default to {}');
   assert.deepEqual(await req(13, 'tools/call', { name: 'read_note', arguments: ['x'] }), { jsonrpc: '2.0', id: 13, error: { code: ERRORS.invalidParams, message: 'arguments must be an object' } }, 'arguments that are no object at all are a malformed request');
+  assert.equal((await req(14, 'tools/call', { name: 'read_note', arguments: 0 })).error?.code, ERRORS.invalidParams, 'nor is 0 an empty object');
+  assert.deepEqual(await req('', 'ping'), { jsonrpc: '2.0', id: '', result: {} }, 'an empty string is an id');
   for (const params of [['read_note'], 'read_note', null]) assert.deepEqual(await server.handle({ jsonrpc: '2.0', id: 15, method: 'tools/list', params }), { jsonrpc: '2.0', id: 15, error: { code: ERRORS.invalidParams, message: 'params must be an object' } }, `params ${JSON.stringify(params)}: MCP's params are named`);
   const progress = await req(14, 'tools/call', { name: 'read_note', arguments: { id: ada.notes[0].id }, _meta: { progressToken: 1 } });
   assert.deepEqual([progress.result?.isError, progress.result?.resultType], [false, undefined], 'other _meta, such as a progress token, keeps a request legacy');
@@ -817,9 +821,12 @@ test('the official SDK clients start the server over stdio, in both eras, list i
   try {
     let out = '';
     child.stdout.on('data', (d) => (out += d));
-    child.stdin.write('{oops\n{"jsonrpc":"2.0","id":7,"method":"ping"}\n');
     const deadline = Date.now() + 10_000;
-    while (out.split('\n').filter(Boolean).length < 2 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
+    const lines = async (n) => { while (out.split('\n').filter(Boolean).length < n && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50)); };
+    child.stdin.write('{oops\n');
+    await lines(1);
+    child.stdin.write('{"jsonrpc":"2.0","id":7,"method":"ping"}\n');
+    await lines(2);
     assert.deepEqual(out.trim().split('\n').map((l) => JSON.parse(l)), [{ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'parse error' } }, { jsonrpc: '2.0', id: 7, result: {} }]);
   } finally {
     child.kill();

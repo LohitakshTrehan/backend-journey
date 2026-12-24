@@ -12,6 +12,10 @@ export const PROVIDERS = { ollama: 'ollama', gemini: 'gcp.gemini', openai: 'open
 // a chat.
 export const operationOf = (provider) => (provider === 'gemini' ? 'generate_content' : 'chat');
 
+// The histograms' bucket boundaries, in seconds. OpenTelemetry's defaults are made for milliseconds (5,
+// 10, 25, ... 10,000), so without these nearly every model call would land in the first bucket or two.
+export const SECONDS_BUCKETS = [0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60];
+
 // Wraps an adapter: the same { provider, name, price, stream }, whose stream records one span, named
 // "<operation> <model name>", of kind CLIENT, with gen_ai.operation.name (operationOf), gen_ai.provider.name
 // (PROVIDERS[provider], or the provider itself), gen_ai.request.model, gen_ai.request.stream true and
@@ -26,13 +30,16 @@ export const operationOf = (provider) => (provider === 'gemini' ? 'generate_cont
 // recordException, status ERROR, and it's rethrown.
 // A call the caller stopped (options.signal aborted, or the consumer stopped reading early, as when the
 // browser leaves) is no error: gen_ai.response.finish_reasons ['interrupted'], app.cancelled true, the
-// status unset, and an abort's error rethrown.
+// status unset, and an abort's error rethrown. But when the signal's reason says the model was too slow
+// (its code is 'timeout', openStream's, or 'stalled', pipeEvents'), it is an error, as above, with that
+// code.
 // Whatever happens, the span ends once.
 // With a meter, the metrics, each with gen_ai.operation.name, gen_ai.provider.name and
 // gen_ai.request.model:
 // - the histogram gen_ai.client.inference.duration (seconds), for every call, with error.type too
 //   when it failed;
-// - the histogram gen_ai.client.inference.time_to_first_chunk (seconds), when text arrived;
+// - the histogram gen_ai.client.inference.time_to_first_chunk (seconds), when text arrived; both with
+//   advice: { explicitBucketBoundaries: SECONDS_BUCKETS };
 // - the counters gen_ai.client.inference.usage.input_tokens and .output_tokens (thinking included), at
 //   the done event, each with gen_ai.token.modality 'text', and only a count above 0 (the conventions
 //   ask for strictly positive values).

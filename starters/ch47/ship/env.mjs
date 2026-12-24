@@ -12,14 +12,13 @@
 // suggestions get one of their own, so a model's bad replies to them don't close the answer route.
 // The embedding model gets a breaker of its own and an 8-second deadline (guardEmbedder); when it
 // fails, retrieval falls back to keyword search (Chapter 35's).
-import pg from 'pg';
 import { PRICES, SHADOW_PRICE } from '../models/index.mjs';
 import { createOllamaModel } from '../models/ollama.mjs';
 import { createGeminiModel } from '../models/gemini.mjs';
 import { embedderFromEnv } from '../models/embeddings.mjs';
 import { createCircuitBreaker } from '../resilience.mjs';
 import { createRetriever } from '../rag/retrieve.mjs';
-import { rerankerFromEnv } from '../rag/env.mjs';
+import { rerankerFromEnv, minScoreFromEnv, retrievalPools } from '../rag/env.mjs';
 import { tracedModel } from './traced.mjs';
 import { createFallbackChain } from './fallback.mjs';
 import { createFlags } from './flags.mjs';
@@ -66,14 +65,12 @@ export function shipModels(env = process.env, { tracer, meter } = {}) {
 
 export function shipFromEnv({ pool, store, tracer, meter, env = process.env, ...options }) {
   const { local, links, embedder, suggestBreaker } = shipModels(env, { tracer, meter });
-  const searchPool = new pg.Pool({ connectionString: env.SEARCH_DATABASE_URL ?? 'postgres://localhost/notes_search' });
-  const vectorsPool = new pg.Pool({ connectionString: env.VECTORS_DATABASE_URL ?? 'postgres://postgres:dev@localhost:5442/notes_vectors' });
+  const { searchPool, vectorsPool } = retrievalPools(env, { log: options.log });
   const retrieve = createRetriever({ searchPool, vectorsPool, embedder, store });
   const keywordRetrieve = keywordRetriever({ searchPool, store });
   const reranker = rerankerFromEnv({ model: local, env });
-  const minScore = env.RAG_MIN_SCORE === undefined ? reranker.minScore : Number(env.RAG_MIN_SCORE);
   return shipRouter({
-    pool, store, retrieve, keywordRetrieve, reranker, minScore, chain: createFallbackChain(links), flags: createFlags({ pool }), suggestModel: local,
+    pool, store, retrieve, keywordRetrieve, reranker, minScore: minScoreFromEnv(env, reranker), chain: createFallbackChain(links), flags: createFlags({ pool }), suggestModel: local,
     suggestBreaker,
     allowedHosts: (env.ALLOWED_HOSTS ?? '').split(',').map((h) => h.trim()).filter(Boolean), ...options,
   });
