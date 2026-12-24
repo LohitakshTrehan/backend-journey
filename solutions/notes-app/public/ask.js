@@ -11,18 +11,20 @@ async function* events(body) {
     buffer += text;
     let end;
     while ((end = buffer.indexOf('\n\n')) !== -1) {
-      const block = buffer.slice(0, end);
+      const lines = buffer.slice(0, end).split('\n'); // not a regex's $: it also stops at U+2028, which JSON may hold
       buffer = buffer.slice(end + 2);
-      const event = /^event: (.*)$/m.exec(block)?.[1] ?? 'message';
-      const data = /^data: (.*)$/m.exec(block)?.[1];
-      if (data !== undefined) yield { event, data: JSON.parse(data) };
+      const field = (name) => lines.find((line) => line.startsWith(`${name}: `))?.slice(name.length + 2);
+      const data = field('data');
+      if (data !== undefined) yield { event: field('event') ?? 'message', data: JSON.parse(data) };
     }
   }
 }
 
 $('ask').addEventListener('submit', async (e) => {
   e.preventDefault();
-  controller = new AbortController();
+  controller?.abort(); // a new question stops the one before it, or their answers would mix
+  const mine = new AbortController();
+  controller = mine;
   $('answer').textContent = '';
   $('status').textContent = 'Asking…';
   $('stop').disabled = false;
@@ -31,7 +33,7 @@ $('ask').addEventListener('submit', async (e) => {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ question: $('question').value }),
-      signal: controller.signal,
+      signal: mine.signal,
     });
     if (!res.ok) {
       const { error } = await res.json();
@@ -40,14 +42,15 @@ $('ask').addEventListener('submit', async (e) => {
       return;
     }
     for await (const { event, data } of events(res.body)) {
+      if (controller !== mine) return;
       if (event === 'token') $('answer').textContent += data.text;
-      if (event === 'done') $('status').textContent = `${data.usage.inputTokens} tokens in, ${data.usage.outputTokens} out, ${data.costMicros} micro-dollars`;
-      if (event === 'error') $('status').textContent = `stopped: ${data.code}`;
+      if (event === 'done') $('status').textContent = `${data.usage.inputTokens} tokens in, ${data.usage.outputTokens} out, ${data.costMicros} micro-dollars${/^stop$/i.test(data.finishReason) ? '' : ` (cut short: ${data.finishReason})`}`;
+      if (event === 'error') $('status').textContent = `stopped: ${data.message} (${data.code})`;
     }
   } catch (err) {
-    $('status').textContent = err.name === 'AbortError' ? 'Stopped.' : `Failed: ${err.message}`;
+    if (controller === mine) $('status').textContent = err.name === 'AbortError' ? 'Stopped.' : `Failed: ${err.message}`;
   } finally {
-    $('stop').disabled = true;
+    if (controller === mine) $('stop').disabled = true;
   }
 });
 $('stop').addEventListener('click', () => controller?.abort());

@@ -33,11 +33,20 @@ const SPENT_TODAY = `
          count(*)::int AS calls
   FROM ai_usage WHERE user_id = $1 AND started_at >= $2`;
 
+// Settles a user's abandoned reservations: a process that crashed, or was stopped, mid-answer never
+// settled its calls. After 15 minutes, far longer than an answer takes, each is failed, and charged all
+// it had reserved, since nobody can say what it used. If such a call does still end, its settle does
+// nothing: the row isn't 'reserved' any more. $1 is the user's id, $2 is now.
+const SETTLE_ABANDONED = `
+  UPDATE ai_usage SET status = 'failed', cost_micros = reserved_micros, estimated = true, error = 'never settled', finished_at = $2
+  WHERE user_id = $1 AND status = 'reserved' AND started_at < $2::timestamptz - interval '15 minutes'`;
+
 // Reserves estimateMicros of the user's budget for one call, and returns the ai_usage row's id (a
 // string). In one transaction: create the user's ai_budgets row with dailyMicros if there is none,
-// lock it with FOR UPDATE, so the user's other reservations wait for this one; read what the user has
-// spent since midnight UTC (SPENT_TODAY), then call testHooks.afterSum(); if that plus estimateMicros
-// is more than the row's daily_micros, roll back and throw a BudgetError whose retryAfterSeconds is
+// lock it with FOR UPDATE, so the user's other reservations wait for this one; settle the user's
+// abandoned reservations (SETTLE_ABANDONED, with [userId, now]); read what the user has spent since
+// midnight UTC (SPENT_TODAY), then call testHooks.afterSum(); if that plus estimateMicros is more than
+// the row's daily_micros, roll back and throw a BudgetError whose retryAfterSeconds is
 // secondsUntilReset(now); otherwise insert a 'reserved' row with reserved_micros = estimateMicros and
 // started_at = now, and commit. On any other error, roll back and give the client back with the error.
 //
@@ -50,6 +59,7 @@ export async function reserve(pool, { userId, noteId = null, model, estimateMicr
     await client.query('BEGIN');
     await client.query('INSERT INTO ai_budgets (user_id, daily_micros) VALUES ($1, $2) ON CONFLICT (user_id) DO NOTHING', [userId, dailyMicros]);
     const { rows: [budget] } = await client.query('SELECT daily_micros FROM ai_budgets WHERE user_id = $1 FOR UPDATE', [userId]);
+    await client.query(SETTLE_ABANDONED, [userId, now]);
     const { rows: [{ spent }] } = await client.query(SPENT_TODAY, [userId, dayStart(now)]);
     await testHooks.afterSum();
     if (Number(spent) + estimateMicros > Number(budget.daily_micros)) {
@@ -74,7 +84,8 @@ export async function reserve(pool, { userId, noteId = null, model, estimateMicr
 
 // Settles a reservation: its status ('done', 'cancelled' or 'failed'), the tokens used, the cost, whether
 // the usage was estimated, any error, and finished_at = now. Only a row still 'reserved' changes, so a
-// second settle does nothing. Returns whether it changed the row.
+// second settle does nothing. Take any NUL character ('\0') out of error first: Postgres text can't
+// hold one, and would refuse the whole update. Returns whether it changed the row.
 //
 // TODO (Step 3).
 export async function settle(pool, id, { status, usage = {}, costMicros = 0, estimated = false, error = null, now = new Date() }) {
@@ -82,7 +93,7 @@ export async function settle(pool, id, { status, usage = {}, costMicros = 0, est
     `UPDATE ai_usage SET status = $2, input_tokens = $3, output_tokens = $4, thinking_tokens = $5, cost_micros = $6,
             estimated = $7, error = $8, finished_at = $9
      WHERE id = $1 AND status = 'reserved'`,
-    [id, status, usage.inputTokens ?? 0, usage.outputTokens ?? 0, usage.thinkingTokens ?? 0, costMicros, estimated, error, now]);
+    [id, status, usage.inputTokens ?? 0, usage.outputTokens ?? 0, usage.thinkingTokens ?? 0, costMicros, estimated, error?.replaceAll('\0', '') ?? null, now]);
   return rowCount === 1;
 }
 

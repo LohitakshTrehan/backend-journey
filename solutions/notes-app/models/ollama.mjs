@@ -35,7 +35,7 @@ export function createOllamaModel({ url = 'http://localhost:11434', model, price
       } catch (err) {
         throw networkError(err, signal);
       }
-      if (!res.ok) throw errorFromResponse(res, await res.text());
+      if (!res.ok) throw errorFromResponse(res, await res.text().catch(() => '')); // the status counts, even if the body breaks off
       try {
         for await (const line of readLines(res.body)) {
           if (line.trim() === '') continue;
