@@ -23,11 +23,11 @@ Wrong implementations run with `tools/mutate_node.py`, added for this audit.
 ## Group B: Chapters 8, 9, 11 and 13
 
 - [x] Reviewers started 2026-12-24: 8 with 9, 11 alone, 13 alone; clarity reviewers for 8 with 9 and 11 with 13
-- [ ] Chapter 8: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
-- [ ] Chapter 9: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
-- [ ] Chapter 11: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
-- [ ] Chapter 13: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
-- [ ] Group B clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
+- [x] Chapter 8: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
+- [x] Chapter 9: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
+- [x] Chapter 11: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
+- [x] Chapter 13: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
+- [x] Group B clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
 - [ ] Group B rerun: every count as AGENTS.md lists, every Break it reproduced
 
 ### Noted for Group B (2026-12-24, before it starts)
@@ -49,11 +49,14 @@ Wrong implementations run with `tools/mutate_node.py`, added for this audit.
 - [ ] Chapter 14: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Start here (Lab setup for an M1 Mac, timeline, contents) and the part pages: fixed, exported, committed
 - [ ] Reading review of Start here and Chapters 1 to 5: fixes in, exported, committed
-- [ ] DDIA page ranges of Chapters 1 to 14 rechecked by the range rule. Checked 2026-12-24: three sections end a page early, because the next one starts at the top of a page. Fixed in Chapters 4 and 10; Chapter 8's is still to do. "The Slippery Concept of a Transaction" is 222-232 (Chapter 4), "Keeping Systems in Sync" 452-453 (Chapter 8, twice), "Thrift and Protocol Buffers" 117-121 (Chapter 10)
+- [ ] DDIA page ranges of Chapters 1 to 14 rechecked by the range rule. Checked 2026-12-24: three sections end a page early, because the next one starts at the top of a page. Fixed in Chapters 4 and 10; Fixed in Chapter 8 too. "The Slippery Concept of a Transaction" is 222-232 (Chapter 4), "Keeping Systems in Sync" 452-453 (Chapter 8, twice), "Thrift and Protocol Buffers" 117-121 (Chapter 10)
 - [ ] Group C clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
 - [ ] Group C rerun: every count as AGENTS.md lists, every Break it reproduced
 
 ### Noted for Group C by Group A's reviewers (not yet reproduced)
+
+- Chapter 5, `start-server.mjs`: with the port already in use, Express 5 passes the listen error to the callback, so the app dies with `TypeError: Cannot read properties of null (reading 'port')` and never says `EADDRINUSE`. Both of Group B's reviewers saw it. Fix: `app.listen(port, (err) => { if (err) throw err; ... })`.
+- First used without a definition, in Chapter 1: TTL (step 2), reverse proxy (step 6), RPC (step 8). In Chapter 5: SIGTERM and SIGKILL, Kubernetes and VMs, `image: postgres:16`, Dockerfile, service account, revision, canary. In Chapter 12: autovacuum, libuv's thread pool. The clarity reports in the scratchpad (`rev/clar-b1`, `rev/clar-b2`) propose definitions.
 
 - Chapter 5, Step 5: the two `read -rs NAME   # paste ...` lines print `zsh: not an identifier: #` in zsh, unless `INTERACTIVE_COMMENTS` is set. Move the comments out of the commands.
 - Chapter 5, Step 5: its definition of an advisory lock becomes a pointer to Chapter 4, once Chapter 4 defines it.
