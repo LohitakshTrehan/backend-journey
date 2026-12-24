@@ -552,13 +552,18 @@ test('POST /ai/ask without evidence, with a failing model, a browser that leaves
   const fitted = await eventsOf(await askAll(budget, 'What is x?'));
   assert.equal(fitted.at(-2).data.sources.length, 3, 'about 567 tokens each: three fit the default 2,000');
 
-  // The pools retrieval reads through: a dropped idle connection is logged, not a crash, and a database
+  // The pools retrieval reads through: a connection lost while a search uses it is logged, not a crash, and a database
   // that stops answering fails a query instead of holding its connection forever.
   const poolLog = [];
   const pools = retrievalPools({ SEARCH_DATABASE_URL: pool.options.connectionString, VECTORS_DATABASE_URL: pool.options.connectionString }, { log: (line) => poolLog.push(line), ms: 300 });
   for (const [name, p] of Object.entries(pools)) {
-    p.emit('error', new Error('terminating connection'));
-    assert.match(poolLog.at(-1), /terminating connection/, `${name} listens for errors`);
+    const client = await p.connect();
+    const { rows: [{ pid }] } = await client.query('SELECT pg_backend_pid() AS pid');
+    const logged = poolLog.length;
+    await pool.query('SELECT pg_terminate_backend($1)', [pid]);
+    for (let i = 0; i < 100 && poolLog.length === logged; i++) await new Promise((r) => setTimeout(r, 20));
+    assert.equal(poolLog.at(-1), `${name.replace('Pool', '')} database connection lost: terminating connection due to administrator command`);
+    client.release(true);
     await assert.rejects(p.query('SELECT pg_sleep(5)'), /timeout/i, `${name} gives up on a query that takes too long`);
     assert.deepEqual((await p.query('SELECT 1 AS one')).rows, [{ one: 1 }], 'and the next query works');
     await p.end();

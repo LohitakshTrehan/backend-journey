@@ -191,6 +191,7 @@ The copy adds these files and replaces none:
 - `outbox.mjs`: `recordEvent`, which you write, and `toEvent`, which builds an event from an outbox row
 - `relay.mjs`: the polling relay, whose `runOnce` you write; `relay-cdc.mjs`: the CDC relay, whose message handler you write in week 2
 - `bus-redis.mjs`, complete, and `bus-kafka.mjs`, whose publishing and consuming you write in week 2; `buses.mjs` picks one from the environment
+- `pools.mjs`, complete: `servicePool`, which makes the database pool of the relay, the history service and the later chapters' services. Postgres ends a connection now and then, at a restart or a failover, and node-postgres reports it as an `error` event, which crashes a Node process that doesn't listen for it. This pool listens on every connection, idle or in use, logs the loss, and opens a new one.
 - `history/`: the history service, with its own `schema.sql`, `store.mjs` (whose `applyEvent` you write), `app.mjs` (its routes) and `server.mjs`
 - `compare.mjs`, which measures both relays, and `compose.kafka.yaml`, one Kafka broker, both complete
 - `test/ch26.test.mjs`, 12 tests for week 1; `test/ch26-kafka.test.mjs` and `test/ch26-cdc.test.mjs`, 3 and 5 tests for week 2, which run only when you ask for them

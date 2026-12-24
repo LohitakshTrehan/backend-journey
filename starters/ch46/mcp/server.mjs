@@ -164,13 +164,12 @@ export function serveStdio(server, { input = process.stdin, output = process.std
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
-  const { default: pg } = await import('pg');
+  const { servicePool } = await import('../pools.mjs');
   const { createPgStore } = await import('../store-pg.mjs');
   const { createToolbox, simpleSearch } = await import('../agent/tools.mjs');
   const env = process.env;
   const log = (line) => process.stderr.write(`${line}\n`);
-  const pool = new pg.Pool({ connectionString: env.DATABASE_URL ?? 'postgres://localhost/notes_dev' });
-  pool.on('error', (err) => log(`idle database client failed: ${err.message}`)); // or it crashes the process
+  const pool = servicePool(env.DATABASE_URL ?? 'postgres://localhost/notes_dev', { name: 'notes', log });
   const pools = [pool];
   try {
     const { rows: [user] } = await pool.query('SELECT id FROM users WHERE email = $1', [env.NOTES_USER_EMAIL ?? '']);

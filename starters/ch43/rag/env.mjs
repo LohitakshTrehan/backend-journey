@@ -4,7 +4,7 @@
 //   EMBED_PROVIDER        the embedder, as the vectors service's (models/embeddings.mjs)
 //   RERANKER              cross-encoder (the default), llm or none
 //   RAG_MIN_SCORE         the score below which a passage isn't evidence (the re-ranker's own by default)
-import pg from 'pg';
+import { servicePool } from '../pools.mjs';
 import { postgresTimeouts } from '../guard-postgres.mjs';
 import { embedderFromEnv } from '../models/embeddings.mjs';
 import { createRetriever } from './retrieve.mjs';
@@ -19,17 +19,13 @@ export function rerankerFromEnv({ model, env = process.env }) {
   throw new Error(`RERANKER must be cross-encoder, llm or none, not ${kind}`);
 }
 
-// The pools retrieval reads through, to the search and vectors services' databases. A pool with no 'error'
-// listener crashes the process when Postgres drops an idle connection. And without timeouts, a database
-// that stops answering keeps every connection it was given: the route gives up on a question, but the
-// next ones wait for a connection forever. DB_MS is shorter than the route's retrieveMs, so the query's own timeout fires first.
+// The pools retrieval reads through, to the search and vectors services' databases: Chapter 26's
+// servicePool, so losing a connection doesn't crash the app, with Chapter 38's timeouts. Without those, a
+// database that stops answering keeps every connection it was given: the route gives up on a question, but
+// the next ones wait for a connection forever. DB_MS is shorter than the route's retrieveMs, so the query's own timeout fires first.
 const DB_MS = 8_000;
 export function retrievalPools(env = process.env, { log = console.log, ms = DB_MS } = {}) {
-  const pool = (name, connectionString) => {
-    const p = new pg.Pool({ connectionString, ...postgresTimeouts(ms) });
-    p.on('error', (err) => log(`idle ${name} database client failed: ${err.message}`));
-    return p;
-  };
+  const pool = (name, connectionString) => servicePool(connectionString, { name, log, ...postgresTimeouts(ms) });
   return {
     searchPool: pool('search', env.SEARCH_DATABASE_URL ?? 'postgres://localhost/notes_search'),
     vectorsPool: pool('vectors', env.VECTORS_DATABASE_URL ?? 'postgres://postgres:dev@localhost:5442/notes_vectors'),
