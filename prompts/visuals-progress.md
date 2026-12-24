@@ -2,6 +2,8 @@
 
 The session running `prompts/visuals.md` ticks each item as it finishes, so a later session can resume. Nothing has started yet.
 
+Every part is in scope, all seven, in reading order. Each part waits for its own audit to finish (`audit-parts-1-2`, `audit-part-3`, `audit-part-4`, `audit-parts-5-6` and `audit-parts-5-6-rest`, `audit-part-7`): check that audit's progress file before starting the part.
+
 ## Setup
 
 - [ ] Guides read: `topic.index`, `topic.diagram`, `topic.charts`, `topic.uploads`
@@ -32,21 +34,21 @@ The session running `prompts/visuals.md` ticks each item as it finishes, so a la
 - [ ] Exported and checked
 - [ ] Recorded, committed, pushed
 
-## Part IV: Chapters 25 to 39 (not while `audit-part-4.md` runs)
+## Part IV: Chapters 25 to 39
 
 - [ ] Visuals built and checked
 - [ ] Fresh review done, findings fixed
 - [ ] Exported and checked
 - [ ] Recorded, committed, pushed
 
-## Part V: Chapters 40 to 47 (not while a Parts V and VI audit runs)
+## Part V: Chapters 40 to 47
 
 - [ ] Visuals built and checked
 - [ ] Fresh review done, findings fixed
 - [ ] Exported and checked
 - [ ] Recorded, committed, pushed
 
-## Part VI: Chapters 48 to 54 (not while a Parts V and VI audit runs)
+## Part VI: Chapters 48 to 54
 
 - [ ] Visuals built and checked
 - [ ] Fresh review done, findings fixed
