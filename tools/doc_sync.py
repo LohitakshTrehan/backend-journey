@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Turn a chapter's old and new text into the Claude Docs ops that make the doc match.
 
-Usage: python3 tools/doc_sync.py OLD.md NEW.md [--ids IDS.txt] [--out OPS_PREFIX] [--max 40]
+Usage: python3 tools/doc_sync.py OLD.md NEW.md [--ids IDS.txt] [--out OPS_PREFIX] [--max 40] [--hunks 8]
 
 OLD.md is the chapter as the doc holds it now (book/'s file, once an export has matched it), NEW.md the
 text it should have. Both are split into top-level blocks (heading, paragraph, list, table, code, a run
@@ -9,7 +9,8 @@ of <details> toggles, image) and aligned.
 
 - A changed paragraph becomes `find` ops, one per changed stretch, each found by words that occur once in
   the chapter. They need no ids.
-- A code block is edited a hunk of lines at a time, as plain text.
+- A code block is edited a hunk of lines at a time, as plain text. One with more than --hunks changed
+  hunks is replaced whole, because every op's answer repeats the block.
 - A list or table whose items or rows keep their number is edited the same way, inside its lines. Otherwise
   the whole block is replaced, which needs its id and hash.
 - A new block is an insert after the block before it, which needs that block's id.
@@ -177,7 +178,7 @@ def units(kind, text):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('old'); ap.add_argument('new'); ap.add_argument('--ids'); ap.add_argument('--out'); ap.add_argument('--max', type=int, default=40)
+    ap.add_argument('old'); ap.add_argument('new'); ap.add_argument('--ids'); ap.add_argument('--out'); ap.add_argument('--max', type=int, default=40); ap.add_argument('--hunks', type=int, default=8)
     a = ap.parse_args()
     old, new = (blocks(pathlib.Path(p).read_text()) for p in (a.old, a.new))
     whole = '\n'.join(t if c else plain(t) for k, x in old for t, c in units(k, x)[0])
@@ -209,7 +210,7 @@ def main():
         got = []
         if k1 == 'code':
             got = hunk_ops(t1, t2, whole)
-            if got is not None and sum(len(json.dumps(o)) for o in got) < len(t2) * 1.5: ops.extend(got); return
+            if got is not None and len(got) <= a.hunks and sum(len(json.dumps(o)) for o in got) < len(t2) * 1.5: ops.extend(got); return
             replace(n, t2); return
         if s1 == s2 and len(u1) == len(u2):
             for (x, c), (y, _) in zip(u1, u2):

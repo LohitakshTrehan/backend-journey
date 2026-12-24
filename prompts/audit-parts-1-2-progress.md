@@ -43,8 +43,8 @@ Wrong implementations run with `tools/mutate_node.py`, added for this audit.
 - [x] Reviewers started 2026-12-24 (the owner said to start Group C): 1 with 2, 3 with 5, 12 with 14, Start here with the part pages, reading reviewer for Start here and Chapters 1 to 5; clarity reviewers for Start here, the part pages, 1 and 2, for 3 with 5, and for 12 with 14
 - [x] Chapter 1: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [x] Chapter 2: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
-- [ ] Chapter 3: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
-- [ ] Chapter 5: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
+- [x] Chapter 3: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
+- [x] Chapter 5: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 12: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 14: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Start here (Lab setup for an M1 Mac, timeline, contents) and the part pages: fixed, exported, committed

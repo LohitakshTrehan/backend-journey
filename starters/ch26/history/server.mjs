@@ -11,7 +11,8 @@ const pool = servicePool(process.env.HISTORY_DATABASE_URL, { name: 'history' });
 await migrateHistory(pool);
 const bus = await busFromEnv(process.env);
 const subscription = await bus.subscribe({ group: 'history', handler: (event) => applyEvent(pool, event) });
-const server = createHistoryApp({ pool }).listen(Number(process.env.PORT ?? 8081), () => {
+const server = createHistoryApp({ pool }).listen(Number(process.env.PORT ?? 8081), (err) => {
+  if (err) throw err; // Express 5 calls this when it can't listen, too: the port is taken, for example
   console.log(`history service listening on port ${server.address().port}`);
 });
 async function shutdown() {

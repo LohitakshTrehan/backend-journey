@@ -239,7 +239,11 @@ export function createPgStore(pool) {
 }
 ```
 
-`test/ch04.test.mjs`, the tests. They get their own database from `test/db.mjs`, a helper that is complete, and run the migrations on it themselves. At first 8 of the 10 fail, and Step 2 alone changes nothing, because each of the 8 needs a store that saves notes. With Chapter 3's 12, that makes 22 to pass. Three things in these tests may be new. `TRUNCATE ... CASCADE` empties a table at once, along with every table that references it. A trigger is a function the database runs by itself when a row is written, and one test uses a trigger to make every tag link fail. `::int` converts a value to an integer: without it, node-postgres returns a `count(*)` as a string.
+`test/ch04.test.mjs`, the tests. They get their own database from `test/db.mjs`, a helper that is complete, and run the migrations on it themselves. At first 8 of the 10 fail, and Step 2 alone changes nothing, because each of the 8 needs a store that saves notes. With Chapter 3's 12, that makes 22 to pass. Write the functions in this order: `create`, `get`, `list`, `update`, `remove`. After `create`, the same 8 still fail, because most tests also read the note back. After `get` 7 fail, after `list` 4, after `update` 1, and after `remove` none.
+
+When a test fails with a 500 or an `undefined`, look at the log, which the tests turn off. On the `createApp` line in `before`, change `log: () => {}` to `log: console.log`: Postgres's own message usually names the mistake, such as a misspelled column. Change it back afterward.
+
+Three things in these tests may be new. `TRUNCATE ... CASCADE` empties a table at once, along with every table that references it. A trigger is a function the database runs by itself when a row is written, and one test uses a trigger to make every tag link fail. `::int` converts a value to an integer: without it, node-postgres returns a `count(*)` as a string.
 
 ```js
 import { test, before, after, beforeEach, afterEach } from 'node:test';
@@ -484,10 +488,13 @@ const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL ?? 'postgr
 pool.on('error', (err) => console.error('idle database client failed:', err.message));
 pool.on('connect', (client) => client.on('error', () => {})); // a client in use: its query fails, not the process
 const port = Number(process.env.PORT ?? 3000);
-createApp({ store: createPgStore(pool) }).listen(port, () => console.log(`notes API on http://localhost:${port}`));
+createApp({ store: createPgStore(pool) }).listen(port, (err) => {
+  if (err) throw err; // Express 5 calls this when it can't listen, too: the port is taken, for example
+  console.log(`notes API on http://localhost:${port}`);
+});
 ```
 
-Run `DATABASE_URL=postgres://localhost/notes_dev npm run migrate`, which prints `applied 001_init.sql`, then `npm start`. Create a few notes with `curl` as in Chapter 3, and give two of them different tags, such as `"tags":["work"]`, because Break it 2 needs them. Restart the server and list them again: they're still there.
+Run `DATABASE_URL=postgres://localhost/notes_dev npm run migrate`, which prints `applied 001_init.sql`, then `npm start`. Create a few notes with `curl` as in Chapter 3, and give two of them different tags, such as `"tags":["work"]`, because Break it 2 needs them. Restart the server and list them again: they're still there. Try the filter too, with `curl -s 'localhost:3000/notes?tag=work'`. Keep the quotes: without them, zsh reads the `?` as a file pattern, and answers `no matches found`.
 
 ### Step 5: watch an index work
 

@@ -19,7 +19,8 @@ const { rows: models } = await vectorsPool.query('SELECT DISTINCT model FROM not
 if (models.length) throw new Error(`note_vectors holds vectors from ${models.map((m) => m.model).join(', ')}, not ${embedder.name}: empty it and run vectors/backfill.mjs with this model`);
 const bus = await busFromEnv(process.env);
 const subscription = await bus.subscribe({ group: 'vectors', handler: (event) => applyEvent(vectorsPool, embedder, event) });
-const server = createVectorsApp({ vectorsPool, searchPool, embedder }).listen(Number(process.env.PORT ?? 8084), () => {
+const server = createVectorsApp({ vectorsPool, searchPool, embedder }).listen(Number(process.env.PORT ?? 8084), (err) => {
+  if (err) throw err; // Express 5 calls this when it can't listen, too: the port is taken, for example
   console.log(`vectors service listening on port ${server.address().port}`);
 });
 async function shutdown() {

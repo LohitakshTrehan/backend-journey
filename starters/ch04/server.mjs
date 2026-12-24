@@ -7,4 +7,7 @@ const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL ?? 'postgr
 pool.on('error', (err) => console.error('idle database client failed:', err.message));
 pool.on('connect', (client) => client.on('error', () => {})); // a client in use: its query fails, not the process
 const port = Number(process.env.PORT ?? 3000);
-createApp({ store: createPgStore(pool) }).listen(port, () => console.log(`notes API on http://localhost:${port}`));
+createApp({ store: createPgStore(pool) }).listen(port, (err) => {
+  if (err) throw err; // Express 5 calls this when it can't listen, too: the port is taken, for example
+  console.log(`notes API on http://localhost:${port}`);
+});

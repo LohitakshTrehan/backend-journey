@@ -167,7 +167,7 @@ In `app.mjs`:
 - Call `app.disable('x-powered-by')`. Express otherwise names itself in every response, which tells an attacker what to look up. Then make `app.use(securityHeaders())` the first middleware.
 - Add `app.use(csrfGuard({ allowedOrigins }))` just before `express.json()`, so a form-encoded body is refused before anything parses it.
 
-Your Chapter 6 `server.mjs` already passes `allowedOrigins: [config.publicUrl]`. That's `http://localhost:8080` unless you set `PORT` or `PUBLIC_URL`, and the match is exact: open the app at `http://127.0.0.1:8080`, and every change gets a 403. When you redeploy to Cloud Run, set `PUBLIC_URL` to your service's URL, or your live UI can't even sign in. In Chapter 5's deploy command, that's `--set-env-vars SHUTDOWN_TIMEOUT_MS=8000,PUBLIC_URL=<your service's URL>`.
+Your Chapter 6 `server.mjs` already passes `allowedOrigins: [config.publicUrl]`. That's `http://localhost:8080` unless you set `PORT` or `PUBLIC_URL`, and the match is exact: open the app at `http://127.0.0.1:8080`, and every change gets a 403. When you redeploy to Cloud Run, set `PUBLIC_URL` to the `Service URL` that the deploy prints, or your live UI can't even sign in. Cloud Run gives your service a second address too, which would get the same 403. In Chapter 5's deploy command, that's `--set-env-vars SHUTDOWN_TIMEOUT_MS=8000,PUBLIC_URL=<your service's URL>`.
 
 **Check your UI.** The new policy, `script-src 'self'` and `style-src 'self'`, blocks inline `<script>` blocks, `onclick=` attributes and inline styles. If your UI in `public/` uses them, move the code into `.js` files and the styles into a `.css` file. That's exactly what the policy is for.
 
