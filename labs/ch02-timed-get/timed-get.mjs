@@ -15,11 +15,15 @@ export async function timedGet(url, { ca, timeoutMs = 5000, lookup = dns.lookup 
   // 1. DNS: turn hostname into an IP address with lookup(hostname).
   // 2. TCP: net.connect to that address and the port (default 80 or 443); wait for 'connect'.
   // 3. TLS (https only): tls.connect({ socket, servername: hostname, ca }); wait for 'secureConnect'.
-  // 4. Send "GET <path> HTTP/1.1", a Host header and "Connection: close", then a blank line.
-  //    Use host for the Host header: it keeps the port when it isn't the default.
-  // 5. Note when the first 'data' chunk arrives, collect every chunk, and wait for 'end'.
+  // 4. Send "GET <path and query> HTTP/1.1", a Host header, a User-Agent header with any name
+  //    (some sites, Wikipedia among them, refuse a request without one) and "Connection: close",
+  //    then a blank line. Use host for the Host header: it keeps the port when it isn't the default.
+  // 5. Note when the first 'data' chunk arrives, collect every chunk, and wait for 'end'. If no
+  //    data came at all, throw. Join the chunks as bytes before you decode them: a chunk can end
+  //    in the middle of a character.
   // 6. Parse the status code from the first line and the body after the blank line.
-  // 7. If nothing has finished within timeoutMs, throw an Error whose code is 'ETIMEDOUT',
-  //    and destroy the socket if there is one. The deadline covers DNS too, before any socket exists.
+  // 7. If the whole request hasn't finished within timeoutMs, throw an Error whose code is
+  //    'ETIMEDOUT', and destroy the socket if there is one. It's one deadline, not one per stage
+  //    or per chunk, and it covers DNS too, before any socket exists.
   throw new Error('not implemented');
 }

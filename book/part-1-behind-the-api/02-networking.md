@@ -15,25 +15,31 @@ DNS maps names to addresses through records:
 | CNAME | Another name to look up instead | `www` → a CDN's hostname |
 | TXT | Free text | Proving you own a domain |
 
+When no cache has the answer, your resolver works through the name from right to left. A root server tells it which servers handle `.com`. One of those tells it which servers handle `example.com`. One of those holds the domain's records, and gives the address. It's called an authoritative server, because its answers come from the records themselves, not from a cache. Each step can cost a round trip, so the answer is worth caching.
+
 Every answer carries a TTL in seconds. The browser, the operating system and the resolver all cache the answer that long. That's why a DNS change "takes time to propagate": old answers live on in caches until their TTL runs out.
 
 ## TCP: a reliable stream over an unreliable network
 
-The network drops, duplicates and reorders packets. TCP numbers every byte, resends what's lost, and hands your program an ordered stream. Three behaviors matter in practice:
+Data crosses the network in packets, pieces of up to about 1,500 bytes that each travel on their own. The network can drop, duplicate and reorder them. TCP numbers every byte. The receiver acknowledges what arrived, the sender resends what goes unacknowledged, and your program gets an ordered stream. Three behaviors matter in practice:
 
 - **The handshake** costs one round trip before any data moves.
-- **Slow start.** A new connection may send only about 10 packets (roughly 14 KB) before waiting for acknowledgments. Each round trip, that limit roughly doubles. A warm, reused connection skips the ramp-up, which is one more reason reuse is fast.
-- **Head-of-line blocking.** One lost packet stalls every byte behind it on that connection until the resend arrives.
+- **Slow start.** The sender doesn't know how much the path can carry, so it starts low and finds out. A new connection may send only about 10 packets (roughly 14 KB) before waiting for acknowledgments. That limit is the congestion window, and it roughly doubles each round trip until packets start to get lost. So a 40 KB response takes two round trips on a new connection: 14 KB, then the rest. A warm connection, one already open and used, skips the ramp-up, which is one more reason reuse is fast. After a quiet spell, though, many servers start the ramp-up again, as Linux does by default.
+- **Head-of-line blocking.** One lost packet stalls every byte behind it on that connection until the resend arrives. The later packets may be there already, but TCP hands over bytes only in order, so they wait.
 
 ## TLS: privacy and proof of identity
 
-The server sends a certificate: a document that binds a domain name to a public key, signed by a certificate authority (CA). Before trusting it, the client checks three things:
+The server sends a certificate: a document that binds a domain name to a public key, one half of a key pair explained below. It's signed by a certificate authority (CA), an organization that checks who controls a name before it signs. Before trusting it, the client checks three things:
 
-1. The signatures chain up to a CA in its built-in trusted list.
+1. The signatures chain up to a CA in its built-in trusted list. That CA, a root, rarely signs a site's certificate itself: it signs an intermediate CA's, which signs the site's. The client checks each link.
 2. The certificate hasn't expired.
 3. The name on it matches the host it asked for. The client names that host in its very first message, the Server Name Indication (SNI), so one IP address can serve many sites, each with its own certificate.
 
-The certificate's public key comes with a private key that only the server holds: anything the private key signs, anyone can check with the public key, but nobody else can sign. The server signs the handshake with that private key. That proves it holds the key, because anyone can copy a certificate but not its key. In TLS 1.3 the two sides agree on keys first, so even the certificate travels encrypted, and the whole handshake takes one round trip. A returning client can sometimes send data in the very first flight. Most certificate errors you'll meet are one of those three checks failing. Others mean the two sides couldn't speak TLS at all: speak TLS to a plain-HTTP port and Node reports `ERR_SSL_WRONG_VERSION_NUMBER`.
+The certificate's public key comes with a private key that only the server holds: anything the private key signs, anyone can check with the public key, but nobody else can sign. The server signs the handshake with that private key. That proves it holds the key, because anyone can copy a certificate but not its key.
+
+In TLS 1.3 the two sides agree on keys first, so even the certificate travels encrypted, and the whole handshake takes one round trip. They can do that in the open, with a method called Diffie-Hellman. Each side sends a fresh public value and keeps the secret it was made from. Each then combines its own secret with the other's value, and both get the same key. Someone who saw both values can't work it out. A returning client can sometimes send data with its very first message, the 0-RTT of Chapter 1's Check. An attacker who records that message can send it again, so it's only for requests that are safe to repeat.
+
+Most certificate errors you'll meet are one of those three checks failing. Others mean the two sides couldn't speak TLS at all: speak TLS to a plain-HTTP port and Node reports `ERR_SSL_WRONG_VERSION_NUMBER`.
 
 ## HTTP/1.1, HTTP/2 and HTTP/3
 
@@ -45,11 +51,13 @@ The certificate's public key comes with a private key that only the server holds
 | A lost packet stalls | That one connection | Every stream on the connection | Only the stream that lost it |
 | Setup on a new connection | 2 round trips (TCP, then TLS) | 2 round trips | 1 round trip |
 
-UDP, the internet's other transport, sends single packets with no connection, no ordering and no resends. QUIC builds reliable streams on top of it, one per request, so a lost packet stalls only its own stream, and it merges the TLS handshake into its own, which saves a round trip. Domain sharding, sprite sheets and giant bundles were all workarounds for HTTP/1.1's one-request-at-a-time connections. HTTP/2 made most of them unnecessary. Sharding even hurts there, because it splits one warm connection into several cold ones.
+A stream is one request and its response, kept apart from the others on the same connection. UDP, the internet's other transport, sends single packets with no connection, no ordering and no resends. QUIC builds reliable streams on top of it, one per request, so a lost packet stalls only its own stream, and it merges the TLS handshake into its own, which saves a round trip. Domain sharding (spreading files over several hostnames to get more connections), sprite sheets and giant bundles were all workarounds for HTTP/1.1's one-request-at-a-time connections. HTTP/2 made most of them unnecessary. Sharding even hurts there, because it splits one warm connection into several cold ones.
 
 ## Timeouts
 
-A request can fail fast or fail slow. Failing fast is a refused connection or a DNS error, and you know within milliseconds. Failing slow is a server that accepts the connection and never answers: without a timeout, you wait forever while holding memory and a connection. From now on, every network call you write gets a timeout. In the browser, `fetch` has none by default, and Node's gives up only after about 5 minutes without response headers. Pass `signal: AbortSignal.timeout(ms)` instead. A timeout also can't tell you what happened. The request may be lost or still queued, the server may have crashed or paused, or it may have done the work while its reply was lost (Ref: DDIA: chapter 8 page 278-279). So after a timeout you don't know whether a write happened, which is why Chapter 3 asks which requests are safe to retry. Choosing the length is a trade: too short, and a server that is only slow is treated as dead, and retries pile onto it just when it's struggling; too long, and users wait (Ref: DDIA: chapter 8 page 281-282).
+A request can fail fast or fail slow. Failing fast is a refused connection (the machine answered, but no program listens on that port) or a DNS error, and you know within milliseconds. Failing slow is a server that accepts the connection and never answers: without a timeout, you wait forever while holding memory and a connection. From now on, every network call you write gets a timeout. In the browser, `fetch` has none by default, and Node's gives up only after 10 seconds without a connection, or about 5 minutes without response headers. Pass `signal: AbortSignal.timeout(ms)` instead. A timeout also can't tell you what happened. The request may be lost or still queued, the server may have crashed or paused, or it may have done the work while its reply was lost (Ref: DDIA: chapter 8 page 278-279). So after a timeout you don't know whether a write happened, which is why Chapter 3 asks which requests are safe to retry.
+
+Choosing the length is a trade: too short, and a server that is only slow is treated as dead, and retries pile onto it just when it's struggling; too long, and users wait (Ref: DDIA: chapter 8 page 281-282). A common start is a little above the time within which 99.9% of calls finish on a normal day. If that's 400 ms, a 500 ms timeout gives up on fewer than one healthy call in a thousand. For calls over the internet, leave extra room for slow networks.
 
 ## Read alongside
 
@@ -64,7 +72,7 @@ A request can fail fast or fail slow. Failing fast is a refused connection or a 
 
 - **AlgoMaster** Computer Networks: [Certificate Validation and Common Failures](https://algomaster.io/learn/computer-networks/certificate-validation), [Connection Pooling and Keep-Alive](https://algomaster.io/learn/computer-networks/connection-pooling), [HTTP/3 and QUIC](https://algomaster.io/learn/computer-networks/http-3-and-quic), [Debugging DNS with dig and nslookup](https://algomaster.io/learn/computer-networks/debugging-dns) and [curl and wget Like a Pro](https://algomaster.io/learn/computer-networks/curl-and-wget).
 - **AlgoMaster** newsletter: [How DNS Actually Works](https://blog.algomaster.io/p/how-dns-actually-works).
-- **AlgoMaster** Operating Systems: [Network Sockets: Buffers, Backlog, and Accept Queues](https://algomaster.io/learn/operating-systems/network-sockets-and-the-kernel), what the kernel does with a connection before your code accepts it, and [Investigating Network and Sockets](https://algomaster.io/learn/operating-systems/investigating-network-and-sockets). System Design Interviews: [Networking Concepts](https://algomaster.io/learn/system-design-interviews/networking), this chapter as interviews test it.
+- **AlgoMaster** Operating Systems: [Network Sockets: Buffers, Backlog, and Accept Queues](https://algomaster.io/learn/operating-systems/network-sockets-and-the-kernel), what the kernel, the core of the operating system, does with a connection before your code accepts it, and [Investigating Network and Sockets](https://algomaster.io/learn/operating-systems/investigating-network-and-sockets). System Design Interviews: [Networking Concepts](https://algomaster.io/learn/system-design-interviews/networking), this chapter as interviews test it.
 - **Free:** [The Illustrated TLS 1.3 Connection](https://tls13.xargs.org/), every byte of a real handshake, annotated.
 - **Free:** [Mess With DNS](https://messwithdns.net/), a sandbox where you create real DNS records and watch queries arrive, and Julia Evans's [What happens when you update your DNS?](https://jvns.ca/blog/how-updating-dns-works/).
 - **Free:** High Performance Browser Networking, [HTTP/2](https://hpbn.co/http2/), and Daniel Stenberg's [HTTP/3 explained](https://http3-explained.haxx.se/).
@@ -74,7 +82,7 @@ A request can fail fast or fail slow. Failing fast is a refused connection or a 
 
 ### Part A: DNS and connection reuse (30 minutes)
 
-Look up three kinds of record. The number before `IN` in each answer line is the TTL.
+`dig`, which macOS includes, asks a resolver one question and prints the reply. Look up three kinds of record. Under `ANSWER SECTION`, each line holds a name, its TTL, `IN` (for internet), the record's type and its value. `+short` prints only the values. Expect two lines from the first command: a CNAME that points to `dyna.wikimedia.org`, and that name's A record.
 
 ```bash
 dig www.wikipedia.org
@@ -82,7 +90,7 @@ dig +short www.google.com AAAA
 dig www.github.com CNAME
 ```
 
-Run the first command twice, a few seconds apart. The TTL shrinks, because your resolver is counting down its cached copy.
+The last command shows a CNAME too: `www.github.com` is another name for `github.com`. Run the first command twice, a few seconds apart. The TTL shrinks, because your resolver is counting down its cached copy. If it jumps up instead, another of the resolver's servers answered, so run it a few more times.
 
 Now fetch two pages from the same host in one curl call:
 
@@ -96,7 +104,9 @@ Last, open DevTools on any large site. Right-click the Network tab's column head
 
 ### Part B: a client that times every stage
 
-You'll write `timedGet(url)`, a small curl. It does the DNS lookup, TCP connect, TLS handshake and HTTP request by hand, and times each one. Both files below are already in your repo at `labs/ch02-timed-get/`, so read them here and work there. Run `node --test` in that folder: all four tests fail until you implement it. The tests start their own HTTP and HTTPS servers, using a certificate made with `openssl`, which macOS already has.
+You'll write `timedGet(url)`, a small curl. It does the DNS lookup, TCP connect, TLS handshake and HTTP request by hand, and times each one. Both files below are already in your repo at `labs/ch02-timed-get/`, so read them here and work there. From the repo root, run `cd labs/ch02-timed-get`, then `node --test`: all four tests fail until you implement it. The tests start their own HTTP and HTTPS servers, using a certificate made with `openssl`, a command-line tool for keys and certificates that macOS already has. No CA signed that certificate, so the tests pass it as `ca`, which replaces Node's built-in list of trusted CAs. `servername` is the SNI name from the lesson.
+
+In the timings, `serverMs` runs from sending the request to the first byte of the reply, and `downloadMs` from there to the last byte. Node's `once(emitter, name)` returns a promise for an event's next firing, and rejects if the emitter emits `error` first.
 
 `timed-get.mjs`, the starter:
 
@@ -118,12 +128,16 @@ export async function timedGet(url, { ca, timeoutMs = 5000, lookup = dns.lookup 
   // 1. DNS: turn hostname into an IP address with lookup(hostname).
   // 2. TCP: net.connect to that address and the port (default 80 or 443); wait for 'connect'.
   // 3. TLS (https only): tls.connect({ socket, servername: hostname, ca }); wait for 'secureConnect'.
-  // 4. Send "GET <path> HTTP/1.1", a Host header and "Connection: close", then a blank line.
-  //    Use host for the Host header: it keeps the port when it isn't the default.
-  // 5. Note when the first 'data' chunk arrives, collect every chunk, and wait for 'end'.
+  // 4. Send "GET <path and query> HTTP/1.1", a Host header, a User-Agent header with any name
+  //    (some sites, Wikipedia among them, refuse a request without one) and "Connection: close",
+  //    then a blank line. Use host for the Host header: it keeps the port when it isn't the default.
+  // 5. Note when the first 'data' chunk arrives, collect every chunk, and wait for 'end'. If no
+  //    data came at all, throw. Join the chunks as bytes before you decode them: a chunk can end
+  //    in the middle of a character.
   // 6. Parse the status code from the first line and the body after the blank line.
-  // 7. If nothing has finished within timeoutMs, throw an Error whose code is 'ETIMEDOUT',
-  //    and destroy the socket if there is one. The deadline covers DNS too, before any socket exists.
+  // 7. If the whole request hasn't finished within timeoutMs, throw an Error whose code is
+  //    'ETIMEDOUT', and destroy the socket if there is one. It's one deadline, not one per stage
+  //    or per chunk, and it covers DNS too, before any socket exists.
   throw new Error('not implemented');
 }
 ```
@@ -140,14 +154,23 @@ import { join } from 'node:path';
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { timedGet } from './timed-get.mjs';
 
 let httpServer, httpsServer, silentServer, cert;
 const silentSockets = new Set();
+const seen = {}; // what the last request sent: its Host and User-Agent headers, and the name in its TLS handshake
 const handler = (req, res) => {
-  res.setHeader('Content-Type', 'text/plain');
-  res.end(`you asked for ${req.url}`);
+  seen.host = req.headers.host;
+  seen.agent = req.headers['user-agent'];
+  const body = Buffer.from(`you asked for ${req.url}\r\n\r\nin a café`);
+  res.writeHead(req.url === '/nope' ? 404 : 200, { 'Content-Type': 'text/plain', 'Content-Length': body.length });
+  // Think for 120 ms, then send the body in two pieces, 60 ms apart, that split the é.
+  setTimeout(() => res.write(body.subarray(0, -1)), 120);
+  setTimeout(() => res.end(body.subarray(-1)), 180);
 };
+// A lookup that takes 60 ms and finds every name on this machine.
+const slowLookup = async () => { await sleep(60); return { address: '127.0.0.1', family: 4 }; };
 
 before(async () => {
   const dir = mkdtempSync(join(tmpdir(), 'ch02-'));
@@ -158,8 +181,19 @@ before(async () => {
   );
   cert = readFileSync(`${dir}/cert.pem`);
   httpServer = http.createServer(handler).listen(0);
-  httpsServer = https.createServer({ key: readFileSync(`${dir}/key.pem`), cert }, handler).listen(0);
-  silentServer = net.createServer((s) => silentSockets.add(s)).listen(0); // accepts connections, never answers
+  const SNICallback = (name, done) => { seen.sni = name; setTimeout(done, 60, null, null); }; // a 60 ms handshake
+  httpsServer = https.createServer({ key: readFileSync(`${dir}/key.pem`), cert, SNICallback }, handler).listen(0);
+  // Accepts connections and never answers, except that /drip gets one byte every 50 ms, forever,
+  // and /close gets its connection closed.
+  silentServer = net.createServer((s) => {
+    let drip;
+    silentSockets.add(s);
+    s.on('data', (d) => {
+      if (String(d).startsWith('GET /drip ')) drip ??= setInterval(() => s.write('H'), 50);
+      if (String(d).startsWith('GET /close ')) s.end();
+    });
+    s.on('error', () => {}).on('close', () => { clearInterval(drip); silentSockets.delete(s); });
+  }).listen(0);
 });
 after(() => {
   silentSockets.forEach((s) => s.destroy()); // so a run with a missing timeout still ends
@@ -169,23 +203,41 @@ after(() => {
 const port = (s) => s.address().port;
 
 test('plain HTTP: status, body, and no TLS time', async () => {
-  const r = await timedGet(`http://localhost:${port(httpServer)}/hello`);
+  const at = port(httpServer);
+  const r = await timedGet(`http://notes.test:${at}/hello?to=you`, { lookup: slowLookup }); // no DNS server knows notes.test
   assert.equal(r.status, 200);
-  assert.equal(r.body, 'you asked for /hello');
+  assert.equal(r.body, 'you asked for /hello?to=you\r\n\r\nin a café', 'the whole path and query, and the whole body');
+  assert.equal(seen.host, `notes.test:${at}`, 'the Host header keeps a port that is not the default');
+  assert.ok(seen.agent, 'send a User-Agent header: some sites refuse a request without one');
   assert.equal(r.timings.tlsMs, 0);
+  assert.ok(!process.getActiveResourcesInfo().includes('Timeout'), 'clear the timer, or the program waits for it before it exits');
+  assert.equal((await timedGet(`http://localhost:${at}/nope`)).status, 404);
+  await assert.rejects(timedGet(`http://localhost:${port(silentServer)}/close`), 'a connection that closes with no answer is an error');
+  const refused = await timedGet('http://notes.test/', { lookup: slowLookup, timeoutMs: 1000 }).catch((err) => err);
+  if (refused.syscall === 'connect') assert.equal(refused.port, 80, 'http uses port 80 when the URL names none');
 });
 
 test('HTTPS: the TLS handshake takes measurable time', async () => {
-  const r = await timedGet(`https://localhost:${port(httpsServer)}/secure`, { ca: cert });
+  const at = port(httpsServer);
+  const r = await timedGet(`https://localhost:${at}/secure`, { ca: cert });
   assert.equal(r.status, 200);
-  assert.equal(r.body, 'you asked for /secure');
+  assert.match(r.body, /^you asked for \/secure\r\n/);
+  assert.equal(seen.sni, 'localhost', 'servername tells the server which site you want');
   assert.ok(r.timings.tlsMs > 0, 'tlsMs should be above zero for https');
+  await assert.rejects(timedGet(`https://localhost:${at}/`), { code: 'DEPTH_ZERO_SELF_SIGNED_CERT' });
+  await assert.rejects(timedGet(`https://notes.test:${at}/`, { ca: cert, lookup: slowLookup }), { code: 'ERR_TLS_CERT_ALTNAME_INVALID' });
+  const refused = await timedGet('https://localhost/', { ca: cert, timeoutMs: 1000 }).catch((err) => err);
+  if (refused.syscall === 'connect') assert.equal(refused.port, 443, 'https uses port 443 when the URL names none');
 });
 
 test('timings are non-negative and add up to the total', async () => {
-  const r = await timedGet(`https://localhost:${port(httpsServer)}/`, { ca: cert });
+  const r = await timedGet(`https://localhost:${port(httpsServer)}/`, { ca: cert, lookup: slowLookup });
   const { dnsMs, tcpMs, tlsMs, serverMs, downloadMs, totalMs } = r.timings;
   for (const v of [dnsMs, tcpMs, tlsMs, serverMs, downloadMs, totalMs]) assert.ok(v >= 0);
+  // The lookup, the handshake and the server are slow on purpose, so each delay must show in its own stage.
+  for (const [name, ms, least] of [['dnsMs', dnsMs, 50], ['tlsMs', tlsMs, 50], ['serverMs', serverMs, 110], ['downloadMs', downloadMs, 50]]) {
+    assert.ok(ms >= least, `${name} is ${ms}, but that stage took at least ${least} ms`);
+  }
   const sum = dnsMs + tcpMs + tlsMs + serverMs + downloadMs;
   assert.ok(Math.abs(sum - totalMs) < 5, `phases add to ${sum}, total is ${totalMs}`);
 });
@@ -193,25 +245,28 @@ test('timings are non-negative and add up to the total', async () => {
 test('a silent server or a stuck DNS lookup fails with ETIMEDOUT instead of hanging', { timeout: 5000 }, async () => {
   let asked = false;
   const stuckLookup = () => { asked = true; return new Promise(() => {}); }; // a DNS lookup that never returns
-  for (const options of [{ timeoutMs: 300 }, { timeoutMs: 300, lookup: stuckLookup }]) {
+  const lateLookup = async () => { await sleep(250); return { address: '127.0.0.1', family: 4 }; };
+  const at = `localhost:${port(silentServer)}`;
+  for (const [url, lookup] of [
+    [`http://${at}/`], [`http://${at}/`, stuckLookup], [`https://${at}/`], [`http://${at}/drip`], [`http://${at}/`, lateLookup],
+  ]) {
     const started = Date.now();
-    await assert.rejects(
-      timedGet(`http://localhost:${port(silentServer)}/`, options),
-      (err) => err.code === 'ETIMEDOUT',
-    );
-    assert.ok(Date.now() - started < 2000, 'give up soon after timeoutMs');
+    await assert.rejects(timedGet(url, { timeoutMs: 300, lookup }), (err) => err.code === 'ETIMEDOUT');
+    assert.ok(Date.now() - started < 500, 'one deadline for the whole request: give up soon after timeoutMs');
   }
   assert.ok(asked, 'look up the name with the lookup option, so tests can replace it');
+  await sleep(50);
+  assert.equal(silentSockets.size, 0, 'destroy the socket when you give up');
 });
 ```
 
 When the tests pass, point it at real sites:
 
 ```bash
-node -e "import('./timed-get.mjs').then(async (m) => console.log((await m.timedGet('https://www.wikipedia.org/')).timings))"
+node -e "import('./timed-get.mjs').then(async (m) => { const r = await m.timedGet('https://www.wikipedia.org/'); console.log(r.status, r.timings); })"
 ```
 
-Real servers often send the body in pieces with `Transfer-Encoding: chunked`, so your body may contain chunk sizes. That's fine here, because you're measuring time, not parsing pages.
+Real servers often send the body in pieces with `Transfer-Encoding: chunked`. A line before each piece gives its size in hexadecimal, so the server can start before it knows the total. Your body may contain those lines. That's fine here, because you're measuring time, not parsing pages.
 
 <details><summary>Hint 1: one timeout for everything</summary>
 
@@ -227,12 +282,12 @@ Start one `setTimeout` before the DNS lookup, inside a promise that rejects with
 
 ## Break it
 
-Each error code tells you a different thing about where the request died. Learn to read them, because you'll see all four in production logs.
+Each error code tells you a different thing about where the request died. Learn to read them, because you'll see all four in production logs. For the first two, run the lab's `node -e` command with the new URL. Node prints the whole error, with the name you want on its `code:` line.
 
 1. **Nobody listening.** Call `timedGet('http://localhost:1/')`. You get `ECONNREFUSED` immediately: the machine answered, but no program is on that port.
 2. **No such name.** Call `timedGet('http://no-such-host.invalid/')`. You get `ENOTFOUND`: DNS has no record, so no connection was even attempted.
-3. **The wrong certificate.** In the HTTPS test, change `localhost` in the URL to `127.0.0.1` and run the tests. You get `ERR_TLS_CERT_ALTNAME_INVALID`, because the name doesn't match the certificate. Node also prints a `DEP0123` warning: RFC 6066 doesn't allow an IP address as the TLS server name. Change it back, then remove `{ ca: cert }`. Now you get `DEPTH_ZERO_SELF_SIGNED_CERT`, because no trusted CA signed it.
-4. **No timeout.** Delete your timeout and run the tests. The last test fails after 5 seconds with `test timed out after 5000ms`: the test's own limit stopped it, and without that limit it would hang forever. That's what a stuck dependency does to a server with no timeouts, except the server is also holding a connection and memory for every stuck request. Put the timeout back.
+3. **The wrong certificate.** In the HTTPS test, change `localhost` in the first URL to `127.0.0.1` and run the tests. You get `ERR_TLS_CERT_ALTNAME_INVALID`, because the name doesn't match the certificate. Node also prints a `DEP0123` deprecation warning: RFC 6066, the internet standard that defines SNI, doesn't allow an IP address there. Change it back, then remove the first `{ ca: cert }`. Now you get `DEPTH_ZERO_SELF_SIGNED_CERT`, because the certificate signed itself and isn't in the trusted list. Depth zero is the server's own certificate, the start of the chain. Put `{ ca: cert }` back.
+4. **No timeout.** Delete your timeout and run the tests. The last test fails after 5 seconds with `test timed out after 5000ms`: the test's own limit stopped it, and without that limit it would hang forever. That's what a stuck dependency, here a service or database that your server calls, does to a server with no timeouts, except the server is also holding a connection and memory for every stuck request. Put the timeout back.
 
 ## Check
 
@@ -240,7 +295,7 @@ Each error code tells you a different thing about where the request died. Learn 
 
 <details><summary>Answer</summary>
 
-Resolvers and browsers cached the old answer for up to an hour. Next time, lower the TTL to about 60 seconds a day before the change, make the change, then raise it again.
+Resolvers and browsers cached the old answer for up to an hour. Next time, lower the TTL to about 60 seconds a day before the change, so every copy cached with the old TTL has expired by then. Make the change, then raise the TTL again.
 
 </details>
 
@@ -248,7 +303,7 @@ Resolvers and browsers cached the old answer for up to an hour. Next time, lower
 
 <details><summary>Answer</summary>
 
-Slow start. A new connection sends only about 14 KB before waiting for acknowledgments, and grows that limit each round trip. A warm connection has already grown it, so it sends more per round trip.
+Slow start. A new connection sends only about 14 KB before waiting for acknowledgments, and grows that limit each round trip. A warm connection has already grown it, so it sends more per round trip. That holds while it's busy: after a quiet spell, Linux by default starts the ramp-up again, though the handshakes are still saved.
 
 </details>
 
@@ -272,7 +327,7 @@ It checks three things. The signatures chain up to a trusted CA, the certificate
 
 <details><summary>Answer</summary>
 
-Refused means the machine is reachable but nothing accepts connections on that port: the process is down, or a firewall rejects you. Timed out means no answer at all. The host may be unreachable, a firewall may silently drop packets, or the server accepted and then got stuck. Timeouts are harder to debug and more dangerous, because they're slow.
+Refused means the machine is reachable but nothing accepts connections on that port: the process is down, or a firewall, a filter that decides which traffic may pass, rejects you. Timed out means no answer at all. The host may be unreachable, a firewall may silently drop packets, or the server accepted and then got stuck. Timeouts are harder to debug and more dangerous, because they're slow.
 
 </details>
 
@@ -284,7 +339,7 @@ Refused means the machine is reachable but nothing accepts connections on that p
 
 **3. Happy Eyeballs.** Many hosts have both IPv6 and IPv4 addresses, and one path is sometimes broken. Implement the core of RFC 8305: look up both families, try IPv6 first, and if it hasn't connected within 250 ms, start IPv4 in parallel. Keep whichever connects first and close the other. Handle both kinds of failure: a fast refusal and a silent timeout. Done when tests with an injected DNS lookup show both failures falling back to IPv4. A refused IPv6 address falls back at once, and a silent one after about 250 ms.
 
-**4. The bandwidth-delay product.** A 1 Gbit/s path has a 100 ms round trip. How much data must be in flight to keep it full? Starting from a 14 KB window that doubles every round trip, how many round trips until a new connection reaches that? How long does a 2 MB download take on a new connection versus a warm one?
+**4. The bandwidth-delay product.** A 1 Gbit/s path has a 100 ms round trip. How much data must be in flight (sent but not yet acknowledged) to keep it full? Starting from a 14 KB congestion window that doubles every round trip, how many round trips until a new connection reaches that? How long does a 2 MB download take on a new connection versus a warm one?
 
 <details><summary>Answer</summary>
 
@@ -296,7 +351,7 @@ Bandwidth × round trip = 125 MB/s × 0.1 s = 12.5 MB. Getting from 14 KB to 12.
 
 ## Write-up
 
-In `notes/ch02.md`, record `timedGet` timings for three sites: one near you, one on another continent, and your own product. For each, name the stage that took longest and explain why.
+In `notes/ch02.md`, record `timedGet` timings for three sites: one near you, one on another continent, and your own product, without naming it. Large sites answer from a server near you, so pick a small one for the far site, such as a university's. For each, name the stage that took longest and explain why.
 
 ## At work
 
