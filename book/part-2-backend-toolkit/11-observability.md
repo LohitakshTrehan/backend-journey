@@ -1,6 +1,6 @@
 # 11 · Observability
 
-Your app starts reporting what it does: a structured log line, a trace and a set of metrics for every request, with one trace id joining the log line to the trace. You'll build them with OpenTelemetry, send them to Grafana on your laptop, and use them to answer "why was that request slow?" without adding a single `console.log`.
+Your app starts reporting what it does: a structured log line, a trace and a set of metrics for every request, with one trace id joining the log line to the trace. You'll build them with OpenTelemetry, an open standard for recording and sending all three, and look at them in Grafana, an open-source dashboard tool, on your laptop. Then you'll use them to answer "why was that request slow?" without adding a single `console.log`.
 
 ## You already have DevTools
 
@@ -12,7 +12,7 @@ In the browser, you open DevTools when something is slow. A server has no DevToo
 | The Network tab's waterfall | A **trace**: one span per step, nested, with its timing | Where did this request spend its time? |
 | Web Vitals in a dashboard, such as p75 LCP | **Metrics**: counts and histograms, by route | How is the whole service doing, now and over weeks? |
 
-A trace id joins them. Every log line written during a request carries that request's trace id, so a slow line in the logs leads straight to its trace. Metrics don't carry trace ids, because one number sums up thousands of requests. The exception is exemplars, a few sample trace ids attached to a histogram's buckets, which Prometheus and Grafana can show; the OpenTelemetry JavaScript SDK this lab uses doesn't record them. They answer "how many, how fast, how often" for the whole service, and you search the logs and traces by route and time to find examples.
+A trace id, a random number that stands for one request, joins them. Every log line written during a request carries that request's trace id, so a slow line in the logs leads straight to its trace. Metrics don't carry trace ids, because one number sums up thousands of requests. Metrics answer "how many, how fast, how often" for the whole service, and you search the logs and traces by route and time to find examples.
 
 ![One request, three signals, joined by one trace id](../images/ch11-request-signals.png)
 
@@ -26,45 +26,51 @@ Chapter 3's log line, `GET /health 200 1.2ms`, is for a person reading a termina
 {"time":"2026-12-16T11:32:23.319Z","severity":"INFO","message":"GET /notes/770e… 200 7.1ms","method":"GET","route":"/notes/:id","status":200,"latencyMs":7.1,"trace_id":"0f9089991c568ffa1916981581381d08","span_id":"2db23948ee98a861"}
 ```
 
-Cloud Run sends what your app writes to stdout into Cloud Logging, which reads `severity` and `message` from each JSON line and keeps the other fields for queries such as `jsonPayload.latencyMs > 500`. That's why the old text line survives as `message`: people still read it, and Chapter 3's log test still finds it. Chapter 5's Hard problem 5 was a first pass at this; this chapter does it properly, with levels and trace ids.
+Cloud Run sends what your app writes to stdout into Cloud Logging, Google Cloud's searchable log store. It reads `severity` and `message` from each JSON line, and keeps the other fields under `jsonPayload`, for queries such as `jsonPayload.latencyMs > 500`. That's why the old text line survives as `message`: people still read it, and Chapter 3's log test still finds it. Chapter 5's Hard problem 5 was a first pass at this; this chapter does it properly, with levels and trace ids.
+
+`severity` is the line's level. DEBUG is detail for hunting a bug, INFO is routine, WARNING is something odd that the app coped with, and ERROR is a failure someone should look into. A logger has a minimum level, here INFO, and drops every line below it.
 
 Three rules keep logs useful:
 
 - **One event per line.** A stack trace printed over 20 lines becomes 20 log entries. Put it in a field instead.
-- **Errors need care.** `JSON.stringify(new Error('boom'))` is `{}`, because an Error's message and stack aren't enumerable. Copy them into a plain object.
-- **No secrets.** Never log passwords, tokens or whole cookies (Chapter 7, Hard problem 4). Logs get copied to more places, and kept longer, than your database. Your own request log bends this rule: it logs the whole URL, so Chapter 6's sign-in callback writes Google's one-time code into it. That code works once, and only with your client secret and PKCE verifier, but strip query strings from logged URLs wherever one could carry a secret.
+- **Errors need care.** `JSON.stringify(new Error('boom'))` is `{}`, because an Error's message and stack aren't enumerable. Copy them into a plain object. Some errors have no message at all. `localhost` can stand for two addresses, and when both refuse a connection, Node throws an `AggregateError` with an empty message and a `code`, `ECONNREFUSED`. So fall back to the code. `JSON.stringify` also throws on a BigInt, or on an object that contains itself, so pass plain values.
+- **No secrets.** Never log passwords, tokens or whole cookies (Chapter 7, Hard problem 4), nor request bodies or people's email addresses: a user id is enough. Logs get copied to more places, and kept longer, than your database. Your own request log bends this rule: it logs the whole URL, so Chapter 6's sign-in callback writes Google's one-time code into it. That code works once, and only with your client secret and PKCE verifier, but strip query strings from logged URLs wherever one could carry a secret.
 
 ## Traces and spans
 
 A **span** is one timed step: a name, a start and an end, attributes such as the route and status code, a status that says whether it failed, and the id of its parent span. A **trace** is the tree of spans that one request made, across every process it touched.
 
-Inside one process, the hard part is knowing which span is current. JavaScript has no thread per request, so OpenTelemetry keeps the current span in Node's `AsyncLocalStorage`: whatever you start inside `context.with(...)` sees that context, through every `await` and callback. It works like React context, but for async calls instead of components. Call `next()` outside it, and every store call starts a trace of its own.
+Inside one process, the hard part is knowing which span is current, so that a new span gets the right parent. Node runs every request on one thread, and they take turns: while Ada's request waits for Postgres, Bob's code runs. A global variable for the current span would hold Bob's by the time Ada's request resumes.
 
-Between processes, the trace travels in a header. The W3C Trace Context standard defines `traceparent`, as in `00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01`: a version, the trace id, the caller's span id, and a flag that says whether it's sampled. A busy service cannot keep every trace, so it samples: it keeps some traces and drops the rest. The decision is made once, where the trace starts, and this flag carries it, so every service keeps or drops its spans together. A server that receives one continues the caller's trace instead of starting a new one.
+So OpenTelemetry keeps it in a **context**, a small object that follows each chain of async calls, using Node's `AsyncLocalStorage`. Whatever you start inside `context.with(...)` sees that context, through every `await` and callback. It works like React context, but for async calls instead of components. Call `next()` outside it, and a store call finds no current span. Its span has no parent, so it starts a trace of its own.
 
-This lab creates spans by hand: one for each request, from Express middleware, and one for each store call, from a wrapper like Chapter 8's cache. OpenTelemetry can also patch Express, pg and Redis for you, which is called auto-instrumentation. It needs a loader hook for ES modules, so it's Hard problem 2, after you know what a span is.
+Between processes, the trace travels in a header. The W3C Trace Context standard defines `traceparent`, as in `00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01`: a version, the trace id, the caller's span id, and a flag that says whether it's sampled. A busy service cannot keep every trace, so it samples: it keeps some traces and drops the rest. The decision is made once, where the trace starts, and this flag carries it, so every service keeps or drops its spans together. This lab keeps every trace, which is the SDK's default. A server that receives a `traceparent` continues the caller's trace instead of starting a new one. On a public server that caller can be anyone, so an edge you control usually sets the header itself. Cloud Run does, and it samples at most one request every 10 seconds per instance. There, most requests have a trace id in the log and no trace.
+
+This lab creates spans by hand: one for each request, from Express middleware, and one for each store call, from a wrapper like Chapter 8's cache. OpenTelemetry can also do this for Express, pg and Redis by itself, by swapping their functions for wrapped ones as Node loads them, which is called auto-instrumentation. For ES modules, that takes a loader hook, a function Node calls for every module it imports. So it's Hard problem 2, after you know what a span is.
 
 ## Metrics, histograms and cardinality
 
-A metric is a number recorded over time, with a few labels. Three kinds cover nearly everything:
+A metric is a number recorded over time, with a few labels. A label is a name and a value, such as `http.route` and `/notes/:id`, so a query can pick one route or compare them all. Prometheus, the database that keeps this lab's metrics, says label; OpenTelemetry, and so the lab's code, says attribute. Three kinds cover nearly everything:
 
 | Kind | Goes | Example in this lab |
 | --- | --- | --- |
 | Counter | Only up | `notes.cache.hits` |
 | Gauge | Up and down | `notes.queue.depth`, labeled by state |
-| Histogram | Counts values into buckets | `http.server.request.duration`, in seconds |
+| Histogram | Counts values into buckets, such as up to 5 ms, then 5 to 10 ms | `http.server.request.duration`, in seconds |
 
-Google's SRE book names four signals to watch for any service, the **four golden signals**: latency, traffic, errors and saturation. The request histogram gives the first three: its values are latency, its count is traffic, and its status-code label separates errors. Queue depth measures saturation: how much work is waiting.
+Google's SRE book names four signals to watch for any service, the **four golden signals**: latency, traffic, errors and saturation. The request histogram gives the first three: its values are latency, its count is traffic, and its status-code label separates errors. Saturation is how full the service is, such as a CPU at 90%, or all 10 database connections in use. Queue depth is this lab's sign of it: when jobs pile up, the workers are full.
 
-**Histograms estimate percentiles.** In Chapter 8 you kept every latency and computed an exact p99. A histogram keeps only a count per bucket, so Prometheus estimates p99 by assuming values spread evenly inside the bucket where p99 falls. The buckets decide how good that guess is. OpenTelemetry's default buckets are 0, 5, 10, 25 and so on up to 10,000, which suits milliseconds. Record seconds with them, and every request lands in the first bucket. In this lab's sandbox, 300 reads that took about 2 ms each were reported with a p99 of 4.95 seconds. With OpenTelemetry's recommended HTTP buckets, starting at 5 ms, the same reads were reported at 5.0 ms: the right scale, though still a guess at the top of the first bucket, where nearly all of them fell. For an app this fast, buckets at 1 and 2.5 ms would sharpen it.
+**Histograms estimate percentiles.** In Chapter 8 you kept every latency and computed an exact p99. A histogram keeps only a count per bucket, so Prometheus estimates p99 by assuming values spread evenly inside the bucket where p99 falls. Say 100 requests came in: 60 took up to 5 ms, 35 took 5 to 10 ms, and 5 took 10 to 25 ms. The histogram keeps only 60, 35 and 5. The 99th fastest request is the 4th of the 5 in the last bucket, so Prometheus answers 10 + 4/5 × 15 = 22 ms. The true p99 could be anything from 10 to 25 ms.
 
-**Histograms add up; percentiles don't.** You can't average the p99 of three copies of the app into one p99. You can add their bucket counts, then take the percentile of the sum, which is what the queries below do (Ref: DDIA: chapter 1 page 16).
+The buckets decide how good that guess is. OpenTelemetry's default buckets end at 0, 5, 10, 25 and so on up to 10,000, which suits milliseconds. Record seconds with them, and every request lands in the bucket from 0 to 5. In this lab's sandbox, 300 reads that took about 2 ms each were reported with a p99 of 4.95 seconds. With OpenTelemetry's recommended HTTP buckets, starting at 5 ms, the same reads were reported at 5.0 ms: the right scale, though still a guess at the top of the first bucket, where nearly all of them fell. For an app this fast, buckets at 1 and 2.5 ms would sharpen it. A histogram can also keep **exemplars**, the trace ids of a few sample requests in each bucket, which lead from a slow bucket to a real trace. Prometheus and Grafana can show them, but the OpenTelemetry JavaScript SDK this lab uses doesn't record them.
 
-**Every label value makes a time series.** Prometheus stores each distinct combination of a metric's labels as its own series. Label by route, `/notes/:id`, and the duration histogram has a few dozen label combinations, each stored as 17 series: 15 bucket counts (the last is +Inf), a sum and a count. Label by URL, and every note id makes a new one, until the metrics store runs out of memory. Keep user ids, note ids and raw URLs out of metric labels; they belong in logs and spans.
+**Histograms add up; percentiles don't.** You can't average the p99 of three copies of the app into one p99. Say copy A answered 990 requests in 10 ms each, and copy B 10 requests in 1 second each. Their p99s, 10 ms and 1,000 ms, average 505 ms. Yet 990 of the 1,000 requests took 10 ms, so the real p99 is 10 ms. You can add their bucket counts, then take the percentile of the sum, which is what the queries below do (Ref: DDIA: chapter 1 page 16).
 
-**Export counts, not ratios.** The cache exports hits and misses as counters. A dashboard divides them over any window it likes. A hit rate computed inside the app can't be summed across copies, or recomputed for the last 5 minutes.
+**Every label value makes a time series.** A time series is a list of values with their times, and Prometheus keeps one for each distinct combination of a metric's labels. The number of combinations is the metric's **cardinality**. Label by route, `/notes/:id`, and the duration histogram has a few dozen, one for each method, route and status code seen together. Each is stored as 17 series: 15 bucket counts (the last, +Inf, has no upper limit), a sum and a count. So 36 combinations make 612 series. Label by URL, and 200,000 notes make 3.4 million, and the count keeps growing until the metrics store runs out of memory. OpenTelemetry's SDK has a safety net: past 2,000 label combinations for one metric, it merges the new ones into a single series labeled `otel.metric.overflow`. That protects the store, but your routes get lost in it too. Keep user ids, note ids and raw URLs out of metric labels; they belong in logs and spans.
 
-These are the queries you'll run in Grafana. Prometheus renames OpenTelemetry's metrics on the way in: dots become underscores, the unit is added (`_seconds`), and counters end in `_total`. PromQL is the query language of Prometheus, the metrics database inside the Grafana stack. `rate(x[5m])` turns a counter, which only goes up, into its average increase per second over 5 minutes. A histogram is stored as one counter per bucket, labeled `le` with the upper bound of the bucket, so `sum by (le)` adds each bucket across copies, and `histogram_quantile` estimates the percentile from the summed buckets.
+**Export counts, not ratios.** The cache exports hits and misses as counters. A dashboard divides them over any window it likes. A hit rate computed inside the app can't be combined across copies, or recomputed for the last 5 minutes. One copy with 90 hits in 100 reads and another with 1 in 2 average 70%, but together they hit 91 times in 102 reads, which is 89%.
+
+These are the queries you'll run in Grafana. Prometheus renames OpenTelemetry's metrics on the way in: dots become underscores, the unit is added (`_seconds`), and counters end in `_total`. PromQL is the query language of Prometheus, the metrics database inside the Grafana stack. `rate(x[5m])` turns a counter, which only goes up, into its average increase per second over 5 minutes. A histogram is stored as one counter per bucket, labeled `le`, for "less than or equal", with the bucket's upper bound. Each counter includes the smaller buckets too: in the example above, the one for 10 ms holds 95. `sum by (le)` adds each bucket across copies, and with `http_route` in the list, each route keeps its own sums. `histogram_quantile` then estimates the percentile from them. Braces pick series by label, and `=~` compares with a regular expression, so `5..` is any status from 500 to 599.
 
 | Question | PromQL |
 | --- | --- |
@@ -77,11 +83,11 @@ The last query uses `max`, not `sum`, because every copy of the app reports the 
 
 ## OpenTelemetry, and where the data goes
 
-OpenTelemetry is a vendor-neutral standard: an API your code calls, an SDK that batches and exports what it records, and a protocol, OTLP, for sending it. It came from a merger of two earlier projects, OpenTracing and OpenCensus, and the second of those grew out of Google's own Census library. In JavaScript, its traces and metrics are stable; its logs are still in development, so this lab writes logs as JSON to stdout, where Cloud Run and Docker already collect them.
+OpenTelemetry is a vendor-neutral standard: an API your code calls, an SDK that batches and exports what it records, and a protocol for sending it, OTLP, the OpenTelemetry Protocol. It also fixes the names, such as `http.route`, so that every tool reads your data the same way. Those names are its **semantic conventions**. They ask for a little more than this lab records, such as `url.scheme`, and `error.type` on a 5xx. OpenTelemetry came from a merger of two earlier projects, OpenTracing and OpenCensus, and the second of those grew out of Google's own Census library. In JavaScript, its traces and metrics have been stable for years. Its logs became stable only with version 3, in October 2026, and the packages that send them are still marked experimental. So this lab writes logs as JSON to stdout, where Cloud Run and Docker already collect them.
 
-On your laptop, one container plays the whole backend. Grafana's `otel-lgtm` image runs an OpenTelemetry Collector that receives OTLP on port 4318, Prometheus for metrics, Tempo for traces, Loki for logs, and Grafana to look at all three on port 3000. Your app sends spans in batches and metrics every 10 seconds.
+On your laptop, one container plays the whole backend. A **container** is a program running with its own private files and network. It's started from an **image**, a package that holds everything the program needs. Chapter 13 takes both apart. Grafana's `otel-lgtm` image runs an OpenTelemetry Collector, which receives OTLP on port 4318 and passes each kind of data to its store: Prometheus for metrics, Tempo for traces, Loki for logs. Grafana shows all three on port 3000. Loki gets nothing from this lab, because your log lines go to stdout. Your app sends spans in batches and metrics every 10 seconds.
 
-At Google, tracing began with Dapper, whose 2010 paper is in the reading below. It introduced the model this chapter uses: one trace id for every span, a parent id on each span, and sampling to keep the cost low. Metrics live in Monarch. Your team's dashboards and traces come from systems built on the same ideas.
+At Google, tracing began with Dapper, whose 2010 paper is in the reading below. It introduced the model this chapter uses: one trace id for every span, a parent id on each span, and sampling to keep the cost low. Metrics live in [Monarch](https://research.google/pubs/monarch-googles-planet-scale-in-memory-time-series-database/), Google's own time series database. Your team's dashboards and traces come from systems built on the same ideas.
 
 ## Read alongside
 
@@ -95,20 +101,20 @@ At Google, tracing began with Dapper, whose 2010 paper is in the reading below. 
 **Go deeper:**
 
 - **AlgoMaster** System Design: [Alerts and Monitoring](https://algomaster.io/learn/system-design/alert-monitoring) and [Log Aggregation](https://algomaster.io/learn/system-design/log-aggregation). Microservices: [Distributed Tracing](https://algomaster.io/learn/microservices/distributed-tracing) and [Metrics, Health Checks, and Monitoring](https://algomaster.io/learn/microservices/metrics-health-checks-monitoring). API Design: [SLIs, SLOs, and Error Budgets](https://algomaster.io/learn/api-design/slis-slos-and-error-budgets).
-- **Free:** [Dapper, a Large-Scale Distributed Systems Tracing Infrastructure](https://research.google/pubs/dapper-a-large-scale-distributed-systems-tracing-infrastructure/), Google's tracing paper. The SRE book's [Practical Alerting from Time-Series Data](https://sre.google/sre-book/practical-alerting/), on Borgmon, which inspired Prometheus.
+- **Free:** [Dapper, a Large-Scale Distributed Systems Tracing Infrastructure](https://research.google/pubs/dapper-a-large-scale-distributed-systems-tracing-infrastructure/), Google's tracing paper. The SRE book's [Practical Alerting from Time-Series Data](https://sre.google/sre-book/practical-alerting/), on Borgmon, the Google monitoring system that inspired Prometheus.
 - **Free:** Prometheus on [histograms and summaries](https://prometheus.io/docs/practices/histograms/), OpenTelemetry's [semantic conventions for HTTP metrics](https://opentelemetry.io/docs/specs/semconv/http/http-metrics/), where the bucket boundaries come from, Google Cloud on [structured logging](https://cloud.google.com/logging/docs/structured-logging), and OpenTelemetry's [JavaScript docs](https://opentelemetry.io/docs/languages/js/).
 - **Jordan has no life** (YouTube): [Google Dapper](https://www.youtube.com/watch?v=x-0gZiR2yqg), a walk through the tracing paper above, and [How are Time Series Databases SO FAST?](https://www.youtube.com/watch?v=fUpYLwzGtW0), on where metrics end up.
 
 ## Lab
 
-This chapter needs Docker, to run Grafana's stack, so install it now: Docker Desktop, which comes with everything, or Colima with Homebrew's Docker tools. Chapter 13 explains what a container is. With Colima:
+This chapter needs Docker, the tool that runs containers, for Grafana's stack, so install it now. Containers need Linux, so on a Mac they run inside a small Linux virtual machine. Docker Desktop is an app that sets all of that up. Colima is a free command-line tool that runs the machine, and you use it with Homebrew's Docker tools. Pick one, not both; this book assumes Colima:
 
 ```bash
 brew install colima docker docker-compose docker-buildx
 colima start
 ```
 
-Homebrew installs Compose and Buildx as plugins, and Chapter 13 needs both. Tell Docker where they are: add `cliPluginsExtraDirs` to `~/.docker/config.json`, or create the file with just this, using the folder that `brew --prefix` prints (`/opt/homebrew` on Apple silicon, `/usr/local` on Intel Macs):
+Homebrew also installed two plugins for the `docker` command, and Chapter 13 needs both: Compose, which starts several containers from one file, and Buildx, which builds images. Tell Docker where they are, by adding `cliPluginsExtraDirs` to `~/.docker/config.json`. `colima start` has probably made that file already, with a `currentContext` entry that points `docker` at Colima. Keep that entry, and add the new one after a comma. If there's no file, create it with just this. The folder starts with what `brew --prefix` prints (`/opt/homebrew` on Apple silicon, `/usr/local` on Intel Macs):
 
 ```json
 {
@@ -116,7 +122,9 @@ Homebrew installs Compose and Buildx as plugins, and Chapter 13 needs both. Tell
 }
 ```
 
-Then `docker compose version` prints a version. From the repo root:
+Then `docker compose version` prints a version, and `docker run --rm hello-world` downloads a tiny image and prints `Hello from Docker!`. If you see `failed to connect to the docker API` instead, Docker's background service, its daemon, isn't running: run `colima start`. You'll need that after restarting your Mac, too.
+
+Now, from the repo root:
 
 ```bash
 cp -R starters/ch11/. notes-app/
@@ -132,7 +140,7 @@ The versions are pinned to the ones this lab was tested with: OpenTelemetry's Ja
 - `test/ch11.test.mjs`, the 11 new tests
 - `test/telemetry.mjs`, which gives each test in-memory exporters, so the tests need no Grafana and no network
 
-All 85 earlier tests still pass, and the 11 new ones fail. One of them uses Redis, through its own key prefix.
+All 85 earlier tests still pass, and the 11 new ones fail. Run only the new ones with `node --test test/ch11.test.mjs`: Steps 1 to 5 bring them to 2, 4, 8, 10 and 11 passing. One of them uses Redis, through its own key prefix.
 
 `telemetry.mjs`, the starter:
 
@@ -150,7 +158,9 @@ export const DURATION_BUCKETS = [0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5
 //   calls write() with ONE line of JSON: { time: now().toISOString(), severity, message, ...fields }.
 //   - severity is DEBUG, INFO, WARNING (for warn) or ERROR. Drop anything below level.
 //   - A field can't replace time, severity or message.
-//   - An Error becomes { name, message, stack }: JSON.stringify(new Error('x')) is '{}'.
+//   - An Error, in any field, becomes { name, message, stack }: JSON.stringify(new Error('x')) is '{}'.
+//     Add its code, cause and errors when it has them. If its message is empty, use its code: when every
+//     address of a host refuses a connection, Node throws an AggregateError with no message.
 //   - Inside a span, add trace_id and span_id from trace.getActiveSpan()?.spanContext(), when
 //     trace.isSpanContextValid() says it's a real one.
 export function createLogger({ write = (line) => process.stdout.write(`${line}\n`), level = 'INFO', now = () => new Date() } = {}) {
@@ -168,9 +178,12 @@ export function createLogger({ write = (line) => process.stdout.write(`${line}\n
 //   - Call next() inside context.with(trace.setSpan(parent, span), ...), so everything the request
 //     does runs inside its span.
 //   - On res 'close', which fires once the response is sent, and also when the client hangs up
-//     first. ('finish' fires only for a sent response: abandoned requests would leave no trace.)
-//     - res.writableFinished is true if the response was sent, false if the client gave up.
-//     - The route is req.baseUrl + req.route.path, such as /notes/:id. There's no route for a 404.
+//     first. ('finish' fires only for a sent response: abandoned requests would leave no trace. And
+//     req's own 'close' fires as soon as the request's body has been read.)
+//     - res.writableFinished is true once Node has handed over the whole response, and false if the
+//       client gave up before that.
+//     - The route is req.baseUrl + req.route.path, such as /notes/:id. There's no route for a 404, or
+//       for a request refused before its route ran, such as a 401.
 //     - Use 'http.request.method', 'http.response.status_code' and, when there's a route, 'http.route'
 //       as attributes: set them on the span, and record the duration in SECONDS with them.
 //       Never the raw URL: every note id would become its own time series.
@@ -181,7 +194,8 @@ export function createLogger({ write = (line) => process.stdout.write(`${line}\n
 //       from the socket, outside the request's context. A sent response logs at INFO, with the
 //       Chapter 3 text line as the message, "GET /health 200 1.2ms", and fields method, path, route,
 //       status and latencyMs (a number). An abandoned one logs at WARNING, "GET /notes/... aborted
-//       50.2ms", with aborted: true in place of status.
+//       50.2ms", with aborted: true in place of status. Read req.path when the request arrives:
+//       inside app.use('/notes', ...), Express cuts '/notes' off it.
 //     - End the span.
 export function requestTelemetry({ tracer, meter, logger }) {
   return (req, res, next) => next();
@@ -196,8 +210,9 @@ export function reportError({ logger }, err) {
 // TODO: return an object with the same properties as target, in which every method call is a span
 //   named "<prefix>.<method name>", such as store.get. tracer.startActiveSpan(name, async (span) => ...)
 //   makes the span current, so calls inside it become its children. If the call throws, record the
-//   exception, set status ERROR, and throw it again. Always end the span. The wrapped methods return
-//   promises, so use this on objects whose methods are async, like a store.
+//   exception, set status ERROR, and throw it again. Always end the span. Keep the arguments out of
+//   it: a note's body has no place in a trace. The wrapped methods return promises, so use this on
+//   objects whose methods are async, like a store.
 export function traceCalls(target, { tracer, prefix }) {
   return target; // a stand-in: no spans yet
 }
@@ -217,7 +232,7 @@ Write `createLogger`. The first test passes a fixed clock, so its expected outpu
 
 ### Step 2: a span, a histogram point and a log line per request
 
-Write `requestTelemetry`, then use it in `app.mjs`. `createApp` takes a seventh option, `telemetry = null`, an object `{ tracer, meter, logger }`. Without it, the app logs exactly as before, so Chapter 3's log test still passes:
+Write `requestTelemetry`, then use it in `app.mjs`. `createApp` takes a seventh option, `telemetry = null`, an object `{ tracer, meter, logger }`. The tracer starts spans, the meter makes counters, gauges and histograms, and the logger is Step 1's. `SpanKind.SERVER`, in the starter's notes, marks a span as the receiving side of a request, where this service's part of a trace begins. Without `telemetry`, the app logs exactly as before, so Chapter 3's log test still passes:
 
 ```js
 import { requestTelemetry, reportError } from './telemetry.mjs';
@@ -245,11 +260,12 @@ Write `reportError` and `traceCalls`. In the tests, `traceCalls(store, { tracer,
 
 First, give the queue in `queue.mjs` a new method, `depth()`, beside `status`. It answers `{ waiting, pending, retrying, dead }`:
 
-- `waiting` and `pending` come from `redis.xInfoGroups(keys.stream)`: the group's `lag` (entries never delivered) and `pending` (delivered but not acknowledged). Both are 0 when the group doesn't exist yet.
-- `XINFO GROUPS` on a stream that doesn't exist fails with `ERR no such key`. Treat that as no groups: nothing was ever queued.
-- `retrying` is `redis.zCard(keys.delayed)`, and `dead` is `redis.xLen(keys.dead)`.
+- `waiting` and `pending` come from `redis.xInfoGroups(keys.stream)`: the entry whose `name` is your `group`, its `lag` (entries never delivered) and its `pending` (delivered but not acknowledged).
+- When that group doesn't exist yet, no worker has ever started, so every entry is still waiting: `waiting` is `redis.xLen(keys.stream)`, and `pending` is 0.
+- `XINFO GROUPS` on a stream that doesn't exist fails with `ERR no such key`. Treat that as no groups: nothing was ever queued, and `xLen` answers 0.
+- `retrying` is `redis.zCard(keys.delayed)`, the number of members in the sorted set of retries, and `dead` is `redis.xLen(keys.dead)`, the number of entries in the dead-letter stream.
 
-Return it from `createQueue` with the other methods. Then write `registerAppMetrics`.
+Return it from `createQueue` with the other methods. Then write `registerAppMetrics`. Its counters and its gauge are **observable**: nothing adds to them as events happen. You give each one a callback, and the SDK runs it before every export, here every 10 seconds, to read the current number. That suits the cache and the queue, which already keep their own counts.
 
 ### Step 5: wire it into the server and the worker
 
@@ -278,8 +294,8 @@ let redis = null;
 let cache = null;
 if (config.redisUrl) {
   redis = createClient({ url: config.redisUrl, disableOfflineQueue: true }); // fail fast while disconnected
-  redis.on('error', (err) => logger.warn(`redis: ${err.message}`)); // without a listener, one Redis error crashes the process
-  redis.connect().catch((err) => logger.warn(`redis: ${err.message}`)); // don't wait: the app runs without its cache until Redis answers
+  redis.on('error', (err) => logger.warn(`redis: ${err.message || err.code}`)); // without a listener, one Redis error crashes the process
+  redis.connect().catch((err) => logger.warn(`redis: ${err.message || err.code}`)); // don't wait: the app runs without its cache until Redis answers
   cache = createCachedStore(store, { redis, log: (message) => logger.warn(message) });
   store = traceCalls(cache, { tracer: otel.tracer, prefix: 'cache' });
 }
@@ -292,6 +308,8 @@ Finally, in the `startServer(...)` call:
 - give `createApp` two more options: `telemetry: { tracer: otel.tracer, meter: otel.meter, logger }`, and `log: (message) => logger.warn(message)`, for the few lines that still use `log`
 - pass `log: (message) => logger.info(message)` to `startServer` itself
 - make `onShutdown` end with `await otel.shutdown();`, which sends the spans and metrics still buffered
+
+Chapter 10's gRPC server logs an error's stack with `console.log` unless you tell it otherwise, so pass it `log: (message) => logger.error(message)` where `server.mjs` calls `createGrpcServer`. `requestTelemetry` covers HTTP only: a gRPC call gets no span and no log line of its own, and each store call it makes starts a trace.
 
 Anywhere else that `server.mjs` calls `console.log`, use `logger.info` instead. The pool's `error` listener, which used `console.error`, becomes `logger.error('idle database client failed', { error: err })`; the line below it, for a client in use, stays as it is. Do the same in `worker.mjs`, with `serviceName: 'notes-worker'`, and give its queue `log: (message) => logger.warn(message)`, because the worker's queue logs only dead jobs and errors. Wrap its job handlers so each job becomes a span named `job.import`:
 
@@ -306,22 +324,24 @@ The worker has no `onShutdown`, so add `await otel.shutdown();` after `queue.wor
 Start Grafana's stack, which is about a 1 GB download the first time:
 
 ```bash
-docker run -d --name lgtm -p 3000:3000 -p 4317:4317 -p 4318:4318 grafana/otel-lgtm
+docker run -d --name lgtm -p 127.0.0.1:3000:3000 -p 127.0.0.1:4318:4318 grafana/otel-lgtm
 ```
 
-If port 3000 is taken, for example by a frontend dev server, publish Grafana on another port with `-p 3001:3000`, and use that port below instead.
+`-d` runs the container in the background, and `--name` is what later commands call it. `-p 127.0.0.1:3000:3000` publishes a port: port 3000 on your Mac now leads to port 3000 inside the container. The `127.0.0.1` means that only your Mac can reach it. Without it, anyone on the same Wi-Fi could open this Grafana, which lets every visitor in as an admin. The command prints a long id. Within a minute, `docker ps` shows `(healthy)` beside `lgtm`, and Grafana is ready.
 
-Start the app and the worker with `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318` added to their usual settings. Sign in, read a few notes, and queue an import. Then open `http://localhost:3000` and sign in as admin, with the password admin.
+If port 3000 is taken, for example by a frontend dev server, publish Grafana on another port with `-p 127.0.0.1:3001:3000`, and use that port below instead.
 
-- **A trace:** in Explore, choose the Tempo data source and search for the service `notes-app`. Open a `GET /notes/:id` trace. A first read shows `cache.get` with `postgres.get` inside it; a second read of the same note shows `cache.get` alone.
+Start the app and the worker with `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318` added to their usual settings. Sign in, read a few notes, and queue an import. Then open `http://localhost:3000`. The image lets you straight in as an admin; if it ever asks, the name and the password are both `admin`.
+
+- **A trace:** open Explore, in the left menu, and choose Tempo in the list at the top. Set Service Name to `notes-app`, press the blue button at the top right to search, and click the Trace ID of a `GET /notes/:id`. A first read shows `cache.get` with `postgres.get` inside it; a second read of the same note shows `cache.get` alone. The import ran in the worker, so its trace, `job.import`, is under `notes-worker`.
 - **A log line:** in your app's terminal, find the line whose `trace_id` matches that trace.
-- **Metrics:** in Explore, choose Prometheus, and run the queries from the table above.
+- **Metrics:** these need steady traffic. `rate` compares exports, which come 10 seconds apart, so a short burst of reads shows as `NaN` or nothing. In the console of your signed-in tab, run `setInterval(() => fetch('/notes/<a note id>'), 500)` and wait half a minute. Then choose Prometheus in Explore, switch the query box from Builder to Code, paste a query from the table above, and press Shift+Enter. The p99 query draws one line per route, in seconds, and one with no route, for requests that no route answered, such as a 404 or a 401. The 5xx query says `No data` until a request fails, because its series doesn't exist yet.
 
-Stop the stack with `docker stop lgtm` when you're done, and start it again with `docker start lgtm`.
+Stop the stack with `docker stop lgtm` when you're done, and start it again with `docker start lgtm`. While it's stopped, start the app and the worker without `OTEL_EXPORTER_OTLP_ENDPOINT`. With it, and nothing listening there, they still work, but their spans and metrics are dropped without a word, and each takes about 3 seconds longer to stop.
 
 <details><summary>Hint 1: the route, not the URL</summary>
 
-Express sets `req.route` once a route matches, so read it in the `close` listener, not when the request arrives. `req.route.path` is the pattern, such as `/notes/:id`, and `req.baseUrl` is where its router was mounted, usually `''`. A 404 matched no route, so `req.route` is undefined: leave `http.route` out.
+Express sets `req.route` once a route matches, so read it in the `close` listener, not when the request arrives. `req.route.path` is the pattern, such as `/notes/:id`, and `req.baseUrl` is where its router was mounted, usually `''`. A 404 matched no route, and neither did a request that was refused before its route, such as a 401. Then `req.route` is undefined: leave `http.route` out.
 
 </details>
 
@@ -333,7 +353,7 @@ Express sets `req.route` once a route matches, so read it in the `close` listene
 
 <details><summary>Hint 3: an async gauge</summary>
 
-An observable instrument's callback may be `async`: the SDK waits for it at each collection. `depth.addCallback(async (result) => { ... result.observe(count, { state }) ... })`. If Redis is down, the callback throws, and that collection skips the gauge.
+An observable instrument's callback may be `async`: the SDK waits for it at each collection. `depth.addCallback(async (result) => { ... result.observe(count, { state }) ... })`. If Redis is down, the callback throws, and the SDK sends the last values it saw, again and again: the graph goes flat instead of empty. So never trust a flat queue depth on its own. `notes.cache.errors` climbs while Redis is down.
 
 </details>
 
@@ -388,13 +408,20 @@ Metrics first: they show which route slowed, when exactly, and whether errors or
 
 ## Hard problems
 
-**1. Follow a job across the queue.** A job runs in the worker, in a trace of its own. Make it join the trace of the request that queued it. In `enqueue`, store the current context as a `traceparent` field in the job's hash, with `propagation.inject`. In the worker, read it back with `propagation.extract` and start the job's span inside it. Decide whether the job should be a child of the request or only linked to it, and say why in your write-up. Done when a test shows the `job.import` span has the same trace id as the `POST /imports` request.
+**1. Follow a job across the queue.** A job runs in the worker, in a trace of its own. Make it join the trace of the request that queued it. In `enqueue`, store the current context as a `traceparent` field in the job's hash, with `propagation.inject`. In the worker, read it back with `propagation.extract` and start the job's span inside it. Build it as a child. Then say in your write-up whether you'd keep it one, or give the job a trace of its own with a span link, a pointer that says which span caused it without making that span its parent. Done when a test shows the `job.import` span has the same trace id as the `POST /imports` request.
 
-**2. Auto-instrumentation.** OpenTelemetry's `@opentelemetry/auto-instrumentations-node` patches Express, pg, Redis and outgoing HTTP for you. In a copy of the app, start it with `node --import @opentelemetry/auto-instrumentations-node/register server.mjs` instead of `otel.mjs` and `traceCalls`, and compare the traces. Done when your write-up shows one trace from each version side by side, names a span that only auto-instrumentation produced, such as the SQL query, and says what each version costs you.
+**2. Auto-instrumentation.** OpenTelemetry's `@opentelemetry/auto-instrumentations-node` patches Express, pg, Redis and outgoing HTTP for you. In a copy of the app, install it, and use it instead of `otel.mjs` and `traceCalls`:
 
-**3. An alert.** In Grafana, make an alert rule that fires when more than 1% of requests fail with a 5xx over 5 minutes. Done when stopping Postgres makes it fire within 5 minutes of the first failed request, and starting Postgres again makes it resolve. In your write-up, say why the rule uses a rate over 5 minutes instead of a single failure.
+```bash
+npm install @opentelemetry/auto-instrumentations-node
+OTEL_SERVICE_NAME=notes-auto node --experimental-loader=@opentelemetry/instrumentation/hook.mjs --import @opentelemetry/auto-instrumentations-node/register server.mjs
+```
 
-**4. Logs that Cloud Logging links to traces.** Cloud Logging reads `logging.googleapis.com/trace` and `logging.googleapis.com/spanId` from a JSON log line, and links the entry to its trace. Add both fields beside `trace_id` and `span_id`. Done when a test checks both fields inside a span, and neither outside one.
+`--import` loads a module before your program, early enough to wrap the others. `--experimental-loader` adds the loader hook that ES modules need: without it, Express isn't patched, and the request spans have no route. Node warns that the flag is experimental. Compare the traces. Done when your write-up shows one trace from each version side by side, names a span that only auto-instrumentation produced, such as the SQL query, and says what each version costs you.
+
+**3. An alert.** An [alert rule](https://grafana.com/docs/grafana/latest/alerting/fundamentals/alert-rules/) is a query that Grafana runs on a schedule, such as every minute. It fires when the answer crosses a limit you set, and resolves when the answer comes back. In Grafana, under Alerting, Alert rules, make one that fires when more than 1% of requests fail with a 5xx over 5 minutes. Done when stopping Postgres makes it fire within 5 minutes of the first failed request, and starting Postgres again makes it resolve. Until something has failed, the query for the failures returns nothing, and Grafana treats no data as an alert of its own. End the numerator with `or vector(0)`, which stands in a 0. In your write-up, say why the rule uses a rate over 5 minutes instead of a single failure.
+
+**4. Logs that Cloud Logging links to traces.** Cloud Logging reads `logging.googleapis.com/trace` and `logging.googleapis.com/spanId` from a JSON log line, and links the entry to its trace. Add both fields beside `trace_id` and `span_id`. Both take the bare ids. Done when a test checks both fields inside a span, and neither outside one.
 
 **5. How much tracing can you afford?** A service handles 1,000 requests per second. Each request makes 5 spans, and each span takes about 500 bytes in the trace store. How much does a day of traces take? You keep 1% of traces, chosen when each request starts. About 0.1% of requests fail. How many failed requests a day have a trace you can open?
 

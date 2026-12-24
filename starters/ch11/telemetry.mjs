@@ -11,7 +11,9 @@ export const DURATION_BUCKETS = [0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5
 //   calls write() with ONE line of JSON: { time: now().toISOString(), severity, message, ...fields }.
 //   - severity is DEBUG, INFO, WARNING (for warn) or ERROR. Drop anything below level.
 //   - A field can't replace time, severity or message.
-//   - An Error becomes { name, message, stack }: JSON.stringify(new Error('x')) is '{}'.
+//   - An Error, in any field, becomes { name, message, stack }: JSON.stringify(new Error('x')) is '{}'.
+//     Add its code, cause and errors when it has them. If its message is empty, use its code: when every
+//     address of a host refuses a connection, Node throws an AggregateError with no message.
 //   - Inside a span, add trace_id and span_id from trace.getActiveSpan()?.spanContext(), when
 //     trace.isSpanContextValid() says it's a real one.
 export function createLogger({ write = (line) => process.stdout.write(`${line}\n`), level = 'INFO', now = () => new Date() } = {}) {
@@ -29,9 +31,12 @@ export function createLogger({ write = (line) => process.stdout.write(`${line}\n
 //   - Call next() inside context.with(trace.setSpan(parent, span), ...), so everything the request
 //     does runs inside its span.
 //   - On res 'close', which fires once the response is sent, and also when the client hangs up
-//     first. ('finish' fires only for a sent response: abandoned requests would leave no trace.)
-//     - res.writableFinished is true if the response was sent, false if the client gave up.
-//     - The route is req.baseUrl + req.route.path, such as /notes/:id. There's no route for a 404.
+//     first. ('finish' fires only for a sent response: abandoned requests would leave no trace. And
+//     req's own 'close' fires as soon as the request's body has been read.)
+//     - res.writableFinished is true once Node has handed over the whole response, and false if the
+//       client gave up before that.
+//     - The route is req.baseUrl + req.route.path, such as /notes/:id. There's no route for a 404, or
+//       for a request refused before its route ran, such as a 401.
 //     - Use 'http.request.method', 'http.response.status_code' and, when there's a route, 'http.route'
 //       as attributes: set them on the span, and record the duration in SECONDS with them.
 //       Never the raw URL: every note id would become its own time series.
@@ -42,7 +47,8 @@ export function createLogger({ write = (line) => process.stdout.write(`${line}\n
 //       from the socket, outside the request's context. A sent response logs at INFO, with the
 //       Chapter 3 text line as the message, "GET /health 200 1.2ms", and fields method, path, route,
 //       status and latencyMs (a number). An abandoned one logs at WARNING, "GET /notes/... aborted
-//       50.2ms", with aborted: true in place of status.
+//       50.2ms", with aborted: true in place of status. Read req.path when the request arrives:
+//       inside app.use('/notes', ...), Express cuts '/notes' off it.
 //     - End the span.
 export function requestTelemetry({ tracer, meter, logger }) {
   return (req, res, next) => next();
@@ -57,8 +63,9 @@ export function reportError({ logger }, err) {
 // TODO: return an object with the same properties as target, in which every method call is a span
 //   named "<prefix>.<method name>", such as store.get. tracer.startActiveSpan(name, async (span) => ...)
 //   makes the span current, so calls inside it become its children. If the call throws, record the
-//   exception, set status ERROR, and throw it again. Always end the span. The wrapped methods return
-//   promises, so use this on objects whose methods are async, like a store.
+//   exception, set status ERROR, and throw it again. Always end the span. Keep the arguments out of
+//   it: a note's body has no place in a trace. The wrapped methods return promises, so use this on
+//   objects whose methods are async, like a store.
 export function traceCalls(target, { tracer, prefix }) {
   return target; // a stand-in: no spans yet
 }
