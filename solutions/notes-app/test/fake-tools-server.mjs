@@ -10,7 +10,8 @@
 //   { kind: 'partial' }                          the headers and the start of the body, then nothing
 //   { kind: 'reply', fn }                        fn(body) returns the step to use, for a model that
 //                                                reacts to what it reads
-// Each reply reports 50 prompt tokens and 10 output tokens unless the step says otherwise (usage).
+// Each reply reports 50 prompt tokens and 10 output tokens unless the step says otherwise (usage), and
+// done_reason 'stop' unless it has a doneReason ('length': cut short at num_predict).
 // requests holds { body, aborted, closed } for each request.
 import http from 'node:http';
 
@@ -56,7 +57,7 @@ export async function startFakeToolsServer() {
         function: { index: i, name: c.name, arguments: step.stringArgs ? JSON.stringify(c.arguments) : c.arguments },
       }));
     }
-    send(200, { model: body?.model, created_at: new Date().toISOString(), message, done: true, done_reason: 'stop', prompt_eval_count: usage.input, eval_count: usage.output });
+    send(200, { model: body?.model, created_at: new Date().toISOString(), message, done: true, done_reason: step.doneReason ?? 'stop', prompt_eval_count: usage.input, eval_count: usage.output });
   });
   server.on('connection', (socket) => {
     sockets.add(socket);

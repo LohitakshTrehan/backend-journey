@@ -7,7 +7,7 @@ let seenSteps = null; // the run's steps when its pending calls were shown: a de
 function show(run) {
   runId = run.id;
   seenSteps = run.steps;
-  $('status').textContent = run.status === 'stopped' ? `Stopped: ${run.stopReason}` : run.status === 'waiting' ? 'Waiting for your approval' : run.status === 'done' ? `Done in ${run.steps} steps` : run.status;
+  $('status').textContent = run.status === 'stopped' ? `Stopped: ${run.stopReason}` : run.status === 'waiting' ? 'Waiting for your approval' : run.status === 'done' ? `Done in ${run.steps} steps${run.stopReason === 'length' ? ', but the answer was cut short' : ''}` : run.status;
   $('pending').hidden = run.status !== 'waiting';
   $('calls').textContent = run.pending.map((c) => `${c.name} ${JSON.stringify(c.arguments, null, 2)}`).join('\n\n');
   $('answer').textContent = run.answer ?? '';

@@ -10,6 +10,7 @@
 // already decided.
 import express from 'express';
 import { reserve, settle, DEFAULT_DAILY_MICROS } from '../ai/budget.mjs';
+import { browserSignal } from '../ai/ask.mjs';
 import { createToolbox, TOOLS } from './tools.mjs';
 import { advance, resume } from './loop.mjs';
 import { createRun, saveRun, loadRun, claimWaiting, addStep, listSteps, view } from './runs.mjs';
@@ -20,13 +21,10 @@ export function agentRouter({ pool, store, model, search, tools = TOOLS, maxStep
   // Everything a run needs for one request: the user's tools, their budget, the trace, and a signal
   // that aborts when the browser leaves, so a model call in progress stops with it.
   const depsFor = (req, res, run) => {
-    const browser = new AbortController();
-    res.on('close', () => {
-      if (!res.writableFinished) browser.abort(new Error('the browser went away'));
-    });
+    run.seen ??= {};
     return {
-      model, maxSteps, maxTokens, callMs, signal: browser.signal,
-      toolbox: createToolbox({ store, search, ownerId: req.user.id, tools }),
+      model, maxSteps, maxTokens, callMs, signal: browserSignal(res),
+      toolbox: createToolbox({ store, search, ownerId: req.user.id, tools, seen: run.seen }),
       budget: {
         reserve: (estimateMicros) => reserve(pool, { userId: req.user.id, model: model.name, estimateMicros, dailyMicros, now: now() }),
         settle: (id, outcome) => settle(pool, id, { ...outcome, now: now() }).catch((err) => log(`settling AI usage ${id} failed: ${err.message}`)),
@@ -51,7 +49,7 @@ export function agentRouter({ pool, store, model, search, tools = TOOLS, maxStep
   };
 
   router.post('/ai/agent', async (req, res) => {
-    const task = typeof req.body?.task === 'string' ? req.body.task.trim() : '';
+    const task = typeof req.body?.task === 'string' ? req.body.task.replaceAll('\0', '').toWellFormed().trim() : '';
     if (task.length < 1 || task.length > 1000) return res.status(400).json({ error: { code: 'invalid_request', message: 'task must be 1 to 1,000 characters' } });
     const run = await createRun(pool, { userId: req.user.id, task });
     res.location(`/ai/agent/${run.id}`);

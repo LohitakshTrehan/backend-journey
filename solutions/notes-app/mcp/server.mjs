@@ -1,7 +1,7 @@
 // The notes tools as an MCP server (Chapter 46), over stdio, written by hand: JSON-RPC 2.0 messages,
 // one per line, read from stdin and written to stdout. Any MCP host (Claude Desktop, an IDE, the
 // official SDKs' clients) can start it and use the same tools the agent uses, as one user, whether the
-// host speaks MCP's current revision or the one before it.
+// host speaks MCP's current revision or one of the two before it.
 //
 //   DATABASE_URL=postgres://localhost/notes_dev NOTES_USER_EMAIL=you@example.com node mcp/server.mjs
 //
@@ -22,8 +22,8 @@ export const MODERN_VERSIONS = ['2026-07-28'];
 export const LEGACY_VERSIONS = ['2025-11-25', '2025-06-18'];
 export const PROTOCOL_VERSIONS = [...MODERN_VERSIONS, ...LEGACY_VERSIONS];
 
-// The _meta keys a modern request and result carry.
-export const META = { version: 'io.modelcontextprotocol/protocolVersion', serverInfo: 'io.modelcontextprotocol/serverInfo' };
+// The _meta keys a modern request (version and capabilities, both required) and result carry.
+export const META = { version: 'io.modelcontextprotocol/protocolVersion', capabilities: 'io.modelcontextprotocol/clientCapabilities', serverInfo: 'io.modelcontextprotocol/serverInfo' };
 
 // The current revision lets a client cache list results: for how long, and whether a cached copy may be
 // shared with other users. This server's tools can't change while it runs, and it serves one user.
@@ -68,7 +68,7 @@ export function createMcpServer({ toolbox, name = 'notes', version = '1.0.0', lo
   }
 
   // One message:
-  // - Not an object (an array is a batch, which neither revision this server speaks allows), or without
+  // - Not an object (an array is a batch, which no revision this server speaks allows), or without
   //   jsonrpc "2.0", or whose method isn't a string, or whose id is there but isn't a string or a number
   //   (MCP forbids null): error invalidRequest, 'invalid request', with the message's id if it's a
   //   string or a number, else null. A message with no method but a result or an error is a response
@@ -77,10 +77,13 @@ export function createMcpServer({ toolbox, name = 'notes', version = '1.0.0', lo
   //   list): error invalidParams, 'params must be an object'.
   // - A notification (a method and no id): no response, ever (null). notifications/initialized is how
   //   a legacy client says it's ready; any other is ignored.
-  // - A modern request: its params._meta[META.version] names a revision (other _meta keys, such as a
-  //   legacy client's progressToken, don't make a request modern). One not in MODERN_VERSIONS is
-  //   error unsupportedVersion, 'Unsupported protocol version', with data { supported:
-  //   PROTOCOL_VERSIONS, requested }. Otherwise, with no handshake needed: server/discover answers
+  // - A modern request: its params._meta names a revision under META.version (other _meta keys, such as
+  //   a legacy client's progressToken, don't make a request modern), or its method is server/discover,
+  //   which only modern revisions have. A revision not in MODERN_VERSIONS is error
+  //   unsupportedVersion, 'Unsupported protocol version', with data { supported: PROTOCOL_VERSIONS,
+  //   requested }. A META.version that isn't a string (or isn't there), or then a META.capabilities that
+  //   isn't an object, is error invalidParams, 'params._meta must have <that key>': both are required
+  //   on every request. Otherwise, with no handshake needed: server/discover answers
   //   { supportedVersions: PROTOCOL_VERSIONS, capabilities: { tools: {} }, ...CACHE }; tools/list and
   //   tools/call answer as below, and tools/list's result has CACHE's ttlMs and cacheScope too;
   //   anything else (initialize and ping included: the revision removed them) is methodNotFound.
@@ -89,10 +92,9 @@ export function createMcpServer({ toolbox, name = 'notes', version = '1.0.0', lo
   // - A legacy request (no revision in _meta): initialize answers { protocolVersion,
   //   capabilities: { tools: { listChanged: false } }, serverInfo: { name, version } }, with
   //   protocolVersion the client's if it's one of LEGACY_VERSIONS, or else the newest of them; from
-  //   then on the server is initialized. ping answers {} at any time; server/discover answers as for a
-  //   modern request, since every server must. Any other request before initialize: error
-  //   invalidRequest, 'not initialized'. Then tools/list and tools/call answer as below, with no
-  //   resultType or CACHE; anything else is methodNotFound.
+  //   then on the server is initialized. ping answers {} at any time. Any other request before
+  //   initialize: error invalidRequest, 'not initialized'. Then tools/list and tools/call answer as
+  //   below, with no resultType or CACHE; anything else is methodNotFound.
   // - tools/list: { tools: toolbox.tools mapped through describeTool }. tools/call with params
   //   { name, arguments }: an unknown tool is error invalidParams, 'unknown tool: <name>', and
   //   arguments (default {}) that aren't an object are error invalidParams, 'arguments must be an
@@ -117,10 +119,14 @@ export function createMcpServer({ toolbox, name = 'notes', version = '1.0.0', lo
     const notFound = () => fail(id, ERRORS.methodNotFound, `method not found: ${method}`);
     const discover = { supportedVersions: PROTOCOL_VERSIONS, capabilities: { tools: {} }, ...CACHE };
     const requested = params?._meta?.[META.version];
-    if (requested !== undefined) {
+    if (requested !== undefined || method === 'server/discover') {
+      const required = (key) => fail(id, ERRORS.invalidParams, `params._meta must have ${key}`);
+      if (typeof requested !== 'string') return required(META.version);
       if (!MODERN_VERSIONS.includes(requested)) {
         return { jsonrpc: '2.0', id, error: { code: ERRORS.unsupportedVersion, message: 'Unsupported protocol version', data: { supported: PROTOCOL_VERSIONS, requested } } };
       }
+      const capabilities = params._meta[META.capabilities];
+      if (typeof capabilities !== 'object' || capabilities === null || Array.isArray(capabilities)) return required(META.capabilities);
       const modern = (result) => reply(id, { resultType: 'complete', ...result, _meta: { [META.serverInfo]: { name, version } } });
       if (method === 'server/discover') return modern(discover);
       if (method !== 'tools/list' && method !== 'tools/call') return notFound();
@@ -134,7 +140,6 @@ export function createMcpServer({ toolbox, name = 'notes', version = '1.0.0', lo
       return reply(id, { protocolVersion: LEGACY_VERSIONS.includes(asked) ? asked : LEGACY_VERSIONS[0], capabilities: { tools: { listChanged: false } }, serverInfo: { name, version } });
     }
     if (method === 'ping') return reply(id, {});
-    if (method === 'server/discover') return reply(id, { resultType: 'complete', ...discover, _meta: { [META.serverInfo]: { name, version } } });
     if (!initialized) return fail(id, ERRORS.invalidRequest, 'not initialized');
     if (method !== 'tools/list' && method !== 'tools/call') return notFound();
     const [result, code, text] = await tools(method, params);
@@ -145,19 +150,38 @@ export function createMcpServer({ toolbox, name = 'notes', version = '1.0.0', lo
 }
 
 // Reads newline-delimited JSON from input and writes each response, one line, to output. A line that
-// isn't JSON gets a parse error with id null. Messages are handled in the order they arrive.
+// isn't JSON gets a parse error with id null. Messages are handled in the order they arrive, except
+// notifications/cancelled, which acts at once: a request still waiting its turn is dropped, with no
+// response, as the specification asks. One already running can't be stopped.
 export function serveStdio(server, { input = process.stdin, output = process.stdout } = {}) {
   const lines = readline.createInterface({ input, crlfDelay: Infinity });
   let queue = Promise.resolve();
+  const waiting = new Map(); // a queued request's id -> its message
+  const cancelled = new WeakSet(); // the queued messages a client no longer wants answered
   lines.on('line', (line) => {
     if (!line.trim()) return;
+    let message;
+    let parsed = true;
+    try {
+      message = JSON.parse(line);
+    } catch {
+      parsed = false;
+    }
+    if (message?.method === 'notifications/cancelled') {
+      const queued = waiting.get(message.params?.requestId);
+      if (queued) cancelled.add(queued);
+      return;
+    }
+    const isRequest = typeof message?.method === 'string' && (typeof message.id === 'string' || typeof message.id === 'number');
+    if (isRequest) waiting.set(message.id, message);
     queue = queue.then(async () => {
-      let message;
-      try {
-        message = JSON.parse(line);
-      } catch {
+      if (!parsed) {
         output.write(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: ERRORS.parse, message: 'parse error' } }) + '\n');
         return;
+      }
+      if (isRequest) {
+        if (waiting.get(message.id) === message) waiting.delete(message.id);
+        if (cancelled.has(message)) return;
       }
       let response;
       try {
@@ -181,6 +205,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
   const env = process.env;
   const log = (line) => process.stderr.write(`${line}\n`);
   const pool = new pg.Pool({ connectionString: env.DATABASE_URL ?? 'postgres://localhost/notes_dev' });
+  pool.on('error', (err) => log(`idle database client failed: ${err.message}`)); // or it crashes the process
   const pools = [pool];
   try {
     const { rows: [user] } = await pool.query('SELECT id FROM users WHERE email = $1', [env.NOTES_USER_EMAIL ?? '']);
@@ -190,8 +215,8 @@ if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
     if (env.SEARCH_DATABASE_URL && env.VECTORS_DATABASE_URL) {
       const { createRetriever } = await import('../rag/retrieve.mjs');
       const { embedderFromEnv } = await import('../models/embeddings.mjs');
-      const searchPool = new pg.Pool({ connectionString: env.SEARCH_DATABASE_URL });
-      const vectorsPool = new pg.Pool({ connectionString: env.VECTORS_DATABASE_URL });
+      const { retrievalPools } = await import('../rag/env.mjs');
+      const { searchPool, vectorsPool } = retrievalPools(env, { log });
       pools.push(searchPool, vectorsPool);
       search = createRetriever({ searchPool, vectorsPool, embedder: embedderFromEnv(env), store });
     }

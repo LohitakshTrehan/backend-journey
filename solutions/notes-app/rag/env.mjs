@@ -20,9 +20,9 @@ export function rerankerFromEnv({ model, env = process.env }) {
 }
 
 // The pools retrieval reads through, to the search and vectors services' databases. A pool with no 'error'
-// listener crashes the process when Postgres drops an idle connection. And without timeouts, a database that stops answering
-// keeps every connection it was given: the route gives up on a question, but the next ones wait for a
-// connection forever. DB_MS is shorter than the route's retrieveMs, so the query's own timeout fires first.
+// listener crashes the process when Postgres drops an idle connection. And without timeouts, a database
+// that stops answering keeps every connection it was given: the route gives up on a question, but the
+// next ones wait for a connection forever. DB_MS is shorter than the route's retrieveMs, so the query's own timeout fires first.
 const DB_MS = 8_000;
 export function retrievalPools(env = process.env, { log = console.log, ms = DB_MS } = {}) {
   const pool = (name, connectionString) => {

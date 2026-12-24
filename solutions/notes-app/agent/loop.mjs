@@ -2,7 +2,8 @@
 // again, until it answers. Reads run at once; a change to a note waits for the user to approve it.
 import { withTimeout } from '../resilience.mjs';
 import { BudgetError } from '../ai/budget.mjs';
-import { costMicros, worstCaseMicros } from '../ai/cost.mjs';
+import { costMicros, worstCaseMicros, chargeFor } from '../ai/cost.mjs';
+import { mayBeBilled } from '../ai/ask.mjs';
 import { checkArgs, toolNamed } from './tools.mjs';
 
 export const AGENT_SYSTEM = [
@@ -35,8 +36,9 @@ export function needsApproval(call, tools) {
 }
 
 // The key that makes an approved call safe to run twice (create_note's id comes from it): the run, the
-// step the reply came from, and the call's id, which a model may repeat from one reply to the next.
-export const approvalKey = (run, call) => `${run.id}:${run.steps}:${call.id}`;
+// step the reply came from, the call's place in it (index), and the call's id. A model may repeat an id
+// from one reply to the next, or even within one.
+export const approvalKey = (run, call, index) => `${run.id}:${run.steps}:${index}:${call.id}`;
 
 const failed = (run, reason, error) => Object.assign(run, { status: 'stopped', stopReason: reason, pending: null, error: error?.message ?? null });
 
@@ -50,13 +52,16 @@ const failed = (run, reason, error) => Object.assign(run, { status: 'stopped', s
 //  3. Call model.chat({ system: AGENT_SYSTEM, messages: run.messages, tools, maxTokens, signal })
 //     through withTimeout(..., callMs, { signal }) (tools are toolbox.tools). Add 1 to run.steps, and
 //     settle the reservation: budget.settle(id, { status: 'done', usage, costMicros }) with the call's
-//     cost, or { status: 'failed', usage: {}, costMicros: 0, error } if it failed ('cancelled' if signal
-//     aborted: the browser left). trace({ kind: 'model',
-//     name: model.name, input: { messages: <how many> }, output: { text, toolCalls } (or { error: its
-//     message }), usage, costMicros, ms }). A failed call stops the run: 'cancelled' if signal aborted,
-//     else 'model_error'.
+//     cost. If it failed: { status: 'failed' ('cancelled' if signal aborted: the browser left),
+//     ...chargeFor({ prompt, unanswered }), error: its message }, where prompt is step 2's agentPrompt,
+//     and unanswered is [model.price] if model.chat was called and mayBeBilled(the error), as Chapter
+//     41's onUnanswered counts it, else []. Then trace({ kind: 'model', name: model.name, input: {
+//     messages: <how many> }, output: { text, toolCalls } (or { error: its message }), usage,
+//     costMicros, ms }), with the usage and cost settled. A failed call stops the run: 'cancelled' if
+//     signal aborted, else 'model_error'.
 //  4. Append { role: 'assistant', content: text, toolCalls } to run.messages.
-//  5. No tool calls: the run is done; its answer is the text, trimmed.
+//  5. No tool calls: the run is done; its answer is the text, trimmed, and its stopReason 'length' if
+//     the reply's finishReason is 'length' (maxTokens cut the answer short), else null.
 //  6. If any call needs the user's approval (needsApproval below), the whole reply waits, so that its
 //     results can go back in the order the model asked for them: status 'waiting', pending every call
 //     of the reply, in order and untouched, and return. Otherwise run each call in order: outcome =
@@ -69,21 +74,27 @@ export async function advance(run, { model, toolbox, budget, trace = async () =>
   const tools = toolbox.tools;
   for (;;) {
     if (run.steps >= maxSteps) return failed(run, 'step_limit');
+    const prompt = agentPrompt(run.messages, tools);
     let reservation;
     try {
-      reservation = await budget.reserve(worstCaseMicros(agentPrompt(run.messages, tools), maxTokens, model.price));
+      reservation = await budget.reserve(worstCaseMicros(prompt, maxTokens, model.price));
     } catch (err) {
       if (err instanceof BudgetError) return failed(run, 'budget', err);
       throw err;
     }
     const started = performance.now();
     let reply;
+    let sent = false;
     try {
-      reply = await withTimeout((s) => model.chat({ system: AGENT_SYSTEM, messages: run.messages, tools, maxTokens, signal: s }), callMs, { signal });
+      reply = await withTimeout((s) => {
+        sent = true;
+        return model.chat({ system: AGENT_SYSTEM, messages: run.messages, tools, maxTokens, signal: s });
+      }, callMs, { signal });
     } catch (err) {
       run.steps += 1;
-      await budget.settle(reservation, { status: signal.aborted ? 'cancelled' : 'failed', usage: {}, costMicros: 0, error: err.message });
-      await trace({ kind: 'model', name: model.name, input: { messages: run.messages.length }, output: { error: err.message }, usage: {}, costMicros: 0, ms: Math.round(performance.now() - started) });
+      const charge = chargeFor({ prompt, unanswered: sent && mayBeBilled(err) ? [model.price] : [] });
+      await budget.settle(reservation, { status: signal.aborted ? 'cancelled' : 'failed', ...charge, error: err.message });
+      await trace({ kind: 'model', name: model.name, input: { messages: run.messages.length }, output: { error: err.message }, usage: charge.usage, costMicros: charge.costMicros, ms: Math.round(performance.now() - started) });
       return failed(run, signal.aborted ? 'cancelled' : 'model_error', err);
     }
     run.steps += 1;
@@ -92,7 +103,7 @@ export async function advance(run, { model, toolbox, budget, trace = async () =>
     await trace({ kind: 'model', name: model.name, input: { messages: run.messages.length }, output: { text: reply.text, toolCalls: reply.toolCalls }, usage: reply.usage, costMicros: cost, ms: Math.round(performance.now() - started) });
     run.messages.push({ role: 'assistant', content: reply.text, toolCalls: reply.toolCalls });
     if (reply.toolCalls.length === 0) {
-      return Object.assign(run, { status: 'done', answer: reply.text.trim(), pending: null });
+      return Object.assign(run, { status: 'done', stopReason: reply.finishReason === 'length' ? 'length' : null, answer: reply.text.trim(), pending: null });
     }
     if (reply.toolCalls.some((call) => needsApproval(call, tools))) {
       return Object.assign(run, { status: 'waiting', pending: reply.toolCalls });
@@ -109,9 +120,10 @@ export async function advance(run, { model, toolbox, budget, trace = async () =>
 // Carries a waiting run on after the user's decision, then advances it. Each pending call, in order:
 // one that needs no approval (a read, or a call that will fail) runs as in advance, traced as
 // { kind: 'tool', ... }; one that needs approval, with 'approve', runs through toolbox.run(name,
-// arguments, { key: approvalKey(run, call) }), traced as { kind: 'approved', name, input: arguments,
-// output: outcome, ms }; with 'reject', it gets toolMessage(call, { ok: false, error: DECLINED }),
-// traced as { kind: 'rejected', name, input: arguments }. Each call's toolMessage is appended in turn.
+// arguments, { key: approvalKey(run, call, its index in pending) }), traced as { kind: 'approved', name,
+// input: arguments, output: outcome, ms }; with 'reject', it gets toolMessage(call, { ok: false,
+// error: DECLINED }), traced as { kind: 'rejected', name, input: arguments }. Each call's toolMessage is
+// appended in turn.
 // Then pending is cleared, the status is 'running', and advance(run, deps) takes over. The key makes a
 // retried approval create the same note, not a second one.
 //
@@ -119,14 +131,14 @@ export async function advance(run, { model, toolbox, budget, trace = async () =>
 export async function resume(run, decision, deps) {
   if (!['approve', 'reject'].includes(decision)) throw new TypeError('decision must be approve or reject');
   const { toolbox, trace = async () => {} } = deps;
-  for (const call of run.pending ?? []) {
+  for (const [index, call] of (run.pending ?? []).entries()) {
     const t0 = performance.now();
     if (!needsApproval(call, toolbox.tools)) {
       const outcome = await toolbox.run(call.name, call.arguments);
       await trace({ kind: 'tool', name: call.name, input: call.arguments, output: outcome, ms: Math.round(performance.now() - t0) });
       run.messages.push(toolMessage(call, outcome));
     } else if (decision === 'approve') {
-      const outcome = await toolbox.run(call.name, call.arguments, { key: approvalKey(run, call) });
+      const outcome = await toolbox.run(call.name, call.arguments, { key: approvalKey(run, call, index) });
       await trace({ kind: 'approved', name: call.name, input: call.arguments, output: outcome, ms: Math.round(performance.now() - t0) });
       run.messages.push(toolMessage(call, outcome));
     } else {
