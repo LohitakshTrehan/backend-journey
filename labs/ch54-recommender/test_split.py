@@ -9,11 +9,15 @@ def test_cutoff():
     assert cutoff(times, 0.5) == 6, "half the ratings come before 6"
     assert type(cutoff(times, 0.5)) is int, (
         "cutoff returns a Python int (int(...)), not a NumPy integer: the pipeline saves it in JSON, which can't hold one")
-    assert cutoff(times, 0.0) == 1
+    assert [cutoff(times, share) for share in (0.0, 0.05, 0.55, 0.95)] == [1, 1, 6, 10], (
+        "times[int(share * len(times))]: int drops the fraction, never rounds it up")
     assert cutoff(np.array([1, 1, 2, 2, 2, 3]), 0.5) == 2, "times[3]: the ratings at 2 count as after"
     data, t_label, t_test = made_up()
     assert t_label < t_test
     assert np.isclose((data.time < t_test).mean(), 0.8, atol=0.01)
+    early, late = window(data, end=t_test), window(data, start=t_test)
+    assert len(early.time) + len(late.time) == len(data.time) and late.time.min() == t_test > early.time.max(), (
+        "a rating at the cutoff counts as after it")
 
 
 def test_random_split_ignores_time():
@@ -55,6 +59,7 @@ def test_top_k_and_popularity():
     assert top_k(scores, set(), 3) == [5, 2, 3], "movie 0 never; ties to the smaller id"
     assert top_k(scores, {5, 2}, 2) == [3, 4], "skip what the user has seen"
     assert top_k(scores, set(), 10) == [5, 2, 3, 4, 1]
+    assert top_k(np.array([9.0, -0.5, 0.0, -np.inf, -2.0]), set(), 3) == [2, 1, 4], "a score of 0 or less is still a score"
     got = top_k(scores, set(), 3)
     assert type(got) is list and all(type(i) is int for i in got), "a list of Python ints (.tolist()), not NumPy integers"
     flat = np.r_[0.0, np.ones(300)]

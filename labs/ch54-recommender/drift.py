@@ -10,16 +10,20 @@ import math
 import numpy as np
 
 WATCH, ACT = 0.1, 0.25
+ENOUGH = 300  # with 100 values from the training distribution itself, PSI averages 0.13; with 20, over 1
 
 
 def quantile_edges(values, bins=10):
     """The inner edges that cut the non-missing values into `bins` bins of about equal counts:
-    the quantiles at 1/bins, 2/bins, ... (bins - 1)/bins, with repeats removed. Complete."""
+    the quantiles at 1/bins, 2/bins, ... (bins - 1)/bins. A value that several quantiles share (0 for
+    a count, when most users have none) gets one edge at it and one just above it, so it has a bin of
+    its own: with one edge, values that all moved up from it would stay in its bin, unseen. Complete."""
     present = np.asarray(values, dtype=np.float64)
     present = present[~np.isnan(present)]
     if len(present) == 0:
         return np.array([])
-    return np.unique(np.quantile(present, np.arange(1, bins) / bins))
+    edges, times = np.unique(np.quantile(present, np.arange(1, bins) / bins), return_counts=True)
+    return np.unique(np.concatenate([edges, np.nextafter(edges[times > 1], math.inf)]))
 
 
 def proportions(values, edges):
@@ -46,11 +50,13 @@ def status(value):
 
 def report(reference, served):
     """{feature: {"psi", "status", "n"}} for every feature in reference, from served, a dict of
-    lists of values; with no values, psi is None (JSON's null: JSON has no nan) and status "no data".
-    Complete."""
+    lists of values. With no values, psi is None (JSON's null: JSON has no nan) and status "no data";
+    with fewer than ENOUGH, status is "too few", whatever the PSI: 20 values from the training
+    distribution itself leave bins empty by chance, and score over 1. Complete."""
     out = {}
     for name, ref in reference.items():
         values = served.get(name, [])
         value = psi(ref["expected"], proportions(values, np.array(ref["edges"]))) if values else None
-        out[name] = {"psi": value, "status": status(value) if values else "no data", "n": len(values)}
+        verdict = "no data" if not values else "too few" if len(values) < ENOUGH else status(value)
+        out[name] = {"psi": value, "status": verdict, "n": len(values)}
     return out

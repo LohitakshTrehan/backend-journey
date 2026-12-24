@@ -21,6 +21,7 @@ WATCHED = ["user_count", "user_mean_rating", "days_since_last", "user_age"]
 class Artifacts:
     """What the pipeline saved, loaded once when the service starts. Complete."""
 
+    name: str  # the set's folder, which switch_to takes
     P: np.ndarray
     Q: np.ndarray
     b: np.ndarray
@@ -35,12 +36,16 @@ class Artifacts:
 
 
 def load_artifacts(path):
-    """Loads the set of artifacts path/current names (pipeline.save wrote it). Complete. The ranker
+    """Loads the set of artifacts path/current names (pipeline.save wrote it); a ValueError for one
+    trained on other features than FEATURES, whose columns would mean something else. Complete. The ranker
     is a pickle: load only files your own pipeline wrote, since unpickling a file from elsewhere can
     run any code in it (as Chapter 52's weights_only guards against); Hard problem 1 exports the
     user tower and the ranker to ONNX instead."""
     path = pathlib.Path(path)
     path = path / (path / "current").read_text().strip()
+    meta = json.loads((path / "meta.json").read_text())
+    if meta["features"] != FEATURES:
+        raise ValueError(f"{path.name} was trained on the features {meta['features']}, and this code builds {FEATURES}")
     mf = np.load(path / "mf.npz")
     saved = torch.load(path / "towers.pt", weights_only=True)
     feats = np.load(path / "features.npz")
@@ -53,9 +58,8 @@ def load_artifacts(path):
         item_vectors = towers.item_vectors(ids, torch.from_numpy(feats["ifeat"]))
     with open(path / "ranker.pkl", "rb") as f:
         ranker = pickle.load(f)
-    return Artifacts(mf["P"], mf["Q"], mf["b"], set(mf["users"].tolist()), towers, known_items, feats["ufeat"],
-                     item_vectors, ranker, json.loads((path / "reference.json").read_text()),
-                     json.loads((path / "meta.json").read_text()))
+    return Artifacts(path.name, mf["P"], mf["Q"], mf["b"], set(mf["users"].tolist()), towers, known_items, feats["ufeat"],
+                     item_vectors, ranker, json.loads((path / "reference.json").read_text()), meta)
 
 
 def recommend_for(conn, art, user_id, k, now):
@@ -71,6 +75,7 @@ def recommend_for(conn, art, user_id, k, now):
     art.meta["candidates"], build_rows (mf_score nan for a user without factors), the ranker's
     predict_proba, and rerank. Finally log_request with now, the user, the WATCHED features from
     the first row, and the chosen movies. Each "item" is a Python int and each "score" the ranker's
-    probability, a Python float.
+    probability, a Python float. A user with no candidate left, who has rated every movie, gets [],
+    and nothing is logged.
     """
     raise NotImplementedError("recommend_for: not written yet (Step 7)")
