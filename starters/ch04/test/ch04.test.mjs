@@ -127,6 +127,9 @@ test('DELETE removes the note and its tag links, but keeps the tag itself', asyn
   const tags = await pool.query('SELECT name FROM tags');
   assert.equal(links.rows[0].n, 0);
   assert.deepEqual(tags.rows.map((r) => r.name), ['keep']);
+  const slowPool = { connect: () => pool.connect(), query: async (...args) => { await new Promise((r) => setTimeout(r, 50)); return pool.query(...args); } };
+  assert.equal(await createPgStore(slowPool).remove(other.id), true);
+  assert.equal((await pool.query('SELECT 1 FROM notes')).rowCount, 0, 'await the DELETE before you answer');
 });
 
 test('an id that is not a UUID answers 404, not 500', async () => {
