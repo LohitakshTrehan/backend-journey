@@ -1,3 +1,4 @@
+import dns from 'node:dns/promises';
 import { checkUrl } from './security.mjs';
 import { PermanentError } from './queue.mjs';
 
@@ -6,10 +7,13 @@ import { PermanentError } from './queue.mjs';
 // Failures that a retry can't fix are PermanentErrors; anything else will be retried.
 export async function fetchTitle(input) {
   let url;
+  let lookupFailed = false;
+  const lookup = (host) => dns.lookup(host, { all: true }).catch((err) => { lookupFailed = true; throw err; });
   try {
-    ({ url } = await checkUrl(input));
+    ({ url } = await checkUrl(input, { lookup }));
   } catch (err) {
-    throw new PermanentError(err.message);
+    // The name resolved when the job was queued, so a lookup that fails now is probably DNS trouble: retry it.
+    throw lookupFailed ? new Error("Looking up the page's address failed") : new PermanentError(err.message);
   }
   const page = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(5000) });
   if (!page.ok) {
@@ -31,10 +35,12 @@ export async function fetchTitle(input) {
 export function createJobHandlers({ store, fetchPage = fetchTitle }) {
   return {
     // TODO: import({ id, payload, ownerId }) saves the page at payload.url as a note:
+    //   - If store.get finds a note with the job's own id already, an earlier run made it, and its worker
+    //     died before the ack. Return { noteId: id } without fetching: the page may be gone by now.
     //   - Get { url, title } from fetchPage(payload.url).
     //   - Create the note with id: the job's own id, title, body: the URL as a string, tags: ['imported'],
-    //     and ownerId. Reusing the job's id is what makes this safe to run twice: a second run
-    //     gets an error with code 'already_exists', which means the work is already done.
+    //     and ownerId. Reusing the job's id is what makes this safe to run twice: when two workers run
+    //     it at once, one gets an error with code 'already_exists', which means the work is already done.
     //   - Return { noteId: id }.
     async import(job) {
       throw new Error('not implemented');
