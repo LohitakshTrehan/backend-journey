@@ -293,7 +293,7 @@ Finally, in the `startServer(...)` call:
 - pass `log: (message) => logger.info(message)` to `startServer` itself
 - make `onShutdown` end with `await otel.shutdown();`, which sends the spans and metrics still buffered
 
-Anywhere else that `server.mjs` calls `console.log`, use `logger.info` instead. The pool's `error` listener, which used `console.error`, becomes `logger.error('idle database client failed', { error: err })`. Do the same in `worker.mjs`, with `serviceName: 'notes-worker'`, and give its queue `log: (message) => logger.warn(message)`, because the worker's queue logs only dead jobs and errors. Wrap its job handlers so each job becomes a span named `job.import`:
+Anywhere else that `server.mjs` calls `console.log`, use `logger.info` instead. The pool's `error` listener, which used `console.error`, becomes `logger.error('idle database client failed', { error: err })`; the line below it, for a client in use, stays as it is. Do the same in `worker.mjs`, with `serviceName: 'notes-worker'`, and give its queue `log: (message) => logger.warn(message)`, because the worker's queue logs only dead jobs and errors. Wrap its job handlers so each job becomes a span named `job.import`:
 
 ```js
 const handlers = traceCalls(createJobHandlers({ store: traceCalls(createPgStore(pool), { tracer: otel.tracer, prefix: 'postgres' }) }), { tracer: otel.tracer, prefix: 'job' });

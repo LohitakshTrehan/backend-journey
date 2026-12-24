@@ -9,6 +9,7 @@ const pool = new pg.Pool({ connectionString: config.databaseUrl });
 // An idle client can lose its connection, for example when Neon scales to zero. Without a
 // listener, that error crashes the process; with one, the pool just opens a new connection.
 pool.on('error', (err) => console.error('idle database client failed:', err.message));
+pool.on('connect', (client) => client.on('error', () => {})); // a client in use: its query fails, not the process
 
 startServer({
   app: createApp({ store: createPgStore(pool) }),

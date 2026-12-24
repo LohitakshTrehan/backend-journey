@@ -10,6 +10,7 @@ const config = loadConfig();
 if (!config.redisUrl) throw new Error('The worker needs REDIS_URL');
 const pool = new pg.Pool({ connectionString: config.databaseUrl });
 pool.on('error', (err) => console.error('idle database client failed:', err.message)); // or it crashes the process
+pool.on('connect', (client) => client.on('error', () => {})); // a client in use: its query fails, not the process
 // The worker's own Redis connection: XREADGROUP with BLOCK holds a connection while it waits.
 const redis = createClient({ url: config.redisUrl, disableOfflineQueue: true }); // fail fast while Redis is down
 redis.on('error', (err) => console.log(`redis: ${err.message}`));

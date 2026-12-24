@@ -73,7 +73,7 @@ Four places to keep the vectors:
 - Pros: keyword and vector search in one engine.
 - Cons: a whole search cluster to run, for a feature Postgres may cover.
 
-The lab's vectors service mirrors Chapter 35's search service: its own database, on pgvector in Docker on port 5442, fed by the notes app's events. Each row keeps the version of the newest event it reflects, and a delete leaves a tombstone, so an event delivered late can never bring a deleted note back. Embedding costs model time, so `applyEvent` reads the row's version first, and skips a stale event before calling the model. If the model is down when an event arrives, the event stays pending on Chapter 26's Redis bus until the service subscribes again, so restart it after an outage. It also refuses to start on an index that holds another model's vectors: they aren't comparable.
+The lab's vectors service mirrors Chapter 35's search service: its own database, on pgvector in Docker on port 5442, fed by the notes app's events. Each row keeps the version of the newest event it reflects, and a delete leaves a tombstone, so an event delivered late can never bring a deleted note back. Embedding costs model time, so `applyEvent` reads the row's version first, and skips a stale event before calling the model. If the model is down when an event arrives, the event stays pending on Chapter 26's Redis bus, which tries it again every 10 seconds, so the note is indexed soon after the model is back. It also refuses to start on an index that holds another model's vectors: they aren't comparable.
 
 ## Exact search, and why it's slow
 

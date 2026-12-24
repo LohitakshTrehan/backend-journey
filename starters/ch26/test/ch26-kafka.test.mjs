@@ -44,10 +44,10 @@ after(async () => {
   await admin.disconnect();
 });
 
-async function newBus() {
+async function newBus(options) {
   const topic = `ch26-${run}-${topics.length}`;
   topics.push(topic);
-  const bus = createKafkaBus({ brokers: BROKERS, topic, log: () => {} });
+  const bus = createKafkaBus({ brokers: BROKERS, topic, log: () => {}, ...options });
   open.push(() => bus.close());
   await bus.setup();
   return bus;
@@ -107,6 +107,26 @@ test('a handler that fails commits nothing, and its event comes back after a res
     await bus.close();
   }
   assert.deepEqual(got, ['1', '2', '3'], 'after a restart, 2 and 3 come back, in order, and 1 does not');
+
+  // Without a restart, the consumer goes back to the event that failed after retryMs, and again if it fails again.
+  const patient = await newBus({ retryMs: 1500 });
+  await patient.publish([ev(1, 'x'), ev(2, 'x'), ev(3, 'x')]);
+  const [tried, done] = [[], []];
+  sub = await subscribe(patient, {
+    group: `${group}-patient`,
+    handler: async (e) => {
+      tried.push(e.id);
+      if (e.id === '2' && tried.length < 4) throw new Error('database is down');
+      done.push(e.id);
+    },
+  });
+  try {
+    await until(() => done.length >= 3, 'event 2 tried again after retryMs, with no restart: does stuck hold its offset, stuck.set(partition, message.offset)?');
+  } finally {
+    await sub.stop();
+    await patient.close();
+  }
+  assert.deepEqual(tried, ['1', '2', '2', '2', '3'], 'event 2 until it works, then 3 behind it');
 });
 
 test('end to end on Kafka: outbox, relay, topic, history service', { skip, timeout: 90_000 }, async () => {

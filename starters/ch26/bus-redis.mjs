@@ -1,8 +1,9 @@
 // An event bus on one Redis stream (Chapter 26). It's complete: read it next to Chapter 9's queue.
 // Events stay in the stream after they're read, so several consumer groups (services) can each read
 // all of them; within a group, each event goes to one consumer, which acknowledges it once handled.
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export function createRedisBus({ redis, stream = 'notes.events', maxLen = 100_000, log = console.log }) {
+export function createRedisBus({ redis, stream = 'notes.events', maxLen = 100_000, retryMs = 10_000, log = console.log }) {
   // Appends events in order, in one MULTI, so a batch lands whole. MAXLEN ~ trims the oldest
   // events once the stream passes maxLen: a consumer that falls that far behind loses events.
   async function publish(events) {
@@ -15,22 +16,38 @@ export function createRedisBus({ redis, stream = 'notes.events', maxLen = 100_00
   }
 
   // Calls handler(event) for each event, in order, and acknowledges it only after the handler
-  // resolves: at-least-once delivery. A handler that throws leaves its event pending, and the
-  // next subscribe for the same group and consumer reads its pending events again first.
-  // Returns { stop }. Reading blocks, so it uses a connection of its own.
+  // resolves: at-least-once delivery. A handler that throws leaves its event pending. This consumer
+  // reads its pending events again retryMs later, and so does the next subscribe for the same group
+  // and consumer, first of all. Returns { stop }. Reading blocks, so it uses a connection of its own.
   async function subscribe({ group, consumer = `${group}-1`, handler, blockMs = 200 }) {
     const reader = redis.duplicate();
+    reader.on('error', (err) => log(`redis: ${err.message}`)); // a duplicate has no listener of its own
     await reader.connect();
-    try {
-      await reader.xGroupCreate(stream, group, '0', { MKSTREAM: true });
-    } catch (err) {
-      if (!err.message.includes('BUSYGROUP')) throw err;
-    }
+    const createGroup = async () => {
+      try {
+        await reader.xGroupCreate(stream, group, '0', { MKSTREAM: true });
+      } catch (err) {
+        if (!err.message.includes('BUSYGROUP')) throw err;
+      }
+    };
+    await createGroup();
     let running = true;
     let from = '0'; // first our own pending events, then new ones ('>')
+    let retryAt = Infinity; // when to read our pending events again, once one has failed
     const loop = (async () => {
       while (running) {
-        const reply = await reader.xReadGroup(group, consumer, { key: stream, id: from }, { COUNT: 100, BLOCK: from === '>' ? blockMs : undefined });
+        if (from === '>' && Date.now() >= retryAt) from = '0';
+        if (from === '0') retryAt = Infinity;
+        let reply;
+        try {
+          reply = await reader.xReadGroup(group, consumer, { key: stream, id: from }, { COUNT: 100, BLOCK: from === '>' ? blockMs : undefined });
+        } catch (err) {
+          log(`reading ${stream} failed: ${err.message}`);
+          if (err.message.includes('NOGROUP')) await createGroup().catch(() => {}); // Redis restarted without persistence, and lost the group
+          else await sleep(1000); // Redis is down, perhaps: wait, then try again
+          from = '0'; // an event handled as the connection went was never acknowledged
+          continue;
+        }
         const messages = reply?.[0]?.messages ?? [];
         if (from !== '>' && messages.length === 0) { from = '>'; continue; }
         for (const { id, message } of messages) {
@@ -40,10 +57,11 @@ export function createRedisBus({ redis, stream = 'notes.events', maxLen = 100_00
             await reader.xAck(stream, group, id);
           } catch (err) {
             log(`event ${id} failed, left pending: ${err.message}`);
+            retryAt = Math.min(retryAt, Date.now() + retryMs);
           }
         }
         // Page on through the pending list, 100 at a time, then read new events. An event that fails
-        // again stays pending, for the next subscribe, rather than being retried in a tight loop.
+        // again waits another retryMs, rather than being retried in a tight loop.
         if (from !== '>') from = messages.length > 0 ? messages.at(-1).id : '>';
       }
     })();

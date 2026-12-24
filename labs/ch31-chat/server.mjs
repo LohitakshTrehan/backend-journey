@@ -225,6 +225,9 @@ export async function startServer({
 // node server.mjs: one chat server. Run two, on two ports, to chat across them.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL ?? 'postgres://localhost/chat' });
+  // Without these, one connection Postgres ends crashes the server: an idle one, then one a query is using.
+  pool.on('error', (err) => console.error(`idle database client failed: ${err.message}`));
+  pool.on('connect', (dbClient) => dbClient.on('error', () => {}));
   await migrate(pool);
   const server = await startServer({
     port: Number(process.env.PORT ?? 8031),

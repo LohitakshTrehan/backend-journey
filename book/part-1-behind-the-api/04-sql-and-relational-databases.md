@@ -363,7 +363,7 @@ test('the database enforces its own rules, whatever the app checks', async () =>
 
 ### Step 4: run the real server on Postgres
 
-The `server.mjs` you copied in already uses Postgres instead of the memory store. Chapter 5 moves the database URL into proper config:
+The `server.mjs` you copied in already uses Postgres instead of the memory store. Chapter 5 moves the database URL into proper config. The two `pool.on` lines keep the app running when Postgres ends a connection, as it does each time it restarts: the request that was using it fails, and the pool opens a new one:
 
 ```js
 import pg from 'pg';
@@ -371,6 +371,9 @@ import { createApp } from './app.mjs';
 import { createPgStore } from './store-pg.mjs';
 
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL ?? 'postgres://localhost/notes_dev' });
+// Postgres can end a connection at any time, for example when it restarts. Without these, that crashes the app.
+pool.on('error', (err) => console.error('idle database client failed:', err.message));
+pool.on('connect', (client) => client.on('error', () => {})); // a client in use: its query fails, not the process
 const port = Number(process.env.PORT ?? 3000);
 createApp({ store: createPgStore(pool) }).listen(port, () => console.log(`notes API on http://localhost:${port}`));
 ```

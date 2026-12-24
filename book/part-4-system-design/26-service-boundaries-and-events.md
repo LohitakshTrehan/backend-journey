@@ -97,7 +97,7 @@ Each has a price. At most once never duplicates an event and needs no retry logi
 
 Exactly-once delivery over a network isn't possible in general, but an exactly-once effect is: make applying an event idempotent (Ref: DDIA: chapter 11 page 478). The event's id is the key, as Chapter 10's idempotency keys were for requests. The history service inserts each event's version with `ON CONFLICT DO NOTHING`, in the same transaction as the rest of its change, so a second copy inserts nothing and changes nothing. The same pattern suppresses duplicate requests anywhere: give each operation a unique id, and let a unique constraint refuse a second copy (Ref: DDIA: chapter 12 page 517-519).
 
-Events can also arrive out of order. When a consumer fails on one event and the broker redelivers it later, the events after it have already been handled (Ref: DDIA: chapter 11 page 445-446). The Redis bus in this lab does exactly that: event 2 fails, event 3 succeeds, and event 2 comes back after it, when the consumer next subscribes: the bus retries its pending events then, not on a timer (Redis's `XAUTOCLAIM` could). So the history service keeps every version, ordered by event id, but changes a note's current tags only when the event is newer than the last one it applied. That comparison works because, for one note, outbox ids follow commit order: every write locks the note's row before it calls `recordEvent`, so a second write to the note waits for the first to commit before it takes an id. An older event that arrives late joins the history and changes nothing else. Parallel consumers reorder events too. Two copies of the history service in one Redis consumer group would each take the next entry as it came, so one note's events could be applied in either order; the same check keeps the current tags right. Kafka gives each partition to one consumer of the group, so one note's events stay in order.
+Events can also arrive out of order. When a consumer fails on one event and the broker redelivers it later, the events after it have already been handled (Ref: DDIA: chapter 11 page 445-446). The Redis bus in this lab does exactly that: event 2 fails, event 3 succeeds, and event 2 comes back after it: a consumer reads its own pending events again 10 seconds after a failure, and whenever it subscribes. So the history service keeps every version, ordered by event id, but changes a note's current tags only when the event is newer than the last one it applied. That comparison works because, for one note, outbox ids follow commit order: every write locks the note's row before it calls `recordEvent`, so a second write to the note waits for the first to commit before it takes an id. An older event that arrives late joins the history and changes nothing else. Parallel consumers reorder events too. Two copies of the history service in one Redis consumer group would each take the next entry as it came, so one note's events could be applied in either order; the same check keeps the current tags right. Kafka gives each partition to one consumer of the group, so one note's events stay in order.
 
 ## Redis Streams or Kafka
 
@@ -114,7 +114,7 @@ Both are logs: an append-only sequence of events that consumers read at their ow
 | Pros | Simple, fast, nothing new to run | Long retention and replay, high throughput, a large ecosystem (Kafka Connect, Debezium) |
 | Cons | Memory-bound; a consumer that falls too far behind loses trimmed events | Operating it is real work; a slow event blocks the rest of its partition (Ref: DDIA: chapter 11 page 449); one busy key, such as a note edited constantly, makes a hot partition (Chapter 20) |
 
-A Kafka consumer records an offset, the position in each partition it has handled up to, instead of acknowledging events one by one. That offset plays the role a log sequence number plays for a database replica, which is why a restarted consumer can resume where it left off (Ref: DDIA: chapter 11 page 449). It also means that when one event fails, the consumer can't skip it without losing its place: the lab's Kafka bus pauses that partition until a restart.
+A Kafka consumer records an offset, the position in each partition it has handled up to, instead of acknowledging events one by one. That offset plays the role a log sequence number plays for a database replica, which is why a restarted consumer can resume where it left off (Ref: DDIA: chapter 11 page 449). It also means that when one event fails, the consumer can't skip it without losing its place: the lab's Kafka bus pauses that partition, and goes back to the failed event every 10 seconds until it works.
 
 The Node client is a choice too. This lab uses KafkaJS, which is pure JavaScript with no dependencies and works with Kafka 4.1 in this book's tests. Its last release was in February 2023, though. Confluent's client, `@confluentinc/kafka-javascript`, is maintained and offers an API modeled on KafkaJS's, with some differences, but it's a native module, and its installer pulls in a version of `tar` that `npm audit` reports as vulnerable. For this lab, KafkaJS keeps the install simple; for a production service, Confluent's client is the safer long-term choice. Porting the bus is Hard problem 2.
 
@@ -191,7 +191,7 @@ The copy adds these files and replaces none:
 - `outbox.mjs`: `recordEvent`, which you write, and `toEvent`, which builds an event from an outbox row
 - `relay.mjs`: the polling relay, whose `runOnce` you write; `relay-cdc.mjs`: the CDC relay, whose message handler you write in week 2
 - `bus-redis.mjs`, complete, and `bus-kafka.mjs`, whose publishing and consuming you write in week 2; `buses.mjs` picks one from the environment
-- `pools.mjs`, complete: `servicePool`, which makes the database pool of the relay, the history service and the later chapters' services. Postgres ends a connection now and then, at a restart or a failover, and node-postgres reports it as an `error` event, which crashes a Node process that doesn't listen for it. This pool listens on every connection, idle or in use, logs the loss, and opens a new one.
+- `pools.mjs`, complete: `servicePool`, which makes the database pool of the relay, the history service and the later chapters' services. Postgres ends a connection now and then, at a restart or a failover, and node-postgres reports it as an `error` event, which crashes a Node process that doesn't listen for it. This pool listens on every connection, idle or in use, logs the loss, and opens a new one. The Redis bus treats its own connections the same way.
 - `history/`: the history service, with its own `schema.sql`, `store.mjs` (whose `applyEvent` you write), `app.mjs` (its routes) and `server.mjs`
 - `compare.mjs`, which measures both relays, and `compose.kafka.yaml`, one Kafka broker, both complete
 - `test/ch26.test.mjs`, 12 tests for week 1; `test/ch26-kafka.test.mjs` and `test/ch26-cdc.test.mjs`, 3 and 5 tests for week 2, which run only when you ask for them
@@ -344,7 +344,8 @@ Write `publish` and the consuming loop in `bus-kafka.mjs`. Each event's key is i
         // TODO: parse message.value (a Buffer) as JSON, and await handler(event). Then commit the
         // offset of the next message to read: consumer.commitOffsets([{ topic, partition, offset }]),
         // where offset is message.offset + 1, as a string (offsets are strings: use BigInt).
-        // If the handler throws: commit nothing, add the partition to `stuck`, call pause(), and log.
+        // If the handler throws: commit nothing, note where to come back to, with
+        // stuck.set(partition, message.offset), call pause(), and log.
         throw new Error('TODO: eachMessage');
       },
 ```
@@ -386,7 +387,7 @@ Write the message handler in `relay-cdc.mjs`. Everything around it, creating the
 CDC_TESTS=1 node --test test/ch26-cdc.test.mjs
 ```
 
-Then switch over: start `node relay.mjs --cdc` with the same environment, which creates the slot, and stop the polling relay once both have caught up. Events both send in between are duplicates, which the history service ignores; stopping the poller first would lose any write made before the slot existed. If a publish fails, `node relay.mjs --cdc` exits with status 1, so a supervisor (Chapter 13) can start it again. Watch the slot while you write notes:
+Then switch over: start `node relay.mjs --cdc` with the same environment, which creates the slot, and stop the polling relay once both have caught up. Events both send in between are duplicates, which the history service ignores; stopping the poller first would lose any write made before the slot existed. If a publish fails, or Postgres ends the connection it reads from, `node relay.mjs --cdc` exits with status 1, so a supervisor (Chapter 13) can start it again; the slot keeps its place. Watch the slot while you write notes:
 
 ```sql
 SELECT slot_name, active, pg_wal_lsn_diff(pg_current_wal_lsn(), confirmed_flush_lsn) AS bytes_behind FROM pg_replication_slots;
