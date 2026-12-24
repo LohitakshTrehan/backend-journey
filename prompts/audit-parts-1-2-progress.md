@@ -15,6 +15,7 @@ The session running `prompts/audit-parts-1-2.md` ticks each item as it finishes,
 - [ ] Chapter 6: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 7: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 10: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
+- [ ] Group A clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
 - [ ] Group A rerun: every count as AGENTS.md lists (later chapters' starting states too), every Break it reproduced
 
 ## Group B: Chapters 8, 9, 11 and 13
@@ -24,6 +25,7 @@ The session running `prompts/audit-parts-1-2.md` ticks each item as it finishes,
 - [ ] Chapter 9: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 11: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 13: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
+- [ ] Group B clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
 - [ ] Group B rerun: every count as AGENTS.md lists, every Break it reproduced
 
 ## Group C: Chapters 1, 2, 3, 5, 12 and 14, Start here, the part pages, the reading
@@ -37,12 +39,12 @@ The session running `prompts/audit-parts-1-2.md` ticks each item as it finishes,
 - [ ] Chapter 14: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Start here (Lab setup for an M1 Mac, timeline, contents) and the part pages: fixed, exported, committed
 - [ ] Reading review of Start here and Chapters 1 to 5: fixes in, exported, committed
-- [ ] (If the budget allows) reading review of Chapters 6 to 14
 - [ ] DDIA page ranges of Chapters 1 to 14 rechecked by the range rule
+- [ ] Group C clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
 - [ ] Group C rerun: every count as AGENTS.md lists, every Break it reproduced
 
 ## Wrap-up
 
 - [ ] ERRATA section "Parts I and II, audited on <date>", naming the chapters done and not done
 - [ ] AGENTS.md contract notes, counts and Progress updated
-- [ ] Report to the owner, with any decisions to ask
+- [ ] Report to the owner, with the clarity counts per chapter and any decisions to ask

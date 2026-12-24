@@ -15,6 +15,7 @@ The session running `prompts/audit-part-3.md` ticks each item as it finishes, so
 - [ ] Chapter 21: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 22: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 23: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
+- [ ] Group A clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
 - [ ] Group A rerun: every count as AGENTS.md lists, every Break it reproduced
 
 ## Group B: Chapters 16, 19, 17 and 18
@@ -25,6 +26,7 @@ The session running `prompts/audit-part-3.md` ticks each item as it finishes, so
 - [ ] Chapter 19: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 17: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 18: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
+- [ ] Group B clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
 - [ ] Group B rerun: every count as AGENTS.md lists, every Break it reproduced
 
 ## Group C: Chapters 15 and 24
@@ -33,15 +35,15 @@ The session running `prompts/audit-part-3.md` ticks each item as it finishes, so
 - [ ] Reviewer started: 15 with 24
 - [ ] Chapter 15: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 24: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
+- [ ] Group C clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
 - [ ] Group C rerun: every count as AGENTS.md lists, every Break it reproduced
 
 ## Across the part
 
 - [ ] DDIA page ranges of Chapters 15 to 24 rechecked against the PDF by the range rule, changes in doc and `book/`
-- [ ] (If the budget allows) reading review of the changed chapters
 
 ## Wrap-up
 
 - [ ] ERRATA section "Part III, audited again on <date>", naming the chapters done and not done
 - [ ] AGENTS.md labs' descriptions, counts and Progress updated
-- [ ] Report to the owner, with any decisions to ask
+- [ ] Report to the owner, with the clarity counts per chapter and any decisions to ask

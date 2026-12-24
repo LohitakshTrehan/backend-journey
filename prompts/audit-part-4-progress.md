@@ -15,6 +15,7 @@ The session running `prompts/audit-part-4.md` ticks each item as it finishes, so
 - [ ] Chapter 32: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 33: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 34: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
+- [ ] Group A clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
 - [ ] Group A rerun: every count as AGENTS.md lists, every Break it reproduced
 
 ## Group B: Chapters 27, 28, 29, 35 and 36
@@ -26,6 +27,7 @@ The session running `prompts/audit-part-4.md` ticks each item as it finishes, so
 - [ ] Chapter 29: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 35: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 36: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
+- [ ] Group B clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
 - [ ] Group B rerun: every count as AGENTS.md lists, every Break it reproduced
 
 ## Group C: Chapters 30, 37, 38, 25 and 39
@@ -37,10 +39,11 @@ The session running `prompts/audit-part-4.md` ticks each item as it finishes, so
 - [ ] Chapter 38: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 25: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 39: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
+- [ ] Group C clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
 - [ ] Group C rerun: every count as AGENTS.md lists, every Break it reproduced
 
 ## Wrap-up
 
 - [ ] ERRATA section "Part IV, audited again on <date>", naming the chapters done and not done
 - [ ] AGENTS.md labs' descriptions, contract notes, counts and Progress updated
-- [ ] Report to the owner, with any decisions to ask
+- [ ] Report to the owner, with the clarity counts per chapter and any decisions to ask

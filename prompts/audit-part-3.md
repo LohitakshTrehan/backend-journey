@@ -113,7 +113,44 @@ Work group by group, and finish a group completely (fixed, rerun, exported, comm
      - `cmd/sawtooth`'s quoted output;
      - every claim about GFS, MapReduce, Bigtable, Chubby, Spanner and Dynamo against the papers themselves.
 
-A reading review of Part III was done twice, on 2026-12-17. Skip it unless all three groups are done and the budget allows. Then give one reviewer the changed chapters, asking especially for options named but not explained, and for anything left to DDIA without the book's own explanation.
+## Clarity: no undefined words, nothing explained too thinly
+
+The owner asked for this on 2026-12-24: "check if there are no obscure words without definitions or links to more details, also see if it explained less and if it did to explain more so reader can understand it properly". It is part of this audit for every chapter in scope, not an extra left for spare budget.
+
+**Who reads.** Start clarity reviewers with each group's technical reviewers, one per two or three chapters. Each reads as the owner will: a frontend engineer with 8 years of experience, new to backend, reading the book in order. Clarity reviewers report and never edit. For each finding they give:
+
+- the heading and opening words;
+- the word or passage;
+- what a reader wouldn't understand;
+- a proposed fix: a definition, a link with its URL, or the added explanation.
+
+**What they look for.**
+
+1. **Obscure words.** Every term of art, acronym, tool name or piece of jargon must either be defined in plain words where the book first uses it, or link to a page that explains it.
+   - Examples: fsync, quorum, idempotent, p99, write-ahead log, backpressure, logit, embedding, MVCC.
+   - A term defined in an earlier chapter counts as defined. If that was long ago (another part) or it's easy to forget, add a short reminder or a pointer ("the write-ahead log from Chapter 16").
+   - Spell out acronyms at first use.
+   - Explain code names used in prose (a function, a flag, a header).
+   - Words a frontend engineer already knows (HTTP methods and status codes, JSON, promises, the DOM) need nothing.
+2. **Too thin.** Look for any place where the text:
+   - states a result without the why;
+   - skips a step of reasoning;
+   - gives one sentence to an idea that needs a paragraph and an example;
+   - names an option without explaining it;
+   - leans on DDIA or another source instead of explaining it itself.
+
+   Explain more: add the missing step, a concrete example with numbers, a comparison with something from frontend work where it truly fits, or a small table.
+
+**How to fix.**
+
+- **Check every definition and explanation** against primary sources (RFCs, official docs, the papers) before it goes in.
+- **Check every new link:** it must load with its page's real title. Remember AGENTS.md's note on AlgoMaster pages that answer 200 with "404 - Page Not Found". Prefer the book's own sources: AlgoMaster, the official docs, MDN, RFCs.
+- **Define a word where it first appears:** in the same sentence, or the next one. The book has no glossary, and adding one would be a structure change to ask the owner about first. A term several chapters use is defined once, at its first use, and later chapters point back to it.
+- **Add what's missing; don't restate what's there.** Keep the book's style: plain words, one idea per sentence, sentences around 30 words and never over 50.
+- **No spoilers:** nothing that gives away a lab's solution, a Check answer outside its toggle, or a Hard problem's answer.
+- **The structure stays.** Don't move sections or rename headings.
+- **Hours:** if the added text makes a chapter longer than its week's estimate allows, show the owner the exact timeline edits and wait.
+- **Doc first, then `book/`,** checked as for any other fix. Each chapter's ERRATA row also says how many terms were defined or linked and how many passages were expanded, with the worst examples.
 
 ## The budget
 
@@ -201,6 +238,7 @@ Report to the owner in plain words:
 - which groups were done;
 - the worst findings and how each was fixed;
 - what the tests now catch that they didn't;
+- how many terms were defined or linked and how many passages were expanded in each chapter, with examples;
 - which DDIA ranges changed;
 - what was left and why;
 - the budget used.

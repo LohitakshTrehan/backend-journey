@@ -13,6 +13,7 @@ The session running `prompts/audit-parts-5-6-rest.md` ticks each item as it fini
 - [ ] Chapter 42: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 44: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 45: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
+- [ ] Group A clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
 - [ ] Group A rerun: every count as AGENTS.md lists, every Break it reproduced
 
 ## Group B: Chapters 52 and 53
@@ -21,6 +22,7 @@ The session running `prompts/audit-parts-5-6-rest.md` ticks each item as it fini
 - [ ] Reviewers started: 52 and 53 apart
 - [ ] Chapter 52: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 53: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed (retrained and requoted only if a fix changed its training or numbers)
+- [ ] Group B clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
 - [ ] Group B rerun: every count as AGENTS.md lists, every Break it reproduced
 
 ## Group C: Chapters 48 to 51, then 40
@@ -32,10 +34,11 @@ The session running `prompts/audit-parts-5-6-rest.md` ticks each item as it fini
 - [ ] Chapter 50: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 51: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 40: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
+- [ ] Group C clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
 - [ ] Group C rerun: every count as AGENTS.md lists, every Break it reproduced
 
 ## Wrap-up
 
 - [ ] ERRATA's shared section "Parts V and VI, audited again on <date>", naming the chapters done and not done
 - [ ] AGENTS.md labs' descriptions, counts and Progress updated
-- [ ] Report to the owner, with any decisions to ask
+- [ ] Report to the owner, with the clarity counts per chapter and any decisions to ask
