@@ -28,7 +28,7 @@ Wrong implementations run with `tools/mutate_node.py`, added for this audit.
 - [x] Chapter 11: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [x] Chapter 13: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [x] Group B clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
-- [ ] Group B rerun: every count as AGENTS.md lists, every Break it reproduced
+- [x] Group B rerun: every count as AGENTS.md lists, every Break it reproduced. Done 2026-12-24: the starting states of Chapters 8 to 13, 26 to 28, 32, 35, 36, 38 and 41 to 47 as listed; the app passes 301 with `npm test`, serially, and 308 at concurrency 7 with the CDC, Redis bus and promtool opt-ins; Chapter 13's 4 Docker tests pass. The Kafka, vector and media opt-ins weren't rerun, since nothing they use changed: run them once more at the end of Group C
 
 ### Noted for Group B (2026-12-24, before it starts)
 
