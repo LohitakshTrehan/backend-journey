@@ -13,11 +13,11 @@ Wrong implementations run with `tools/mutate_node.py`, added for this audit.
 ## Group A: Chapters 4, 6, 7 and 10
 
 - [x] Reviewers started: 4, 6, 7 and 10, each alone; clarity reviewers for 4 with 6 and 7 with 10
-- [ ] Chapter 4: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
-- [ ] Chapter 6: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
-- [ ] Chapter 7: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
-- [ ] Chapter 10: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
-- [ ] Group A clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
+- [x] Chapter 4: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
+- [x] Chapter 6: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
+- [x] Chapter 7: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
+- [x] Chapter 10: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
+- [x] Group A clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
 - [ ] Group A rerun: every count as AGENTS.md lists (later chapters' starting states too), every Break it reproduced
 
 ## Group B: Chapters 8, 9, 11 and 13
@@ -44,6 +44,12 @@ Wrong implementations run with `tools/mutate_node.py`, added for this audit.
 - [ ] DDIA page ranges of Chapters 1 to 14 rechecked by the range rule. Checked 2026-12-24: three sections end a page early, because the next one starts at the top of a page. To fix with their chapters: "The Slippery Concept of a Transaction" is 222-232 (Chapter 4), "Keeping Systems in Sync" 452-453 (Chapter 8, twice), "Thrift and Protocol Buffers" 117-121 (Chapter 10)
 - [ ] Group C clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
 - [ ] Group C rerun: every count as AGENTS.md lists, every Break it reproduced
+
+### Noted for Group C by Group A's reviewers (not yet reproduced)
+
+- Chapter 5, Step 5: the two `read -rs NAME   # paste ...` lines print `zsh: not an identifier: #` in zsh, unless `INTERACTIVE_COMMENTS` is set. Move the comments out of the commands.
+- Chapter 5, Step 5: its definition of an advisory lock becomes a pointer to Chapter 4, once Chapter 4 defines it.
+- Chapter 3, Check 2: "with backoff" is the word's first use in the book, undefined.
 
 ## Wrap-up
 
