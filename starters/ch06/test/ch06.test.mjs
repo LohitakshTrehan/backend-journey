@@ -191,6 +191,8 @@ test('notes need a session', async () => {
   for (const [method, body] of [['GET'], ['PATCH', { title: 'x' }], ['DELETE']]) {
     assert.equal((await b.send(method, '/notes/00000000-0000-4000-8000-000000000009', body)).status, 401, method);
   }
+  const ada = await signedUp('ada@example.com');
+  assert.equal((await b.send('GET', `/auth/me?${ada.cookie()}`)).status, 401, 'only the cookie counts: a token in a URL ends up in logs and histories');
   assert.ok(!lines.some((line) => /TypeError/.test(line)), 'after the 401, stop: no handler may run');
   assert.throws(() => createApp({ store: createMemoryStore() }), 'createApp must throw without auth');
 });

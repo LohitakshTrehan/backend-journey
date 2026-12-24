@@ -70,8 +70,7 @@ test('the sign-in URL asks for a code, with state, nonce and a PKCE challenge', 
   assert.equal(params.get('response_type'), 'code');
   assert.equal(params.get('client_id'), CLIENT.clientId);
   assert.equal(params.get('redirect_uri'), CLIENT.redirectUri);
-  assert.match(params.get('scope'), /\bopenid\b/);
-  assert.match(params.get('scope'), /\bemail\b/);
+  assert.deepEqual(params.get('scope').split(' ').sort(), ['email', 'openid'], 'ask only for what the app needs');
   assert.equal(params.get('state'), request.state);
   assert.equal(params.get('nonce'), request.nonce);
   assert.equal(params.get('code_challenge_method'), 'S256');
@@ -90,7 +89,7 @@ test('the sign-in URL asks for a code, with state, nonce and a PKCE challenge', 
   assert.throws(() => loadConfig({ ...env, PUBLIC_URL: 'https://notes.example.com/' }), /PUBLIC_URL/);
 });
 
-test('a valid callback returns who signed in', async () => {
+test('a valid callback returns who signed in', { timeout: 30_000 }, async (t) => {
   const identity = await start().finish();
   assert.deepEqual(identity, { sub: 'google-user-42', email: 'ada@example.com', emailVerified: true, hostedDomain: null });
   assert.equal((await start({ hd: 'company.example' }).finish()).hostedDomain, 'company.example', 'the hd claim names the Workspace domain Google hosts');
@@ -98,24 +97,42 @@ test('a valid callback returns who signed in', async () => {
     assert.equal((await start({ email_verified }).finish()).emailVerified, false, `email_verified: ${email_verified} is not verified`);
   }
   assert.equal((await start({ iss: 'accounts.example.test', aud: [CLIENT.clientId] }).finish()).sub, 'google-user-42', 'iss may be any of issuers, and aud may be a list');
+  // A provider that takes the connection and never answers must not hold the sign-in forever.
+  const silent = http.createServer(() => {}).listen(0);
+  t.after(() => { silent.close(); silent.closeAllConnections(); });
+  await once(silent, 'listening');
+  const { timeout } = AbortSignal;
+  t.mock.method(AbortSignal, 'timeout', (ms) => timeout.call(AbortSignal, Math.min(ms, 100))); // don't wait for the real one
+  for (const hangs of ['tokenEndpoint', 'jwksUri']) {
+    const { request, saved } = start();
+    const answer = handleCallback({ query: { code: 'good-code', state: request.state }, saved, ...CLIENT, ...endpoints, [hangs]: `http://localhost:${silent.address().port}/` });
+    const late = new Promise((r) => setTimeout(r, 11_000, 'still waiting').unref());
+    assert.equal(await Promise.race([answer.then(() => 'signed in', () => 'gave up'), late]), 'gave up', `give the fetch of ${hangs} a timeout`);
+  }
 });
 
 test('a callback with the wrong state is refused before calling the provider', async (t) => {
   const before = exchanges;
   await rejects(start().finish({ state: 'attacker-state' }), /state/);
   await rejects(start().finish({ state: undefined }), /state/);
+  const loose = start();
+  await rejects(loose.finish({ state: `${loose.request.state}x` }), /state/); // almost equal isn't equal
   await rejects(start().finish({}, null), /state/); // the browser sent no sign-in cookie
   await rejects(start().finish({ state: undefined }, null), /state/);
   assert.equal(exchanges, before, 'check the state first: no code reaches the token endpoint');
   // The same through the app: its error handler answers with the error's own status and code.
   const auth = fakeAuth();
   auth.router.use(googleSignIn({ auth, ...CLIENT }));
-  const server = createApp({ store: createMemoryStore(), auth, log: () => {} }).listen(0);
+  const broken = async () => { throw Object.assign(new Error('the password of the database is hunter2'), { status: 503 }); };
+  const server = createApp({ store: { ...createMemoryStore(), list: broken }, auth, log: () => {} }).listen(0);
   t.after(() => server.close());
   await once(server, 'listening');
   const res = await fetch(`http://localhost:${server.address().port}/auth/google/callback?code=good-code&state=attacker-state`);
   assert.equal(res.status, 400);
   assert.equal((await res.json()).error.code, 'sign_in_failed');
+  const failed = await fetch(`http://localhost:${server.address().port}/notes`);
+  assert.equal(failed.status, 500, 'only a 4xx status is passed on');
+  assert.doesNotMatch(await failed.text(), /hunter2/, "a server error's own message must never reach the client");
 });
 
 test('a stolen code is useless without the PKCE verifier', async () => {
