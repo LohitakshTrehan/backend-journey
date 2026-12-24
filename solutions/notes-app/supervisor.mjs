@@ -3,6 +3,7 @@
 //   COPIES=3 BASE_PORT=8081 node supervisor.mjs server.mjs
 // That runs three copies of `node server.mjs`, on ports 8081, 8082 and 8083. SIGTERM stops them all.
 import { spawn } from 'node:child_process';
+import { realpathSync } from 'node:fs';
 
 export function supervise({
   command,
@@ -40,7 +41,7 @@ export function supervise({
         slot.state = 'stopped';
         return settle();
       }
-      // Count only recent restarts: a copy that ran well for a whole window starts over at the shortest wait.
+      // Count only recent exits: a copy that ran well for a whole window starts over at the shortest wait.
       const now = Date.now();
       slot.recent = slot.recent.filter((at) => now - at < windowMs);
       if (slot.recent.length >= maxRestarts) {
@@ -84,15 +85,16 @@ export function supervise({
 }
 
 // Run as a program: supervise COPIES copies of `node <args>`, and stop them all on SIGTERM or Ctrl-C.
-if (import.meta.filename === process.argv[1]) {
+if (process.argv[1] && import.meta.filename === realpathSync(process.argv[1])) { // also through a symbolic link
   const basePort = process.env.BASE_PORT ? Number(process.env.BASE_PORT) : null;
+  // Before the first copy starts: a signal that finds no handler kills the supervisor and leaves its copies running.
+  for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => supervisor.stop('SIGTERM'));
   const supervisor = supervise({
     command: process.execPath,
     args: process.argv.slice(2),
     copies: Number(process.env.COPIES ?? 1),
     env: (i) => ({ COPY: String(i), ...(basePort && { PORT: String(basePort + i) }) }),
   });
-  for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => supervisor.stop('SIGTERM'));
   const { code } = await supervisor.done;
   console.log(`supervisor exiting with code ${code}`);
   process.exit(code);

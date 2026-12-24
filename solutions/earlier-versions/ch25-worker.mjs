@@ -17,7 +17,7 @@ pool.on('error', (err) => logger.error('idle database client failed', { error: e
 pool.on('connect', (client) => client.on('error', () => {})); // a client in use: its query fails, not the process
 // The worker's own Redis connection: XREADGROUP with BLOCK holds a connection while it waits.
 const redis = createClient({ url: config.redisUrl, disableOfflineQueue: true }); // fail fast while Redis is down
-redis.on('error', (err) => logger.warn(`redis: ${err.message}`));
+redis.on('error', (err) => logger.warn(`redis: ${err.message || err.code}`));
 await redis.connect();
 
 const queue = createQueue({ redis, log: (message) => logger.warn(message) });

@@ -77,23 +77,29 @@ export function createApp({ store, auth, log = console.log, allowedOrigins = [],
   app.use(['/imports', '/jobs'], auth.requireUser);
   if (rateLimit?.requests) app.use(['/imports', '/jobs'], rateLimit.requests);
   // Chapter 9: the import as a background job. Chapter 7's POST /notes/import stays as it was.
+  const unavailable = (res) => res.status(503).set('Retry-After', '5').json({ error: { code: 'unavailable', message: 'Background jobs are unavailable. Try again later.' } });
   app.post('/imports', async (req, res) => {
     const { url } = await checkUrl(req.body?.url); // refuse a bad URL now, with a 400, not later in the worker
-    const unavailable = () => res.status(503).set('Retry-After', '5').json({ error: { code: 'unavailable', message: 'Background jobs are unavailable. Try again later.' } });
-    if (!queue) return unavailable();
+    if (!queue) return unavailable(res);
     let id;
     try {
       id = await queue.enqueue({ type: 'import', payload: { url: url.toString() }, ownerId: req.user.id });
     } catch (err) {
       log(`enqueue failed: ${err.message}`);
-      return unavailable();
+      return unavailable(res);
     }
     res.status(202).location(`/jobs/${id}`).json({ id, status: 'queued' });
   });
   app.get('/jobs/:id', async (req, res) => {
-    const job = queue ? await queue.status(req.params.id) : null;
+    let job;
+    try {
+      job = queue ? await queue.status(req.params.id) : null;
+    } catch (err) { // Redis is down or hung: the job may be fine, so ask the client to come back
+      log(`could not read job ${req.params.id}: ${err.message}`);
+      return unavailable(res);
+    }
     if (!job || job.ownerId !== req.user.id) return notFound(res);
-    res.json({ id: job.id, type: job.type, status: job.status, attempts: job.attempts, ...(job.result && { result: job.result }), ...(job.lastError && { error: job.lastError }) });
+    res.json({ id: job.id, type: job.type, status: job.status, attempts: job.attempts, ...(job.result && { result: job.result }), ...(job.status !== 'succeeded' && job.lastError && { error: job.lastError }) });
   });
   app.use(express.static(fileURLToPath(new URL('./public/', import.meta.url))));
   app.use((req, res) => notFound(res));

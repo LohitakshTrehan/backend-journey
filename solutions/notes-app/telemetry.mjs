@@ -8,7 +8,13 @@ const SEVERITIES = ['DEBUG', 'INFO', 'WARNING', 'ERROR'];
 export const DURATION_BUCKETS = [0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10];
 
 // JSON.stringify(new Error('x')) is '{}': an Error's message and stack aren't enumerable.
-const plain = (value) => (value instanceof Error ? { name: value.name, message: value.message, stack: value.stack } : value);
+// Node's AggregateError, for a host whose every address refused, has an empty message: its code and its errors say why.
+const messageOf = (err) => err.message || err.code || err.name;
+function plain(value) {
+  if (!(value instanceof Error)) return value;
+  const { name, code, stack, cause, errors } = value;
+  return { name, message: messageOf(value), code, stack, cause: plain(cause), errors: errors?.map(messageOf) };
+}
 
 // Structured logs: one JSON object per line, with time, severity, message and any fields you pass.
 // Inside a span, each line also carries trace_id and span_id, so a log line leads to its trace.
@@ -35,6 +41,7 @@ export function requestTelemetry({ tracer, meter, logger }) {
   });
   return (req, res, next) => {
     const start = performance.now();
+    const { method, path, originalUrl } = req; // now: inside app.use('/notes', ...), Express cuts '/notes' off req.path
     // Continue the caller's trace when it sent a traceparent header; otherwise start a new one.
     const parent = propagation.extract(context.active(), req.headers);
     const span = tracer.startSpan(req.method, { kind: SpanKind.SERVER, attributes: { 'http.request.method': req.method, 'url.path': req.path } }, parent);
@@ -58,9 +65,8 @@ export function requestTelemetry({ tracer, meter, logger }) {
       // An aborted request's 'close' comes from its socket, outside the request's context: set it here.
       context.with(active, () => {
         const latencyMs = Number(ms.toFixed(1));
-        const { method, path } = req;
-        if (sent) logger.info(`${method} ${req.originalUrl} ${res.statusCode} ${ms.toFixed(1)}ms`, { method, path, route, status: res.statusCode, latencyMs });
-        else logger.warn(`${method} ${req.originalUrl} aborted ${ms.toFixed(1)}ms`, { method, path, route, aborted: true, latencyMs });
+        if (sent) logger.info(`${method} ${originalUrl} ${res.statusCode} ${ms.toFixed(1)}ms`, { method, path, route, status: res.statusCode, latencyMs });
+        else logger.warn(`${method} ${originalUrl} aborted ${ms.toFixed(1)}ms`, { method, path, route, aborted: true, latencyMs });
       });
       span.end();
     });
@@ -73,8 +79,8 @@ export function requestTelemetry({ tracer, meter, logger }) {
 export function reportError({ logger }, err) {
   const span = trace.getActiveSpan();
   span?.recordException(err);
-  span?.setStatus({ code: SpanStatusCode.ERROR, message: err.message });
-  logger.error(`unhandled error: ${err.message}`, { error: err });
+  span?.setStatus({ code: SpanStatusCode.ERROR });
+  logger.error(`unhandled error: ${messageOf(err)}`, { error: err });
 }
 
 // Wraps every method of an object, such as a store, so each call is a span named "<prefix>.<method>".

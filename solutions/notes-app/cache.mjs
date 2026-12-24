@@ -48,10 +48,10 @@ export function createCachedStore(store, { redis, prefix = 'notes:', ttlSeconds 
     async get(id, scope) {
       const ownerId = ownerOf(scope);
       const k = key(id);
-      const cached = await safely(() => redis.get(k));
+      const cached = await safely(async () => JSON.parse(await redis.get(k))); // null when nothing is cached: JSON.parse(null) is null
       if (cached) {
         counts.hits++;
-        return visibleTo(JSON.parse(cached), ownerId);
+        return visibleTo(cached, ownerId);
       }
       counts.misses++;
       if (!loading.has(k)) loading.set(k, load(id).finally(() => loading.delete(k)));

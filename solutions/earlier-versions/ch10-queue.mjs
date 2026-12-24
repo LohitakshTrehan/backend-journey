@@ -31,6 +31,7 @@ export function createQueue({
   maxAttempts = 5,
   claimIdleMs = 60_000,
   retryDelayMs = backoff,
+  timeoutMs = 1000, // how long enqueue and status wait for Redis
   now = Date.now,
   log = console.log,
 }) {
@@ -38,32 +39,46 @@ export function createQueue({
   const stamp = () => new Date(now()).toISOString();
   let claimFrom = '0-0'; // where the next XAUTOCLAIM scan starts: each call looks at only so many pending entries
 
+  // The web server's calls go through this: a Redis that stops answering must not hang the request.
+  // A timeout doesn't prove that nothing happened, because Redis may still run the command.
+  async function inTime(reply) {
+    let timer;
+    const late = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`Redis didn't answer within ${timeoutMs} ms`)), timeoutMs);
+    });
+    try {
+      return await Promise.race([reply, late]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   // Creates the consumer group, starting from the beginning of the stream (id 0, not $),
   // so jobs queued before the first worker ever started still run. Safe to call every time.
   async function setup() {
     try {
       await redis.xGroupCreate(keys.stream, group, '0', { MKSTREAM: true });
     } catch (err) {
-      if (!err.message.includes('BUSYGROUP')) throw err;
+      if (!err.message.includes('BUSYGROUP')) throw err; // BUSYGROUP: the group already exists
     }
   }
 
   // Records the job, then puts its id on the stream, in one MULTI so neither happens alone.
   async function enqueue({ type, payload, ownerId }) {
     const id = randomUUID();
-    await redis
+    const job = redis
       .multi()
       .hSet(keys.job(id), { id, type, payload: JSON.stringify(payload), ownerId, status: 'queued', attempts: '0', createdAt: stamp(), updatedAt: stamp() })
       .expire(keys.job(id), JOB_TTL_SECONDS)
-      .xAdd(keys.stream, '*', { id })
-      .exec();
+      .xAdd(keys.stream, '*', { id });
+    await inTime(job.exec());
     return id;
   }
 
   // The job's record, or null. payload and result come back parsed.
   async function status(id) {
     if (!UUID.test(id)) return null;
-    const job = await redis.hGetAll(keys.job(id));
+    const job = await inTime(redis.hGetAll(keys.job(id)));
     if (!job.id) return null;
     return {
       ...job,
@@ -85,7 +100,14 @@ export function createQueue({
 
   async function handle(entryId, id, handlers) {
     const job = await status(id);
-    if (!job || job.status === 'succeeded' || job.status === 'dead') {
+    if (!job) {
+      // Its record expired after JOB_TTL_SECONDS, or Redis evicted it. Nobody can run it now, so leave a trace.
+      const error = 'its record is gone';
+      await redis.multi().xAdd(keys.dead, '*', { id, error }).xAck(keys.stream, group, entryId).exec();
+      log(`job ${id} is dead: ${error}`);
+      return;
+    }
+    if (job.status === 'succeeded' || job.status === 'dead') {
       await redis.xAck(keys.stream, group, entryId); // a duplicate delivery of finished work
       return;
     }
@@ -106,6 +128,8 @@ export function createQueue({
         .xAck(keys.stream, group, entryId) // ack only after the work is done: at-least-once
         .exec();
     } catch (err) {
+      // It ran past claimIdleMs, so another worker took it over, and finished it: that success stands.
+      if ((await status(id))?.status === 'succeeded') return redis.xAck(keys.stream, group, entryId);
       if (err.permanent || attempt >= maxAttempts) return bury(id, entryId, err.message);
       await redis
         .multi()
@@ -117,7 +141,7 @@ export function createQueue({
   }
 
   // One step of a worker: move due retries onto the stream, take over a job whose worker has gone
-  // quiet for claimIdleMs, or else read one new job. Runs at most one job. Returns how many it ran.
+  // quiet for claimIdleMs, or else read one new job. Runs at most one job. Returns 1 if it took an entry, or 0.
   async function processOnce(handlers, { blockMs = 0 } = {}) {
     await redis.eval(PROMOTE_DUE, { keys: [keys.delayed, keys.stream], arguments: [String(now())] });
     const claimed = await redis.xAutoClaim(keys.stream, group, consumer, claimIdleMs, claimFrom, { COUNT: 1 });
@@ -140,8 +164,8 @@ export function createQueue({
       } catch (err) {
         log(`worker: ${err.message}`);
         if (err.message.includes('NOGROUP')) {
-          await setup().catch(() => {}); // Redis lost the group, after a restart without persistence: make it again
-          continue;
+          // Redis lost the group, after a restart without persistence: make it again.
+          if (await setup().then(() => true, () => false)) continue;
         }
         await sleep(1000); // Redis is down, perhaps: wait, then try again
       }

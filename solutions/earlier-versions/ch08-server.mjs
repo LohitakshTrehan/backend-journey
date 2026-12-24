@@ -19,8 +19,8 @@ let store = createPgStore(pool);
 let redis = null;
 if (config.redisUrl) {
   redis = createClient({ url: config.redisUrl, disableOfflineQueue: true }); // fail fast while disconnected
-  redis.on('error', (err) => console.log(`redis: ${err.message}`)); // without a listener, one Redis error crashes the process
-  redis.connect().catch((err) => console.log(`redis: ${err.message}`)); // don't wait: the app runs without its cache until Redis answers
+  redis.on('error', (err) => console.log(`redis: ${err.message || err.code}`)); // without a listener, one Redis error crashes the process
+  redis.connect().catch((err) => console.log(`redis: ${err.message || err.code}`)); // don't wait: the app runs without its cache until Redis answers
   store = createCachedStore(store, { redis, log: console.log });
 }
 

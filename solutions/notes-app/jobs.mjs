@@ -1,3 +1,4 @@
+import dns from 'node:dns/promises';
 import { checkUrl } from './security.mjs';
 import { PermanentError } from './queue.mjs';
 
@@ -6,10 +7,13 @@ import { PermanentError } from './queue.mjs';
 // Failures that a retry can't fix are PermanentErrors; anything else will be retried.
 export async function fetchTitle(input) {
   let url;
+  let lookupFailed = false;
+  const lookup = (host) => dns.lookup(host, { all: true }).catch((err) => { lookupFailed = true; throw err; });
   try {
-    ({ url } = await checkUrl(input));
+    ({ url } = await checkUrl(input, { lookup }));
   } catch (err) {
-    throw new PermanentError(err.message);
+    // The name resolved when the job was queued, so a lookup that fails now is probably DNS trouble: retry it.
+    throw lookupFailed ? new Error("Looking up the page's address failed") : new PermanentError(err.message);
   }
   const page = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(5000) });
   if (!page.ok) {
@@ -34,6 +38,7 @@ export function createJobHandlers({ store, fetchPage = fetchTitle }) {
     // crashed after creating the note but before acknowledging the job), the second run finds the
     // note already there instead of making a copy.
     async import({ id, payload, ownerId }) {
+      if (await store.get(id, { ownerId })) return { noteId: id }; // an earlier run made it, but its worker died before the ack
       const { url, title } = await fetchPage(payload.url);
       try {
         await store.create({ id, title, body: url.toString(), tags: ['imported'], ownerId });

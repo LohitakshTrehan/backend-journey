@@ -190,14 +190,7 @@ paths:
         '403': { $ref: '#/components/responses/ForbiddenOrigin' }
         '413': { $ref: '#/components/responses/TooLarge' }
         '415': { $ref: '#/components/responses/NotJson' }
-        '503':
-          description: Background jobs are unavailable. Retry after the Retry-After header's seconds.
-          headers:
-            Retry-After:
-              schema: { type: string }
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Error' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
   /jobs/{id}:
     get:
@@ -216,6 +209,7 @@ paths:
               schema: { $ref: '#/components/schemas/Job' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 
 components:
   securitySchemes:
@@ -267,6 +261,14 @@ components:
           schema: { $ref: '#/components/schemas/Error' }
     NotJson:
       description: The body must be application/json.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Unavailable:
+      description: Background jobs are unavailable. Retry after the Retry-After header's seconds.
+      headers:
+        Retry-After:
+          schema: { type: string }
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -348,7 +350,7 @@ components:
         status: { enum: [queued, running, retrying, succeeded, dead] }
         attempts: { type: integer, minimum: 0 }
         result: {}
-        error: { type: string }
+        error: { type: string, description: Why the last attempt failed. Absent once the job has succeeded. }
     Error:
       type: object
       additionalProperties: false

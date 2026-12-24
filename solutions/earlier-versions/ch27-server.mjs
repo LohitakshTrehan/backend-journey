@@ -28,8 +28,8 @@ let redis = null;
 let cache = null;
 if (config.redisUrl) {
   redis = createClient({ url: config.redisUrl, disableOfflineQueue: true }); // fail fast while disconnected
-  redis.on('error', (err) => logger.warn(`redis: ${err.message}`)); // without a listener, one Redis error crashes the process
-  redis.connect().catch((err) => logger.warn(`redis: ${err.message}`)); // don't wait: the app runs without its cache until Redis answers
+  redis.on('error', (err) => logger.warn(`redis: ${err.message || err.code}`)); // without a listener, one Redis error crashes the process
+  redis.connect().catch((err) => logger.warn(`redis: ${err.message || err.code}`)); // don't wait: the app runs without its cache until Redis answers
   cache = createCachedStore(store, { redis, log: (message) => logger.warn(message) });
   store = traceCalls(cache, { tracer: otel.tracer, prefix: 'cache' });
 }
@@ -38,7 +38,7 @@ registerAppMetrics({ meter: otel.meter, cache, queue });
 
 let grpcServer = null;
 if (config.grpcPort) {
-  grpcServer = createGrpcServer({ store, authenticate: auth.userForToken });
+  grpcServer = createGrpcServer({ store, authenticate: auth.userForToken, log: (message) => logger.error(message) });
   logger.info(`gRPC listening on port ${await startGrpcServer(grpcServer, { port: config.grpcPort, host: '0.0.0.0' })}`);
 }
 

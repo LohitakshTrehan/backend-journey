@@ -12,6 +12,9 @@ import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
 import { OTLPMetricExporter } from '@opentelemetry/exporter-metrics-otlp-http';
 import { hostname } from 'node:os';
 
+// How long one export may take, retries included. A collector that's down must not hold up a deploy.
+const EXPORT_TIMEOUT_MS = 3000;
+
 export function startTelemetry({ serviceName, otlpEndpoint = null, exportIntervalMs = 10_000 }) {
   // The context manager lets the current span follow your code through awaits and callbacks.
   context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable());
@@ -22,12 +25,12 @@ export function startTelemetry({ serviceName, otlpEndpoint = null, exportInterva
   const resource = resourceFromAttributes({ 'service.name': serviceName, 'service.instance.id': `${hostname()}-${process.pid}` });
   const tracerProvider = new TracerProvider({
     resource,
-    spanProcessors: otlpEndpoint ? [new BatchSpanProcessor({ exporter: new OTLPTraceExporter({ url: `${otlpEndpoint}/v1/traces` }) })] : [],
+    spanProcessors: otlpEndpoint ? [new BatchSpanProcessor({ exporter: new OTLPTraceExporter({ url: `${otlpEndpoint}/v1/traces`, timeoutMillis: EXPORT_TIMEOUT_MS }) })] : [],
   });
   const meterProvider = new MeterProvider({
     resource,
     readers: otlpEndpoint
-      ? [new PeriodicExportingMetricReader({ exporter: new OTLPMetricExporter({ url: `${otlpEndpoint}/v1/metrics` }), exportIntervalMillis: exportIntervalMs })]
+      ? [new PeriodicExportingMetricReader({ exporter: new OTLPMetricExporter({ url: `${otlpEndpoint}/v1/metrics`, timeoutMillis: EXPORT_TIMEOUT_MS }), exportIntervalMillis: exportIntervalMs })]
       : [],
   });
   trace.setGlobalTracerProvider(tracerProvider);
@@ -37,6 +40,7 @@ export function startTelemetry({ serviceName, otlpEndpoint = null, exportInterva
     tracer: trace.getTracer(serviceName),
     meter: metrics.getMeter(serviceName),
     // Sends whatever is still buffered. Call it on shutdown, or the last few seconds are lost.
-    shutdown: () => Promise.all([tracerProvider.shutdown(), meterProvider.shutdown()]),
+    // It never rejects: a collector that's down must not turn a clean exit into a crash.
+    shutdown: () => Promise.allSettled([tracerProvider.shutdown(), meterProvider.shutdown()]),
   };
 }

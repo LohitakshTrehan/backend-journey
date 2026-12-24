@@ -6,6 +6,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
 
 const skip = process.env.DOCKER_TESTS === '1' ? false : 'set DOCKER_TESTS=1 to run the Docker tests';
 const IMAGE = 'notes-app:test';
@@ -41,6 +42,10 @@ test('the image builds, runs as a user that is not root, and answers /health', {
   assert.notEqual(docker('run', '--rm', IMAGE, 'id', '-u'), '0', 'the app runs as root: add a USER line');
   const { url } = runImage(t);
   await waitFor(async () => (await fetch(`${url}/health`)).status === 200, '/health to answer 200');
+  const steps = fs.readFileSync('Dockerfile', 'utf8').replaceAll(/^\s*#.*$/gm, '');
+  const install = steps.search(/^RUN .*npm ci\b/m);
+  assert.ok(install > 0, 'install the dependencies with RUN npm ci --omit=dev, which installs exactly what package-lock.json says');
+  assert.doesNotMatch(steps.slice(0, install), /^(COPY|ADD) .*(?<=\s)\.\/?\s+\S+$/m, 'copy only package.json and package-lock.json before RUN npm ci: with the code copied first, every change to it installs the dependencies again');
 });
 
 test('docker stop shuts the app down gracefully, with exit code 0, in under 5 seconds', { skip, timeout: 120_000 }, async (t) => {
