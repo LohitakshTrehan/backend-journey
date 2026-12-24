@@ -378,6 +378,12 @@ test('the fallback chain: the local model first, a hosted one with the data reda
   assert.ok(performance.now() - t0 < 3000, "the caller's options, such as firstTokenMs, reach openStream");
   await got.opened.iterator.return();
 
+  const three = createFallbackChain([...links(), { name: 'spare', model: ollama(), breaker: createCircuitBreaker(), hosted: true }]);
+  fake.next({ kind: 'status', status: 503 }, { kind: 'status', status: 503 }, { kind: 'ok', tokens: ['Spare.'] });
+  got = await three.open({ prompt, maxTokens: 50, signal: new AbortController().signal });
+  assert.deepEqual([got.link.name, got.tried.map((t) => t.name)], ['spare', ['local', 'hosted']], 'as many links as the chain has');
+  await got.opened.iterator.return();
+
   fake.next({ kind: 'hang' });
   const controller = new AbortController();
   const reason = new Error('gone');
@@ -405,6 +411,9 @@ test('flags: a stable bucket per user and flag, a percentage that only adds user
   assert.equal(decide({ name: 'f', enabled: true, percent: 0, allow: ['vip'] }, 'vip'), true, 'allowed users see it at 0%');
   assert.equal(decide({ name: 'f', enabled: false, percent: 100, allow: ['vip'] }, 'vip'), false, 'the kill switch beats everything');
   assert.equal(decide(undefined, 'u1'), false, 'no such flag: off');
+  assert.equal(decide({ name: 'f', enabled: true, percent: 100 }, 'u1'), true, 'a flag with no allow list');
+  const early = Array.from({ length: 5000 }, (_, i) => `e${i}`).find((u) => bucketOf('f', u) > 0.5 && bucketOf('f', u) < 1);
+  assert.equal(decide({ name: 'f', enabled: true, percent: '0.50', allow: [] }, early), false, `${early} is at ${bucketOf('f', early)}, past 0.5%: compare places as they are, not rounded`);
 
   let clock = 0;
   let queries = 0;
@@ -498,8 +507,9 @@ test('tracedModel: one span per call, with the GenAI attributes, tokens, cost, e
   const acme = tracedModel(own(['wait', { type: 'text', text: 'a' }, { type: 'done', usage: { inputTokens: 0, outputTokens: 0 }, finishReason: 'stop' }]), { tracer: telemetry.tracer, meter: telemetry.meter, now: () => clock });
   await collect(acme.stream({ messages: [] }));
   const own1 = telemetry.spans()[3];
+  assert.equal('gen_ai.usage.reasoning.output_tokens' in own1.attributes, false, 'no thinking reported, no count of it');
   assert.deepEqual([own1.attributes['gen_ai.provider.name'], own1.attributes['gen_ai.response.time_to_first_chunk']], ['acme', 1.5], 'an unknown provider by its own name; seconds, not milliseconds');
-  assert.equal((await telemetry.metric('gen_ai.client.inference.usage.input_tokens')).dataPoints.filter((p) => p.attributes['gen_ai.provider.name'] === 'acme').length, 0, 'no tokens, nothing added');
+  for (const kind of ['input', 'output']) assert.equal((await telemetry.metric(`gen_ai.client.inference.usage.${kind}_tokens`)).dataPoints.filter((p) => p.attributes['gen_ai.provider.name'] === 'acme').length, 0, `no ${kind} tokens, nothing added`);
   const firstSum = (await telemetry.metric('gen_ai.client.inference.time_to_first_chunk')).dataPoints.find((p) => p.attributes['gen_ai.provider.name'] === 'acme').value;
   assert.deepEqual([firstSum.sum, firstSum.count], [1.5, 1]);
   await collect(tracedModel(own([{ type: 'done', usage: { inputTokens: 1, outputTokens: 0 }, finishReason: 'stop' }]), { tracer: telemetry.tracer, meter: telemetry.meter, now: () => clock }).stream({ messages: [] }));

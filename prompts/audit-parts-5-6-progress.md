@@ -15,7 +15,7 @@ The session running `prompts/audit-parts-5-6.md` ticks each item as it finishes,
 - [x] Chapter 46: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [x] Chapter 47: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [x] Chapter 54: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
-- [ ] Rerun: every count as AGENTS.md lists, every Break it reproduced, AGENTS.md updated
+- [x] Rerun: every count as AGENTS.md lists, every Break it reproduced, AGENTS.md updated
 
 ## Clarity (the owner's requirement of 2026-12-24, for Chapters 41, 43, 46, 47 and 54 only)
 
@@ -27,10 +27,10 @@ Obscure words defined in plain words at first use or linked, and thin passages e
 - [x] Chapter 46: 14 terms defined or linked, 10 passages expanded
 - [x] Chapter 47: 23 terms defined or linked, 10 passages expanded
 - [x] Chapter 54: 22 terms defined or linked, 16 passages expanded
-- [ ] Estimated hours still hold for each chapter (otherwise show the owner the exact timeline edits and wait)
+- [x] Estimated hours still hold for each chapter (about 4,900 words added, 25 minutes of reading over the five)
 
 ## Wrap-up
 
-- [ ] ERRATA section "Parts V and VI, audited again on <date>", naming the chapters done and not done
-- [ ] AGENTS.md Progress updated
-- [ ] Report to the owner, with any decisions to ask
+- [x] ERRATA section "Parts V and VI, audited again on <date>", naming the chapters done and not done
+- [x] AGENTS.md Progress updated
+- [x] Report to the owner, with any decisions to ask
