@@ -27,13 +27,14 @@ export function chunkFixed(text, { size = 200, overlap = 40 } = {}) {
   return chunks;
 }
 
-const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+const FENCE = /^ {0,3}(`{3,}(?!.*`)|~{3,})/;
 const HEADING = /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
 
 // Chunks a Markdown document by its headings. A heading is a line of 1 to 6 #, then a space or a tab,
 // then its title (a closing run of # after a space isn't part of the title), outside fenced code. A
-// fence is a line of three or more backticks or tildes (up to three spaces in), closed by a line of the
-// same character, at least as many, with nothing but spaces after them. A section is the lines after a
+// fence is a line of three or more backticks or tildes (up to three spaces in, and with no backtick later
+// on a backtick fence's line: that's inline code), closed by a line of the same character, at least as
+// many, with nothing but spaces after them. FENCE matches an opening one. A section is the lines after a
 // heading, up to the next heading; its path is the titles of the headings it sits under, outermost
 // first, so text under "# Guide", "## Lab" and "### Step 3" has the path ['Guide', 'Lab', 'Step 3']: a
 // heading of level n closes every open heading of level n or deeper. Text before the first heading has
