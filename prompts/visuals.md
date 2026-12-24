@@ -116,7 +116,7 @@ These are the owner's "make sure you don't make mistakes". Every visual meets al
 
 ## Running beside the audit prompts
 
-The audits of Parts I and II (`prompts/audit-parts-1-2.md`), of Part IV (`prompts/audit-part-4.md`) and of Parts V and VI (`prompts/audit-parts-5-6.md`, `prompts/audit-parts-5-6-rest.md`) edit the same doc tabs and `book/` files. Never add visuals to a part while its audit is running: both would edit and export the same tabs, and one export would undo the other. Parts III and VII have no pending audit. Run the audit of Parts I and II before adding visuals to them: the owner reads them first, from 2027-01-04. If any audit runs at the same time on another part, fetch and merge before every commit, and keep ERRATA rows to your own chapters.
+The audits of Parts I and II (`prompts/audit-parts-1-2.md`), of Part III (`prompts/audit-part-3.md`), of Part IV (`prompts/audit-part-4.md`) and of Parts V and VI (`prompts/audit-parts-5-6.md`, `prompts/audit-parts-5-6-rest.md`) edit the same doc tabs and `book/` files. Never add visuals to a part while its audit is running: both would edit and export the same tabs, and one export would undo the other. Only Part VII has no pending audit. Run the audit of Parts I and II before adding visuals to them: the owner reads them first, from 2027-01-04. If any audit runs at the same time on another part, fetch and merge before every commit, and keep ERRATA rows to your own chapters.
 
 ## The budget
 
