@@ -18,7 +18,7 @@ Wrong implementations run with `tools/mutate_node.py`, added for this audit.
 - [x] Chapter 7: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [x] Chapter 10: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [x] Group A clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
-- [ ] Group A rerun: every count as AGENTS.md lists (later chapters' starting states too), every Break it reproduced
+- [x] Group A rerun: every count as AGENTS.md lists (later chapters' starting states too), every Break it reproduced. Done 2026-12-24: every starting state of Chapters 4, 6 to 13, 26 to 28, 32, 35, 36, 38 and 41 to 47 as listed; the app passes 301 with `npm test`, serially and at concurrency 7, and 329 with every opt-in but Docker (before the last test-only additions to Chapters 4 and 6)
 
 ## Group B: Chapters 8, 9, 11 and 13
 
@@ -41,7 +41,7 @@ Wrong implementations run with `tools/mutate_node.py`, added for this audit.
 - [ ] Chapter 14: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Start here (Lab setup for an M1 Mac, timeline, contents) and the part pages: fixed, exported, committed
 - [ ] Reading review of Start here and Chapters 1 to 5: fixes in, exported, committed
-- [ ] DDIA page ranges of Chapters 1 to 14 rechecked by the range rule. Checked 2026-12-24: three sections end a page early, because the next one starts at the top of a page. To fix with their chapters: "The Slippery Concept of a Transaction" is 222-232 (Chapter 4), "Keeping Systems in Sync" 452-453 (Chapter 8, twice), "Thrift and Protocol Buffers" 117-121 (Chapter 10)
+- [ ] DDIA page ranges of Chapters 1 to 14 rechecked by the range rule. Checked 2026-12-24: three sections end a page early, because the next one starts at the top of a page. Fixed in Chapters 4 and 10; Chapter 8's is still to do. "The Slippery Concept of a Transaction" is 222-232 (Chapter 4), "Keeping Systems in Sync" 452-453 (Chapter 8, twice), "Thrift and Protocol Buffers" 117-121 (Chapter 10)
 - [ ] Group C clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
 - [ ] Group C rerun: every count as AGENTS.md lists, every Break it reproduced
 
