@@ -545,7 +545,7 @@ Read `labs/ch39-design/designs/ask-your-notes.md`, the worked design of this cha
 node labs/ch39-design/checkdoc.mjs labs/ch39-design/designs/ask-your-notes.md
 ```
 
-Then write the design for an AI feature in your own product, at work, from `labs/ch39-design/template.md`, and check it the same way before you share it. It stays at work: your company's product, numbers and plans don't go in this public repo. Run it through Chapter 39's review: a reviewer, the rubric, and the questions this chapter asks of every AI feature.
+Then write the design for an AI feature in your own product, at work, from `labs/ch39-design/template.md`, and check it the same way before you share it. It stays at work: your company's product, numbers and plans don't go in this repo. Run it through Chapter 39's review: a reviewer, the rubric, and the questions this chapter asks of every AI feature.
 
 ## Break it
 

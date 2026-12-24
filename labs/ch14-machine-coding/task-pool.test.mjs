@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { getEventListeners } from 'node:events';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createTaskPool } from './task-pool.mjs';
 
@@ -7,7 +8,9 @@ const T = { timeout: 10_000 };
 
 // Fails with message unless promise settles within ms, so a pool that hangs fails this test only.
 function within(promise, ms, message) {
-  return Promise.race([promise, sleep(ms).then(() => { throw new Error(message); })]);
+  const timer = new AbortController(); // stopped at the end, or it keeps the test file running for ms
+  const late = sleep(ms, undefined, { signal: timer.signal }).then(() => { throw new Error(message); }, () => {});
+  return Promise.race([promise, late]).finally(() => timer.abort());
 }
 
 // A task the test finishes by hand.
@@ -68,6 +71,7 @@ test('a task that throws before returning a promise also gives its slot back', T
 test('a task that returns a plain value resolves with it', T, async () => {
   const pool = createTaskPool({ concurrency: 2 });
   assert.equal(await pool.run(() => 42), 42);
+  assert.equal(await pool.run(() => undefined), undefined, 'undefined is a result too');
 });
 
 test('aborting a waiting task rejects it with the signal\'s reason, and it never starts', T, async () => {
@@ -76,11 +80,15 @@ test('aborting a waiting task rejects it with the signal\'s reason, and it never
   const first = pool.run(() => gate.promise);
   const controller = new AbortController();
   let started = false;
+  const ran = [];
+  const before = pool.run(() => { ran.push('before'); });
   const second = pool.run(() => { started = true; }, { signal: controller.signal });
-  assert.equal(pool.waiting, 1);
-  controller.abort();
-  await assert.rejects(within(second, 500, 'aborting a waiting task never rejected its run()'), { name: 'AbortError' });
-  assert.equal(pool.waiting, 0, 'an aborted task must leave the queue');
+  const after = pool.run(() => { ran.push('after'); });
+  assert.equal(pool.waiting, 3);
+  const left = new Error('the user left');
+  controller.abort(left);
+  await assert.rejects(within(second, 500, 'aborting a waiting task never rejected its run()'), (err) => err === left, 'run() rejects with the reason the caller gave abort()');
+  assert.equal(pool.waiting, 2, 'an aborted task must leave the queue, and only that task');
   let thirdStarted = false;
   const third = pool.run(() => { thirdStarted = true; });
   await sleep(2);
@@ -89,11 +97,13 @@ test('aborting a waiting task rejects it with the signal\'s reason, and it never
   const reason = new Error('deadline passed');
   await assert.rejects(within(pool.run(() => 'x', { signal: AbortSignal.abort(reason) }), 100, 'a signal that is already aborted must reject at once, even while the pool is busy'),
     (err) => err === reason, 'run() rejects with the signal\'s own reason');
-  assert.equal(pool.waiting, 1, 'a task whose signal was already aborted must never join the queue');
+  assert.equal(pool.waiting, 3, 'a task whose signal was already aborted must never join the queue');
 
   gate.resolve('done');
   assert.equal(await within(first, 500, 'the first task never finished'), 'done');
-  await within(Promise.all([third, pool.onIdle()]), 500, 'the pool never became idle');
+  await within(Promise.all([before, after, third, pool.onIdle()]), 500, 'the tasks around the aborted one never ran');
+  assert.deepEqual(ran, ['before', 'after'], 'aborting one waiting task must not lose the others');
+  await assert.rejects(pool.run(() => { started = true; }, { signal: AbortSignal.abort(reason) }), (err) => err === reason, 'an already aborted signal is refused on an idle pool too');
   assert.equal(started, false, 'an aborted task must never start');
 });
 
@@ -115,11 +125,22 @@ test('a running task gets the signal, and aborting it is up to the task', T, asy
 test('a running task that ignores the abort still settles run() with its own result', T, async () => {
   const pool = createTaskPool({ concurrency: 1 });
   const controller = new AbortController();
-  const result = pool.run(async () => { await sleep(5); return 'finished anyway'; }, { signal: controller.signal });
+  const gate = deferred();
+  const first = pool.run(() => sleep(1)); // so the next task waits for a slot before it runs
+  const result = pool.run(() => gate.promise, { signal: controller.signal });
+  const next = pool.run(() => 'next');
+  await first;
   await sleep(1);
   controller.abort();
+  gate.resolve('finished anyway');
   assert.equal(await within(result, 500, 'run() never settled'), 'finished anyway',
     'once a task is running, run() settles with what the task returns: did an abort listener stay in place after the task started?');
+  assert.equal(await within(next, 500, 'aborting a running task lost the task waiting behind it'), 'next');
+
+  const longLived = new AbortController(); // such as one signal for a server's whole life
+  pool.run(() => sleep(1));
+  await pool.run(() => 'waited, then ran', { signal: longLived.signal });
+  assert.equal(getEventListeners(longLived.signal, 'abort').length, 0, 'a finished task must leave no abort listener behind, or a long-lived signal collects one per task');
 });
 
 test('onIdle resolves when nothing is running or waiting', T, async () => {
@@ -133,6 +154,13 @@ test('onIdle resolves when nothing is running or waiting', T, async () => {
 
   pool.run(async () => { await sleep(2); throw new Error('last one fails'); }).catch(() => {});
   await within(pool.onIdle(), 500, 'onIdle never resolved after the last task failed');
+
+  let late = false;
+  pool.run(() => sleep(2));
+  const idle = [pool.onIdle(), pool.onIdle()];
+  pool.run(async () => { await sleep(10); late = true; });
+  await within(Promise.all(idle), 500, 'onIdle never resolved for two callers at once');
+  assert.equal(late, true, 'onIdle resolved while a task added after the call was still running');
 });
 
 test('a freed slot goes to the oldest waiting task, even if run() is called again before it starts', T, async () => {

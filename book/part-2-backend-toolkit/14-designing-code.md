@@ -1,10 +1,10 @@
 # 14 · Designing code: interfaces, patterns and async concurrency
 
-Good low-level design is code that is easy to change and hard to misuse: small parts with clear contracts, put together in one place. You'll name the patterns you already used in Parts I and II, build two machine-coding classics against tests, and see where Node's one thread runs out.
+Low-level design is how one program's code is split into parts, where system design is about the servers and databases around it. Done well, the code is easy to change and hard to misuse: small parts with clear contracts, put together in one place. You'll name the patterns you already used in Parts I and II, build two machine-coding classics against tests, and see where Node's one thread runs out.
 
 ## You already design components
 
-A React component takes its dependencies as props, wraps other components, and calls back through events. Backend code uses the same moves, under older names. The notes app has used most of them since Chapter 3:
+A React component takes its dependencies as props, wraps other components, and calls back through events. Backend code uses the same moves, under older names. They're **design patterns**: known ways to arrange code for problems that keep coming up. The notes app has used most of these since Chapter 3:
 
 | On the frontend | In the notes app | Its name |
 | --- | --- | --- |
@@ -15,20 +15,22 @@ A React component takes its dependencies as props, wraps other components, and c
 | `addEventListener` | `res.on('close', ...)`, `pool.on('error', ...)` | Observer |
 | A comparator you pass to `sort` | `supervise({ backoffMs })` takes the backoff rule as a function (Chapter 13) | Strategy |
 
-The names matter in a design review. "Decorate the store with a cache" says in five words what would otherwise take a paragraph, and everyone in the room knows the trade-offs that come with it.
+The names matter in a design review. "Decorate the store with a cache" says in six words what would otherwise take a paragraph, and everyone in the room knows the trade-offs that come with it. For this decorator, the gain is that neither the store nor its callers change. The cost is a rule to remember: when the store gets a new method that writes, the wrapper must delete the cached copy there too, or readers see stale notes.
 
 ## The principles that earn their keep
 
-Lists of principles are long. Four of them explain most of the design decisions in this book:
+Lists of principles are long. The best known is SOLID, five principles for object-oriented code, one for each letter. The four below, two of them from SOLID, explain most of the design decisions in this book. An interface here is the set of methods a caller relies on: TypeScript would write it down, and JavaScript leaves it unsaid.
 
 | Principle | In plain words | Where you've seen it |
 | --- | --- | --- |
-| Depend on interfaces, not on implementations (the D in SOLID) | Code asks for "a store", not for Postgres | Tests pass `createMemoryStore()` or `fakeAuth()` where production passes the real ones |
-| One reason to change (the S in SOLID) | A module does one job | `cursor.mjs` only encodes cursors; changing the format touches nothing else |
+| Depend on interfaces, not on implementations (dependency inversion, the D in SOLID) | Code asks for "a store", not for Postgres | Tests pass `createMemoryStore()` or `fakeAuth()` where production passes the real ones |
+| One reason to change (single responsibility, the S in SOLID) | A module does one job | `cursor.mjs` only encodes cursors; changing the format touches nothing else |
 | Compose, don't inherit | Build behavior by wrapping, not by subclassing | The cache wraps any store; a `CachedPgStore` subclass would work for Postgres alone |
 | Make the wrong thing hard | Refuse bad input at the boundary, with a clear error | `createApp` throws without `auth`; stores refuse calls without an owner scope |
 
-The other three letters of SOLID matter too. O, open/closed: add behavior by adding code, such as a new store, rather than by editing code that works. L, Liskov substitution: anything that claims to be a store must behave like one; the memory store lacks `listPage`, which is why the Chapter 10 tests need Postgres. I, interface segregation: ask only for what you use, as `createGrpcServer` takes `authenticate`, not the whole auth object. Chapter 55 covers all five, but the four in the table come up in nearly every review. Each seam is an abstraction: it hides an implementation behind a small interface, which removes accidental complexity, the kind that comes from how the code is built rather than from the problem itself (Ref: DDIA: chapter 1 page 20-21). When you write a design doc at work, naming the seam, the place where one implementation can replace another, is often the most useful sentence in it.
+Two words sum the table up. **Coupling** is how much one part has to know about another, and you want little of it. **Cohesion** is how well the things inside one part belong together, and you want a lot. `cursor.mjs` does well on both: everything in it is about cursors, and only the Postgres store uses it, through two functions.
+
+The other three letters of SOLID matter too. O, open/closed: add behavior by adding code, such as a new store, rather than by editing code that works. L, Liskov substitution, after the computer scientist Barbara Liskov: anything that claims to be a store must behave like one; the memory store lacks `listPage`, which is why the Chapter 10 tests need Postgres. I, interface segregation: ask only for what you use, as `createGrpcServer` takes `authenticate`, not the whole auth object. Chapter 55 covers all five, but the four in the table come up in nearly every review. The place where one implementation can replace another, such as the `store` that `createApp` takes, is called a **seam**. Each seam is an abstraction: it hides an implementation behind a small interface, which removes accidental complexity, the kind that comes from how the code is built rather than from the problem itself (Ref: DDIA: chapter 1 page 20-21). When you write a design doc at work, naming the seam is often the most useful sentence in it.
 
 ## Machine coding: design under a clock
 
@@ -43,29 +45,39 @@ This chapter's lab is two such rounds. Try them against the clock first, then fi
 
 ## One thread, many requests
 
-Node runs all your JavaScript on one thread. It still serves thousands of requests at once, because almost all of a request's time is spent waiting, and waiting happens elsewhere. A socket read waits in the kernel. A file read, a DNS lookup or a password hash runs on the thread pool of libuv (the C library under Node that runs its event loop), which has 4 threads unless `UV_THREADPOOL_SIZE` says otherwise. When the work is done, its callback joins a queue, and the event loop runs it when the thread is free.
+Node runs all your JavaScript on one thread. It still serves thousands of requests at once, because almost all of a request's time is spent waiting, and waiting happens elsewhere. A socket read waits in the kernel, which watches thousands of sockets at once and tells Node which ones have data. (That service is called `epoll` on Linux and `kqueue` on macOS.) A file read, a DNS lookup or a password hash runs on the thread pool of libuv (the C library under Node that runs its event loop), which has 4 threads unless `UV_THREADPOOL_SIZE` says otherwise. When the work is done, its callback joins a queue, and the event loop runs it when the thread is free.
+
+Take a handler that makes one Postgres query. When the request's bytes arrive, a callback parses them, runs your handler up to its `await`, and sends the query. That holds the thread for less than a millisecond. Postgres then takes 2 ms, and in that time the thread runs other requests' callbacks. When the answer arrives, a second callback sends the response.
 
 ![One thread runs your JavaScript; slow work must leave it](../images/ch14-event-loop.png)
 
-The thread runs one callback at a time, to the end. Between callbacks, Node first runs every queued `process.nextTick` callback, then every promise callback, and only then moves on to timers, I/O and `setImmediate` callbacks. Hard problem 5 shows the order, and its one exception. That rule gives Node two kinds of trouble, and neither looks like a thread bug.
+The thread runs one callback at a time, to the end. The event loop goes round in phases, and each phase runs the callbacks that are ready for it. Three of them matter here, in Node 22's order (the diagram draws all three as one task queue):
 
-**Blocking.** Any callback that keeps the thread busy delays every other request. This chapter's lab includes `event-loop-demo.mjs`, which signs in 40 users 5 ms apart and measures how late the event loop runs. In this book's sandbox, runs with `crypto.scrypt`, which runs on the thread pool, gave an event-loop delay of about 2 ms at p99: 1.5 to 5.6 ms over 21 runs, where an idle loop reads about 1.1 ms. With `crypto.scryptSync`, which runs on the main thread, the p99 was 182 to 421 ms, and the 40 sign-ins took 1.0 to 1.7 s instead of 0.3 to 0.5 s. Chapter 12's sign-in queue was the async version hitting the thread pool's limit; this is worse, because nothing else runs at all.
+| Phase | What it runs | For example |
+| --- | --- | --- |
+| Poll | Callbacks for I/O that has finished. When there's nothing to run, the loop waits here | A request arrives, or Postgres answers |
+| Check | `setImmediate` callbacks, Node's way to say "right after this round of I/O" | A long job done in pieces, so I/O gets a turn after each piece |
+| Timers | `setTimeout` and `setInterval` callbacks whose time has come | A timeout, or the wait before a retry |
+
+Two queues don't wait for a phase. After each callback, Node first runs every queued `process.nextTick` callback, which is Node's own way to say "as soon as this callback ends". Then it runs every promise callback, and only then the next callback of the phase. Hard problem 5 shows the order, and its one exception. So a callback is never interrupted, but every other one waits for it. That gives Node two kinds of trouble, and neither looks like a thread bug.
+
+**Blocking.** Any callback that keeps the thread busy delays every other request. This chapter's lab includes `event-loop-demo.mjs`, which signs in 40 users 5 ms apart and measures how late the event loop runs: it asks for a timer every 1 ms, and records how long each one really took to come round. In this book's sandbox, runs with `crypto.scrypt`, which runs on the thread pool, gave an event-loop delay of about 2 ms at p99: 1.5 to 5.6 ms over 21 runs, where an idle loop reads about 1.1 ms. With `crypto.scryptSync`, which runs on the main thread, the p99 was 182 to 421 ms, and the 40 sign-ins took 1.0 to 1.7 s instead of 0.3 to 0.5 s. One hash takes only 25 to 42 ms of that. But while it runs, the timers of five or more later sign-ins come due, and the loop then runs their hashes back to back, before anything else gets a turn. Chapter 12's sign-in queue was the async version hitting the thread pool's limit; this is worse, because nothing else runs at all.
 
 **Interleaving.** At every `await`, other callbacks may run before your function resumes. So "check, then act" across an `await` is a race, even on one thread. Chapter 10's Break it 2 raced exactly this way: several requests checked for an idempotency key, found none, and all tried to insert it, so all but one failed on the primary key. Chapter 8's single flight is the fix pattern: decide and record in the same synchronous step, before anything can await.
 
 |  | Threads (Java, Go, C++) | Node's event loop |
 | --- | --- | --- |
 | When can other code run? | At any instruction | Only at an `await` or between callbacks |
-| A shared counter `n++` | A data race: `n++` reads, adds and writes, and two threads can interleave those steps, so it needs a lock or an atomic operation | Safe: no other code runs in the middle |
+| A shared counter `n++` | A data race: `n++` reads, adds and writes, and two threads can interleave those steps, so it needs a lock, which lets in one thread at a time, or an atomic operation, one step that no other thread can split | Safe: no other code runs in the middle |
 | Check, then act across a wait | A race | A race |
 | CPU-heavy work | Uses one core, others keep serving | Stalls every request: move it to `worker_threads` |
-| Limiting work in flight | A semaphore | The same idea, with promises: this chapter's task pool |
+| Limiting work in flight | A semaphore, a counter of free slots: take one before you start, wait while none is left, and give it back at the end | The same idea, with promises: this chapter's task pool |
 
-Two more details complete the picture. Promise callbacks are microtasks: they all run before the loop picks its next task, so a long chain of them can starve I/O too. And `worker_threads` gives you real threads for CPU work, each with its own event loop, talking to the main thread by messages.
+Two more details complete the picture. Promise callbacks are microtasks: they all run before the loop picks its next task, so a long chain of them can starve I/O too. And `worker_threads` is Node's version of Web Workers: real threads for CPU work, each with its own event loop, talking to the main thread by messages. They're separate from libuv's pool, which runs compiled code such as scrypt's, and never your JavaScript.
 
 ## The LRU cache, and a surprise inside Map
 
-An LRU cache keeps the most recently used entries and drops the least recently used one when it's full. The interview answer is a hash map for lookups and a doubly linked list for order: a get moves its entry to the tail, and eviction drops the head. Both are constant time.
+An LRU cache keeps the most recently used entries and drops the least recently used one when it's full. The interview answer is a hash map for lookups and a doubly linked list for order, in which each entry points to the one before it and the one after it. A get moves its entry to the tail, and eviction drops the head. Both are constant time, the same cost at any size, because they touch only that entry and its neighbors.
 
 JavaScript offers a shortcut. A `Map` keeps keys in insertion order, so deleting a key and setting it again moves it to the end, and `map.keys().next()` is the oldest key. Many solutions stop there. This chapter measured it, on Node 22 in the sandbox, with 50,000 sets and gets on a full cache:
 
@@ -123,7 +135,8 @@ export class LruCache {
     throw new Error('not implemented');
   }
 
-  // How many entries the cache holds.
+  // How many entries the cache holds. An expired entry counts, here and in delete(), until get() or
+  // has() finds it.
   get size() {
     throw new Error('not implemented');
   }
@@ -182,8 +195,10 @@ Write the constructor's checks first, then `set` and `get` without expiry, then 
 //     at once, even when every slot is taken. If it's aborted while the task waits for a slot, the
 //     task leaves the queue, never starts, and run() rejects with signal.reason. A running task gets
 //     the signal, and stopping is up to the task: run() settles with what the task returns or throws.
+//     Once the task has settled, run() leaves no listener on signal.
 //   - running and waiting are how many tasks are in flight and how many wait for a slot.
-//   - onIdle() resolves once nothing is running or waiting: at once if the pool is idle already.
+//   - onIdle() resolves once nothing is running or waiting: at once if the pool is idle already. To
+//     use the results, await the promises run() returned.
 export function createTaskPool({ concurrency } = {}) {
   throw new Error('not implemented');
 }
@@ -223,7 +238,7 @@ Increment the running count in the same synchronous step that decides the task m
 ## Break it
 
 1. **A `Map` alone.** Write the LRU cache with only a `Map`, moving keys by deleting and setting them again. Every test passes but the last. In this book's sandbox it took 389 to 422 ms with 100,000 entries, against 11 to 13 ms with 100, and failed with `50,000 sets and 50,000 gets took 406 ms with 100,000 entries, and 12 ms with 100: some operation grows with the cache. Finding or removing the oldest entry must not walk past the others`.
-2. **An `await` between the check and the count.** In `run()`, wait for a free slot, then `await` anything, such as a log call, before incrementing the count. Four pool tests fail, the first with `ran 60 tasks at once with concurrency 3`: every waiting task saw a free slot before any of them took it.
+2. **An `await` between the check and the count.** In `run()`, wait for a free slot, then `await` anything, such as a log call, before incrementing the count. Four or five pool tests fail, depending on how you wrote it, the first with `ran 60 tasks at once with concurrency 3`: every waiting task saw a free slot before any of them took it.
 3. **A synchronous throw.** Call `task(signal)` without catching what it throws. The pool test for it fails with `a task that throws synchronously never gave its slot back, so the pool is stuck`. With a limit of 1, the pool never runs another task.
 4. **Block the event loop.** Run `node event-loop-demo.mjs sync`. In this book's sandbox, the event loop's p99 delay went from about 2 ms with `scrypt` to 182 to 421 ms with `scryptSync`. Every other request on that server would have waited that long, whatever it was doing.
 
@@ -271,13 +286,13 @@ CPU usage can be high with no blocking at all. In the demo, `scrypt` kept the th
 
 ## Hard problems
 
-**1. A lock per key.** Write `createKeyedMutex()`, whose `lock(key)` resolves to a `release` function, so that callers asking for the same key take turns, and callers asking for different keys don't wait for each other. Use it to make a read-modify-write of one note's counter safe within one process. Done when 50 concurrent increments of one key end at exactly 50, and a test shows that a slow holder of key `a` doesn't delay key `b`. Across several processes, this needs a lock in a shared store, which Chapters 22 and 23 cover with leases and fencing tokens.
+**1. A lock per key.** A mutex, short for mutual exclusion, is a lock that one caller holds at a time. Write `createKeyedMutex()`, whose `lock(key)` resolves to a `release` function, so that callers asking for the same key take turns, and callers asking for different keys don't wait for each other. Use it to make a read-modify-write of one note's counter safe within one process. Done when 50 concurrent increments of one key end at exactly 50, and a test shows that a slow holder of key `a` doesn't delay key `b`. Across several processes, this needs a lock in a shared store, which Chapters 22 and 23 cover with leases and with fencing tokens, numbers that let the store refuse a holder whose lease has run out.
 
 **2. CPU work off the main thread.** Some work has no async version: parsing a 50 MB JSON export, rendering a large document. Build a pool of `worker_threads` that runs such a job and returns its result, using your task pool to cap how many run at once. Results come back as copies, which the main thread has to unpack, so return a summary, or transfer an `ArrayBuffer`, which moves its memory to the other thread without copying, and leaves the sender without it. Done when `monitorEventLoopDelay` shows a max under 50 ms, not only a low p99, while 8 large parses run on workers, and your write-up compares it with the same 8 parses on the main thread.
 
 **3. Evict by size.** Change the LRU cache to limit total bytes instead of entries: each `set` takes a size, and eviction drops least recently used entries until the total fits. Done when tests show that one large entry can evict several small ones, an entry larger than the whole limit is refused, and the constant-time test still passes.
 
-**4. A machine-coding round of your choice.** Pick one problem from AlgoMaster's machine-coding list, such as a parking lot or Splitwise, and give yourself 90 minutes. Write the interface and four rules first, then the code and a test for each rule. Done when all four tests pass, and your write-up lists what you'd change with another hour.
+**4. A machine-coding round of your choice.** Pick one problem from AlgoMaster's machine-coding list, such as a parking lot or Splitwise, an app that tracks who owes whom, and give yourself 90 minutes. Write the interface first, with four rules it must always keep, such as "no two cars share a spot", then the code and a test for each rule. Done when all four tests pass, and your write-up lists what you'd change with another hour.
 
 **5. Predict the order.** Put this in `order.mjs` and predict what it prints before you run it. Then copy it to `order.cjs`, and predict again.
 
@@ -298,11 +313,11 @@ console.log('9 sync end');
 
 <details><summary>Answer</summary>
 
-Both start with 1, 7 and 9: the synchronous code runs first, and an async function runs synchronously until its first `await`. In the ES module, `order.mjs`, the promise callbacks come next, 4, 5 and 8, and only then 6, the `nextTick`. In CommonJS, `order.cjs`, 6 comes before 4, 5 and 8. The difference is that an ES module's body itself runs as a promise job, so Node empties the promise queue before it gets to `nextTick`'s. Last come 2 and 3, in either order: from the main module, whether the timer or the immediate fires first depends on how long the process took to get there. In this book's sandbox, both orders came up in 6 runs of the CommonJS file and in 20 of the ES module. Code that depends on these orders is fragile; code that awaits what it needs is not.
+Both start with 1, 7 and 9: the synchronous code runs first, and an async function runs synchronously until its first `await`. In the ES module, `order.mjs`, the promise callbacks come next, 4, 5 and 8, and only then 6, the `nextTick`. In CommonJS, `order.cjs`, 6 comes before 4, 5 and 8. The difference is that an ES module's body itself runs as a promise job, so Node empties the promise queue before it gets to `nextTick`'s. Last come 2 and 3, in either order: from the main module, whether the timer or the immediate fires first depends on how long the process took to get there. Node turns a timeout of 0 into 1 ms, and runs any timers that are due once before the loop's first round. If that millisecond has already passed, the timer wins. In this book's sandbox, both orders came up in 6 runs of the CommonJS file and in 20 of the ES module. Code that depends on these orders is fragile; code that awaits what it needs is not.
 
 </details>
 
-**Interview practice:** AlgoMaster Low Level Design: [Design Task Scheduler](https://algomaster.io/learn/low-level-design/design-task-scheduler) and [Design Logging Framework](https://algomaster.io/learn/low-level-design/design-logging-framework).
+**Interview practice:** AlgoMaster Low Level Design: [Design a Task Scheduler](https://algomaster.io/learn/low-level-design/design-task-scheduler) and [Design Logging Framework](https://algomaster.io/learn/low-level-design/design-logging-framework).
 
 ## Write-up
 
@@ -312,7 +327,7 @@ In `notes/ch14.md`, draw the notes app's main parts as boxes, and label each sea
 
 In a codebase you work in:
 
-1. Find one decorator, one place that injects its dependencies, and one chain of middleware or interceptors. Note what each makes easy to change.
+1. Find one decorator, one place that injects its dependencies, and one chain of middleware, which gRPC calls interceptors. Note what each makes easy to change.
 2. Find one place that runs many async calls at once with no limit, such as a `Promise.all` over a list that can grow. Note what it calls, and what a limit would protect.
 3. Find out how the service measures blocking or saturation: event-loop delay, a thread pool's queue length, or something else.
 4. In your next code review, name a pattern where it makes the comment shorter.

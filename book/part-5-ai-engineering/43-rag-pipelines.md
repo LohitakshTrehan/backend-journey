@@ -178,7 +178,7 @@ Each of these fixes a failure the basic pipeline has; Chapter 44's evals tell yo
 **Core, this week:**
 
 - **AlgoMaster** AI Engineering: [What is RAG?](https://algomaster.io/learn/ai-engineering/what-is-rag), [Advanced Retrieval Techniques](https://algomaster.io/learn/ai-engineering/advanced-retrieval-techniques) and [RAG with Citations and Grounding](https://algomaster.io/learn/ai-engineering/rag-with-citations-and-grounding).
-- **DDIA** chapter 12, "Combining Specialized Tools by Deriving Data", page 490-494, on indexes as derived data, and chapter 11, "Keeping Systems in Sync", page 452-454.
+- **DDIA** chapter 12, "Combining Specialized Tools by Deriving Data", page 490-494, on indexes as derived data, and chapter 11, "Keeping Systems in Sync", page 452-453.
 - **Stanford CS329Z** lecture 3, "Retrieval-Augmented Generation (RAG)": its [slides](https://web.stanford.edu/class/cs329z/slides/lecture03.pdf) and [video](https://www.youtube.com/watch?v=psLc-46GqY0), from retrievers to re-ranking and agentic RAG.
 - **Free:** Anthropic's [Contextual Retrieval](https://www.anthropic.com/news/contextual-retrieval), on chunk context, BM25 with embeddings, and re-ranking, with numbers. OWASP's [LLM01:2025 Prompt Injection](https://genai.owasp.org/llmrisk/llm01-prompt-injection/), on direct and indirect injection.
 

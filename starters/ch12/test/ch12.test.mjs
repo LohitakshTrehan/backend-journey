@@ -7,13 +7,15 @@ import { TAGS } from '../load/tags.js';
 import { freshDatabase } from './db.mjs';
 
 // The data: one user with 2,000 notes, 40 others with 500 each, and about 38,000 tag links.
-let pool, me, store, queries;
+let pool, me, store, queries = [];
 
 before(async () => {
   const url = await freshDatabase('ch12');
   await migrate(url, { log: () => {} });
-  // Postgres's default planner costs, whatever your postgresql.conf says. With random_page_cost=1.1, a
-  // common SSD setting, the unfixed query can scan a whole index, and EXPLAIN counts only the rows it kept.
+  // Postgres's default planner costs, whatever your postgresql.conf says. random_page_cost is what the
+  // planner charges for a page read out of order, and seq_page_cost for the next page in order. With
+  // random_page_cost=1.1, a common SSD setting, the unfixed query can scan a whole index, and EXPLAIN
+  // counts only the rows it kept.
   pool = new pg.Pool({ connectionString: url, options: '-c random_page_cost=4 -c seq_page_cost=1' });
   // Seed through one connection, with a fixed random seed, so every run gets the same data.
   const client = await pool.connect();
@@ -78,11 +80,13 @@ async function noteTagsExamined(fn) {
 
 test('note_tags has an index that starts with tag_id', async () => {
   const { rows } = await pool.query(`
-    SELECT i.relname AS name FROM pg_index x
+    SELECT i.relname AS name, 'note_id' IN (SELECT attname FROM pg_attribute WHERE attrelid = x.indrelid AND attnum = ANY (x.indkey)) AS covers
+    FROM pg_index x
     JOIN pg_class i ON i.oid = x.indexrelid
     JOIN pg_attribute a ON a.attrelid = x.indrelid AND a.attnum = x.indkey[0]
     WHERE x.indrelid = 'note_tags'::regclass AND a.attname = 'tag_id'`);
   assert.ok(rows.length > 0, 'no index on note_tags starts with tag_id, so "which notes have this tag?" reads the whole table (add migrations/004_...sql)');
+  assert.ok(rows.some((r) => r.covers), 'the index leaves out note_id, so Postgres must visit the table for each of a tag\'s notes: index (tag_id, note_id)');
 });
 
 test('a page of a popular tag examines only a few rows of note_tags', async (t) => {
@@ -113,5 +117,14 @@ test('tag pages still return the right notes, newest first, and page with cursor
     } while (cursor);
     assert.deepEqual(paged, all, `paging through "${tag}" gives the same notes, in the same order, as list()`);
   }
-  assert.deepEqual(await store.listPage({ tag: 'no-such-tag', ownerId: me.id }), { notes: [], nextCursor: null });
+  assert.equal((await store.listPage({ tag: 'astronomy', limit: 100, allOwners: true })).notes.length, 100, '{ allOwners: true } still means every owner');
+  for (const tag of ['no-such-tag', '', '%']) { // '' is what GET /notes?tag= sends: a tag nobody has, not "no filter"
+    assert.deepEqual(await store.listPage({ tag, ownerId: me.id }), { notes: [], nextCursor: null }, `a page of the unused tag "${tag}" is empty`);
+    await assert.rejects(store.listPage({ tag, cursor: 'not-a-cursor', ownerId: me.id }), { code: 'invalid_cursor' }, 'a bad cursor is refused, even with a tag nobody has used');
+    await assert.rejects(store.listPage({ tag }), /ownerId/, 'and so is a call that does not say whose notes');
+  }
+  const { rows: [{ tags }] } = await pool.query('SELECT count(*)::int AS tags FROM tags');
+  assert.equal(tags, TAGS.length, 'reading a page must not add a tag');
+  const first = await store.create({ title: 'the first of its tag', body: '', tags: ['no-such-tag'], ownerId: me.id });
+  assert.deepEqual((await store.listPage({ tag: 'no-such-tag', ownerId: me.id })).notes.map((n) => n.id), [first.id], 'once a note uses the tag, its page shows the note');
 });

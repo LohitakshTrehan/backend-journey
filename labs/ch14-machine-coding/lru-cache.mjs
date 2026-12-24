@@ -13,7 +13,8 @@ export class LruCache {
     throw new Error('not implemented');
   }
 
-  // How many entries the cache holds.
+  // How many entries the cache holds. An expired entry counts, here and in delete(), until get() or
+  // has() finds it.
   get size() {
     throw new Error('not implemented');
   }

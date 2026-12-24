@@ -19,6 +19,13 @@ test('get returns what set stored, and counts hits and misses', T, () => {
   assert.deepEqual(cache.stats(), { hits: 1, misses: 1, evictions: 0, expirations: 0 });
   cache.stats().hits = 99;
   assert.equal(cache.stats().hits, 1, 'stats() must return a copy, so a caller can\'t change the counts');
+  for (const value of [0, '', false, null, undefined]) { // each is a value like any other, not a miss
+    cache.set('falsy', value);
+    assert.equal(cache.get('falsy'), value);
+    assert.equal(cache.has('falsy'), true, `has() is about the key: a stored ${JSON.stringify(value)} is there`);
+    assert.equal(cache.delete('falsy'), true, 'and so is delete()');
+  }
+  assert.deepEqual(cache.stats(), { hits: 6, misses: 1, evictions: 0, expirations: 0 }, 'a stored 0, "", false, null or undefined is a hit: look for the entry, not at its value');
 });
 
 test('a full cache evicts the least recently used key, and get counts as a use', T, () => {
@@ -26,12 +33,16 @@ test('a full cache evicts the least recently used key, and get counts as a use',
   const cache = new LruCache({ maxEntries: 3, onEvict: (key, value, reason) => evicted.push([key, value, reason]) });
   cache.set('a', 1).set('b', 2).set('c', 3);
   cache.get('a'); // a is now the most recently used; b is the least
-  cache.set('d', 4);
+  assert.equal(cache.set('d', 4), cache, 'set returns the cache when it evicts, too');
   assert.equal(cache.has('b'), false, 'b was the least recently used key, so it should have been evicted');
   assert.equal(cache.get('a'), 1, 'a was just read, so it must survive: get() has to move it to the most recent end');
   assert.deepEqual(evicted, [['b', 2, 'capacity']]);
   assert.equal(cache.size, 3);
   assert.equal(cache.stats().evictions, 1);
+
+  const one = new LruCache({ maxEntries: 1 });
+  one.set('a', 1).set('b', 2);
+  assert.deepEqual([one.size, one.get('a'), one.get('b')], [1, undefined, 2], 'a cache of one entry holds the last one set');
 });
 
 test('setting an existing key replaces it and makes it the most recent, without evicting anything', T, () => {
@@ -59,7 +70,7 @@ test('entries expire after ttlMs, by the injected clock, and each set can overri
   const clock = fakeClock();
   const evicted = [];
   const cache = new LruCache({ maxEntries: 10, ttlMs: 100, now: clock.now, onEvict: (key, value, reason) => evicted.push([key, value, reason]) });
-  cache.set('short', 's').set('long', 'l', { ttlMs: 1000 });
+  cache.set('long', 'l', { ttlMs: 1000 }).set('short', 's'); // long's own ttl must not become the default
   clock.advance(99);
   assert.equal(cache.get('short'), 's', 'still fresh at 99 ms: read the time from the `now` option, not Date.now()');
   clock.advance(1);
@@ -84,6 +95,13 @@ test('has() also removes and reports an expired entry, and setting a key again r
   assert.deepEqual(cache.stats(), { hits: 0, misses: 0, evictions: 0, expirations: 1 }, 'has() counts neither hits nor misses');
   clock.advance(50);
   assert.equal(cache.get('again'), 'new', 'set again at 90 ms, it lives until 190 ms: setting a key restarts its ttl');
+
+  const small = new LruCache({ maxEntries: 2, ttlMs: 100, now: clock.now });
+  small.set('old', 0);
+  clock.advance(100);
+  small.get('old'); // expired, so it leaves now
+  small.set('a', 1).set('b', 2).set('c', 3);
+  assert.deepEqual([small.size, small.has('a'), small.has('b')], [2, false, true], 'an expired entry leaves the order of use too, or the cache evicts it again instead of a');
 });
 
 test('delete removes a key without calling onEvict', T, () => {
@@ -94,6 +112,8 @@ test('delete removes a key without calling onEvict', T, () => {
   assert.equal(cache.delete('a'), false);
   assert.equal(cache.size, 0);
   assert.deepEqual(evicted, [], 'onEvict is for evictions and expiry, not for deletes');
+  cache.set('b', 2).set('c', 3).set('d', 4);
+  assert.deepEqual([cache.size, evicted], [2, ['b']], 'a deleted key leaves the order of use too, or the cache evicts it instead of b');
 });
 
 test('the constructor rejects a bad maxEntries', T, () => {

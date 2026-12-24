@@ -13,8 +13,10 @@
 //     at once, even when every slot is taken. If it's aborted while the task waits for a slot, the
 //     task leaves the queue, never starts, and run() rejects with signal.reason. A running task gets
 //     the signal, and stopping is up to the task: run() settles with what the task returns or throws.
+//     Once the task has settled, run() leaves no listener on signal.
 //   - running and waiting are how many tasks are in flight and how many wait for a slot.
-//   - onIdle() resolves once nothing is running or waiting: at once if the pool is idle already.
+//   - onIdle() resolves once nothing is running or waiting: at once if the pool is idle already. To
+//     use the results, await the promises run() returned.
 export function createTaskPool({ concurrency } = {}) {
   throw new Error('not implemented');
 }
