@@ -3,7 +3,8 @@
 //   DATABASE_URL=postgres://localhost/notes_dev JUDGE_PROVIDER=ollama JUDGE_MODEL=gemma4:e4b-it-q4_K_M node ship/export-feedback.mjs
 //
 // It writes evals/runs/feedback-<time>.json (the rated answers, as run records), appends their labels
-// to evals/labels.jsonl (skipping any already there), and, with JUDGE_PROVIDER, has the judge grade the
+// to evals/labels.jsonl (skipping one equal to the last there for the same answer: a changed rating is
+// added, and calibrate.mjs reads the last), and, with JUDGE_PROVIDER, has the judge grade the
 // answers in the file. Then: node evals/calibrate.mjs evals/runs/feedback-<time>.json. Questions users
 // said should have been answered, when the app found nothing, go in evals/runs/missed-<time>.json:
 // candidates for evals/mine.jsonl, once you've written their gold. Keep the judge local: these are
@@ -11,7 +12,7 @@
 import { mkdir, writeFile, appendFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
-import { exportFeedback } from './feedback.mjs';
+import { exportFeedback, newLabels } from './feedback.mjs';
 import { readLabels } from '../evals/label.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -19,8 +20,7 @@ const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL ?? 'postgr
 try {
   const { records, labels, misses } = await exportFeedback(pool);
   const labelsFile = `${here}../evals/labels.jsonl`;
-  const have = new Set((await readLabels(labelsFile)).map((l) => `${l.id}:${l.answerHash}`));
-  const fresh = labels.filter((l) => !have.has(`${l.id}:${l.answerHash}`));
+  const fresh = newLabels(await readLabels(labelsFile), labels);
   if (fresh.length) await appendFile(labelsFile, fresh.map((l) => JSON.stringify(l)).join('\n') + '\n');
   if (process.env.JUDGE_PROVIDER) {
     const { modelFromEnv } = await import('../models/index.mjs');

@@ -9,7 +9,7 @@ import { pause } from '../backoff.mjs';
 import { createCircuitBreaker, withTimeout } from '../resilience.mjs';
 import { reserve, settle, BudgetError, DEFAULT_DAILY_MICROS } from '../ai/budget.mjs';
 import { chargeFor, worstCaseMicros } from '../ai/cost.mjs';
-import { browserSignal, openStream, pipeEvents, writeEvent, sendFailure, writeFailure } from '../ai/ask.mjs';
+import { browserSignal, questionOf, openStream, pipeEvents, writeEvent, sendFailure, writeFailure } from '../ai/ask.mjs';
 import { selectEvidence, buildRagPrompt, checkCitations } from './answer.mjs';
 
 // The first token may take a while: firstTokenMs is 30 s, not Chapter 41's 10, because a prompt of about
@@ -27,8 +27,8 @@ export function ragRouter({
 
   router.post('/ai/ask', async (req, res) => {
     const signal = browserSignal(res); // aborted when the browser leaves, as in Chapter 41
-    const question = typeof req.body?.question === 'string' ? req.body.question.trim() : '';
-    if (question.length < 1 || question.length > 500) return res.status(400).json({ error: { code: 'invalid_request', message: 'question must be 1 to 500 characters' } });
+    const question = questionOf(req.body);
+    if (question === null) return res.status(400).json({ error: { code: 'invalid_request', message: 'question must be 1 to 500 characters' } });
 
     let passages;
     try {

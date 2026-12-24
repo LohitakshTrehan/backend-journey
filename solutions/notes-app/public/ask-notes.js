@@ -39,7 +39,7 @@ function showSources(list, withheld = []) {
     li.textContent = `${s.title}${s.cited === false ? ' (not cited)' : ''}`;
     ol.append(li);
   }
-  if (withheld.length) $('notice').textContent += ` ${withheld.length} note(s) were left out because they looked like instructions to the AI.`;
+  if (withheld.length) $('notice').textContent += ` Left out, because they look like instructions to the AI: ${withheld.map((w) => `"${w.title}"`).join(', ')}.`;
 }
 
 function busy(on) {
@@ -106,7 +106,10 @@ async function askServer(question) {
       } else if (event === 'done') {
         answerId = data.answerId;
         finished = true;
-        status(data.fallback.length ? `Answered by ${data.model}, after ${data.fallback.map((f) => f.name).join(', ')} failed.` : '');
+        const notes = [];
+        if (data.fallback.length) notes.push(`Answered by ${data.model}, after ${data.fallback.map((f) => f.name).join(', ')} failed.`);
+        if (/^(length|max_tokens)$/i.test(data.finishReason)) notes.push('The answer was cut short.');
+        status(notes.join(' '));
         showGrounding(grounding ?? { grounded: true }, text);
         $('feedback').hidden = false;
       } else if (event === 'error') {
@@ -139,6 +142,8 @@ async function askDevice(question) {
   answerId = found.answerId;
   if (!found.prompt) {
     status("Your notes don't seem to cover that.");
+    showSources([], found.withheld);
+    $('feedback').hidden = false; // as on the server's path: a thumbs down says it should have answered
     return;
   }
   sources = found.sources;
@@ -190,8 +195,9 @@ async function ask(question) {
 }
 
 async function rate(body) {
-  await fetch(`/ai/answers/${answerId}/feedback`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-  $('thanks').hidden = false;
+  const res = await fetch(`/ai/answers/${answerId}/feedback`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null);
+  $('thanks').hidden = !res?.ok;
+  if (!res?.ok) status("Your rating wasn't saved. Try again.");
 }
 
 $('ask').addEventListener('submit', (e) => {
