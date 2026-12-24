@@ -25,11 +25,12 @@ export async function timedGet(url, { ca, timeoutMs = 5000, lookup = dns.lookup 
     const tTcp = performance.now();
     if (isHttps) { socket = tls.connect({ socket, servername: hostname, ca }); await step(once(socket, 'secureConnect')); }
     const tTls = performance.now();
-    socket.write(`GET ${pathname}${search} HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`);
+    socket.write(`GET ${pathname}${search} HTTP/1.1\r\nHost: ${host}\r\nUser-Agent: timed-get\r\nConnection: close\r\n\r\n`);
     const chunks = []; let tFirst;
     socket.on('data', (c) => { tFirst ??= performance.now(); chunks.push(c); });
     await step(once(socket, 'end'));
     const tEnd = performance.now();
+    if (!tFirst) throw Object.assign(new Error('the server closed the connection without answering'), { code: 'ECONNRESET' });
     const raw = Buffer.concat(chunks).toString('utf8');
     const split = raw.indexOf('\r\n\r\n');
     return { status: Number(raw.split(' ')[1]), body: raw.slice(split + 4),
