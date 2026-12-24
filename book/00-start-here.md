@@ -2,7 +2,7 @@
 
 Dec 15, 2026 · @Lohitaksh Trehan
 
-This book turns an experienced frontend engineer into someone who can own a feature across the whole stack: backend, distributed systems, system design and AI. It runs about 60 weeks at 6 to 8 hours a week, plus 23 optional weeks of machine learning foundations and low-level design, and every chapter ends in code you wrote and a note you can explain.
+This book turns an experienced frontend engineer into someone who can own a feature across the whole stack: backend, distributed systems, system design and AI. It runs about 60 weeks at 6 to 8 hours a week, plus 23 optional weeks of machine learning foundations and low-level design (the classes and functions inside one program). Every chapter ends in code you wrote and a note you can explain.
 
 ## How to use this book
 
@@ -10,23 +10,23 @@ Every chapter follows the same five steps, and a chapter counts as finished only
 
 1. **Lesson.** The concept, explained starting from something a frontend engineer already knows.
 2. **Lab.** A small project in the labs repo with tests that fail until you build the feature. You write the code yourself. Ask Claude for hints, not answers.
-3. **Break it.** Overload it, kill a process or slow something down, then explain what you saw.
+3. **Break it.** Commit your work first. Then overload it, kill a process or slow something down, and explain what you saw. `git restore .` puts your files back as you last committed them.
 4. **Check.** Five questions. If you can't answer one in plain words, reread that part of the lesson.
 5. **Write-up.** A one-page note in your own words, saved in the repo. This step is what stops rote learning.
 
-Each chapter also has two sections beyond the lab. **Read alongside** lists the matching DDIA sections, with their pages, AlgoMaster lessons and free sources. Its "Core, this week" list is part of the week, and "Go deeper" is for when you want more. **Hard problems** are tougher builds and puzzles, and they're where real depth comes from. Do at least one each week, and come back for the rest.
+Each chapter also has two sections beyond the lab. **Read alongside** lists the matching sections of *Designing Data-Intensive Applications* (DDIA), with their pages, AlgoMaster lessons and free sources (Companions, at the end of this page, introduces them). Its "Core, this week" list is part of the week, and "Go deeper" is for when you want more. **Hard problems** are tougher builds and puzzles, and they're where real depth comes from. Do at least one each week, and come back for the rest. Some of them change how the notes app answers, and later chapters' tests expect it as the lab left it. Build those on a branch of their own, such as `ch03-hard`, and don't merge it.
 
 **Weekly rhythm (6 to 8 hours):** two sessions on the lesson and reading, two on the lab, and one short session on the write-up.
 
 **At work.** Each chapter ends with a task in your real codebase. Those tasks add up to evidence for L6: backend changes you landed, design reviews you contributed to, and finally a cross-stack design you led. Keep a weekly log of them in `notes/work-log.md`, in general terms, as if the repo were public: no system names, links or people.
 
-**When stuck,** comment on any paragraph in this doc and send it to Claude. The answer arrives in that thread.
+**When stuck,** comment on any paragraph in this doc and send it to Claude. The answer arrives in that thread. When a test fails and you can't see why, run that one test with its log on, as Chapter 3's lab shows, then open the next hint. Still stuck? Ask Claude for a hint, in a Claude Code session on your repo.
 
 ## Roadmap
 
 ![A cross-stack design by week 49, then AI engineering by week 60](images/roadmap.png)
 
-Each part ends in a milestone you can demonstrate. The At work row turns each part into evidence at your job. The AI chapters come after Part IV.
+Each part ends in a milestone you can demonstrate. Part III's names Gossip Glomers, Fly.io's free set of distributed systems challenges. The At work row turns each part into evidence at your job. The AI chapters come after Part IV.
 
 ## Timeline
 
@@ -42,32 +42,34 @@ At 6 to 8 hours a week, the core plan takes 60 weeks, the optional ML part 14 mo
 | VI · ML foundations, optional | 48–54 | 61–74 | 84–112 | Jun 4, 2028 |
 | VII · Low-level design, optional | 55–60 | 75–83 | 56–74 | Aug 6, 2028 |
 
-Expect launches, on-call weeks and holidays to cost a few weeks a year. If you fall behind, drop a stretch goal before you drop a write-up.
+Expect launches, on-call weeks and holidays to cost a few weeks a year. If you fall behind, drop the Go deeper reading, and every Hard problem after the first, before you drop a write-up.
 
 ## Contents and progress
 
-The book has 60 chapters in seven parts. Part V, AI engineering, comes after Part IV. Part VI, machine learning foundations, is optional and runs from week 61 to week 74. Part VII, low-level design in detail, is optional too and runs from week 75 to week 83. Each chapter gets its own tab when you reach it, and lists its own readings from DDIA, AlgoMaster and free sources. Update the Status column as you go.
+The book has 60 chapters in seven parts. Part V, AI engineering, comes after Part IV. Part VI, machine learning foundations, is optional and runs from week 61 to week 74. Part VII, low-level design in detail, is optional too and runs from week 75 to week 83. Each chapter has its own tab, and lists its own readings from DDIA, AlgoMaster and free sources. Update the Status column as you go.
 
 **Tabs, in order:**
 
 1. Start here: this tab
-2. One tab per part, with its chapters nested under it. Written so far: [Part I · Behind the API](part-1-behind-the-api/README.md) (1 to 5), [Part II · Backend toolkit](part-2-backend-toolkit/README.md) (6 to 14), [Part III · How systems scale](part-3-how-systems-scale/README.md) (15 to 24) and [Part IV · System design](part-4-system-design/README.md) (25 to 39). Also written: [Part V · AI engineering](part-5-ai-engineering/README.md) (40 to 47), [Part VI · ML foundations](part-6-ml-foundations/README.md) (48 to 54) and [Part VII · Low-level design](part-7-low-level-design/README.md) (55 to 60).
+2. One tab per part, with its chapters nested under it: [Part I · Behind the API](part-1-behind-the-api/README.md) (1 to 5), [Part II · Backend toolkit](part-2-backend-toolkit/README.md) (6 to 14), [Part III · How systems scale](part-3-how-systems-scale/README.md) (15 to 24), [Part IV · System design](part-4-system-design/README.md) (25 to 39), [Part V · AI engineering](part-5-ai-engineering/README.md) (40 to 47), [Part VI · ML foundations](part-6-ml-foundations/README.md) (48 to 54) and [Part VII · Low-level design](part-7-low-level-design/README.md) (55 to 60).
+
+The Lab column names many things you haven't met yet. That's expected: each chapter explains its own words where they first appear. In the Read alongside column, HPBN is *High Performance Browser Networking*, the SRE book is Google's *Site Reliability Engineering*, and LLD is low-level design.
 
 | # | Part | Chapter | Lab | Read alongside | Status |
 | --- | --- | --- | --- | --- | --- |
-| 1 | I | Following one request, from click to database | Time each phase of a request with curl; write a raw HTTP server | [HPBN](https://hpbn.co) ch. 1; AlgoMaster Backend: Foundations | Not started |
-| 2 | I | Networking for people who know the Network tab | Write a client that does DNS, TCP, TLS and HTTP by hand, and time each step | HPBN ch. 2, 4, 12; AlgoMaster Computer Networks | Not started |
-| 3 | I | Your first API server | A notes API in Node with routing, validation and errors | AlgoMaster Backend: Programming Languages (Node.js) | Not started |
-| 4 | I | SQL and relational databases | Schema, joins and indexes in Postgres; read EXPLAIN output; compare raw SQL with an ORM | [SQLBolt](https://sqlbolt.com); AlgoMaster SQL; AlgoMaster Full-Stack: ORMs | Not started |
-| 5 | I | Shipping it | Config, secrets, migrations and a CI pipeline; deploy the notes app | AlgoMaster Backend: DevOps & Deployment | Not started |
-| 6 | II | Authentication and authorization | Sessions, password hashing, sign-in with Google (OAuth 2.0 and OpenID Connect) and role checks | OWASP Password Storage and Session Management cheat sheets; AlgoMaster Backend: Authentication & Authorization | Not started |
-| 7 | II | Security essentials | Attack your own app with XSS, CSRF and SSRF, then fix each one | [OWASP Top 10](https://owasp.org/www-project-top-ten/); AlgoMaster Backend: Security | Not started |
-| 8 | II | Caching | Redis cache-aside; measure hit rate and p99 latency | AlgoMaster Backend: Databases (caching) | Not started |
-| 9 | II | Background jobs and queues | A worker on Redis Streams with retries and idempotency | AlgoMaster Backend: Scaling & Architecture (message queues) | Not started |
-| 10 | II | API design: REST, gRPC, GraphQL and protobuf | Pagination, idempotency keys, an OpenAPI spec and a small gRPC service | [Google AIPs](https://google.aip.dev); AlgoMaster Backend: API Development | Not started |
-| 11 | II | Observability | Structured logs, metrics and traces with OpenTelemetry | SRE book: Monitoring Distributed Systems; AlgoMaster Backend: DevOps (monitoring) | Not started |
+| 1 | I | Following one request, from click to database | Time each phase of a request with curl; write a raw HTTP server | DDIA ch. 1, page 13-17; [HPBN](https://hpbn.co) ch. 1; AlgoMaster Computer Networks | Not started |
+| 2 | I | Networking for people who know the Network tab | Write a client that does DNS, TCP, TLS and HTTP by hand, and time each step | DDIA ch. 8, page 277-287; HPBN ch. 2, 4 and 12; AlgoMaster Computer Networks | Not started |
+| 3 | I | Your first API server | A notes API in Node with routing, validation and errors | [Google AIPs](https://google.aip.dev) 121 and 193; DDIA ch. 4, page 131-136; AlgoMaster API Design: HTTP Method Semantics, Error Response Design | Not started |
+| 4 | I | SQL and relational databases | Schema, joins and indexes in Postgres; read EXPLAIN output; compare raw SQL with an ORM | [SQLBolt](https://sqlbolt.com); DDIA ch. 2, page 28-42, ch. 3, page 70-90, and ch. 7, page 222-232; AlgoMaster SQL Interview | Not started |
+| 5 | I | Shipping it | Config, secrets, migrations and a CI pipeline; deploy the notes app | The Twelve-Factor App; DDIA ch. 4, page 111-112 and 129-131; AlgoMaster System Design: CI/CD Pipelines, Rolling Deployments | Not started |
+| 6 | II | Authentication and authorization | Sessions, password hashing, sign-in with Google (OAuth 2.0 and OpenID Connect) and role checks | OWASP Password Storage and Session Management cheat sheets; AlgoMaster API Design: OAuth 2.0, OpenID Connect and Identity | Not started |
+| 7 | II | Security essentials | Attack your own app with XSS, CSRF and SSRF, then fix each one | [OWASP Top 10](https://owasp.org/www-project-top-ten/); AlgoMaster API Design: OWASP API Security Top 10 Walkthrough | Not started |
+| 8 | II | Caching | Redis cache-aside; measure hit rate and p99 latency | DDIA ch. 1, page 13-17, and ch. 11, page 452-453; AlgoMaster System Design: Caching Strategies, Cache Stampede | Not started |
+| 9 | II | Background jobs and queues | A worker on Redis Streams with retries and idempotency | DDIA ch. 11, page 441-451 and 476-479, and ch. 4, page 136-139; AlgoMaster System Design: Message Queues, Dead Letter Queues | Not started |
+| 10 | II | API design: REST, gRPC, GraphQL and protobuf | Pagination, idempotency keys, an OpenAPI spec and a small gRPC service | [Google AIPs](https://google.aip.dev); DDIA ch. 4, page 117-121 and 131-136; AlgoMaster API Design: API Pagination, Idempotency Keys, Introduction to gRPC | Not started |
+| 11 | II | Observability | Structured logs, metrics and traces with OpenTelemetry | SRE book: Monitoring Distributed Systems; DDIA ch. 1, page 9-10 and 19-20; AlgoMaster System Design: Three Pillars of Observability | Not started |
 | 12 | II | Load testing and finding bottlenecks | k6 load test; find and fix the slowest query | DDIA ch. 1, page 11-17 | Not started |
-| 13 | II | Containers, scaling and how services run | Dockerize the app; run three instances behind a load balancer | AlgoMaster System Design Interviews: Docker, Kubernetes; AlgoMaster Operating Systems (containers); AlgoMaster System Design (load balancing) | Not started |
+| 13 | II | Containers, scaling and how services run | Dockerize the app; run three instances behind a load balancer | DDIA ch. 1, page 17-18, Part II introduction, page 145-148, and ch. 8, page 274-277; AlgoMaster System Design Interviews: Docker, Kubernetes; AlgoMaster Operating Systems (containers); AlgoMaster System Design (load balancing) | Not started |
 | 14 | II | Designing code: interfaces, patterns and async concurrency | Machine-code an LRU cache with TTLs and an async task pool with a concurrency limit, against tests | AlgoMaster LLD: design principles, patterns; Jordan has no life: Low Level Design (Cache); DDIA ch. 1, page 20-22 | Not started |
 | 15 | III | Go in a week | Port one endpoint of the notes API to Go, with a concurrency limit | [A Tour of Go](https://go.dev/tour); AlgoMaster Go; DDIA ch. 4, page 129-136 | Not started |
 | 16 | III | Storage engines | A log-structured key-value store with a hash index and compaction | DDIA ch. 3, page 70-103 | Not started |
@@ -97,7 +99,7 @@ The book has 60 chapters in seven parts. Part V, AI engineering, comes after Par
 | 40 | V | How LLMs work, for engineers | A byte-level BPE tokenizer, sampling, a token budget and cost, in Node; then tokens, speed, memory and thinking measured on three local models | AlgoMaster AI Engineering: Tokenization, How LLMs Generate Text, Understanding LLM Parameters | Not started |
 | 41 | V | Calling models from a backend | A route that streams answers about a note: the key on the server, retries, a breaker, cancellation, and a daily budget in Postgres | DDIA ch. 4, page 131-136, and ch. 8, page 281-284; AlgoMaster AI Engineering: Streaming and Conversation Management, Rate Limiting and API Management | Not started |
 | 42 | V | Embeddings and vector search | A vectors service on pgvector, fed by events: exact search against HNSW, then hybrid search with BM25 | DDIA ch. 3, page 87-88; AlgoMaster AI Engineering: What Are Embeddings?, Vector Databases | Not started |
-| 43 | V | RAG pipelines | This book and your write-ups as chunks, a cross-encoder re-ranker, no answer without evidence, and answers whose citations are checked | DDIA ch. 11, page 452-454, and ch. 12, page 490-494; AlgoMaster AI Engineering: What is RAG?, RAG with Citations and Grounding | Not started |
+| 43 | V | RAG pipelines | This book and your write-ups as chunks, a cross-encoder re-ranker, no answer without evidence, and answers whose citations are checked | DDIA ch. 11, page 452-453, and ch. 12, page 490-494; AlgoMaster AI Engineering: What is RAG?, RAG with Citations and Grounding | Not started |
 | 44 | V | Evals | 53 questions with gold passages: recall, MRR and nDCG, a judge model checked against your labels with Cohen's kappa, a regression gate, and three models compared | DDIA ch. 1, page 13-17; AlgoMaster AI Engineering: Evaluating RAG Systems | Not started |
 | 45 | V | Prompting, RAG or fine-tuning? | Compare a prompt, a long prompt, RAG and a LoRA fine-tune on two tasks: answering from the book, and turning a note into JSON | DDIA ch. 12, page 490-494; AlgoMaster AI Engineering: What is RAG?, Anatomy of an Effective Prompt | Not started |
 | 46 | V | Tool use and agents | An agent that calls your notes API, and an MCP server for the same tools | DDIA ch. 7, page 242-246, ch. 12, page 516-520; AlgoMaster AI Engineering: What are AI Agents?, What is MCP? | Not started |
@@ -118,21 +120,29 @@ The book has 60 chapters in seven parts. Part V, AI engineering, comes after Par
 
 ## Lab setup
 
-Labs run on a personal laptop under a personal GitHub account, not on a corp machine. Check Google's policy on personal projects before making anything public. Install each tool when its part begins, not all on day one.
+Labs run on a personal laptop under a personal GitHub account, not on a corp machine. Check Google's policy on personal projects before making anything public. Install each tool when you reach its chapter, not all on day one. That chapter explains it.
+
+The commands use [Homebrew](https://brew.sh), a package manager for macOS. `brew link --force` puts a versioned package's commands on your PATH, so the terminal finds them. `brew services start` runs a server in the background, now and at every login.
 
 | Tool | Needed from | Install on macOS (Homebrew) |
 | --- | --- | --- |
-| Node 22, git, curl | Chapter 1 | `brew install node@22 git curl && brew link --force node@22` |
+| Node 22, git and `gh`, GitHub's command-line tool | Chapter 1 | `brew install node@22 git gh && brew link --overwrite --force node@22` |
 | Postgres 16 | Chapter 4 | `brew install postgresql@16 && brew link --force postgresql@16 && brew services start postgresql@16` |
+| Google Cloud's command-line tool, `gcloud` | Chapter 5 | `brew install --cask gcloud-cli`, then Chapter 5's Step 5, which also needs a free [Neon](https://neon.tech) account and a Google Cloud project with billing on |
 | Redis 7 or later | Chapter 8 | `brew install redis && brew services start redis` |
 | Docker (Docker Desktop or Colima) | Chapter 11 | `brew install colima docker docker-compose docker-buildx && colima start`, then Chapter 11's plugin step |
 | k6 | Chapter 12 | `brew install k6` |
 | Go 1.25 or later | Chapter 15 | `brew install go` |
 | Java 21, Graphviz, gnuplot (for Gossip Glomers) | Chapter 19 (Hard problems; labs from Chapter 22, and Part VII) | `brew install openjdk@21 graphviz gnuplot && brew link --force openjdk@21` |
-| Postgres with pgvector | Chapter 42 | `docker run -d -p 5442:5432 -e POSTGRES_PASSWORD=dev pgvector/pgvector:1.0.0-pg16` |
+| Ollama, and about 14 GB of models | Chapter 40 | `brew install ollama && brew services start ollama`, then Chapter 40's downloads |
+| Postgres with pgvector | Chapter 42 | Nothing to install: Chapter 42 runs it in Docker, from its `compose.vectors.yaml` |
 | Python 3.12 and uv | Chapter 45 and Part VI | `brew install python@3.12 uv` |
 | A free GPU notebook (Kaggle or Google Colab) | Chapter 45, and Chapters 52 and 53 when a run is too slow on the Mac | Nothing to install: a free [Kaggle](https://www.kaggle.com) account, or [Colab](https://colab.research.google.com) |
 | Maven 3.9 or later | Part VII (Chapter 55) | `brew install maven`, then point Maven at Java 21, as the note below the table shows |
+
+After each install, open a new terminal and check the tool. `node -v` should print a version that starts with `v22`, `psql --version` 16, `redis-cli ping` `PONG`, `go version` 1.25 or later and `java -version` 21. If `node -v` prints another version, `which -a node` lists every Node on your PATH. A version manager such as nvm is the usual cause: with nvm, run `nvm install 22 && nvm alias default 22`.
+
+Homebrew may print two warnings about `node@22` that you can ignore: that it's deprecated, and that it's already linked. Node 22 gets security fixes until April 30, 2027. Homebrew stops installing it that October, but the copy you have keeps working. `--overwrite` is for a Mac that already has Homebrew's plain `node`: without it, the link stops halfway and leaves you with no `node` at all.
 
 Homebrew's Maven runs on Homebrew's newest Java, not Java 21. Before Part VII, add this line to `~/.zshrc`, open a new terminal, and check that `mvn -v` names Java 21:
 
@@ -142,7 +152,37 @@ export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
 
 On Linux, use your package manager's packages, whose names may differ (Java 21 is `openjdk-21-jdk` on Debian and Ubuntu), and point `JAVA_HOME` at Java 21 only if `mvn -v` names another Java.
 
-**The labs repo** is [LohitakshTrehan/backend-journey](https://github.com/LohitakshTrehan/backend-journey). Every starter file and test in the labs is already there: `labs/` for the standalone labs (Chapters 1, 2, 14, 16 to 25, 29 to 31, 33 to 35, 37, 39, 40 and 48 to 60), `notes-app/` from Chapter 3 on, and `starters/` for the files each later chapter adds. The book itself is in `book/` as Markdown. Work each chapter on its own branch, write `notes/chNN.md`, then push and open a pull request. Claude pulls it, runs the tests and reviews your code.
+**The labs repo** is [LohitakshTrehan/backend-journey](https://github.com/LohitakshTrehan/backend-journey). Every starter file and test in the labs is already there: `labs/` for the standalone labs (Chapters 1, 2, 14, 16 to 25, 29 to 31, 33 to 35, 37, 39, 40 and 48 to 60), `notes-app/` from Chapter 3 on, and `starters/` for the files each later chapter adds. The book itself is in `book/` as Markdown.
+
+**Get it once.** The repo is private, so GitHub shows a 404 page until you sign in. When `gh auth login` asks, choose GitHub.com, HTTPS and the web browser, sign in with your personal account, and say yes to authenticating Git too. Run this in the folder where you keep code:
+
+```bash
+gh auth login
+gh repo clone LohitakshTrehan/backend-journey
+cd backend-journey/labs/ch01-raw-http
+node --test
+```
+
+The last command runs Chapter 1's tests. All five fail, and that's right: your laptop is ready, and the server is yours to write.
+
+**Each chapter is a branch.** The `backend-journey` folder is what the book calls the repo root. Start each chapter there, from an up-to-date `main`:
+
+```bash
+git switch main
+git pull
+git switch -c ch01
+```
+
+When the chapter is done, commit the lab and your write-up, `notes/ch01.md`, push the branch and open a pull request:
+
+```bash
+git add -A
+git commit -m "Chapter 1"
+git push -u origin ch01
+gh pr create --fill
+```
+
+Then ask Claude, in a Claude Code session on the repo, to review the pull request: it runs the tests and reads your code. When you're happy with it, `gh pr merge --merge` merges it. Merge each chapter before you start the next, because from Chapter 3 on, most chapters build on the last one's code.
 
 ## Companions
 
@@ -150,8 +190,8 @@ This book is the path through the material. The resources below fill in depth. U
 
 | Resource | Role in this book |
 | --- | --- |
-| *Designing Data-Intensive Applications* (Kleppmann) | Part III's companion, also cited in Parts IV and V where it fits, and in Chapter 54. Each chapter explains the ideas itself and cites the pages to read alongside. Chapter and page numbers follow the first edition. |
-| AlgoMaster roadmaps: Backend, Full-Stack, RAG, Generative AI, Machine Learning, Deep Learning | The roadmaps work as checklists. For the lessons themselves, each chapter's Read alongside section links specific lessons from whichever AlgoMaster course fits, from Computer Networks and API Design to Operating Systems, Go, System Design Interviews, ML System Design, AI Engineering, Low Level Design and Concurrency Interview, plus its animations and newsletter articles. |
+| *Designing Data-Intensive Applications* (Kleppmann) | Part III's companion. Parts I and II read some of its sections too, from week 1, and Parts IV and V and Chapter 54 cite it where it fits. Each chapter explains the ideas itself and cites the pages to read alongside. Chapter and page numbers follow the first edition. |
+| [AlgoMaster](https://algomaster.io) roadmaps: [Backend](https://algomaster.io/roadmaps/backend), [Full-Stack](https://algomaster.io/roadmaps/fullstack), RAG, Generative AI, Machine Learning, Deep Learning | The roadmaps work as checklists. For the lessons themselves, each chapter's Read alongside section links specific lessons from whichever AlgoMaster course fits, from Computer Networks and API Design to Operating Systems, Go, System Design Interviews, ML System Design, AI Engineering, Low Level Design and Concurrency Interview, plus its animations and newsletter articles. |
 | [Jordan has no life](https://www.youtube.com/@jordanhasnolife5163/playlists) (YouTube) | Free videos by an ex-Google engineer. Systems Design 2.0 covers most of DDIA's topics in 10-minute videos, for Part III. Deep Dives explains one paper or system per video, including all six papers in Chapter 24. Systems Design Questions 3.0 works through interview problems, for Part IV. Low Level Design, six episodes from tic-tac-toe to an air traffic controller, is for Part VII. Each chapter's Read alongside links the videos that fit it. |
 | [Stanford CS329Z, Engineering AI Agents](https://cs329z.stanford.edu/) | The companion for Part V. A Stanford course from fall 2026, with public slides and lecture videos on LLMs, RAG, tool use, agents, memory, evaluation and safety. Each Part V chapter names the lectures to watch. |
 | [roadmap.sh](https://roadmap.sh) Backend, System Design and AI Engineer | Checklists. Tick off topics; don't read them start to finish. |
@@ -159,11 +199,11 @@ This book is the path through the material. The resources below fill in depth. U
 | [High Performance Browser Networking](https://hpbn.co) | Free. The bridge from the browser to the network, for Parts I and IV. |
 | [SQLBolt](https://sqlbolt.com) | Free interactive SQL lessons for Chapter 4. |
 | [OWASP Top 10](https://owasp.org/www-project-top-ten/) | The standard list of web security risks, for Chapter 7. |
-| [Google AIPs](https://google.aip.dev) | Google's public API design rules, for Chapter 10. |
-| [Google SRE book](https://sre.google/sre-book/table-of-contents/) | Free. Monitoring, overload, SLOs and postmortems for Chapters 11, 27, 28 and 38. |
+| [Google AIPs](https://google.aip.dev) | Google's public API design rules, for Chapters 3 and 10. |
+| [Google SRE book](https://sre.google/sre-book/table-of-contents/) | Free. Releases, monitoring, overload, SLOs and postmortems, for Chapters 5, 9, 11, 15, 25, 27, 28 and 38. |
 | [A Tour of Go](https://go.dev/tour) | Free. The Go crash course for Chapter 15. |
 | [Gossip Glomers](https://fly.io/dist-sys) | Free distributed systems challenges for the Hard problems of Chapter 19 and the labs of Chapters 22 and 23. |
-| [MIT 6.5840](https://pdos.csail.mit.edu/6.824/) | Free labs, including Raft, for the Chapter 23 stretch goal, and MapReduce, which Chapter 24's reading links. |
+| [MIT 6.5840](https://pdos.csail.mit.edu/6.824/) | Free labs, including Raft, for Chapter 23's Hard problem 1, and MapReduce, which Chapter 24's reading links. |
 | [Google Machine Learning Crash Course](https://developers.google.com/machine-learning/crash-course) | Free. Google's own ML introduction, for Chapters 48, 49 and 51; its Decision Forests and Clustering courses serve Chapter 50. |
 | *Neural Networks: Zero to Hero* (Andrej Karpathy) | Free videos that build neural networks and a small GPT from scratch, for Chapters 51 to 53. |
 | 3Blue1Brown, *Essence of linear algebra* and *Neural Networks* | Free visual explanations, for Chapters 48 and 51 to 53. |

@@ -2,7 +2,7 @@
 
 Backend, distributed systems, system design and AI, for a frontend engineer heading to L6.
 
-This folder is a Markdown snapshot of the living book at https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD. Edit and comment there. Claude re-exports this folder after each change. Status dropdowns and links between tabs appear here as plain text.
+This folder is a Markdown snapshot of the living book at https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD. Edit and comment there. Claude re-exports this folder after each change. Status dropdowns appear here as plain text, and links between tabs as relative links.
 
 ## Contents
 
@@ -53,7 +53,7 @@ This folder is a Markdown snapshot of the living book at https://claude.ai/artif
 - [Part V · AI engineering](part-5-ai-engineering/README.md)
   40. [How LLMs work, for engineers: tokens, context windows and sampling](part-5-ai-engineering/40-how-llms-work.md)
   41. [Calling models from a backend: streaming, retries, cancellation and budgets](part-5-ai-engineering/41-calling-models-from-a-backend.md)
-  42. [Embeddings and vector search: pgvector, HNSW and hybrid search](part-5-ai-engineering/42-embeddings-and-vector-search.md)
+  42. [Embeddings and vector search: meaning as numbers, HNSW and hybrid search](part-5-ai-engineering/42-embeddings-and-vector-search.md)
   43. [RAG pipelines: chunks, re-ranking and answers with citations](part-5-ai-engineering/43-rag-pipelines.md)
   44. [Evals: measuring retrieval, answers and the judge](part-5-ai-engineering/44-evals.md)
   45. [Prompting, RAG or fine-tuning?](part-5-ai-engineering/45-prompting-rag-or-fine-tuning.md)

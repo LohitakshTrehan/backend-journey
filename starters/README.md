@@ -2,10 +2,15 @@
 
 Files to add to `notes-app/` when you reach a chapter. Run the commands from the repo root.
 
-**Chapter 4** adds the schema, the migration runner, the Postgres store starter, its tests, `test/db.mjs` (which gives each test file its own database) and a Postgres `server.mjs`:
+**Chapter 4** adds the schema, the migration runner, the Postgres store starter, its tests, `test/db.mjs` (which gives each test file its own database) and a Postgres `server.mjs`. It needs the `pg` package, a `migrate` script and two databases:
 
 ```bash
 cp -R starters/ch04/. notes-app/
+cd notes-app
+npm install pg
+npm pkg set scripts.migrate='node migrate.mjs'
+createdb notes_dev
+createdb notes_test
 ```
 
 **Chapter 5** adds the config and shutdown starters, the shutdown test fixture, the final `server.mjs`, a placeholder UI, its tests and the CI workflow:
@@ -14,7 +19,7 @@ cp -R starters/ch04/. notes-app/
 cp -R starters/ch05/. notes-app/
 ```
 
-The workflow belongs at the repo root, where GitHub looks for it. Chapter 5's Step 4 tells you when to move it there with `mv notes-app/.github .`, so CI doesn't fail on every push before then.
+The workflow belongs at the repo root, where GitHub looks for it. Chapter 5's Step 4 tells you when and how to move it there, so CI doesn't fail on every push before then.
 
 **Chapter 6** adds the users-and-sessions migration, the `passwords.mjs`, `auth.mjs` and `oidc.mjs` starters, the Google sign-in routes, a new `server.mjs`, a memory store that records owners, and the tests. It also replaces the Chapter 3 to 5 tests with versions that sign in through `fakeAuth()`:
 

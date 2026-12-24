@@ -13,16 +13,19 @@ labs/            standalone labs, one folder per chapter (Chapters 1, 2, 14, 16 
 notes-app/       the app that grows from Chapter 3 on: Parts I and II, Chapter 15 (in Go) and Chapters 26 to 28, 32, 35, 36, 38 and 41 to 47
 starters/        files to add to notes-app when you reach Chapters 4 to 13, 15, 26 to 28, 32, 35, 36, 38 and 41 to 47
 notes/           your write-ups (ch01.md, ch02.md, ...) and your L6 work log
+prompts/         instructions for the sessions that write and check the book (you don't need it)
 tools/           scripts that export the living book to book/ and check it (you need only `arm-test.sh`, in Chapter 57)
 ```
 
 ## How to work a chapter
 
+The first time, do [Start here](book/00-start-here.md)'s Lab setup: it installs Node 22, clones this repo and runs a first test.
+
 1. Read the chapter in the book, with its **Read alongside** list.
 2. Do the lab in its folder. Run the tests until they pass: `node --test` in `labs/...`, `npm test` in `notes-app/`, `go test ./...` in a Go lab, `uv run pytest` in a Python lab, or `mvn test` in a Java lab.
-3. Do the **Break it** steps and answer the **Check** questions.
+3. Do the **Break it** steps, answer the **Check** questions, and pick a **Hard problem**.
 4. Write `notes/chNN.md`, and add an entry to `notes/work-log.md` for the **At work** task.
-5. Push to a branch named after the chapter (for example `ch03`) and open a pull request. Ask Claude to review it.
+5. Commit your work on the chapter's branch (for example `ch03`), push it, open a pull request and ask Claude to review it. Start here's Lab setup has the commands. Merge it before you start the next chapter.
 
 ## Progress
 
