@@ -22,6 +22,12 @@ Now you're the one who decides how those things behave.
 | Page 1,000 | Reads and discards 19,980 rows first | Costs the same as page 1, with an index |
 | Jump straight to page 37 | Yes | No, only next |
 
+The picture shows the table's second row happening. Someone added a note after page 1 was loaded, so the offset's page 2 starts on a note that page 1 already showed. Press **Start again, on page 1**, and try it in an order of your own.
+
+![An offset counts from the top, and the top moves](../images/ch10-pages.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#47066fe5-80ba).*
+
 The lab's cursor marks the last note of a page: its creation time, to the microsecond, and its id, which breaks ties. It's JSON in base64url (base64 with `-` and `_` instead of `+` and `/`, so it's safe in a URL). Clients must treat it as **opaque**: they send it back unchanged and never look inside. Opaque isn't secret, though: anyone can decode and edit it. That's safe here only because the owner check is in the query, so an edited cursor can move you around your own notes, and nowhere else.
 
 This is keyset pagination: the cursor holds the sort key of the last row, and the query asks for rows that sort after it. That's why page 1,000 costs the same as page 1. The index on owner and time, from Chapter 6's migration, keeps each owner's notes in order. Postgres walks down its B-tree (Chapter 4) to the cursor's place in a few steps, and reads on from there. It can't do that for an offset, because the index stores the order of the rows, not how many come before each one.
@@ -57,6 +63,12 @@ To claim a key is to insert its row into a table where each user's key can appea
 Four details make it correct:
 
 - **Claim the key in one statement.** `INSERT ... ON CONFLICT DO NOTHING` lets exactly one request insert the row. A "check, then insert" leaves a gap where two requests both see no key. One statement closes the gap because the unique index on the primary key is checked as the row goes in: a second insert of the same key waits for the first to commit, then sees the conflict and does nothing. Two statements leave the gap: both requests can run their `SELECT` before either has inserted. A transaction around the two doesn't help under Postgres's default isolation level, Read Committed, because a `SELECT` there can't see a row that another request hasn't committed. Chapter 21 covers isolation levels.
+
+  Here is that gap, in slow motion. Then pick **One INSERT**, and it closes.
+
+  ![Looking and then inserting lets two requests both come first](../images/ch10-one-insert.png)
+
+  *Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#47066fe5-80ba).*
 - **Keys belong to one user.** Otherwise Bob could send Ada's key and receive her saved response, note and all.
 - **Save before you send.** A fast retry must never find the key still "running" after the first response has gone out.
 - **Store the body as `json`, not `jsonb`.** Postgres has two column types for JSON. `json` keeps the text exactly as it came. `jsonb` keeps a parsed, binary form, which is faster to query but reorders an object's keys, so the replay wouldn't be byte for byte the first response.
@@ -85,6 +97,10 @@ message Note {
 ```
 
 On the wire, a field is sent as its number, not its name, which makes messages small and quick to parse. A note with only the title `Hi` takes 4 bytes, `12 02 48 69` in hexadecimal. The first byte holds the field number, 2, and the kind of value; the second holds the length, and the last two are the letters. The JSON `{"title":"Hi"}` takes 14 bytes. The numbers are also why you must never reuse one. Old code decodes by number, so if a new field reused number 3, old clients would read its value as the old field, or fail to parse it (Ref: DDIA: chapter 4 page 117-120). Chapter 18 is about evolving these schemas safely.
+
+Here are both, byte by byte, with the first byte of the short one taken apart.
+
+![The name title never travels: its number does](../images/ch10-bytes.png)
 
 ## REST, gRPC and GraphQL
 
