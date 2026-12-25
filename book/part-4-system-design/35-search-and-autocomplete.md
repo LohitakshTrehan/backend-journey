@@ -1,6 +1,6 @@
 # 35 · Search and autocomplete: inverted indexes, BM25 and an index fed by events
 
-A search engine is an inverted index, a ranking formula and a lot of care about what counts as a word. In the first week you'll build one in Go, with BM25 ranking, phrases, segments that merge and an autocomplete trie; in the second, you'll give the notes app a search service on Postgres full-text search, fed by Chapter 26's events and rebuilt without a moment of downtime.
+A search engine is an inverted index, a ranking formula and a lot of care about what counts as a word. In the first week you'll build one in Go, with BM25 ranking, phrases, merging segments and an autocomplete trie (a prefix tree); in the second, you'll give the notes app a search service on Postgres full-text search, fed by Chapter 26's events and rebuilt without a moment of downtime.
 
 ## You already know the search box
 
@@ -40,13 +40,13 @@ The index can only find what analysis puts in it, and a query only matches terms
 
 **Stems and stop words.** Postgres's `english` configuration reduces each word to its stem with the Snowball stemmer, and drops stop words such as "the" and "and".
 
-- Example: `to_tsvector('english', 'The Running whales')` gives `'run':2 'whale':3`. "Ran" stays "ran": a stemmer cuts endings, it doesn't know irregular verbs.
+- Example: `to_tsvector('english', 'The Running whales')` gives `'run':2 'whale':3`. "Ran" stays "ran": a stemmer cuts endings, it doesn't know irregular verbs. The result is a *tsvector*, Postgres's type for an analyzed text. It holds the text's *lexemes*, as Postgres calls the words that analysis leaves, each with its positions. A search becomes a *tsquery*: lexemes joined by operators such as "and", "or" and "not".
 - Pros: one form of each word matches the others, and the index is smaller without the commonest words.
 - Cons: stems can merge words that differ ("universe" and "university" both become "univers"), and a query made only of stop words matches nothing. In the lab's comparison, a search for "the" found 0 paragraphs in Postgres.
 
 **Trigrams.** Postgres's `pg_trgm` splits a word into every run of three characters, with spaces added at its ends, so "sherlock" holds `"  s"`, `" sh"`, `"she"`, `"her"` and so on, and two words are similar if they share many.
 
-- Example: a search for "sherlok" finds "sherlock" with a similarity of 0.55.
+- Example: a search for "sherlok" finds "sherlock" with a similarity of 0.55. Between them, the two words have 11 different trigrams, and they share 6 of them.
 - Pros: it tolerates typos, and also answers `LIKE '%lock%'` from an index.
 - Cons: it compares spelling, not meaning, and its index is bigger and slower to build: a trigram index on the lab's paragraphs, built once by hand outside `cmd/compare`, took 17 MB and 4.9 seconds, against 5.3 MB and about 0.6 seconds for the tsvector's GIN index. GIN is Postgres's inverted index: a postings list for each lexeme.
 
@@ -69,7 +69,7 @@ An inverted index turns a document's list of words inside out: for each term, th
 | `sleep` | b: 6; c: 2 |
 | `the` | a: 0, 6; b: 7 |
 
-A search for "lazy fox" reads two postings lists, however many documents there are. Positions answer two more questions: whether words appear next to each other, for a phrase, and where they are, for a snippet. Real engines compress postings hard: they store each document number as the difference from the one before, in as few bytes as it needs. The lab keeps plain Go slices, which is why the reference's index of 39,687 paragraphs took about 86 MB of heap, where Postgres's table of the same paragraphs, tsvectors included, took 27 MB, and its GIN index 5.3 MB.
+A search for "lazy fox" reads two postings lists, however many documents there are. Positions answer two more questions: whether words appear next to each other, for a phrase, and where they are, for a snippet. Real engines compress postings hard: they store each document number as the difference from the one before, in as few bytes as it needs. The lab keeps plain Go slices, which is why the reference's index of 39,687 paragraphs took about 86 MB of memory, where Postgres's table of the same paragraphs, tsvectors included, took 27 MB, and its GIN index 5.3 MB.
 
 An index built one document at a time has to grow. Lucene, the library inside Elasticsearch, OpenSearch and Solr, does it the way Chapter 16's log-structured store did: new documents go into a buffer in memory, the buffer is written out as an immutable *segment*, and segments are merged in the background (Ref: DDIA: chapter 3 page 78-79). The lab copies that shape:
 
@@ -90,9 +90,9 @@ Where can the index live? Three choices:
 
 ## Ranking with BM25
 
-A search that matches 2,757 notes is useless unless the best ten come first. BM25, from the Okapi system of the 1990s, is the default ranking in Lucene, and so in Elasticsearch and OpenSearch. It scores a document by adding up, for each query term it contains, two factors.
+A search that matches 2,757 notes is useless unless the best ten come first. BM25, from the Okapi system of the 1990s, is the default ranking in Lucene, and so in Elasticsearch and OpenSearch. The BM is for *best match*, and 25 is its number in a series of formulas. It scores a document by adding up, for each query term it contains, two factors.
 
-**IDF, how much the term is worth.** A term in few documents tells you more than a term in most of them:
+**IDF, the inverse document frequency: how much the term is worth.** A term in few documents tells you more than a term in most of them:
 
 ```
 IDF(term) = ln(1 + (N - df + 0.5) / (df + 0.5))
@@ -100,7 +100,7 @@ IDF(term) = ln(1 + (N - df + 0.5) / (df + 0.5))
 
 `N` is the number of documents and `df` how many contain the term. In the three documents above, "quick" is in one, so its IDF is 0.981; "fox" and "lazy" are in two, so theirs is 0.470. This is Lucene's form, which is never negative, even for a term in every document.
 
-**TF, how much the repeats count.** More uses of a term in a document count for more, but less and less, and a long document is marked down, since it has more room for any word:
+**TF, the term frequency: how much the repeats count.** More uses of a term in a document count for more, but less and less, and a long document is marked down, since it has more room for any word:
 
 ```
 TF(tf, len) = tf * (k1 + 1) / (tf + k1 * (1 - b + b * len / avgLen))
@@ -126,11 +126,11 @@ Three ways to rank, from the simplest:
 
 - **Count matches.** Postgres's `ts_rank` scores by how often the query's words appear, and `ts_rank_cd` also by how close together they are. Example: `ORDER BY ts_rank(tsv, query) DESC`. Pros: built in, nothing to keep. Cons: the Postgres documentation says it plainly: the ranking functions don't use any global information, so a common word counts as much as a rare one, and a score means nothing outside its own query.
 - **BM25,** the lab's choice in both weeks. Pros: the standard, well understood, and cheap given the statistics. Cons: it needs the statistics (N, the average length, each term's df), and knows nothing of meaning: "car" doesn't match "automobile".
-- **Learned and semantic ranking.** Embeddings find documents by meaning, and a learned model reorders the top results. Example: a search for "car" finds a note about an "automobile", because their embeddings are close. Chapter 42 combines vector search with this chapter's BM25 as *hybrid search*, by merging the two ranked lists. Pros: it finds what keywords miss. Cons: models to run, and rankings that are harder to explain.
+- **Learned and semantic ranking.** An *embedding* is a list of numbers that a model computes from a text, so that texts with close meanings get close lists (nothing to do with Chapter 17's nested documents). Comparing the lists finds documents by meaning, and a learned model can then reorder the top results. Example: a search for "car" finds a note about an "automobile", because their embeddings are close. Chapter 42 combines vector search with this chapter's BM25 as *hybrid search*, by merging the two ranked lists. Pros: it finds what keywords miss. Cons: models to run, and rankings that are harder to explain.
 
 ## The best k, with a heap
 
-A query can match thousands of documents and a page shows ten. Sorting every match costs O(n log n). Keeping a *min-heap* of the best `k` so far costs O(n log k): the heap's root is the worst of the ten kept, so each new candidate is compared with the root, and replaces it only if it's better. The lab's `topK` does this with Go's `container/heap`. Ties need a rule, or the order of equal scores changes from run to run: the lab orders them by ID.
+A query can match thousands of documents and a page shows ten. Sorting every match costs O(n log n). Keeping a *min-heap* of the best `k` so far costs O(n log k). A heap is a binary tree, kept in an array, in which no item is smaller than its parent, so the smallest is always at the root. Here the root is the worst of the ten kept. Each new candidate is compared with the root, and replaces it only if it's better. Most of 2,757 matches cost that one comparison; one that gets in moves down past at most three others. The lab's `topK` does this with Go's `container/heap`. Ties need a rule, or the order of equal scores changes from run to run: the lab orders them by ID.
 
 ## Phrases
 
@@ -140,7 +140,7 @@ A phrase query, such as `"new york"`, needs the terms next to each other and in 
 
 Autocomplete answers on every keystroke, so it has a budget of a few milliseconds, and it ranks completions by what people want, not by what documents say. Four ways to build it:
 
-**A prefix query on the index.** Example: `SELECT word FROM words WHERE word LIKE 'sher%' ORDER BY docs DESC LIMIT 5`, with a B-tree on `word text_pattern_ops`, or `to_tsquery('sher:*')` against a GIN index. Pros: nothing new to build or keep. Cons: ranking by popularity reads every match: a one-letter prefix matches thousands of words. In the lab's comparison it took 0.2 to 2 ms in Postgres, against 1 to 27 µs for the trie.
+**A prefix query on the index.** Example: `SELECT word FROM words WHERE word LIKE 'sher%' ORDER BY docs DESC LIMIT 5`, with a B-tree on `word text_pattern_ops`. A plain B-tree on text is normally sorted by a language's rules, which Postgres can't use for `LIKE`; this one is sorted character by character. Or `to_tsquery('sher:*')` against a GIN index, where `:*` matches every lexeme that starts with those letters. Pros: nothing new to build or keep. Cons: ranking by popularity reads every match: a one-letter prefix matches thousands of words. In the lab's comparison it took 0.2 to 2 ms in Postgres, against 1 to 27 µs for the trie.
 
 **A trie that keeps the top completions at each node,** the lab's choice. Each node stands for a prefix, and holds the `k` heaviest terms below it, so a suggestion is a walk down the prefix, then a copy of that node's list. Example: the node for "sher" holds `sherlock (96), sherburn (12), sherry (11)`. Pros: O(prefix length), whatever the number of terms. Cons: every node keeps a list, so memory grows with k; and adding weight to a term updates every node on its path. Lowering a weight is harder: a term that drops out of a node's list must be replaced by the next heaviest below that node, which a list of only k can't know (Hard problem 5 needs it).
 
@@ -152,7 +152,7 @@ Here is a small trie of five words, weighted by how often people searched for th
 
 **A table of prefixes, built offline.** Example: every night, a batch job reads the day's query log and writes each prefix's top ten into a key-value store or a Redis sorted set. Pros: the fastest reads, and the answers for short prefixes can be cached by a CDN (Chapter 36), since they're the same for everyone. Cons: suggestions lag by a day, and every prefix of every query is a row.
 
-**Fuzzy matching.** Example: pg\_trgm's `word % 'sherlok'`, or Lucene's automaton that finds every term within an edit or two of the query, a trick built on a trie of the terms (Ref: DDIA: chapter 3 page 88). Pros: typos still find something. Cons: slower than an exact prefix, and the more edits allowed, the more junk comes back.
+**Fuzzy matching.** Example: pg\_trgm's `word % 'sherlok'`, where `%` is true for words whose similarity is above a threshold, 0.3 by default. Or Lucene's *automaton*: a small state machine, made from the query, that accepts every word within an edit or two of it. Lucene runs it over a structure much like a trie of the terms, so it skips whole branches that can't match (Ref: DDIA: chapter 3 page 88). An edit adds, removes or changes one letter: "sherlok" is one edit from "sherlock". Pros: typos still find something. Cons: slower than an exact prefix, and the more edits allowed, the more junk comes back.
 
 Weights matter as much as the structure. The lab weighs each word by how many paragraphs contain it, so "what" leads for "wh". A product weighs suggestions by its query log: how often people searched for each phrase, recently, perhaps for this user. On the frontend, debounce the input, cancel a stale request with `AbortController` when the user types again, and cache each prefix's answer, so backspacing costs nothing.
 
@@ -185,9 +185,9 @@ The notes stay in the notes app's Postgres; the search index is a second copy, s
 
 - Example: a relay streams every change to `notes` and `note_tags` as it commits.
 - Pros: no outbox table, and even writes that skip the app reach the index.
-- Cons: the events are rows, not domain events, so the index learns the database's schema; and replication slots need watching.
+- Cons: the events are changed rows of `notes` and `note_tags`, not events such as `note.updated`, named for what the app did. So the index must know the database's tables, and a migration can break it. And if the reader stops, its replication slot keeps the log growing (Chapter 26).
 
-**Rebuild in a batch:** recompute the whole index from the database every night (Ref: DDIA: chapter 10 page 411).
+**Rebuild in a batch:** recompute the whole index from the database every night (Ref: DDIA: chapter 10 page 411-412).
 
 - Example: a cron job reads every note and writes a fresh index.
 - Pros: the simplest thing that's always consistent, once a night.
@@ -204,14 +204,14 @@ Sooner or later the index must be rebuilt: a new field, a different stemmer, a f
 
 **Rebuild in place.** Example: `TRUNCATE` the index, then reload it. Pros: simple. Cons: searches find nothing, then a part, for as long as the reload takes: about 50 seconds for the lab's 40,000 notes.
 
-**Build beside it, then swap,** the lab's choice, and Elasticsearch's with an alias. Example: build generation 2 while generation 1 answers searches, then point searches at generation 2 in one transaction. Pros: searches always see a complete index, and the old one stays a while, for queries that started on it. Cons: twice the storage during the build, and the new generation must not miss the writes that happen while it's built.
+**Build beside it, then swap,** the lab's choice, and Elasticsearch's with an *alias*: a second name for an index, which one request can move to another index. A *generation* is one complete build of the index, with its own number. Example: build generation 2 while generation 1 answers searches, then point searches at generation 2 in one transaction. Pros: searches always see a complete index, and the old one stays a while, for queries that started on it. Cons: twice the storage during the build, and the new generation must not miss the writes that happen while it's built.
 
 **Migrate gradually.** Example: send 1% of users to the new index, compare, then more (Ref: DDIA: chapter 12 page 496-497). Pros: every step can be undone. Cons: both indexes take every write until the end.
 
 The hard part of the swap is the writes during the build. A new index is a snapshot of the database plus every change after it, and the snapshot has to line up with the change log (Ref: DDIA: chapter 11 page 455). The lab's `reindex` keeps the order that makes this work:
 
 1. Create generation N + 1's table and mark it *building*, in a committed transaction. From then on, `applyEvent` writes every event to the live generation and to the building one.
-2. Then take a snapshot of the notes database, in a `REPEATABLE READ` transaction, and write every note into the new generation, each with its version: the id of its newest note event in that snapshot.
+2. Then read the notes database in one `REPEATABLE READ` transaction, whose queries all see the data as it stood at its first query (Chapter 21): that's the snapshot. Write every note in it into the new generation, each with its version: the id of its newest note event in that snapshot.
 3. Swap: in one transaction, the live generation becomes *retired* and the new one *live*.
 
 ![A reindex builds the next generation beside the live one, then swaps](../images/ch35-reindex.png)
@@ -224,7 +224,7 @@ The next picture puts one write through both orders. Slide **When the write comm
 
 *[Click here to play with this interaction](../assets/ch35-mark-first/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#9544508a-d865).*
 
-The version comes from a fact Chapter 26 built in: a note and its outbox row commit in the same transaction, and two writes to one note take its row lock in turn. So in any snapshot, a note's state is exactly what its newest visible note event says, and that event's id is its version. Only note events count: Chapter 36's attachment events name a note without taking its row lock, so one can take a newer id while an update to the note is still open. The usual recipe records one position in the change log for the whole snapshot (Ref: DDIA: chapter 11 page 455); per-note versions do the same job here, because the events carry ids that order the writes to each note.
+The version comes from a fact Chapter 26 built in: a note and its outbox row commit in the same transaction, and two writes to one note take its row lock in turn. So in any snapshot, a note's state is exactly what its newest visible note event says, and that event's id is its version. Only note events count: Chapter 36's attachment events name a note without taking its row lock, so one can take a newer id while an update to the note is still open. Counted, that id would become the version of the note's old text. The update's own event has a smaller id, so the new index would refuse it as old, and keep the old text. The usual recipe records one position in the change log for the whole snapshot (Ref: DDIA: chapter 11 page 455); per-note versions do the same job here, because the events carry ids that order the writes to each note.
 
 How searches find the live generation is a choice too:
 
@@ -234,13 +234,13 @@ How searches find the live generation is a choice too:
 
 ## BM25 in SQL
 
-Postgres has the index and the statistics, so the service ranks with BM25 in SQL. Each generation is a table with a `tsvector` per note, the title's terms weighted A and the body's B, and a GIN index on `(owner_id, tsv)`; the `btree_gin` extension lets one GIN index cover the equality on `owner_id` too. Each user searches only their own notes, so the statistics are per owner: their number of notes, their average length, and how many of their notes hold each term.
+Postgres has the index and the statistics, so the service ranks with BM25 in SQL. Each generation is a table with a `tsvector` per note. Postgres can label each position in a tsvector with a letter from A to D, which it calls a weight. The service labels the title's words A and the body's B, so the ranking can tell them apart. A GIN index on `(owner_id, tsv)` finds the matches; the `btree_gin` extension lets one GIN index cover the equality on `owner_id` too. Each user searches only their own notes, so the statistics are per owner: their number of notes, their average length, and how many of their notes hold each term.
 
-The query is a chain of common table expressions:
+The query is a chain of *common table expressions*, or CTEs: subqueries that `WITH` gives a name (Chapter 10), so that each later step can read them as if they were tables:
 
 - `query`: the user's text through `websearch_to_tsquery`, which accepts what people type into search boxes: every word must appear, `"quoted words"` must appear together, `-word` must not, and `or` accepts either.
 - `terms`: the query's distinct terms, read from its `querytree`, which leaves out the words excluded with `-`, so they never add to a score.
-- `stats`: the owner's number of live notes and their average length, from an index that holds `len`, so Postgres can answer from the index alone, an index-only scan, as long as vacuum keeps the table's pages marked all-visible.
+- `stats`: the owner's number of live notes and their average length, from an index that also holds `len`. Postgres can then answer from the index alone, with Chapter 12's index-only scan. One thing can still send it to the table: an index entry doesn't say whether its row is an old version (Chapter 16). So vacuum marks a page *all-visible* once every transaction may see every row on it, and only for those pages does Postgres skip the table.
 - `df`: for each term, how many of the owner's notes hold it, one GIN lookup each.
 - `matched`: the owner's notes that match the query.
 - `scored`: for each match, the sum over its terms of IDF times TF, with a title term counting twice.
@@ -286,7 +286,7 @@ Week 2 adds a `search/` service to the notes app, beside Chapter 26's `history/`
 
 **Go deeper:**
 
-- **DDIA** chapter 6, "Partitioning and Secondary Indexes", page 206-209. Chapter 12, "Reprocessing data for application evolution", page 496-497. Chapter 10, "Building search indexes", page 411. Chapter 3, "Multi-column indexes", page 87, on geospatial indexes.
+- **DDIA** chapter 6, "Partitioning and Secondary Indexes", page 206-209. Chapter 12, "Reprocessing data for application evolution", page 496-497. Chapter 10, "Building search indexes", page 411-412. Chapter 3, "Multi-column indexes", page 87-88, on geospatial indexes.
 - **AlgoMaster** System Design Interviews: [Elasticsearch](https://algomaster.io/learn/system-design-interviews/elasticsearch), [Design Google Search](https://algomaster.io/learn/system-design-interviews/design-google-search), [Finding and Tracking Locations](https://algomaster.io/learn/system-design-interviews/handling-location-data) and [Design Uber](https://algomaster.io/learn/system-design-interviews/design-uber). System Design: [Geohash](https://algomaster.io/learn/system-design/geohash), [Change Data Capture (CDC)](https://algomaster.io/learn/system-design/change-data-capture-cdc) and [CQRS](https://algomaster.io/learn/system-design/cqrs). API Design: [Designing Search APIs](https://algomaster.io/learn/api-design/designing-search-apis). Low Level Design: [Design Simple Search Engine](https://algomaster.io/learn/low-level-design/design-search-engine) and [Search Autocomplete](https://algomaster.io/learn/low-level-design/design-search-autocomplete).
 - **Jordan has no life:** [What's ElasticSearch Used For?](https://www.youtube.com/watch?v=wmCWCVAl1Us), [Typeahead Suggestion + Google Search Bar](https://www.youtube.com/watch?v=MCKX3n4-UR4), [GeoSpatial Indexes](https://www.youtube.com/watch?v=9BewOp5Gaw8), [Design Yelp](https://www.youtube.com/watch?v=WLVnfPOQIfA), and Design Uber/Lyft, [part 1](https://www.youtube.com/watch?v=rUAdeHpCPq8) and [part 2](https://www.youtube.com/watch?v=8wDRlS3vJvc).
 - **Free:** the Postgres manual on [pg\_trgm](https://www.postgresql.org/docs/16/pgtrgm.html), [btree\_gin](https://www.postgresql.org/docs/16/btree-gin.html) and [WITH queries](https://www.postgresql.org/docs/16/queries-with.html), where `MATERIALIZED` is explained. Elastic's [Near real-time search](https://www.elastic.co/docs/manage-data/data-store/near-real-time-search) and [Aliases](https://www.elastic.co/docs/manage-data/data-store/aliases). Lucene's [BM25Similarity](https://lucene.apache.org/core/10_3_0/core/org/apache/lucene/search/similarities/BM25Similarity.html).
@@ -437,7 +437,7 @@ func (t *Trie) Add(term string, weight int) {
 ```
 
 ```bash
-go test -run TestSuggest ./...
+go test -timeout 60s -run TestSuggest ./...
 ```
 
 `TestSuggestIsFast` builds a trie of 100,000 terms and calls `Suggest` 4,000 times: a version that walks every term below the prefix takes far longer than its second.
@@ -457,7 +457,7 @@ Download the corpus, then run the comparison against a database it may fill:
 DATABASE_URL=postgres://localhost/search_compare go run ./cmd/compare
 ```
 
-`fetch.sh` takes about half a minute: it waits 2 seconds between books, as Project Gutenberg asks of scripts, and reads a mirror. `cmd/compare` splits the twelve books into 39,687 paragraphs, indexes them in your engine and in Postgres, and runs the same queries on both. In four runs on a 4-core machine, the reference engine indexed them in about 1.7 seconds, into about 86 MB of heap; Postgres copied them in 2.2 to 2.7 seconds, computing each tsvector on the way in, and built its GIN index in 0.5 to 0.7 seconds. Read the output for the differences this chapter explains:
+`fetch.sh` takes about half a minute: it waits 2 seconds between books, as Project Gutenberg asks of scripts, and reads a mirror. `cmd/compare` splits the twelve books into 39,687 paragraphs, indexes them in your engine and in Postgres, and runs the same queries on both. In four runs on a 4-core machine, the reference engine indexed them in about 1.7 seconds, into about 86 MB of memory; Postgres copied them in 2.2 to 2.7 seconds, computing each tsvector on the way in, and built its GIN index in 0.5 to 0.7 seconds. Read the output for the differences this chapter explains:
 
 - "whales": your engine finds only "whales", Postgres also "whale".
 - "the": your engine ranks every paragraph that has it, in 3 to 4 ms; Postgres drops it as a stop word and finds nothing.
@@ -553,7 +553,7 @@ export async function searchNotes(pool, { ownerId, q, limit = 10, offset = 0 }) 
 node --test --test-name-pattern='ranks an owner|web-search syntax|snippet|pages:|neither match' test/ch35.test.mjs
 ```
 
-The ranking test computes every expected score from the notes database itself, with `to_tsvector` on each title and body, so it doesn't trust your index. The pages test runs twice, the second time with nested loops and merge joins turned off, so an order that only the plan gave shows.
+The ranking test computes every expected score from the notes database itself, with `to_tsvector` on each title and body, so it doesn't trust your index. SQL promises no order unless you ask for one, and each way of joining gives its own. Besides Chapter 12's hash join, Postgres has the *nested loop*, which looks up the matches of one row at a time, and the *merge join*, which walks two sorted lists together. The pages test runs twice, the second time with those two turned off. A page that was in order only by luck then fails.
 
 <details><summary>Hint 1: the statistics and the matches</summary>
 
@@ -581,7 +581,7 @@ matched AS (
 
 <details><summary>Hint 2: the scores and the page</summary>
 
-For each match, `CROSS JOIN LATERAL` over `unnest(m.tsv)` gives its terms with their weights; join them to `df` on the lexeme, compute each term's IDF times TF, and `sum` per note. Then a `page` step orders by score, then note id, takes `LIMIT` and `OFFSET`, and counts every match with `count(*) OVER ()`. Join the page back to the table for the title, the body and the tags, and order the rows again: a join doesn't promise to keep its input's order.
+For each match, `CROSS JOIN LATERAL` over `unnest(m.tsv)` gives its terms with their weights; join them to `df` on the lexeme, compute each term's IDF times TF, and `sum` per note. Then a `page` step orders by score, then note id, takes `LIMIT` and `OFFSET`, and counts every match with `count(*) OVER ()`. That's a window function: it puts the number of all the rows on each row, and Postgres computes it before `LIMIT` cuts the page. Join the page back to the table for the title, the body and the tags, and order the rows again: a join doesn't promise to keep its input's order.
 
 </details>
 
@@ -623,7 +623,7 @@ Take `pg_try_advisory_lock` on a connection of its own, and hold it until the en
 
 ### Step 10: run it for real
 
-Make the two databases, add 40,000 notes from the corpus, and start the relay and the search service. Both use Chapter 26's Redis bus, so Redis must be running; `REDIS_URL` puts these 40,000 events in Redis's database 1, out of the stream your history and notifications services read:
+Make the two databases, add 40,000 notes from the corpus, and start the relay and the search service. Both use Chapter 26's Redis bus, so Redis must be running; `REDIS_URL` puts these 40,000 events in Redis's database 1, out of the stream your history and notifications services read. One Redis server has 16 numbered databases by default, and a client gets number 0 unless its URL ends in another:
 
 ```bash
 createdb notes_e2e && createdb notes_search_e2e
@@ -716,11 +716,11 @@ Weights come from the query log: count each query over a sliding window, with re
 
 </details>
 
-**3. Design drill: Yelp and Uber.** Design "restaurants near me" for Yelp, and finding the nearest drivers for Uber. Done when your designs show the geospatial index each uses, how a query covers the edges of a cell, and why the two differ: a restaurant moves never, a driver every few seconds. Compare them with AlgoMaster's Geohash and Design Uber, and Jordan has no life's Yelp, Uber and GeoSpatial Indexes videos.
+**3. Design drill: Yelp and Uber.** Design "restaurants near me" for Yelp, and finding the nearest drivers for Uber. Both need a *geospatial index*, one that finds rows by their place on the map, usually by cutting the map into small areas called cells. Done when your designs show the geospatial index each uses, how a query covers the edges of a cell, and why the two differ: a restaurant moves never, a driver every few seconds. Compare them with AlgoMaster's Geohash and Design Uber, and Jordan has no life's Yelp, Uber and GeoSpatial Indexes videos.
 
 <details><summary>Answer</summary>
 
-A geohash turns a point into a string whose prefixes are ever smaller cells, so "near" becomes a prefix query on a B-tree; a query must read the neighboring cells too, since a point near an edge has neighbors in the next cell. Quadtrees split crowded areas finer. Postgres with PostGIS uses an R-tree inside a GiST index (Ref: DDIA: chapter 3 page 87). Yelp's places rarely change, so a precomputed index, even a read-only copy per region, works. Uber's drivers report every few seconds, so the index lives in memory, keyed by cell, with each location update moving a driver between cells, and old positions expiring; it's sharded by region, and a request reads a cell and its neighbors.
+A geohash turns a point into a string whose prefixes are ever smaller cells, so "near" becomes a prefix query on a B-tree; a query must read the neighboring cells too, since a point near an edge has neighbors in the next cell. A [quadtree](https://algomaster.io/learn/system-design/quad-tree) cuts a square into four, and each crowded one into four again, so busy areas get smaller cells. PostGIS, Postgres's extension for maps, uses an *R-tree*: a tree in which each node is a rectangle around everything below it (Ref: DDIA: chapter 3 page 87). It's built on GiST, Postgres's framework for tree-shaped indexes. Yelp's places rarely change, so a precomputed index, even a read-only copy per region, works. Uber's drivers report every few seconds, so the index lives in memory, keyed by cell, with each location update moving a driver between cells, and old positions expiring; it's sharded by region, and a request reads a cell and its neighbors.
 
 </details>
 

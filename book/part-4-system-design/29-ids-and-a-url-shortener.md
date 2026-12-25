@@ -13,7 +13,7 @@ You've given React list items a `key`, called `crypto.randomUUID()` for an optim
 | Sorting a list by `createdAt` | IDs that sort by when they were made, so "newest first" needs no extra column |
 | `JSON.parse` turning a big number into a slightly different one | 64-bit IDs that JavaScript can't hold exactly, so APIs send them as strings |
 
-That last row is real. JavaScript's numbers hold integers exactly only up to 2^53 (`Number.MAX_SAFE_INTEGER`, 9,007,199,254,740,991). The lab's IDs pass that 25 days after their epoch. X's API (formerly Twitter's) uses this kind of ID: its older version sent each one twice, as the number `id` and the string `id_str`, and its current one sends only strings.
+That last row is real. JavaScript's numbers hold integers exactly only up to 2^53 (`Number.MAX_SAFE_INTEGER`, 9,007,199,254,740,991). The lab's IDs count milliseconds from a starting moment of their own, called their *epoch*, and they pass that limit 25 days after it. X's API (formerly Twitter's) uses this kind of ID: its older version sent each one twice, as the number `id` and the string `id_str`, and its current one sends only strings.
 
 ## What an ID has to do
 
@@ -48,15 +48,15 @@ No scheme has every property. A random ID is unguessable but not sorted; a time-
 
 - Example: `crypto.randomUUID()` gives `3b0c4e8e-...`; every process makes its own, with no realistic chance of two matching.
 - Pros: no coordination at all, unguessable, and reveals nothing.
-- Cons: 128 bits, and no order. RFC 9562, the current UUID standard, warns that IDs which aren't time-ordered have poor index locality: each insert lands at a random place in a B-tree index (Chapter 16), instead of at its end.
+- Cons: 128 bits, and no order. RFC 9562, the current UUID standard, warns that IDs which aren't time-ordered have poor index locality: each insert lands at a random place in a B-tree index (Chapter 16), instead of at its end. That hurts once the index outgrows memory. Almost every insert must then read a page of its own from disk first, while time-ordered IDs keep adding to the last page, which is already in memory. Hard problem 3 measures it.
 
 **Time-ordered UUIDs (version 7).** RFC 9562's newer version: 48 bits of Unix time in milliseconds, then random bits.
 
-- Example: two UUIDv7s made a second apart sort in that order, and each still has 74 random bits.
-- Pros: no coordination, sorted by time, a standard that libraries and databases support; ULID is an older format with the same idea.
+- Example: two UUIDv7s made a second apart sort in that order, and each still has up to 74 random bits.
+- Pros: no coordination, sorted by time, a standard that libraries and databases support; [ULID](https://github.com/ulid/spec) (Universally Unique Lexicographically Sortable Identifier) is an older format with the same idea, written in 26 characters instead of a UUID's 36.
 - Cons: still 128 bits, and the time in it is readable.
 
-**Snowflake IDs.** Twitter's design from 2010, built as it moved from MySQL to Cassandra, which has no way to hand out sequential IDs. An ID is 41 bits of milliseconds since a chosen epoch, 10 bits of worker ID and 12 bits of sequence, in a 64-bit number. The 41 bits of milliseconds last about 69 years, so each system picks a recent epoch: the lab's is 2026-01-01, so its IDs run out in 2095. The top bit stays 0, so the ID is a positive signed 64-bit integer, as Postgres's `bigint` and Java's `long` expect. The lab builds this one.
+**Snowflake IDs.** Twitter's design from 2010, built as it moved from MySQL to Cassandra, which has no way to hand out sequential IDs. An ID is 41 bits of milliseconds since a chosen epoch, 10 bits of worker ID and 12 bits of sequence, in a 64-bit number. A *worker* here is any running process that makes IDs, not Chapter 9's job worker, and its ID is its number, from 0 to 1,023. The 41 bits of milliseconds last about 69 years, so each system picks a recent epoch: the lab's is 2026-01-01, so its IDs run out in 2095. The top bit stays 0, so the ID is a positive signed 64-bit integer, as Postgres's `bigint` and Java's `long` expect. The lab builds this one.
 
 The picture shows the three fields and the one number they make. The sequence counts the IDs one worker makes within a millisecond. Press **Next ID**, then **1 ms later**, and see which one moves the number more.
 
@@ -79,18 +79,18 @@ The picture shows the three fields and the one number they make. The sequence co
 | Snowflake | 64 | Yes, roughly | A worker ID per process | Creation time and worker | No |
 | Random short code | About 42 for 7 characters | No | A uniqueness check | Nothing | Against counting, not guessing |
 
-Only the database counter orders events by what caused what, because one server hands out every number; none of the others does. A worker with a slow clock gives a later event a smaller ID, and so do two servers with blocks handed out at different times (Ref: DDIA: chapter 9 page 344-345). Snowflake's order is only approximate for the same reason (Ref: DDIA: chapter 8 page 295). When an effect must sort after its cause, use a logical clock, such as Chapter 23's Lamport timestamps. When every node must agree on one order as it happens, you need a single leader or consensus, as Chapter 23's log did, and you pay for it: every number needs a round trip to the leader.
+Only the database counter orders events by what caused what, because one server hands out every number; none of the others does. Suppose Bob's reply gets its ID on a server whose clock runs behind: it can get a smaller ID than the message it answers, and sort above it. Two servers with blocks handed out at different times do the same (Ref: DDIA: chapter 9 page 344-345). Snowflake's order is only approximate for the same reason (Ref: DDIA: chapter 8 page 295). When an effect must sort after its cause, use a logical clock, such as Chapter 23's Lamport timestamps. When every node must agree on one order as it happens, you need a single leader or consensus, as Chapter 23's log did, and you pay for it: every number needs a round trip to the leader.
 
 ## Worker IDs
 
 A Snowflake generator is only as unique as its worker ID: two processes with the same one will, sooner or later, make the same ID in the same millisecond. Four ways to give each process one:
 
 - **From configuration.** Example: `WORKER_ID=17` in each server's environment. Pros: simple, no dependency. Cons: a person must never give two servers the same number, and copies started by an autoscaler (Chapter 28) need numbers nobody wrote down.
-- **From the orchestrator.** Example: Kubernetes runs a StatefulSet's pods with fixed ordinals, `ids-0` to `ids-9`, and each takes its number from its name. Pros: stable and automatic. Cons: ties you to that orchestrator, and only works for workloads run that way.
+- **From the orchestrator.** Example: Kubernetes can run pods (Chapter 13) as a [StatefulSet](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/). Each pod gets a fixed, numbered name, `ids-0` to `ids-9`, and its replacement gets the same one. The process takes its worker ID from that number. Pros: stable and automatic. Cons: ties you to that orchestrator, and only works for workloads run that way.
 - **From the machine.** Example: the low 10 bits of the server's IP address. Pros: nothing to store. Cons: two machines can share those bits, and a collision makes duplicate IDs silently.
-- **Leased from a coordinator**, the lab's choice. Example: at startup, a process claims a free number in Redis with `SET ... NX` and a TTL, renews it every few seconds, and gives it back when it stops. Pros: automatic, works with any number of copies up to 1,024, and a crashed process's number comes back after its TTL. Cons: Redis is on the startup path, and the lease can be lost.
+- **Leased from a coordinator**, the lab's choice. Example: at startup, a process claims a free number in Redis with `SET ... NX`, which succeeds only if the key doesn't exist yet, and a TTL. It renews the key every few seconds, and gives it back when it stops. Pros: automatic, works with any number of copies up to 1,024, and a crashed process's number comes back after its TTL. Cons: Redis is on the startup path, and the lease can be lost.
 
-Losing the lease is the subtle part. DDIA's own example of a process pause is a lease. A node checks that its lease is valid, then pauses, for garbage collection or because its virtual machine was suspended, and wakes up after the lease has expired, when another node may hold it (Ref: DDIA: chapter 8 page 295-297). The lab defends against it three ways. The lease is valid until the time of its last renewal plus four fifths of the TTL, a margin for pauses and for clocks that disagree, Redis's included: Redis times the key's expiry with its own clock. A renewal that finds the key gone or taken ends the lease at once. And the generator checks the lease before every ID, against both of Go's clock readings: the monotonic one can stop while the machine is suspended, but the time of day keeps counting, so a lease that ran out during a suspend reads as expired. A pause just after that check does no harm, because the ID carries the time of the check, which is earlier than any ID the next holder can make, as long as the two machines' clocks agree within the margin. In the lab's run, a process frozen with `kill -STOP` for 12 seconds, past its 10-second TTL, logged `lost worker ID 365: ids: the worker ID's lease was lost` the moment it woke, and exited.
+Losing the lease is the subtle part. DDIA's own example of a process pause is a lease. A node checks that its lease is valid, then pauses, for garbage collection or because its virtual machine was suspended, and wakes up after the lease has expired, when another node may hold it (Ref: DDIA: chapter 8 page 295-297). The lab defends against it three ways. The process trusts its lease for only four fifths of the TTL, counted from the moment it sent the last renewal. The fifth left over is a margin for pauses and for clocks that disagree, Redis's included: Redis times the key's expiry with its own clock. A renewal that finds the key gone or taken ends the lease at once. And the generator checks the lease before every ID, against both of Go's clock readings: the monotonic one can stop while the machine is suspended, but the time of day keeps counting, so a lease that ran out during a suspend reads as expired. A pause just after that check does no harm, because the ID carries the time of the check, which is earlier than any ID the next holder can make, as long as the two machines' clocks agree within the margin. In the lab's run, a process frozen with `kill -STOP` for 12 seconds, past its 10-second TTL, logged `lost worker ID 365: ids: the worker ID's lease was lost` the moment it woke, and exited.
 
 The picture shows that freeze, right after a renewal. Stop **Frozen for** at 9 s, between the two deadlines: the process no longer trusts its number, and Redis hasn't given it away yet.
 
@@ -107,7 +107,7 @@ The time in an ID comes from the machine's time-of-day clock, which NTP corrects
 - **Wait it out**, the lab's choice for small steps. Example: the clock steps back 5 ms, so the generator sleeps 5 ms and carries on. Pros: IDs keep increasing, and callers barely notice. Cons: every caller waits, so it only works for short steps.
 - **Refuse**, the lab's choice for big steps, over 10 ms. Example: the clock steps back a whole second, so `Next` returns `ErrClockMovedBackwards` until the clock is back within 10 ms of the last ID's time, and then waits out the rest. Pros: no duplicates, no stall; the error is visible and can alert someone. Cons: no IDs from this worker for a while. Twitter's Snowflake refused in this case.
 - **Keep the old time.** Example: keep using the last ID's millisecond, and its sequence, until the clock catches up. Pros: never stalls. Cons: the 4,096 IDs of one millisecond must stretch over the whole step back, and the IDs' times are wrong while they do.
-- **Avoid big steps.** Example: run NTP so it slews (slows or speeds the clock gently) rather than steps, or smear leap seconds over a day. Pros: no step to handle. Cons: it depends on every machine's configuration, so the generator still needs one of the answers above.
+- **Avoid big steps.** Example: run NTP so it slews (slows or speeds the clock gently) rather than steps, or *smear* a leap second (Chapter 22): spread the extra second over a whole day, as Google's time servers do. Pros: no step to handle. Cons: it depends on every machine's configuration, so the generator still needs one of the answers above.
 
 The lab's generator gives the first two answers. The picture starts with a step of 15 ms, too big to wait out. Move **Steps back by** to 10 ms or less, and the errors go, leaving only a wait.
 
@@ -141,7 +141,7 @@ These are step 5's boxes and arrows, with step 2's numbers. Trace one click alon
 
 **6. Deep dives.** Three parts decide whether the design holds at these numbers: how codes are made, how the redirect answers, and where the links live.
 
-**Four ways to make the short code:**
+**Four ways to make the short code.** All four write codes in *base 62*, with 62 digits: `0` to `9`, `a` to `z` and `A` to `Z`. Hexadecimal does the same with 16. The number 125 is two 62s and a 1, so in base 62 it's `21`.
 
 - **A hash of the URL.** Example: take the first 7 base-62 characters of the URL's SHA-256. Pros: no state to make a code, and the same URL always gets the same code. Cons: two different URLs can share 7 characters, so every new code needs a check and a fallback; and two users shortening the same URL share one code, so neither gets their own statistics or can delete it alone.
 - **An ID, encoded in base 62.** Example: a Snowflake ID in base 62 is at most 11 characters; a database counter needs only 7 characters for its first 3.5 trillion links. Pros: unique without any check. Cons: a counter's codes are sequential, so anyone can count your links or walk through them; a Snowflake's are long and reveal when they were made. Shuffling a counter's bits with a reversible function hides the order and keeps the codes short. Example: run the counter through a small cipher, keyed with a secret, that maps the 62^7 codes onto themselves (format-preserving encryption, such as NIST's FF1). Pros: codes as short as a counter's, unique without a check, and in no visible order. Cons: a weak function, such as multiplying by a constant, can be worked out from a few codes; a keyed cipher can't, but its key is one more secret to guard.
@@ -318,7 +318,7 @@ go test -race -timeout 60s -run 'Acquire|Renew|Release|Lease|KeepAlive|Losing' .
 go test -race -timeout 60s -count=3 ./...
 ```
 
-The lease tests use real time with short TTLs (200 to 400 ms), and the whole suite takes about 3 seconds. A renewal that finds its key gone or taken must end the lease. One that can't reach Redis must return the error and keep the lease's deadline, so `KeepAlive` can try again at its next tick.
+The lease tests use real time with short TTLs (200 to 400 ms), and the whole suite takes about 3 seconds. A renewal that finds its key gone or taken must end the lease. One that can't reach Redis must return the error and keep the lease's deadline, so `KeepAlive` can try again at its next tick. Note `began` before each call, as the comments say. Redis starts the TTL when the command reaches it, which is a little later, so your deadline comes before the key's. If you noted it after the answer, a slow reply could push your deadline past the key's.
 
 <details><summary>Hint 1: why the token</summary>
 
@@ -341,7 +341,7 @@ curl -s localhost:8089/decode/127186195276554241
 
 Each answer has the ID as a string, with its time, worker and sequence. Start a second copy in another terminal with `PORT=8090`: its log says it leased a different worker ID. Stop both with Ctrl-C: each gives its worker ID back, and `redis-cli --scan --pattern 'ids:worker:*'` prints nothing.
 
-Then build the service, run it in the background, and freeze it past its 10-second TTL, as a long garbage-collection pause or a suspended virtual machine would:
+Then build the service, run it in the background, and freeze it past its 10-second TTL, as a long garbage-collection pause or a suspended virtual machine would. The `&` runs the service as background job 1, which `%1` names. `kill -STOP` freezes a process where it stands, without ending it, and `kill -CONT` lets it go on:
 
 ```bash
 go build -o idgen ./cmd/idgen
@@ -406,7 +406,7 @@ Random codes, checked by a unique insert, for most shorteners: 7 characters give
 
 **2. Block allocation.** Write a second generator that reserves blocks of 1,000 numbers from Postgres (one `UPDATE ... RETURNING` per block) and hands them out locally. Done when 8 goroutines on 3 generators make 100,000 unique numbers with 100 or so round trips to the database, and your write-up compares its numbers' order and gaps with Snowflake's, after you restart one generator halfway.
 
-**3. UUIDv7 against Snowflake in an index.** Insert 1 million rows keyed by UUIDv4, by UUIDv7 and by Snowflake IDs into three Postgres tables, and compare the time to insert, the size of each primary key index, and how many index pages a range query by time reads. Postgres 16 has no function for UUIDv7, so make them in Go, with `github.com/google/uuid`'s `NewV7`. Done when your write-up has the table, and explains what RFC 9562 means by poor index locality using your numbers.
+**3. UUIDv7 against Snowflake in an index.** Insert 1 million rows keyed by UUIDv4, by UUIDv7 and by Snowflake IDs into three Postgres tables, and compare the time to insert, the size of each primary key index, and how many index pages a range query by time reads. Two of the three tables can answer that query from the primary key alone. Find the one that can't, give it what it needs, and count that too. Postgres 16 has no function for UUIDv7, so make them in Go, with `github.com/google/uuid`'s `NewV7`. Done when your write-up has the table, and explains what RFC 9562 means by poor index locality using your numbers.
 
 **4. Keep the old time.** Add a third answer to a clock that steps back: keep using the last millisecond, with its sequence, until the clock catches up, and refuse only when that millisecond's 4,096 IDs run out. Done when a test steps the fake clock back 2 seconds and still gets increasing IDs, and your write-up says what the IDs' times claim during those 2 seconds, and who could be misled by it.
 

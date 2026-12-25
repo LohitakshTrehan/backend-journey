@@ -20,7 +20,7 @@ Every upload widget and every image on a page you've built had a server side:
 
 An attachment's bytes travel a path the app server never sees:
 
-1. The browser asks the app to start an upload: name, type and size. The app checks them, starts a multipart upload in the store, and answers with one presigned URL per part.
+1. The browser asks the app to start an upload: name, type and size. The app checks them, and starts a *multipart upload* in the store: one sent in parts, which the store joins at the end. It answers with one *presigned URL* per part, a URL that carries the app's signature, so the store accepts it from a browser with no account there.
 2. The browser PUTs each part to its URL, straight to the store, three at a time.
 3. The browser asks the app to complete. The app checks that the store has every part, completes the upload, and writes an `attachment.uploaded` event to the outbox in the same transaction as the status change.
 4. The thumbnail worker hears the event, reads the original from the store, checks it, and writes thumbnails back.
@@ -30,7 +30,7 @@ An attachment's bytes travel a path the app server never sees:
 
 ## Object storage
 
-An object store keeps *objects*: a key, such as `originals/3f1c…`, its bytes, and a little metadata such as the content type. There are no folders, only keys that look like paths, and no partial writes: a PUT replaces the whole object. Amazon S3, Google Cloud Storage and Azure Blob Storage are the big ones. SeaweedFS, which the lab runs in Docker, speaks S3's API, as do Google Cloud Storage's XML API and many other stores, so the same code runs against them; Azure Blob Storage has its own API. Underneath, a store spreads objects across many machines and keeps each one safe with copies or erasure codes, which rebuild a lost piece from the others with less storage than full copies (Ref: DDIA: chapter 10 page 397-398).
+An object store keeps *objects*: a key, such as `originals/3f1c…`, its bytes, and a little metadata such as the content type. Objects live in *buckets*, named containers with rules of their own, and no relation to Chapter 27's token bucket. The lab's bucket is called `attachments`. There are no folders, only keys that look like paths, and no partial writes: a PUT replaces the whole object. Amazon S3, Google Cloud Storage and Azure Blob Storage are the big ones. SeaweedFS, which the lab runs in Docker, speaks S3's API, as do Google Cloud Storage's XML API and many other stores, so the same code runs against them; Azure Blob Storage has its own API. Underneath, a store spreads objects across many machines and keeps each one safe with copies or *erasure codes*. SeaweedFS's cuts data into 10 pieces and computes 4 more from them, and any 10 of the 14 give it all back. Losing 4 pieces loses nothing, for 1.4 times the storage, where three full copies take 3 times and survive losing 2 (Ref: DDIA: chapter 10 page 397-398).
 
 Three places to keep a file, compared:
 
@@ -54,7 +54,7 @@ Three ways to get a 50 MB video from a browser into the store:
 **One presigned PUT.** Example: the app signs one URL; the browser PUTs the whole file to the store.
 
 - Pros: the app never touches the bytes, and it's one request. S3 takes up to 5 GiB this way.
-- Cons: a failure at 95% sends the whole file again, and one connection can't fill a fast link.
+- Cons: a failure at 95% sends the whole file again, and one connection can't fill a fast link over a long distance. TCP lets only so much unacknowledged data be on its way at once (Chapter 2's congestion window), so each round trip carries at most that much.
 
 **A presigned multipart upload,** the lab's choice. The file goes up in parts: S3 allows 1 to 10,000 parts, each of 5 MiB to 5 GiB except the last, which can be smaller. The store keeps each part as it arrives, and the app's completion joins them into one object.
 
@@ -66,11 +66,11 @@ A *presigned URL* lets the browser do one thing the app could do, without ever h
 
 The part size is arithmetic. `planParts` picks the smallest whole number of MiB, and at least 5, that fits the file into 10,000 parts: 100 MiB is 20 parts of 5 MiB, and 60 GiB needs 7 MiB parts. And 10,000 parts of 5 GiB, 48.8 TiB, is S3's largest object.
 
-A trap waits in the SDK. Since version 3.729, released in January 2025, AWS's JavaScript SDK adds a checksum to every request it can, by default. A presigned part URL then carries the checksum of an empty body, and the store refuses every part with `BadDigest`. The lab's client sets `requestChecksumCalculation: 'WHEN_REQUIRED'`, which asks for checksums only where an operation requires one.
+A trap waits in the SDK. Since version 3.729, released in January 2025, AWS's JavaScript SDK adds a checksum to every request it can, by default. When the app signs a part's URL, it has no bytes yet, so the checksum in the URL is an empty body's. The bytes that arrive have another checksum, and the store refuses every part with `BadDigest`. The lab's client sets `requestChecksumCalculation: 'WHEN_REQUIRED'`, which asks for checksums only where an operation requires one.
 
 ## Resuming, finishing and cleaning up
 
-The store remembers every part it has received, until the upload is completed or aborted. So resuming is a question to the store, not to the client's memory: `uploadStatus` lists the parts, a page of 1,000 at a time, keeps those of the right size, and signs fresh URLs for the rest. `completeUpload` lists them again, refuses with the missing part numbers if any are still missing or the wrong size, and completes with the ETags the store listed. The browser never reads a response header, which matters: a page can read a cross-origin response's `ETag` only if the bucket's CORS rules expose it.
+The store remembers every part it has received, until the upload is completed or aborted. So resuming is a question to the store, not to the client's memory: `uploadStatus` lists the parts, a page of 1,000 at a time, keeps those of the right size, and signs fresh URLs for the rest. `completeUpload` lists them again, refuses with the missing part numbers if any are still missing or the wrong size, and completes with the ETags the store listed. A part's *ETag* is an identifier the store gives the bytes it received, and S3's completion must name every part with its own. Amazon's guide, in this week's reading, says to keep your own list of them, and to use the store's only to check. The lab breaks that rule on purpose, so that a client that remembers only the attachment's id can still finish. The price: it checks each part's size, so other bytes of the same size would pass unnoticed. The browser never reads a response header, which matters: a page can read a cross-origin response's `ETag` only if the bucket's CORS rules expose it.
 
 Here is an upload whose connection drops after the first of its three parts. Press **Next** to follow it, and watch the thick arrows: none of them stops at the app.
 
@@ -78,13 +78,13 @@ Here is an upload whose connection drops after the first of its three parts. Pre
 
 *[Click here to play with this interaction](../assets/ch36-resume-upload/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#d2a24fb9-f0d1).*
 
-Completing must be safe to repeat, since the client can't tell a lost answer from a failure. The lab locks the attachment's row while it completes, returns a finished upload as it is, and treats "no such upload" as done if the object is already there with the right size: an earlier completion whose database transaction never committed. `uploadStatus` does the same, so a client that resumes such an upload is told nothing is missing, and goes on to complete it. If the store has no such upload and no object at its size, the upload is gone: a lifecycle rule aborted it, say. So is one the hourly sweep below gave up on. Then both fail with `upload_gone`, which the routes answer with 410 Gone. A 500 would tell the client to try again later, which can never work; 410 says the upload is gone for good, so the client starts a new one.
+Completing must be safe to repeat, since the client can't tell a lost answer from a failure. The lab locks the attachment's row while it completes, returns a finished upload as it is, and treats "no such upload" as done if the object is already there with the right size: an earlier completion whose database transaction never committed. `uploadStatus` does the same, so a client that resumes such an upload is told nothing is missing, and goes on to complete it. If the store has no such upload and no object at its size, the upload is gone: the bucket's own cleanup rule, described below, aborted it, say. So is one the hourly sweep below gave up on. Then both fail with `upload_gone`, which the routes answer with 410 Gone. A 500 would tell the client to try again later, which can never work; 410 says the upload is gone for good, so the client starts a new one.
 
-Uploads that are started and never finished leave parts behind, and parts cost storage. Two cleanups, from both ends. `abortStaleUploads` aborts uploads the table says are over a day old, and completes one the store already finished; the thumbnail worker runs it every hour. It keeps an aborted upload's row, marked `expired`, rather than deleting it: a client that comes back to it days later is told it's gone (410), not that it never existed (404). The store answers "no such upload" both for one it finished and for one it dropped, so the sweep asks for the object with a HEAD. Only a HEAD that answers `NotFound` means the upload is gone; a store that fails to answer leaves the row for the next sweep. A bucket lifecycle rule, `AbortIncompleteMultipartUpload`, makes S3 drop any upload older than a set number of days, including ones the table never heard of.
+Uploads that are started and never finished leave parts behind, and parts cost storage. Two cleanups, from both ends. `abortStaleUploads` aborts uploads the table says are over a day old, and completes one the store already finished; the thumbnail worker runs it every hour. It keeps an aborted upload's row, marked `expired`, rather than deleting it: a client that comes back to it days later is told it's gone (410), not that it never existed (404). The store answers "no such upload" both for one it finished and for one it dropped, so the sweep asks for the object with a HEAD. Only a HEAD that answers `NotFound` means the upload is gone; a store that fails to answer leaves the row for the next sweep. The other cleanup is the store's own. A *lifecycle rule* is a setting on a bucket that deletes or moves things by their age. `AbortIncompleteMultipartUpload` makes S3 drop any upload older than a set number of days, including ones the table never heard of.
 
 ## After the upload: checking and thumbnails
 
-A browser sends `Content-Type: image/png` because the file's name ends in `.png`. That's a claim, not a fact. The worker reads the image with sharp, which knows each format by its *magic number* (a PNG starts with `89 50 4E 47`), and rejects a file that isn't an image at all, is a different format from the one declared, or can't be decoded. For a PDF it reads only the first five bytes, which must be `%PDF-`. Until the worker has checked a file, the app lists it without a URL. A browser that guesses the type of a mislabeled file can run it as HTML, so the edge sends `X-Content-Type-Options: nosniff` too.
+A browser sends `Content-Type: image/png` because the file's name ends in `.png`. That's a claim, not a fact. The worker reads the image with [sharp](https://sharp.pixelplumbing.com/), a Node library that decodes, resizes and writes images. sharp knows each format by its *magic number* (a PNG starts with `89 50 4E 47`). The worker rejects a file that isn't an image at all, is a different format from the one declared, or can't be decoded. For a PDF it reads only the first five bytes, which must be `%PDF-`. Until the worker has checked a file, the app lists it without a URL. A browser that guesses the type of a mislabeled file can run it as HTML, so the edge sends `X-Content-Type-Options: nosniff` too.
 
 Three ways to make the smaller copies:
 
@@ -94,7 +94,7 @@ Three ways to make the smaller copies:
 
 The worker hears of uploads through the outbox, not Chapter 9's job queue. The event is written in the same transaction as the `uploaded` status, so there's no moment when an upload is finished but its job is lost; enqueueing a job after the commit is a dual write, as Chapter 26 showed. Every earlier consumer of the events, from the history service to the search index, ignores a type it doesn't know. Chapter 35's reindex also counts only note events when it reads a note's version, because an upload writes its event without taking the note's row lock.
 
-Three details matter in the worker. A phone stores a photo as the sensor saw it, with an EXIF note saying how to turn it; sharp's output keeps no metadata unless asked, so the worker calls `rotate()` first, or the thumbnail comes out sideways. That loss of metadata is also a feature: the thumbnails don't carry the photo's GPS position, though the original still does. And sharp refuses an image of more than about 268 million pixels by default, so a small file that claims enormous dimensions can't make the worker decode it.
+Three details matter in the worker. A phone stores a photo as the sensor saw it, and adds EXIF: a block of metadata with the time, the place and which way up to show it. sharp's output keeps no metadata unless asked, so without a fix the thumbnail comes out sideways. The worker calls `rotate()` first. With no angle, it reads that EXIF note and turns the pixels themselves. That loss of metadata is also a feature: the thumbnails don't carry the photo's GPS position, though the original still does. And sharp refuses an image of more than about 268 million pixels by default, so a small file that claims enormous dimensions can't make the worker decode it.
 
 ## Naming objects
 
@@ -115,7 +115,7 @@ How an object is named decides how long anything can cache it. Three ways:
 - Pros: a stable URL anyone can link to.
 - Cons: every cache that holds the old bytes is now wrong, until it expires or you purge it from every edge.
 
-That's the frontend's hashed bundle names again. A URL whose bytes can never change can carry `Cache-Control: public, max-age=31536000, immutable`, and nobody ever needs to invalidate it. Private media can't be `public`, but its edge copy can live for days, because a name never changes its bytes.
+That's the frontend's hashed bundle names again. A URL whose bytes can never change can carry `Cache-Control: public, max-age=31536000, immutable`, and nobody ever needs to invalidate it. Private media can't be `public`: the lab's edge answers with `private`, which lets the browser keep a copy and tells any shared cache in between not to. The edge itself is the app's own, and checks the signature on every request. So it follows its own setting instead, and keeps a copy for days, because a name never changes its bytes.
 
 ## The edge
 
@@ -124,7 +124,7 @@ Most of a page's wait is round trips, and a round trip can't beat the speed of l
 An edge server is a cache with a key, an origin to fill it from, and rules for how long a copy lives:
 
 - **The key** says which requests share a copy. The lab keys on the object's path alone, without the query, so two signed URLs for one object share it. The edge must then send the origin nothing the key leaves out: the lab's edge drops the query before it forwards a request, or `?metadata=true` would get the store's JSON cached under the object's key, for everyone. It forwards only reads, too: the store behind it would take a PUT or a DELETE without credentials.
-- **The origin** is where a miss goes. The lab's is SeaweedFS's filer, which serves the bucket only inside Docker's network. An origin anyone can reach lets anyone skip the edge's checks; CloudFront's *origin access control* is the same idea for S3.
+- **The origin** is where a miss goes. The lab's is SeaweedFS's *filer*, the part that serves stored objects by path over plain HTTP. Unlike the S3 address the app uses, it asks for no credentials, so it's reachable only inside Docker's network. An origin anyone can reach lets anyone skip the edge's checks. On AWS, CloudFront, Amazon's CDN, signs its own requests to the bucket, and the bucket refuses everyone else's: that's *origin access control*.
 - **The lifetime:** a name never changes its bytes, so the lab keeps a copy for 7 days, and ignores the origin's own `Cache-Control`.
 - **The stampede:** a popular object's first second brings many misses at once. `proxy_cache_lock` sends one of them to the origin and makes the others wait for its copy, which is Chapter 8's stampede guard at the edge.
 
@@ -147,7 +147,7 @@ A CDN is built to serve the same bytes to everyone, and a note's photo is for it
 **A signed cookie.** Example: CloudFront's signed cookies cover every URL under a path for a while.
 
 - Pros: one signature for a whole gallery, and clean URLs.
-- Cons: cookies go only to the cookie's own domain, and CORS gets harder.
+- Cons: the app can set a cookie only for its own domain, so images on a separate domain, as the end of this section advises, never get it. And a cross-origin `fetch` sends cookies only with `credentials: 'include'`, and then the edge must name the page's origin in its CORS headers, not `*`.
 
 **Ask the app on each request.** Example: nginx's `auth_request` calls the app before serving.
 
@@ -162,13 +162,13 @@ Below are five requests for one thumbnail, the last two made with an old link. S
 
 *[Click here to play with this interaction](../assets/ch36-signed-urls/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#d2a24fb9-f0d1).*
 
-nginx's `secure_link` module signs with MD5, which is no longer considered safe as a hash: it's what nginx offers without an extra module. Production CDNs use stronger signatures: Google Cloud CDN signs with HMAC-SHA1, and CloudFront with an RSA or ECDSA key pair. The app and the edge also need the same secret, so rotating it means accepting the old and the new one for as long as a URL can live, up to two hours here. nginx's `secure_link_md5` checks one expression, so the second secret needs a second check.
+nginx's `secure_link` module checks an MD5 of the expiry, the path and the secret. MD5 is a hash function from 1992 that nobody should pick today, because two inputs with the same hash are easy to make. It's what nginx offers without an extra module. Production CDNs use stronger signatures. Google Cloud CDN's is Chapter 34's HMAC, on the SHA-1 hash. CloudFront uses an RSA or ECDSA key pair, as Chapter 2's certificates do. The app signs with the private key and the edge holds only the public one, so a stolen edge configuration can't sign anything. With nginx, the app and the edge share one secret. Rotating it means accepting the old and the new one for as long as a URL can live: an hour, rounded up to a whole one, so up to two. nginx's `secure_link_md5` checks one expression, so the second secret needs a second check.
 
-Serving what users upload has its own rules. Send `X-Content-Type-Options: nosniff`, so a browser never guesses that a file is HTML. Serve user content from a separate domain, as Google does from googleusercontent.com, so a file that runs a script can't read the app's cookies. Cookies ignore ports, so the lab's edge on `localhost:8095` doesn't isolate them from the app on `localhost`: production needs a separate registrable domain. And send `Content-Disposition: attachment` for files that should download rather than open.
+Serving what users upload has its own rules. Send `X-Content-Type-Options: nosniff`, so a browser never guesses that a file is HTML. Serve user content from a separate domain, as Google does from googleusercontent.com, so a file that runs a script can't read the app's cookies. Cookies ignore ports, so the lab's edge on `localhost:8095` doesn't isolate them from the app on `localhost`: production needs a separate [registrable domain](https://developer.mozilla.org/en-US/docs/Glossary/Registrable_domain), the part of a name you buy, such as `example.com`. A subdomain such as `media.example.com` isn't enough, because its pages can read and set cookies meant for all of `example.com`. And send `Content-Disposition: attachment` for files that should download rather than open.
 
 ## Video, briefly
 
-A video is served as many small files. A transcoder cuts it into segments of a few seconds each, at several *renditions* (sizes and bitrates), and writes a playlist that lists them; the player picks a rendition for its network, segment by segment. HLS and DASH are the two formats. Every segment is an immutable object behind the CDN, so a stream to a million viewers is a million cache hits for each segment. Hard problem 1 builds it with ffmpeg.
+A video is served as many small files. A *transcoder*, a program that decodes a video and encodes it again, makes several *renditions* of it: the same video at different sizes and *bitrates*, the bits each second takes. It cuts each rendition into segments of a few seconds, and writes a playlist that lists them. A *master playlist* lists the renditions, and the player picks one for its network, segment by segment. The two common formats are HLS (HTTP Live Streaming) and DASH (Dynamic Adaptive Streaming over HTTP). Every segment is an immutable object behind the CDN, so a stream to a million viewers is a million cache hits for each segment. Hard problem 1 builds it with [ffmpeg](https://ffmpeg.org/), a free command-line transcoder, and plays it with [hls.js](https://hlsjs.video-dev.org/), a library for browsers that can't play HLS themselves.
 
 ## What the lab builds
 
