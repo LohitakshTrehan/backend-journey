@@ -34,7 +34,17 @@ weights = softmax(Q @ K.T / sqrt(d))    # (T, T): row i says how much position i
 out = weights @ V                       # (T, d)
 ```
 
+The picture follows one word through the three steps. Press another word to make it ask. Its query meets each key, the scores become weights that add up to 100%, and the output blends the values by those weights. A word uses only itself and the words before it: the later ones are *masked*, as the next paragraph explains.
+
+![Each position blends the values whose keys match its query](../images/ch53-one-query.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#18721a51-4d25).*
+
 The division by sqrt(d) keeps the scores in a usable range: if the entries of q and k have variance 1, their dot product over d numbers has variance d, and large scores make the softmax nearly one-hot, where its gradient is nearly 0. A *causal mask* sets the score of every later position to minus infinity before the softmax, so its weight is exactly 0. Position i may look at positions 0 to i, never ahead. That's what lets training predict at every position at once without any position reading its answer.
+
+The picture sets what each position reads beside the token it must predict. That token is always the first one the mask hides; for the last position, it comes after the window.
+
+![Each position reads itself and what came before, never the token it must predict](../images/ch53-causal-mask.png)
 
 The scores are a T-by-T matrix for each head, so attention's work and memory grow with the square of the context: 16,384 scores for the lab's 128 positions, and over a billion for 32,768. FlashAttention computes the same result in tiles that fit in a GPU's fastest memory, never storing the whole matrix; PyTorch's `scaled_dot_product_attention`, which the lab's model calls, chooses such a kernel when one is available.
 
@@ -82,7 +92,7 @@ The fixed sinusoidal vectors did best in this short run: they need no training, 
 
 ## The block
 
-A transformer stacks identical *blocks*. Each has two parts: attention, where tokens exchange information, and an MLP, where each token thinks on its own (widen to 4C, a GELU, back to C). Each part is wrapped the same way: normalize its input with a *layer norm*, compute, and add the result back to the input.
+A transformer stacks *blocks* of the same shape, each with its own weights. Each has two parts: attention, where tokens exchange information, and an MLP, where each token thinks on its own (widen to 4C, a GELU, back to C). Each part is wrapped the same way: normalize its input with a *layer norm*, compute, and add the result back to the input.
 
 ![Each block adds the changes from attention and the MLP to every token vector](../images/ch53-block.png)
 
@@ -151,7 +161,15 @@ It has learned the book's shapes, down to a DDIA citation in the book's own form
 
 ## Generating, and the KV cache
 
-Generation is the loop from Chapter 40: run the model on the tokens so far, take the last position's logits, sample one token with Chapter 40's sampler, append it, repeat. Run naively, each step recomputes every earlier position, though their keys and values haven't changed: the causal mask means position 5's key never depends on later tokens. The *KV cache* keeps each layer's keys and values, so each new step computes the new token's query, key and value only, appends the key and value, and attends over the cache. The output is the same, token by token, up to rounding; the lab's test requires exactly the same tokens with and without it. Timed on the sandbox's 4-core CPU:
+Generation is the loop from Chapter 40: run the model on the tokens so far, take the last position's logits, sample one token with Chapter 40's sampler, append it, repeat. Run naively, each step recomputes every earlier position, though their keys and values haven't changed: the causal mask means position 5's key never depends on later tokens. The *KV cache* keeps each layer's keys and values, so each new step computes the new token's query, key and value only, appends the key and value, and attends over the cache. The output is the same, token by token, up to rounding; the lab's test requires exactly the same tokens with and without it.
+
+The picture generates from a prompt of three tokens, with a window of six instead of the lab's 128. Press **Next**: at step 5 the text no longer fits, every token moves one place, and the cache has to be built again.
+
+![After the prompt, the cache computes one token a step, until the window slides](../images/ch53-kv-cache.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#18721a51-4d25).*
+
+The time saved is smaller than those counts suggest. In the first row below, the cache computed 127 positions (a prompt of 4, then one for each of 123 more steps) instead of 8,122, and took a little over half as long. Timed on the sandbox's 4-core CPU:
 
 | New tokens | Final length | Seconds without the cache | Seconds with it | Speedup | Same tokens |
 | --- | --- | --- | --- | --- | --- |
@@ -417,6 +435,12 @@ uv run python experiments.py all
 
 1. **Forget the scale.** In `attention`, leave out `/ math.sqrt(d)`. Two tests fail: `shape (5, 8), causal False`, against PyTorch's `scaled_dot_product_attention`, and `shape (7, 12), causal True`, against `nn.MultiheadAttention`. Unscaled scores grow with d, so the softmax is sharper than PyTorch's and the outputs differ. A model trained this way still learns, but its softmax saturates sooner, with gradients near 0.
 2. **Reshape straight to heads.** In `split_heads`, reshape (..., T, C) to (..., H, T, D) directly, without the swap. Two tests fail, the first with `head 2 of position 0 holds features 4 and 5`. The test's numbers are their own places in memory: for position 0 of the second sequence you got 36 and 37 where it expects 28 and 29, position 1's features instead of position 0's. A reshape keeps the numbers in memory order, so (T, C) read as (H, T, D) cuts across positions: head 2's "position 0" holds another position's features. Only the swap of the T and H axes keeps each position's numbers together.
+
+   The picture draws it with the numbers 0 to 23, the test's first sequence.
+
+   ![A straight reshape gives head 2 another position's numbers](../images/ch53-split-heads.png)
+
+   The test's second sequence starts at 24, so its 28 and 29 are the picture's 4 and 5, and its 36 and 37 are the picture's 12 and 13.
 3. **Normalize after the addition.** In `Block.forward`, write `x = self.ln1(x + self.attn(x, cache))` and the same for the MLP (the original transformer's "post-norm"). One test fails: `with both parts' output layers at 0, a pre-norm block returns its input unchanged: x + attn(ln1(x)), then + mlp(ln2(x)); no norm after the additions`. Post-norm trains, and was the original transformer's choice, but it normalizes the residual path itself, so deep stacks need a careful warmup to train stably (Xiong and others, [On Layer Normalization in the Transformer Architecture](https://arxiv.org/abs/2002.04745), 2020); pre-norm leaves a clean path from the output back to the embeddings.
 4. **Restart the positions.** In `TinyGPT.forward`, always start the positions at 0, even with a cache. Three tests fail. One says `token 5 fed alone with the cache: its logits must equal the full pass's at position 5`. Another says `learned positions, {'temperature': 0}: the cache must not change a single token, even after the sequence passes the block size of 24`. The third says `learned, {'temperature': 0.8, 'top_k': 5, 'top_p': 0.9, 'seed': 3}, cache True: each step samples the last position's logits with sampling.sample and these settings, from one seeded_random(seed)`. With the cache, the new token is the only input, so starting at 0 gives it the first position's vector, whatever its real place.
 
@@ -458,7 +482,7 @@ Each head has its own softmax, so each can put its weight in a different place: 
 
 <details><summary>Answer</summary>
 
-Not by that number: the losses are per token, and a BPE token is about 2.4 characters, so predicting one is a harder task than predicting one character. Divide each model's total loss on the validation text by the text's characters, as bits per character, and compare those: that's the same quantity for both. Here the BPE model wins, 1.89 against 2.08.
+Not by that number: the losses are per token, and a BPE token is about 2.4 characters, so predicting one is a harder task than predicting one character. Divide each model's total loss on the validation text by the text's characters, as bits per character, and compare those: that's the same quantity for both. Here the BPE model wins, 1.89 against 2.05.
 
 </details>
 
