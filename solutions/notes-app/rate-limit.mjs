@@ -65,9 +65,17 @@ return { 1, current }
 // retryAfterMs is how long until a refused request would be allowed, and resetMs how long until
 // the key has its whole limit again.
 // algorithm 'token-bucket' takes limit (the capacity) and refillPerSecond; 'sliding-window' and
-// 'fixed-window' take limit and windowMs. `now` is the clock, a function for the tests to control.
+// 'fixed-window' take limit and windowMs. Settings that can't work throw a RangeError. `now` is the
+// clock, a function for the tests to control.
 export function createLimiter({ redis, name, algorithm, limit, windowMs, refillPerSecond, prefix = 'rl:', now = Date.now }) {
   if (!['token-bucket', 'sliding-window', 'fixed-window'].includes(algorithm)) throw new Error(`unknown algorithm ${algorithm}`);
+  // Checked here, a misspelled or missing setting stops the server as it starts. Found later, by the script,
+  // it would look like a Redis that is down, and rateLimit would let every request through.
+  const refuse = (rule) => { throw new RangeError(`limiter ${name}: ${rule}`); };
+  if (!(Number.isFinite(limit) && limit >= 1)) refuse('limit must be a number, 1 or more');
+  if (algorithm === 'token-bucket') {
+    if (!(Number.isFinite(refillPerSecond) && refillPerSecond > 0)) refuse('refillPerSecond must be a number above 0');
+  } else if (!(Number.isInteger(windowMs) && windowMs >= 1)) refuse('windowMs must be a whole number, 1 or more');
   // The braces are a Redis Cluster hash tag: a key's window counters hash to one slot, so one script
   // can use both. Braces in the key are escaped, or an email such as "}x@y" would end the tag early.
   const tag = (key) => String(key).replace(/[%{}]/g, (c) => `%${c.charCodeAt(0).toString(16)}`);
@@ -124,10 +132,12 @@ export function slidingRetryMs({ limit, windowMs, elapsed, current, previous, co
 }
 
 // The sign-in limit's key: the email exactly as sign-in reads it (trimmed and lowercased, or "ADA@"
-// and " ada@" would each get fresh tries), cut to 254 characters, the longest an address can be, so
-// a big body can't make a big key, and the client's address, an IPv6 one by its /64 block.
+// and " ada@" would each get fresh tries; anything but text is no email), cut to 254 characters, the
+// longest an address can be, so a big body can't make a big key, and the client's address, an IPv6 one
+// by its /64 block.
 export function loginKey(req) {
-  return `${String(req.body?.email ?? '').trim().toLowerCase().slice(0, 254)}|${addressBlock(req.ip)}`;
+  const email = typeof req.body?.email === 'string' ? req.body.email : '';
+  return `${email.trim().toLowerCase().slice(0, 254)}|${addressBlock(req.ip)}`;
 }
 
 // An IPv4 address as it is. An IPv6 address by its /64 block, the block a home or a server is
