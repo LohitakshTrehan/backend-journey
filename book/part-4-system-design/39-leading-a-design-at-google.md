@@ -71,7 +71,7 @@ Include doing nothing when it's a real option: what happens if this isn't built,
 
 ## A worked design: shared notes, edited together
 
-`designs/shared-notes.md` is a design for a feature the notes app doesn't have yet: share a note with colleagues and edit it together, live, with edits made offline merging later. It draws on chapters from all over Parts II to IV, which is the point of an L6 design: knowing which existing parts to combine.
+`designs/shared-notes.md` is a design for a feature the notes app doesn't have yet: share a note with colleagues and edit it together, live, with edits made offline merging later. It draws on chapters from all over Parts II to IV, which is the point of an L6 design: knowing which existing parts to combine. In the picture, a note's owner is a server, not a person: the one copy of the collaboration service that takes all of that note's edits.
 
 ![Every editor of a note talks to its one owner](../images/ch39-shared-notes.png)
 
