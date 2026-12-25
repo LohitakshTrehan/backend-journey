@@ -45,6 +45,12 @@ Only the read path ever fills the cache; a write only empties it. The order of a
 
 Delete rather than overwrite. Two writers can race: A writes the database, B writes the database, B updates the cache, then A updates the cache. The cache now holds A's older version until its TTL ends (Ref: DDIA: chapter 11 page 452-453). Deleting avoids that race: whichever write lands last, the next read loads it from Postgres. One rarer race remains, between a reader and a writer. The reader misses and loads the old note, the writer saves a new one and deletes the key, and only then does the reader store its old copy. It stays until its TTL ends. Hard problem 1 closes this race.
 
+Go through the four orders, and compare the two stores at the end of each. The picture opens on two writers that overwrite. **Save, then delete** is what the lab does, and **The rare race** is the one that's left.
+
+![The order of a write decides whether the cache ends up right](../images/ch08-write-order.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#112a4618-f6b4).*
+
 | Pattern | Who fills the cache | On a write | The risk |
 | --- | --- | --- | --- |
 | Cache-aside (this lab) | The app, after a miss | Write the database, delete the key | Stale reads for up to one TTL, in a rare race (Hard problem 1) |
@@ -63,6 +69,10 @@ Memory is the other limit. `maxmemory` sets how much of it Redis may use, and `m
 **Jitter** spreads expiry out. Notes cached in the same second would otherwise expire in the same second, and every one of those reads would miss at once. The lab adds a random 0 to 10% to each TTL.
 
 A **stampede**, or thundering herd, happens when a popular key expires. A thousand concurrent requests all miss, and all run the same query. The fix inside one process is a **single flight**: the first miss starts the database read, and every other miss for that key waits for the same promise. React Query does this too, when two components ask for the same query key at once. Chapter 13 runs several copies of the app, and each copy has its own guard, so a few loads can still happen at once. Guarding across processes needs a lock or a lease in Redis. A lease is a lock that expires. The first process to miss runs `SET lock:note:<id> 1 NX EX 5`: `NX` makes it succeed only if the key doesn't exist yet, and `EX 5` makes the lock expire after 5 seconds. Then it loads the note and fills the cache. The others see the lock, wait briefly and read the cache again, and the expiry stops a process that crashed mid-load from blocking the key forever. Chapters 22 and 23 build these properly.
+
+Here is that burst inside one process, without the guard and with it.
+
+![The same burst of misses: a thousand queries, or one](../images/ch08-stampede.png)
 
 ## Hit rate and p99: what the cache buys
 
@@ -83,6 +93,10 @@ The lab's bench reads 1,000 notes 20,000 times, with skewed popularity: the k-th
 The hit rate was 95% in every run. About 985 of the 1,000 notes get read at least once, and each first read is a miss.
 
 Look at the p99 with one read at a time: the cache didn't improve it. About 5% of the reads are misses, and misses are the slowest reads, so the slowest 1% are all misses. A miss costs more than no cache at all: a Redis GET, the Postgres read, then a Redis SET. With 50 reads at a time, the app's pool of 10 Postgres connections, pg's default, makes requests queue: a query that finds all 10 busy waits for one to free up. The cache takes 95% of reads off that queue, so the tail improves too.
+
+Here are 100 of those single reads in order, with rounded costs from the same bench. Find the 99th bar.
+
+![With 5 misses in 100 reads, the 99th read is always a miss](../images/ch08-p99.png)
 
 ## When the cache is down, or wrong
 
