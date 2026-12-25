@@ -107,6 +107,7 @@ func TestParityWithTheNodeApp(t *testing.T) {
 		{"someone else's note", "/notes/" + tagged, otherToken},
 		{"an admin reading a user's note", "/notes/" + tagged, adminToken},
 		{"an admin reading a note with no owner", "/notes/" + orphan, adminToken},
+		{"a user reading a note with no owner", "/notes/" + orphan, token},
 		{"a malformed id", "/notes/not-a-uuid", token},
 		{"an id nobody has", "/notes/00000000-0000-0000-0000-000000000000", token},
 		{"a time that breaks the code: a 500, not a 404", "/notes/" + endless, token},

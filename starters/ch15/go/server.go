@@ -57,8 +57,10 @@ func securityHeaders(next http.Handler) http.Handler {
 	})
 }
 
-// statusRecorder remembers the status a handler wrote, for the request log. Embedding
-// http.ResponseWriter gives it every method of the real writer; it overrides only WriteHeader.
+// statusRecorder remembers the status a handler wrote, for the request log. Embedding the interface
+// http.ResponseWriter gives it that interface's three methods, Header, Write and WriteHeader, which call
+// the real writer's; it overrides only WriteHeader. The real writer's other methods, such as Flush, are
+// not passed on.
 type statusRecorder struct {
 	http.ResponseWriter
 	status int
@@ -69,14 +71,19 @@ func (r *statusRecorder) WriteHeader(status int) {
 	r.ResponseWriter.WriteHeader(status)
 }
 
-// logRequests writes one structured log line per request, like Chapter 11's.
+// logRequests writes one structured log line per request, like Chapter 11's. A request whose client hung
+// up before the end is a WARN line with "aborted": true, because nobody got its status.
 func (s *server) logRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(rec, r)
-		s.log.Info("request", "method", r.Method, "path", r.URL.Path, "status", rec.status,
-			"duration_ms", float64(time.Since(start).Microseconds())/1000)
+		level, aborted := slog.LevelInfo, r.Context().Err() != nil
+		if aborted {
+			level = slog.LevelWarn
+		}
+		s.log.Log(r.Context(), level, "request", "method", r.Method, "path", r.URL.Path, "status", rec.status,
+			"duration_ms", float64(time.Since(start).Microseconds())/1000, "aborted", aborted)
 	})
 }
 

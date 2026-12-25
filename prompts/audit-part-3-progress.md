@@ -45,10 +45,10 @@ The owner said "Start Group C" on 2026-12-25.
 
 - [x] Baseline, with Chapter 15's parity test against the Node app: the starters failed 19 and 9, and both references passed with Go 1.27.5 (`-race`, `-count=3`) and 1.25.0
 - [x] Reviewers started: 15 with 24, and one for clarity (the same two chapters)
-- [ ] Chapter 15: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
+- [x] Chapter 15: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [x] Chapter 24: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
-- [ ] Group C clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
-- [ ] Group C rerun: every count as AGENTS.md lists, every Break it reproduced
+- [x] Group C clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
+- [x] Group C rerun: every count as AGENTS.md lists, every Break it reproduced
 
 ## Across the part
 
@@ -56,6 +56,8 @@ The owner said "Start Group C" on 2026-12-25.
 
 ## Wrap-up
 
-- [ ] ERRATA section "Part III, audited again on <date>", naming the chapters done and not done
-- [ ] AGENTS.md labs' descriptions, counts and Progress updated
-- [ ] Report to the owner, with the clarity counts per chapter and any decisions to ask
+- [x] ERRATA section "Part III, audited again on 2026-12-25": every chapter done
+- [x] AGENTS.md labs' descriptions, counts and Progress updated
+- [x] Report to the owner, with the clarity counts per chapter and any decisions to ask
+
+The audit is complete (2026-12-25).

@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -165,12 +166,67 @@ func newNote(t *testing.T, ownerID, title, body string, tags []string, created, 
 	return id
 }
 
+// newPool returns a connection pool for one test's service, with at most max connections. When the
+// test ends, every connection must be back in it. The tests' own queries use testDB, so a service that
+// loses connections can't hang them.
+func newPool(t *testing.T, max int32) *pgxpool.Pool {
+	t.Helper()
+	config, err := pgxpool.ParseConfig(testDBURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config.MaxConns = max
+	config.ConnConfig.Tracer = placeholders{t}
+	db, err := pgxpool.NewWithConfig(context.Background(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		closed := make(chan struct{})
+		go func() { db.Close(); close(closed) }() // Close waits for every connection to come back
+		select {
+		case <-closed:
+		case <-time.After(2 * time.Second):
+			t.Errorf("2 s after the test ended, the service still held %d of its pool's connections: release what Acquire returns, and close the rows of a Query, in a defer", db.Stat().AcquiredConns())
+		}
+	})
+	return db
+}
+
+// placeholders checks that no statement has an id written into its text: values go in as parameters.
+type placeholders struct{ t *testing.T }
+
+var idInSQL = regexp.MustCompile(`[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-`)
+
+func (p placeholders) TraceQueryStart(ctx context.Context, _ *pgx.Conn, q pgx.TraceQueryStartData) context.Context {
+	if idInSQL.MatchString(q.SQL) {
+		p.t.Errorf("a statement has an id in its text. Pass it as a parameter, $1, so that no request can write SQL: %s", q.SQL)
+	}
+	return ctx
+}
+
+func (placeholders) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// serve starts a test server for h, and returns its base URL.
+func serve(t *testing.T, h http.Handler) string {
+	t.Helper()
+	srv := httptest.NewServer(h)
+	t.Cleanup(func() {
+		closed := make(chan struct{})
+		go func() { srv.Close(); close(closed) }() // Close waits for every request to finish
+		select {
+		case <-closed:
+		case <-time.After(2 * time.Second):
+			t.Errorf("2 s after the test ended, a request was still in the service: is a slot given back before it was taken?")
+		}
+	})
+	return srv.URL
+}
+
 // startServer runs the Go service against the test database, and returns its base URL.
 func startServer(t *testing.T) string {
 	t.Helper()
-	srv := httptest.NewServer(newServer(testDB, Options{}))
-	t.Cleanup(srv.Close)
-	return srv.URL
+	return serve(t, newServer(newPool(t, 4), Options{}))
 }
 
 // reply is what a request got back.
@@ -190,8 +246,11 @@ func fetch(base, path, token string) (reply, error) {
 		return reply{}, err
 	}
 	if token != "" {
-		req.AddCookie(&http.Cookie{Name: "theme", Value: "dark"}) // a browser sends every cookie it has
+		// A browser sends every cookie it has, and some have a name like ours.
+		req.AddCookie(&http.Cookie{Name: "theme", Value: "dark"})
+		req.AddCookie(&http.Cookie{Name: "sid2", Value: "another"})
 		req.AddCookie(&http.Cookie{Name: "sid", Value: token})
+		req.AddCookie(&http.Cookie{Name: "old_sid", Value: "another"})
 	}
 	res, err := client.Do(req)
 	if err != nil {
@@ -210,4 +269,15 @@ func get(t *testing.T, base, path, token string) reply {
 		t.Fatalf("GET %s: %v", path, err)
 	}
 	return r
+}
+
+// waitFor polls cond for up to 2 seconds.
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		if cond() {
+			return
+		}
+	}
+	t.Fatalf("timed out waiting for %s", what)
 }
