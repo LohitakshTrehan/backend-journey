@@ -117,6 +117,7 @@ async function run({ theme, tokens, bg, state }) {
       for (const line of svg.querySelectorAll('line, path, polyline')) {
         if (!shown(line) || line.closest('defs') || line.dataset.under !== undefined) continue;
         if (getComputedStyle(line).stroke === 'none') continue;
+        if (line.getAttribute('d') === '') continue; // an empty path has no points
         const n = Math.max(2, Math.ceil(line.getTotalLength() / 3)), m = line.getScreenCTM();
         for (const t of texts) {
           for (let i = 0; i <= n; i += 1) {

@@ -27,7 +27,13 @@ k6 is Grafana's open-source load-testing tool. You write the test in JavaScript,
 
 So the load generator must keep sending requests independently of the response time, or the test keeps the queues artificially short (Ref: DDIA: chapter 1 page 16). Testing literature calls the error coordinated omission.
 
-Say a server answers every request in 10 ms, but freezes for 1 second in the middle of a 10-second test. One closed-model user, sending requests back to back, sends 900. Only one of them meets the freeze, so the p99 is 10 ms. An open model at 100 a second sends 1,000. The 100 that arrive during the freeze all wait, so the p99 is about 900 ms. The closed test left out the other 99 slow requests that real users would have sent. That's the omission.
+Say a server answers every request in 10 ms, however many come at once, but freezes for 1 second in the middle of a 10-second test. One closed-model user, sending requests back to back, sends 900. Only one of them meets the freeze, so the p99 is 10 ms. An open model at 100 a second sends 1,000. The 100 that arrive during the freeze all wait, so the p99 is about 900 ms. The closed test left out the other 99 slow requests that real users would have sent. That's the omission.
+
+Here are both tests of that server. Drag **The freeze** and compare the two p99s: the closed one never moves.
+
+![The closed test goes quiet exactly when the server is slow](../images/ch12-freeze.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#8f8dba8f-715d).*
 
 In this lab's sandbox, against the unfixed app, 200 closed-model users with half a second between requests were meant to send 400 reads a second. They sent only 310 to 340, because each user waited for an answer as well as the half second. They reported a p99 of 0.36 to 0.46 seconds for tag pages, the lists of notes with one tag. The open model, at 400 a second, reported 2.1 to 2.2 seconds, about five times as long. The closed test backed off exactly when the server struggled.
 
@@ -94,6 +100,12 @@ The fix takes two steps, and each helps a different case. These are `EXPLAIN ANA
 | With the index, and the query rewritten | 0.5–0.7 ms | 2–3 ms |
 
 The index lets Postgres find a tag's notes without reading the whole table, which fixes rare tags. A popular tag still had to hash 80,401 notes. The rewrite looks the tag's id up first, and adds the filter only when there is a tag, so Postgres plans with that tag's own statistics. For a popular tag, it walks the user's newest notes and stops after 21; for a rare one, it reads the tag's few links from the new index. The counts explain the choice. `work` is on 40% of notes, so the user's newest 50 or so hold the 21 it needs. `astronomy` is on about 1%, so the same walk would go through nearly all 2,000, with an index lookup for each. Reading the tag's 2,343 links once, and matching them with the user's notes, costs less.
+
+Pick a version and a tag, and watch what Postgres reads. Follow `work` through all three: the index alone still leaves it 80,401 links to collect. How many notes each version walks comes from `EXPLAIN ANALYZE` on the lab's data, run on December 25, 2026.
+
+![What Postgres reads to fill one page of 20 notes](../images/ch12-reads.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#8f8dba8f-715d).*
 
 ## Each fix moved the knee
 
