@@ -321,7 +321,7 @@ export function ngrams(text, n) {
 // Whether text shares a run of n words with one of the texts in `against` (the eval's questions): if
 // it does, it's a near copy, and training on it would teach the model the eval's own question. When
 // either text of a pair has fewer than n words, the pair is compared with n-grams as long as the
-// shorter text, so "What is an SSTable?" (4 words) still catches "What is an SSTable in an
+// shorter text, so "What is a tombstone?" (4 words) still catches "What is a tombstone in an
 // LSM-tree?". A text with no words matches nothing. Returns the first text it matches, or null.
 //
 // TODO (Step 2).
@@ -372,7 +372,7 @@ It adds the new pairs to `pairs.jsonl` and rebuilds the training files from the 
 
 <details><summary>Hint 1: a short text</summary>
 
-A question of four words has no 6-word n-gram, so without a rule for short texts it could never match. The spec compares such a pair at the shorter text's length: "What is an SSTable?", 4 words, still catches "What is an SSTable in an LSM-tree?".
+A question of four words has no 6-word n-gram, so without a rule for short texts it could never match. The spec compares such a pair at the shorter text's length: "What is a tombstone?", 4 words, still catches "What is a tombstone in an LSM-tree?".
 
 </details>
 
