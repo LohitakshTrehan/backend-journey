@@ -9,7 +9,10 @@ import (
 
 // LikeAtomic adds one like to a note with one statement, which reads and writes the row under its lock.
 func LikeAtomic(ctx context.Context, db *pgxpool.Pool, noteID string) error {
-	_, err := db.Exec(ctx, `UPDATE notes SET likes = likes + 1 WHERE id = $1`, noteID)
+	tag, err := db.Exec(ctx, `UPDATE notes SET likes = likes + 1 WHERE id = $1`, noteID)
+	if err == nil && tag.RowsAffected() == 0 {
+		return pgx.ErrNoRows
+	}
 	return err
 }
 

@@ -10,6 +10,8 @@ import (
 // GoOffCallSerializable takes an engineer off call for a shift, unless fewer than two engineers are on
 // call for it, when it returns ErrLastOnCall. It runs at SERIALIZABLE, through InTx: if two engineers
 // go off call at once, Postgres aborts one of them, and InTx runs it again, when it sees one on call.
+// Postgres tracks only SERIALIZABLE transactions against each other, so beside GoOffCallLocked, both
+// engineers could still go.
 func GoOffCallSerializable(ctx context.Context, db *pgxpool.Pool, shift, engineer string) error {
 	return InTx(ctx, db, pgx.Serializable, func(tx pgx.Tx) error {
 		var onCall int

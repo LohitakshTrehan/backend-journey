@@ -40,8 +40,8 @@ func retryable(err error) bool {
 	return errors.As(err, &pgErr) && (pgErr.Code == "40001" || pgErr.Code == "40P01")
 }
 
-// backoff returns how long to wait before attempt n, counting the first try as 0: a random time up to
-// 5 ms × 2^(n-1), at most 200 ms. The randomness, jitter, keeps two transactions that just collided
+// backoff returns how long to wait before attempt n, counting the first try as 0: 1 ms, plus a random
+// time up to 5 ms × 2^(n-1) or 200 ms, whichever is less. The randomness, jitter, keeps two transactions that just collided
 // from retrying in step. It's a variable so the tests can make it longer.
 var backoff = func(attempt int) time.Duration {
 	limit := min(5*time.Millisecond<<(attempt-1), 200*time.Millisecond)

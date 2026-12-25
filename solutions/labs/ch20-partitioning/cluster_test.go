@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // ring returns a ring of 64 virtual nodes per shard over the given shards.
@@ -90,6 +93,38 @@ func TestByTagLocal(t *testing.T) {
 	if err != nil || !slices.Equal(got, want["go"]) {
 		t.Fatalf("with global_tags emptied, ByTagLocal(\"go\") = %s, %v; it should read local_tags", short(got), err)
 	}
+
+	// Hold each shard's query until all four have been sent: only a ByTagLocal that asks them at the
+	// same time gets that far.
+	m := &meeting{n: 4, all: make(chan struct{})}
+	meetAt.Store(m)
+	_, err = c.ByTagLocal(ctx, "go")
+	meetAt.Store(nil)
+	if err != nil || m.late.Load() {
+		t.Fatalf("ByTagLocal asked the shards one after another (error: %v): start one goroutine per shard, so the slowest shard sets the time, not the sum of all", err)
+	}
+
+	// s0 fails, and s3 answers only after that: ByTagLocal must still return s0's error.
+	show := hide(t, "s0", "local_tags", "note_id")
+	slow, err := pools["s3"].Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer slow.Rollback(context.Background())
+	if _, err := slow.Exec(ctx, "LOCK TABLE local_tags"); err != nil {
+		t.Fatal(err)
+	}
+	failed := make(chan error, 1)
+	go func() {
+		_, err := c.ByTagLocal(ctx, "go")
+		failed <- err
+	}()
+	time.Sleep(200 * time.Millisecond)
+	slow.Rollback(ctx)
+	if err := <-failed; err == nil {
+		t.Fatal("s0 failed and the other shards answered, and ByTagLocal returned no error: its list is missing s0's notes, so the caller must be told")
+	}
+	show()
 }
 
 func TestByTagGlobal(t *testing.T) {
@@ -124,6 +159,9 @@ func TestByTagGlobal(t *testing.T) {
 	if err != nil || !slices.Equal(got, want["sql"]) {
 		t.Fatalf("with local_tags emptied, ByTagGlobal(\"sql\") = %s, %v; it should read global_tags", short(got), err)
 	}
+	if got, err := c.ByTagLocal(ctx, "sql"); err != nil || len(got) > 0 {
+		t.Fatalf("with local_tags emptied, ByTagLocal(\"sql\") = %s, %v; it should read local_tags, not every note", short(got), err)
+	}
 }
 
 func TestRetag(t *testing.T) {
@@ -137,11 +175,14 @@ func TestRetag(t *testing.T) {
 	}
 	putAll(t, ctx, c, notes)
 	putAll(t, ctx, c, []Note{{ID: "note-100", Body: "keeps go", Tags: []string{"go"}}})
+	putAll(t, ctx, c, []Note{{ID: "note-200", Body: "v1", Tags: []string{"docker", "k8s"}}})
 	for i := range notes {
 		notes[i] = Note{ID: notes[i].ID, Body: "v2", Tags: []string{"redis", "sql"}}
 	}
 	putAll(t, ctx, c, notes)
 	notes = append(notes, Note{ID: "note-100", Body: "keeps go", Tags: []string{"go"}})
+	notes = append(notes, Note{ID: "note-200", Body: "no tags left"})
+	putAll(t, ctx, c, notes[len(notes)-1:])
 	got, err := c.Get(ctx, "note-001")
 	if err != nil || got.Body != "v2" || !slices.Equal(got.Tags, []string{"redis", "sql"}) {
 		t.Fatalf("after a second Put, Get(note-001) = %+v, %v; want body v2 and tags [redis sql]", got, err)
@@ -189,11 +230,7 @@ func TestRebalance(t *testing.T) {
 				t.Fatalf("adding a fourth shard moved %.2f of the notes, want %.2f to %.2f", frac, tc.min, tc.max)
 			}
 			checkPlacement(t, ctx, tc.after, notes)
-			for _, n := range notes {
-				if _, err := c.Get(ctx, n.ID); err != nil {
-					t.Fatalf("after Rebalance, Get(%s): %v", n.ID, err)
-				}
-			}
+			checkNotes(t, ctx, c, notes, "after Rebalance")
 			checkQueries(t, ctx, c, expectedByTag(notes))
 			again, err := c.Rebalance(ctx, tc.after)
 			if err != nil || again != 0 {
@@ -201,67 +238,165 @@ func TestRebalance(t *testing.T) {
 			}
 		})
 	}
+	t.Run("reads go on", testReadsDuringRebalance)
 }
 
-func TestRebalanceFailure(t *testing.T) {
+// Reads go on while Rebalance runs: one during the copying gets its answer at once, and one that began
+// before the switch still finds its note.
+func testReadsDuringRebalance(t *testing.T) {
 	emptyShards(t)
 	ctx := testCtx(t)
 	before, after := ring("s0", "s1", "s2"), ring("s0", "s1", "s2", "s3")
 	c := NewCluster(pools, before)
-	notes := sampleNotes(300)
+	notes := sampleNotes(100)
 	putAll(t, ctx, c, notes)
-
-	// s3 refuses one note: the last that moves there from s2, so other notes have been copied by then.
-	victim, copied := "", -1
-	for i, n := range notes {
-		if before.Owner(n.ID) == "s2" && after.Owner(n.ID) == "s3" {
-			if copied < 0 {
-				copied = i
-			}
-			victim = n.ID
-		}
-	}
-	if victim == "" || notes[copied].ID == victim {
-		t.Fatal("fewer than two notes move from s2 to s3 when s3 joins the ring: get the TestRing tests passing first")
-	}
-	refuse := `CREATE FUNCTION refuse() RETURNS trigger AS $$ BEGIN
-		IF NEW.id = '` + victim + `' THEN RAISE EXCEPTION 'the test makes s3 refuse %', NEW.id; END IF;
-		RETURN NEW; END $$ LANGUAGE plpgsql;
-		CREATE TRIGGER refuse BEFORE INSERT ON notes FOR EACH ROW EXECUTE FUNCTION refuse()`
-	unrefuse := `DROP TRIGGER IF EXISTS refuse ON notes; DROP FUNCTION IF EXISTS refuse()`
-	if _, err := pools["s3"].Exec(ctx, refuse); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { pools["s3"].Exec(context.Background(), unrefuse) })
-
-	if _, err := c.Rebalance(ctx, after); err == nil {
-		t.Fatalf("s3 refused %s, but Rebalance returned no error", victim)
-	}
+	id, tag := "", "" // a note and a tag that move
 	for _, n := range notes {
-		if _, err := c.Get(ctx, n.ID); err != nil {
-			t.Fatalf("after a Rebalance that failed partway, Get(%s): %v. Every note must stay where the old route finds it until everything is copied.", n.ID, err)
+		if before.Owner(n.ID) != after.Owner(n.ID) {
+			id = n.ID
 		}
 	}
-	checkQueries(t, ctx, c, expectedByTag(notes))
+	for _, name := range tagNames {
+		if before.Owner(tagKey(name)) != after.Owner(tagKey(name)) {
+			tag = name
+		}
+	}
+	if id == "" || tag == "" {
+		t.Fatal("no note or no tag moves when s3 joins the ring: get the TestRing tests passing first")
+	}
 
-	// The failed Rebalance left a copy of this note on s3. Retag it: the copy keeps the old tags.
-	retagged := notes[copied]
-	notes[copied] = Note{ID: retagged.ID, Body: "retagged", Tags: []string{"otel"}}
-	putAll(t, ctx, c, notes[copied:copied+1])
-	if local, _ := c.ByTagLocal(ctx, retagged.Tags[0]); slices.Contains(local, retagged.ID) {
-		t.Fatalf("after a Rebalance that failed partway, %s was retagged from %v to [otel], but ByTagLocal(%q) still lists it: "+
-			"the failed Rebalance left an old copy on s3. Keep an ID only from the shard that owns it.", retagged.ID, retagged.Tags, retagged.Tags[0])
+	copying, reading := newGate(tag), &gate{note: id, reached: make(chan struct{}), open: make(chan struct{})}
+	t.Cleanup(func() { pauseAt.Store(nil) })
+	letCopy, letRead := sync.OnceFunc(func() { close(copying.open) }), sync.OnceFunc(func() { close(reading.open) })
+	defer letCopy()
+	defer letRead()
+	rebalanced, got := make(chan error, 1), make(chan error, 2)
+	get := func() {
+		_, err := c.Get(ctx, id)
+		got <- err
 	}
-	checkQueries(t, ctx, c, expectedByTag(notes))
+	pauseAt.Store(copying)
+	go func() {
+		_, err := c.Rebalance(ctx, after)
+		rebalanced <- err
+	}()
+	select {
+	case <-copying.reached:
+	case err := <-rebalanced:
+		t.Fatalf("Rebalance returned %v without copying the global index rows for %q, whose shard changes", err, tag)
+	}
+	go get()
+	select {
+	case err := <-got:
+		if err != nil {
+			t.Fatalf("Get(%s), while Rebalance was copying: %v", id, err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("Get(%s) waited while Rebalance was copying: hold c.mu only while you change c.route, so reads go on until then", id)
+	}
 
-	if _, err := pools["s3"].Exec(ctx, unrefuse); err != nil {
-		t.Fatal(err)
+	// This Get has asked the old route, and is about to query that shard, when Rebalance gets to the switch.
+	pauseAt.Store(reading)
+	go get()
+	<-reading.reached
+	letCopy()
+	var err error
+	for finished := false; !finished; {
+		select {
+		case err = <-rebalanced:
+			rebalanced <- err
+			finished = true
+		case <-time.After(5 * time.Millisecond):
+			if finished = !c.mu.TryRLock(); !finished { // it fails once Rebalance waits for c.mu
+				c.mu.RUnlock()
+			}
+		}
 	}
-	if _, err := c.Rebalance(ctx, after); err != nil {
-		t.Fatalf("Rebalance again, with nothing refused: %v", err)
+	letRead()
+	if err := <-got; err != nil {
+		t.Fatalf("Get(%s) began before the switch, and answered %v after it: its shard's copy was already deleted. "+
+			"Hold c.mu (Lock) while you change c.route: it waits for the reads that still use the old route.", id, err)
 	}
-	checkPlacement(t, ctx, after, notes)
-	checkQueries(t, ctx, c, expectedByTag(notes))
+	if err := <-rebalanced; err != nil {
+		t.Fatalf("Rebalance: %v", err)
+	}
+	checkNotes(t, ctx, c, notes, "after Rebalance")
+}
+
+// A Rebalance can fail at any point. Wherever it does, every note must still be found, both indexes
+// must stay right, also after Puts, and another Rebalance must finish the job, or undo it.
+func TestRebalanceFailure(t *testing.T) {
+	before, after := ring("s0", "s1", "s2"), ring("s0", "s1", "s2", "s3")
+	notes := sampleNotes(100)
+	first, last := "", "" // of the notes that move from s2 to s3
+	for _, n := range notes {
+		if before.Owner(n.ID) == "s2" && after.Owner(n.ID) == "s3" {
+			if first == "" {
+				first = n.ID
+			}
+			last = n.ID
+		}
+	}
+	tag := "" // a tag whose index rows move to s3
+	for _, name := range tagNames {
+		if after.Owner(tagKey(name)) == "s3" {
+			tag = name
+		}
+	}
+	if first == last || tag == "" {
+		t.Fatal("fewer than two notes move from s2 to s3 when s3 joins the ring, or no tag does: get the TestRing tests passing first")
+	}
+	cases := []struct{ name, shard, op, table, column, value string }{
+		{"copying a note", "s3", "INSERT", "notes", "id", last},
+		{"copying an index row", "s3", "INSERT", "global_tags", "tag", tag},
+		{"deleting a note", "s2", "DELETE", "notes", "id", last},
+		{"deleting an index row", before.Owner(tagKey(tag)), "DELETE", "global_tags", "tag", tag},
+	}
+	for _, tc := range cases {
+		for _, next := range []struct {
+			name  string
+			route Partitioner
+		}{{"again", after}, {"back", before}} {
+			t.Run(tc.name+", then "+next.name, func(t *testing.T) {
+				emptyShards(t)
+				ctx := testCtx(t)
+				c := NewCluster(pools, before)
+				notes := slices.Clone(notes)
+				putAll(t, ctx, c, notes)
+				lift := refuse(t, tc.shard, tc.op, tc.table, tc.column, tc.value)
+				if _, err := c.Rebalance(ctx, after); err == nil {
+					t.Fatalf("%s refused the %s of %s %s, but Rebalance returned no error", tc.shard, tc.op, tc.table, tc.value)
+				}
+				checkNotes(t, ctx, c, notes, "after a Rebalance that failed "+tc.name)
+				checkQueries(t, ctx, c, expectedByTag(notes))
+
+				// Edit every note that was to move, and take the tag from all of them. What the failed
+				// Rebalance left on other shards is now out of date.
+				for i, n := range notes {
+					if before.Owner(n.ID) != after.Owner(n.ID) {
+						notes[i] = Note{ID: n.ID, Body: "edited", Tags: []string{"go"}}
+						putAll(t, ctx, c, notes[i:i+1])
+					}
+				}
+				checkQueries(t, ctx, c, expectedByTag(notes))
+
+				lift()
+				if tc.name == "copying a note" { // s3 holds old index rows by now
+					lift := refuse(t, "s3", "DELETE", "global_tags", "tag", tag)
+					if _, err := c.Rebalance(ctx, next.route); err == nil {
+						t.Fatalf("s3 refused to delete the old index rows for %q that a failed Rebalance left, but Rebalance %s returned no error", tag, next.name)
+					}
+					lift()
+				}
+				if _, err := c.Rebalance(ctx, next.route); err != nil {
+					t.Fatalf("Rebalance %s, with nothing refused: %v", next.name, err)
+				}
+				checkNotes(t, ctx, c, notes, "after a failed Rebalance, edits, and a Rebalance "+next.name)
+				checkQueries(t, ctx, c, expectedByTag(notes))
+				checkPlacement(t, ctx, next.route, notes)
+			})
+		}
+	}
 }
 
 // Puts run at once, as a web service's requests do. A second Put of a new note must wait for the
@@ -277,12 +412,12 @@ func TestConcurrentPuts(t *testing.T) {
 	g := newGate("x")
 	pauseAt.Store(g)
 	t.Cleanup(func() { pauseAt.Store(nil) })
-	var once sync.Once
-	release := func() { once.Do(func() { close(g.open) }) }
+	release := sync.OnceFunc(func() { close(g.open) })
 	defer release()
 	id := "race-note"
 	first, second := make(chan error, 1), make(chan error, 1)
-	go func() { first <- c.Put(ctx, Note{ID: id, Body: "x", Tags: []string{"x"}}) }()
+	put := func(done chan error, tag string) { done <- c.Put(ctx, Note{ID: id, Body: tag, Tags: []string{tag}}) }
+	go put(first, "x")
 	select {
 	case <-g.reached:
 	case err := <-first:
@@ -290,7 +425,7 @@ func TestConcurrentPuts(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatalf("Put(%s) with tags [x] never wrote the global index for x", id)
 	}
-	go func() { second <- c.Put(ctx, Note{ID: id, Body: "y", Tags: []string{"y"}}) }()
+	go put(second, "y")
 	select {
 	case err := <-second:
 		release()
@@ -300,25 +435,93 @@ func TestConcurrentPuts(t *testing.T) {
 	case <-time.After(500 * time.Millisecond):
 	}
 	release()
-	if err := <-first; err != nil {
-		t.Fatalf("Put(%s) with tags [x]: %v", id, err)
-	}
-	if err := <-second; err != nil {
-		t.Fatalf("Put(%s) with tags [y], after another Put of it: %v", id, err)
-	}
-	n, err := c.Get(ctx, id)
-	if err != nil {
-		t.Fatalf("Get(%s): %v", id, err)
-	}
-	for _, tag := range []string{"x", "y"} {
-		ids, err := c.ByTagGlobal(ctx, tag)
-		if err != nil {
-			t.Fatalf("ByTagGlobal(%q): %v", tag, err)
+	// agree waits for both Puts, and checks that the global index lists the note under its own tag only.
+	agree := func(hint string) {
+		t.Helper()
+		if err := errors.Join(<-first, <-second); err != nil {
+			t.Fatalf("two Puts of %s at once: %v", id, err)
 		}
-		if listed, has := slices.Contains(ids, id), slices.Contains(n.Tags, tag); listed != has {
-			t.Fatalf("two first Puts of %s ran at once, one with tags [x] and then one with [y]. The note has tags %v, "+
-				"but the global index lists it under %s: %v. Did the second Put read no old tags? A new note has no row to lock yet.",
-				id, n.Tags, tag, listed)
+		n, err := c.Get(ctx, id)
+		if err != nil {
+			t.Fatalf("Get(%s): %v", id, err)
+		}
+		for _, tag := range []string{"x", "y", "p", "q"} {
+			ids, err := c.ByTagGlobal(ctx, tag)
+			if err != nil {
+				t.Fatalf("ByTagGlobal(%q): %v", tag, err)
+			}
+			if listed, has := slices.Contains(ids, id), slices.Contains(n.Tags, tag); listed != has {
+				t.Fatalf("two Puts of %s ran at once, each with one tag. The note has tags %v, but the global index lists it under %s: %v. %s", id, n.Tags, tag, listed, hint)
+			}
+		}
+	}
+	agree("Did the second Put read no old tags? A new note has no row to lock yet.")
+
+	// Two Puts of a note that exists, while the test holds its row lock. Both wait for the lock; the one
+	// that gets it second must read the tags the first one wrote, so it must read them after it has it.
+	home := c.route.Owner(id)
+	holder, err := pools[home].Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Rollback(context.Background())
+	if _, err := holder.Exec(ctx, "SELECT 1 FROM notes WHERE id = $1 FOR UPDATE", id); err != nil {
+		t.Fatal(err)
+	}
+	go put(first, "p")
+	go put(second, "q")
+	for range 200 { // up to two seconds
+		waiting := rowsOn(t, ctx, home, "SELECT pid::text FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")
+		if len(waiting) == 2 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	holder.Rollback(ctx)
+	agree("Did a Put read the old tags before it had the row's lock? Lock the row and read its tags in one statement.")
+
+	// Every Put here keeps a note and a tag on one shard, whose pool has only two connections. The test
+	// holds the shard's notes table until as many Puts as may run are inside their transactions, and
+	// only then lets them go on to the global index.
+	home = c.route.Owner(tagKey("go"))
+	cfg := pools[home].Config()
+	cfg.MaxConns = 2
+	small, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer small.Close()
+	uneven := maps.Clone(pools)
+	uneven[home] = small
+	tight := NewCluster(uneven, c.route)
+	table, err := pools[home].Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer table.Rollback(context.Background())
+	if _, err := table.Exec(ctx, "LOCK TABLE notes"); err != nil {
+		t.Fatal(err)
+	}
+	tightCtx, stop := context.WithTimeout(ctx, 5*time.Second)
+	defer stop()
+	stuck := make(chan error, 4)
+	for i, started := 0, 0; started < 4; i++ {
+		if n := (Note{ID: fmt.Sprintf("tight-%d", i), Tags: []string{"go"}}); c.route.Owner(n.ID) == home {
+			go func() { stuck <- tight.Put(tightCtx, n) }()
+			started++
+		}
+	}
+	for range 30 { // give a second Put 300 ms to take the pool's last connection
+		if small.Stat().AcquiredConns() == cfg.MaxConns {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	table.Rollback(ctx)
+	for range 4 {
+		if err := <-stuck; err != nil {
+			t.Fatalf("four Puts ran at once on a shard whose pool has 2 connections, and one failed: %v. "+
+				"Each Put holds a connection while it takes another: keep the lines that take a Put slot.", err)
 		}
 	}
 
@@ -355,20 +558,68 @@ func TestErrors(t *testing.T) {
 
 	// The shard that owns the tag "refused" refuses to index it, so Put must fail, and keep nothing.
 	owner := route.Owner(tagKey("refused"))
-	refuse := `CREATE FUNCTION refuse_tag() RETURNS trigger AS $$ BEGIN
-		IF NEW.tag = 'refused' THEN RAISE EXCEPTION 'the test makes this shard refuse the tag %', NEW.tag; END IF;
-		RETURN NEW; END $$ LANGUAGE plpgsql;
-		CREATE TRIGGER refuse_tag BEFORE INSERT ON global_tags FOR EACH ROW EXECUTE FUNCTION refuse_tag()`
-	if _, err := pools[owner].Exec(ctx, refuse); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		pools[owner].Exec(context.Background(), `DROP TRIGGER IF EXISTS refuse_tag ON global_tags; DROP FUNCTION IF EXISTS refuse_tag()`)
-	})
+	refuse(t, owner, "INSERT", "global_tags", "tag", "refused")
 	if err := c.Put(ctx, Note{ID: "note-refused", Body: "x", Tags: []string{"refused"}}); err == nil {
 		t.Errorf("shard %s refused to index the tag \"refused\", but Put returned no error: check every global index write's error", owner)
 	} else if _, err := c.Get(ctx, "note-refused"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("a Put whose global index write failed kept its note (Get: %v): return the error from inside the note's transaction, so it rolls back", err)
+	}
+	putAll(t, ctx, c, []Note{{ID: "note-keeps", Body: "x", Tags: []string{"go"}}})
+	if err := c.Put(ctx, Note{ID: "note-keeps", Body: "y", Tags: []string{"refused"}}); err == nil {
+		t.Errorf("shard %s refused to index the tag \"refused\", but Put returned no error", owner)
+	}
+	if ids, err := c.ByTagGlobal(ctx, "go"); err != nil || !slices.Contains(ids, "note-keeps") {
+		t.Errorf("a Put that failed left its note with the tag go, but ByTagGlobal(\"go\") no longer lists it (error: %v): "+
+			"insert the new tags' index rows before you delete the old tags' rows", err)
+	}
+
+	// A shard that can't delete an old tag's row: Put must fail too, and the note keep its tags.
+	old := Note{ID: "note-old", Body: "x", Tags: []string{"stuck"}}
+	putAll(t, ctx, c, []Note{old})
+	refuse(t, route.Owner(tagKey("stuck")), "DELETE", "global_tags", "tag", "stuck")
+	if err := c.Put(ctx, Note{ID: old.ID, Body: "y", Tags: []string{"go"}}); err == nil {
+		t.Error("a shard refused to delete the global index row of a tag the note lost, but Put returned no error")
+	}
+	checkNotes(t, ctx, c, []Note{old}, "after a Put that failed")
+	old.Tags = []string{"go", "stuck"}
+	if err := c.Put(ctx, old); err != nil {
+		t.Errorf("Put of a note that keeps the tag \"stuck\" failed: %v. Delete only the rows of tags the note no longer has: "+
+			"deleting a kept tag's row, even to write it again, hides the note from searches meanwhile", err)
+	}
+
+	// A Put whose context ends while it waits for the note's row lock must stop waiting.
+	holder, err := pools[route.Owner(old.ID)].Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Rollback(context.Background())
+	if _, err := holder.Exec(ctx, "SELECT 1 FROM notes WHERE id = $1 FOR UPDATE", old.ID); err != nil {
+		t.Fatal(err)
+	}
+	brief, stop := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer stop()
+	waited := make(chan error, 1)
+	go func() { waited <- c.Put(brief, Note{ID: old.ID, Body: "z", Tags: []string{"stuck"}}) }()
+	select {
+	case err := <-waited:
+		if err == nil {
+			t.Error("Put returned no error, though its context ended while another transaction held the note's row")
+		}
+	case <-time.After(3 * time.Second):
+		t.Error("Put still waits 3 seconds after its context ended: pass ctx to every query")
+	}
+	holder.Rollback(ctx)
+
+	// A shard that can't be read must stop a Rebalance before it switches.
+	emptyShards(t)
+	putAll(t, ctx, c, sampleNotes(20))
+	for table, column := range map[string]string{"notes": "body", "global_tags": "note_id"} {
+		show := hide(t, "s1", table, column)
+		if _, err := c.Rebalance(ctx, ring("s0", "s1", "s2", "s3")); err == nil {
+			t.Errorf("Rebalance couldn't read %s on s1, but returned no error", table)
+		}
+		show()
+		checkQueries(t, ctx, c, expectedByTag(sampleNotes(20)))
 	}
 
 	done, cancel := context.WithCancel(ctx)

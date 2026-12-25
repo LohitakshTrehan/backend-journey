@@ -52,6 +52,7 @@ func Setup(ctx context.Context, shard *pgxpool.Pool) error {
 // shard owns each note, by the note's ID, and each tag's global index entries, by tagKey(tag).
 type Cluster struct {
 	shards   map[string]*pgxpool.Pool
+	mu       sync.RWMutex // a read holds it for reading while it uses route; Rebalance locks it to change route
 	route    Partitioner
 	putSlots chan struct{} // see putSlot
 }
@@ -60,10 +61,13 @@ type Cluster struct {
 // shards than route uses yet, ready for Rebalance.
 func NewCluster(shards map[string]*pgxpool.Pool, route Partitioner) *Cluster {
 	slots := math.MaxInt
-	for _, pool := range shards {
+	for name, pool := range shards {
 		slots = min(slots, int(pool.Config().MaxConns)-1)
+		if slots < 1 {
+			panic(fmt.Sprintf("the pool of shard %s allows 1 connection, and a Put needs 2: see putSlot", name))
+		}
 	}
-	return &Cluster{shards: shards, route: route, putSlots: make(chan struct{}, max(slots, 1))}
+	return &Cluster{shards: shards, route: route, putSlots: make(chan struct{}, slots)}
 }
 
 // putSlot waits for one of the cluster's Put slots, and returns the function that gives it back.
@@ -71,7 +75,7 @@ func NewCluster(shards map[string]*pgxpool.Pool, route Partitioner) *Cluster {
 // second connection to write the global index, sometimes from the same shard's pool. If every
 // connection of two pools were held by Puts each waiting for the other pool, none could go on: the
 // pools would deadlock. With fewer Puts at once than any pool has connections, a pool always has one
-// to spare.
+// to spare. Share one Cluster: two over the same pools would each count only their own Puts.
 func (c *Cluster) putSlot(ctx context.Context) (release func(), err error) {
 	select {
 	case c.putSlots <- struct{}{}:
@@ -117,7 +121,9 @@ func normalize(tags []string) []string {
 // A tag the note no longer has must leave both indexes. The global index is written to other shards,
 // outside the note's transaction, but while that transaction still holds the note's row lock, so two
 // Puts of one note can't interleave their index writes. A new note has no row to lock, so Put creates
-// it first: of two first Puts of one ID, the second waits on the first's row, then reads its tags.
+// it first: of two first Puts of one ID, the second waits on the first's row, then reads its tags. The
+// index rows of new tags go in before those of old tags come out, so a Put that fails partway can leave
+// an extra row, but never hides a note from a tag it has.
 func (c *Cluster) Put(ctx context.Context, n Note) error {
 	release, err := c.putSlot(ctx)
 	if err != nil {
@@ -136,6 +142,13 @@ func (c *Cluster) Put(ctx context.Context, n Note) error {
 		if err := writeNote(ctx, tx, Note{ID: n.ID, Body: n.Body, Tags: tags}); err != nil {
 			return err
 		}
+		for _, t := range tags {
+			_, err := c.shard(c.route.Owner(tagKey(t))).Exec(ctx,
+				`INSERT INTO global_tags (tag, note_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, t, n.ID)
+			if err != nil {
+				return err
+			}
+		}
 		for _, t := range old {
 			if !slices.Contains(tags, t) {
 				_, err := c.shard(c.route.Owner(tagKey(t))).Exec(ctx,
@@ -143,13 +156,6 @@ func (c *Cluster) Put(ctx context.Context, n Note) error {
 				if err != nil {
 					return err
 				}
-			}
-		}
-		for _, t := range tags {
-			_, err := c.shard(c.route.Owner(tagKey(t))).Exec(ctx,
-				`INSERT INTO global_tags (tag, note_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, t, n.ID)
-			if err != nil {
-				return err
 			}
 		}
 		return nil
@@ -173,6 +179,8 @@ func writeNote(ctx context.Context, tx pgx.Tx, n Note) error {
 
 // Get reads the note with this ID from the shard that owns it, or returns ErrNotFound.
 func (c *Cluster) Get(ctx context.Context, id string) (Note, error) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
 	n := Note{ID: id}
 	err := c.shard(c.route.Owner(id)).QueryRow(ctx, `SELECT body, tags FROM notes WHERE id = $1`, id).Scan(&n.Body, &n.Tags)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -186,6 +194,8 @@ func (c *Cluster) Get(ctx context.Context, id string) (Note, error) {
 // leave copies of notes on shards that don't own them, and Puts since then update only the owner's
 // copy, so a shard's answer counts only for the notes that c.route says it owns.
 func (c *Cluster) ByTagLocal(ctx context.Context, tag string) ([]string, error) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
 	var (
 		mu    sync.Mutex
 		wg    sync.WaitGroup
@@ -219,6 +229,8 @@ func (c *Cluster) ByTagLocal(ctx context.Context, tag string) ([]string, error) 
 // ByTagGlobal returns the IDs of the notes with this tag, sorted, from the global index: it asks only
 // the shard that owns the tag.
 func (c *Cluster) ByTagGlobal(ctx context.Context, tag string) ([]string, error) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
 	rows, _ := c.shard(c.route.Owner(tagKey(tag))).Query(ctx,
 		`SELECT note_id FROM global_tags WHERE tag = $1 ORDER BY note_id`, tag)
 	return pgx.CollectRows(rows, pgx.RowTo[string])
@@ -226,21 +238,27 @@ func (c *Cluster) ByTagGlobal(ctx context.Context, tag string) ([]string, error)
 
 // Rebalance switches the cluster to next, in three steps. First it copies every note whose owner
 // differs under next to its new shard, with its local index rows, and every global index row whose
-// tag's owner differs. Then it starts routing with next. Last, it deletes the copies left on the old
-// shards. It returns how many notes moved. Until the switch, every note is still where the old route
-// looks for it, so a Rebalance that fails partway loses nothing and can simply run again. It assumes
-// nothing else writes while it runs.
+// tag's owner differs. Then it starts routing with next. Last, it deletes from each shard what next
+// doesn't give it. It returns how many notes moved.
+//
+// A Rebalance that fails partway loses nothing, and can simply run again, or go back: until the switch,
+// every note is still where the old route looks for it, and after it, where next does. But what the
+// failed one left on other shards is out of date as soon as a Put changes the note. So Rebalance copies
+// a note only from the shard that c.route says owns it, and first of all deletes the global index rows
+// on shards that don't own their tag. Reads can go on while it runs. It assumes nothing writes.
 func (c *Cluster) Rebalance(ctx context.Context, next Partitioner) (int, error) {
-	type copied struct{ shard, tag, id string }
-	var notes, entries []copied
+	type row struct{ shard, tag, id string }
+	var notes, entries []row
+	moved := 0
+	for _, name := range c.names() {
+		if err := c.dropLeftovers(ctx, name); err != nil {
+			return 0, err
+		}
+	}
 	for _, name := range c.names() {
 		from := c.shard(name)
 		rows, _ := from.Query(ctx, `SELECT id, body, tags FROM notes ORDER BY id`)
-		all, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Note, error) {
-			var n Note
-			err := row.Scan(&n.ID, &n.Body, &n.Tags)
-			return n, err
-		})
+		all, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Note])
 		if err != nil {
 			return 0, err
 		}
@@ -249,10 +267,14 @@ func (c *Cluster) Rebalance(ctx context.Context, next Partitioner) (int, error) 
 			if to == name {
 				continue
 			}
+			notes = append(notes, row{shard: name, id: n.ID})
+			if c.route.Owner(n.ID) != name {
+				continue // a copy a failed Rebalance left: the owner has the note itself
+			}
 			if err := pgx.BeginFunc(ctx, c.shard(to), func(tx pgx.Tx) error { return writeNote(ctx, tx, n) }); err != nil {
 				return 0, err
 			}
-			notes = append(notes, copied{shard: name, id: n.ID})
+			moved++
 		}
 
 		rows, _ = from.Query(ctx, `SELECT tag, note_id FROM global_tags`)
@@ -269,21 +291,42 @@ func (c *Cluster) Rebalance(ctx context.Context, next Partitioner) (int, error) 
 			if err != nil {
 				return 0, err
 			}
-			entries = append(entries, copied{shard: name, tag: e.Tag, id: e.ID})
+			entries = append(entries, row{shard: name, tag: e.Tag, id: e.ID})
 		}
 	}
 
+	c.mu.Lock() // waits for the reads that still use the old route: their copies are about to go
 	c.route = next
+	c.mu.Unlock()
 
 	for _, n := range notes {
 		if _, err := c.shard(n.shard).Exec(ctx, `DELETE FROM notes WHERE id = $1`, n.id); err != nil {
-			return len(notes), err
+			return moved, err
 		}
 	}
 	for _, e := range entries {
 		if _, err := c.shard(e.shard).Exec(ctx, `DELETE FROM global_tags WHERE tag = $1 AND note_id = $2`, e.tag, e.id); err != nil {
-			return len(notes), err
+			return moved, err
 		}
 	}
-	return len(notes), nil
+	return moved, nil
+}
+
+// dropLeftovers deletes the global index rows on a shard whose tags c.route gives to other shards: a
+// Rebalance that failed partway left them, and no Put has kept them up to date since.
+func (c *Cluster) dropLeftovers(ctx context.Context, name string) error {
+	rows, _ := c.shard(name).Query(ctx, `SELECT DISTINCT tag FROM global_tags`)
+	tags, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	for _, t := range tags {
+		if c.route.Owner(tagKey(t)) == name {
+			continue
+		}
+		if _, err := c.shard(name).Exec(ctx, `DELETE FROM global_tags WHERE tag = $1`, t); err != nil {
+			return err
+		}
+	}
+	return nil
 }
