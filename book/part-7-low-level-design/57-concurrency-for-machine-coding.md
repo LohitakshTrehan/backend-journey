@@ -53,6 +53,12 @@ Two rules keep this correct.
 
 `Object.wait()` and `notify()` are the same idea for `synchronized`, with one waiting set per object. A `ReentrantLock` can have two: producers wait on `notFull` and consumers on `notEmpty`. With only one, a `signal()` meant for a consumer can wake another producer, which finds the queue still full and waits again, and the signal is gone. `signalAll()` avoids that by waking everyone, at the price of a crowd of threads that mostly go back to sleep. `java.util.concurrent.ArrayBlockingQueue` uses two conditions, and so does the lab.
 
+Here is that wrong turn, with two producers, two consumers and a queue that holds one item. With a `ReentrantLock`, a `signal()` wakes the thread that has waited longest on that condition. Step through **One condition**, then **Two conditions**, and compare step 4.
+
+![With one condition, a signal can wake the wrong thread, and then it's gone](../images/ch57-wrong-thread.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#8cf6ec59-6ecc).*
+
 ### Interrupts
 
 Java can't stop another thread by force. Instead, `thread.interrupt()` sets a flag on that thread, much as `controller.abort()` sets an `AbortSignal` in the browser, and the thread decides what to do about it. Three rules follow from that.
@@ -182,6 +188,12 @@ Processors differ in how much reordering they let other cores see, and this is w
 
 These are for different memory locations with no barrier or dependency between them. x86 keeps almost everything in order, a model called total store order. ARM allows all four unless the code asks for order. So code with a missing barrier can pass every test on an x86 laptop and fail on an M1 or an ARM server. An emulator doesn't help: it runs ARM instructions on the x86 host's memory system, which never shows the three reorderings ARM adds.
 
+The first two rows are two ways to one bug. A writer stores a message, then sets a flag; a reader sees the flag, then reads the message, and finds the old value. On **ARM**, turn on **The writer asks for order** and **The reader asks for order**, one at a time, and see whether each side's own two lines still cross: that crossing is a swap. A writer's line that crosses a reader's only shows how the two threads mixed. Then try **x86**. The next two sections say how Java code asks.
+
+![On ARM, a flag can be seen before its message, unless both sides ask for order](../images/ch57-ask-for-order.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#8cf6ec59-6ecc).*
+
 ### Happens-before
 
 Java's answer is the **Java memory model**, section 17.4 of the Java Language Specification. It doesn't talk about caches or processors. It defines a relation, **happens-before**: if one action happens-before another, the second sees the effects of the first. These create it:
@@ -194,6 +206,12 @@ Java's answer is the **Java memory model**, section 17.4 of the Java Language Sp
 - **The JDK's concurrent classes**, which say so in their documentation. `ExecutorService`'s says that submitting a task happens-before the task runs, which happens-before `Future.get()` returns.
 
 Happens-before is transitive, which is what makes it useful. A producer writes a message with plain writes, then writes a volatile flag. A consumer reads the flag and sees it set, then reads the message. Program order, then the volatile write and read, then program order again: the message writes happen-before the message reads.
+
+The picture draws that chain. Switch to **The flag is plain**: two of the arrows go, and nothing orders the message's write and its read any more. That is a data race, which the next paragraph defines.
+
+![One volatile flag also carries the message written before it](../images/ch57-volatile-flag.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#8cf6ec59-6ecc).*
 
 Two accesses to the same variable, at least one a write, with no happens-before between them, are a **data race**. A program with a data race gets few guarantees. A read may see a stale value; a `long` or `double` that isn't volatile may come half from one write and half from another; and a reference may point to an object whose fields don't look set yet. Data spread over several fields, such as a message in the ring, can mix writes. You can't count on seeing a race happen, but you can detect one. The lab's `RaceCheckTest` rewrites the classes so that every field access, array element, lock, volatile access, call on a `java.util` collection and thread start is recorded. It keeps the happens-before relation with vector clocks, as race detectors such as VMLens do: each thread counts its synchronization steps, and knows how far it has seen into every other thread's. A field one thread wrote and another read with nothing ordering them fails the test, even when this machine showed the new value.
 
@@ -210,7 +228,7 @@ Two accesses to the same variable, at least one a write, with no happens-before 
 | Acquire and release | `getAcquire`, `setRelease` | Everything before a release store is seen by a thread whose acquire load sees the value | Handing data from one thread to another: the ring buffer |
 | Volatile | `getVolatile`, `setVolatile` | Acquire and release, plus one total order of all volatile accesses | When two threads each write a flag and then read the other's |
 
-The `hoist` loop needs only opaque: it doesn't care about other variables, only that the flag is read each time. A separate run with `getOpaque` stopped every time. The ring buffer below needs release and acquire, because the index it publishes must carry the message written before it.
+The `hoist` loop needs only opaque: it doesn't care about other variables, only that the flag is read each time. A separate run with `getOpaque` stopped every time. The ring buffer below needs release and acquire, because the index it publishes must carry the message written before it. In the ARM picture above, the writer asks for order with a release store, and the reader with an acquire load.
 
 Volatile adds one thing over acquire and release: a store, then a load of another variable, stays in order. That's the fourth row of the x86 and ARM table, the one even x86 reorders. You need it when two threads each set their own flag and then check the other's, as in a lock built from two flags. With release and acquire, both threads can read the other's flag as still unset.
 
@@ -233,6 +251,12 @@ Three things change when the other side is a process, not a thread.
 ### A ring buffer for one producer and one consumer
 
 A **ring buffer** is an array used in a circle, with two counters: **tail**, how many messages the producer has added, and **head**, how many the consumer has taken. Slot `tail % capacity` is the next to fill. With a capacity that's a power of two, `tail & (capacity - 1)` computes the same thing without a division. The ring is empty when head equals tail and full when tail minus head equals the capacity. The counters are 64-bit numbers that only grow; they'd take centuries to overflow.
+
+Press **Offer**, which adds a message, until the ring refuses one. Then press **Poll**, which takes the oldest, until the ring is empty. Both times the two pointers meet at one slot, and only the counters tell full from empty.
+
+![The counters only grow; the slots are used again and again](../images/ch57-ring-slots.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#8cf6ec59-6ecc).*
 
 With one producer and one consumer, it needs no lock and no compare-and-set. Each counter has exactly one writer: only the producer writes tail, only the consumer writes head. Each side reads its own counter plainly and the other's with an acquire load, and publishes its own with a release store.
 
