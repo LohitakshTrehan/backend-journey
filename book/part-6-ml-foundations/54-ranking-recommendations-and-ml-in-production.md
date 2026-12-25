@@ -21,6 +21,10 @@ The ratings are lopsided: the 100 most-rated movies hold 30% of them, and 20% of
 
 A recommender is used in the future: it's trained on what happened until Monday and judged by what users do after. So the lab splits by time, as Chapter 49 split by text, into three windows. The candidate models train on the first 60% of the ratings, the ranker learns from what users rated in the next 20%, and everything is judged on the last 20%, with the candidate models retrained on all the ratings before it.
 
+The candidate models propose movies, and the ranker puts them in order. Follow the middle window: its ratings are first the answers the ranker learns from, and then more training data for the candidate models.
+
+![No model is judged on a window it has trained on](../images/ch54-windows.png)
+
 | Window | From | To | Ratings | Users | Users with earlier ratings |
 | --- | --- | --- | --- | --- | --- |
 | Candidates train | 1997-09-20 | 1998-01-13 | 60,000 | 590 | 0 |
@@ -57,6 +61,10 @@ A production recommender can't run its best model on every item for every reques
 
 Factorization gives every user a vector P\[u\] and every movie a vector Q\[i\] of 32 numbers, plus a bias b\[i\] per movie, and scores a movie for a user as P\[u\] · Q\[i\] + b\[i\]. Picture the ratings as a table of 943 users by 1,682 movies: nearly 1.6 million cells, 100,000 of them filled. Factorization approximates it by multiplying two thin tables, one of user vectors and one of movie vectors, with 84,000 numbers between them (943 × 32 + 1,682 × 32). That's too few to store each cell, so the vectors have to capture what users share.
 
+Find the blue cell. Nobody rated it, and it still has a score, made from its user's row and its movie's column.
+
+![Two thin tables, 84,000 numbers, give all 1.6 million cells a score](../images/ch54-thin-tables.png)
+
 With 2 numbers instead of 32, the first might come to mean "action" and the second "romance". A user at (0.9, 0.1) then scores an action movie at (1, 0) as 0.9, and a romance at (0, 1) as 0.1. Nobody names the numbers: training finds whatever patterns fit. The bias is the movie's own pull, the same for every user. Learning a user's taste from everyone else's choices like this, not from what a movie is about, is called *collaborative filtering*.
 
 Training adjusts the vectors so the scores fit the ratings. There are three ways to fit them:
@@ -74,7 +82,15 @@ Training adjusts the vectors so the scores fit the ratings. There are three ways
 The two-tower model replaces the lookup tables with two small networks. The user tower reads an embedding of the user's id, a learned vector per user, as Chapter 53 had one per token and as factorization has here. Joined end to end with the user's features (age band, sex, occupation), it goes through two linear layers. The movie tower does the same with the movie's id embedding, genres and release year. Each outputs a vector of length 1, and the score is their dot product. Two tricks make it work: unknown ids let it score cold users and new movies, and a correction keeps in-batch training from burying popular movies:
 
 - **Unknown ids.** Id 0 means "unknown". During training, a tenth of the ids are replaced with 0 at random, so the 0 embedding learns what an average user looks like, and the features carry the rest. A user the model never saw is scored from their features alone.
-- **In-batch negatives, corrected.** For a batch of (user, movie) pairs, each user's own movie is the right answer and the batch's other movies are wrong ones: a softmax over the batch, cheap since the vectors are already computed. The scores are first divided by Chapter 40's temperature, 0.1 in the lab. Two vectors of length 1 have a dot product between -1 and 1, too narrow a range for a softmax. In a batch of 256, a right movie at 0.5 against 255 wrong ones at 0 gets a probability of only 0.006. Divided by 0.1, the scores are 5 and 0, and the right movie gets 0.37. But popular movies turn up as wrong answers far more often than rare ones, so the model learns to rank them too low. The *logQ correction* evens that out. This Q isn't factorization's: it's the chance of drawing a movie into a batch, its share of the training ratings. The correction subtracts log Q from the movie's scores during training. Softmax raises e to each score, so subtracting log Q divides by Q: a movie rated 100 times as often turns up 100 times as often, and counts a hundredth as much each time. At serving time the plain dot product is used. The idea comes from *sampled softmax*, which trains a classifier with a huge number of classes on a sample of the wrong ones; YouTube's paper applied it to two towers (Go deeper). A user with several movies in one batch has the others counted as wrong answers too; the loss tolerates that noise, as BPR tolerates its random negatives. The towers experiment trained them both ways on MovieLens:
+- **In-batch negatives, corrected.** For a batch of (user, movie) pairs, each user's own movie is the right answer and the batch's other movies are wrong ones: a softmax over the batch, cheap since the vectors are already computed. The scores are first divided by Chapter 40's temperature, 0.1 in the lab. Two vectors of length 1 have a dot product between -1 and 1, too narrow a range for a softmax. In a batch of 256, a right movie at 0.5 against 255 wrong ones at 0 gets a probability of only 0.006. Divided by 0.1, the scores are 5 and 0, and the right movie gets 0.37. But popular movies turn up as wrong answers far more often than rare ones, so the model learns to rank them too low. The *logQ correction* evens that out. This Q isn't factorization's: it's the chance of drawing a movie into a batch, its share of the training ratings. The correction subtracts log Q from the movie's scores during training. Softmax raises e to each score, so subtracting log Q divides by Q: a movie rated 100 times as often turns up 100 times as often, and counts a hundredth as much each time. At serving time the plain dot product is used. The idea comes from *sampled softmax*, which trains a classifier with a huge number of classes on a sample of the wrong ones; YouTube's paper applied it to two towers (Go deeper). A user with several movies in one batch has the others counted as wrong answers too; the loss tolerates that noise, as BPR tolerates its random negatives.
+
+In this batch of four, each user's own movie is right and the other three are wrong. Training pushes each wrong movie's score down, as in Chapter 48, with a push as big as its probability. The log of a share is negative, so subtracting it raises every score, and a rare movie's the most. Press **As often as the others**, then **10 times as often**, and watch the lower row of bars.
+
+![A popular movie is a wrong answer more often, so each time it counts less](../images/ch54-in-batch.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#5bd79fb9-cf09).*
+
+The towers experiment trained the towers on MovieLens without the correction, then with it:
 
 | Two towers | Recall@10, warm users | Recall@10, cold users | Recommendations among the 100 most-rated |
 | --- | --- | --- | --- |
@@ -198,6 +214,12 @@ Fresh features still carry a risk, and the drift check shows it. With ratings re
 ## Watching for drift
 
 A model trained on 1998's users keeps answering when its users change, with no error. *Drift monitoring* compares the distribution of what the service sees with what it trained on. The *population stability index* (PSI) cuts a feature's training values into ten bins of about equal counts, plus one for missing values. A value that many share, such as a count of 0, gets a bin of its own. For each bin, with a the served values' share and e the training share, it adds up (a - e) × ln(a / e). Take two bins holding half the training values each, and 70% and 30% of the served ones. They add (0.7 - 0.5) × ln(0.7 / 0.5) = 0.067 and (0.3 - 0.5) × ln(0.3 / 0.5) = 0.102, a PSI of 0.17. No term is ever negative, since the difference and the log always share a sign, so a bin that grew and one that shrank can't cancel out. A share below 0.0001 counts as 0.0001, or the log of 0 would be infinite. So a bin that empties adds a lot: one that held 10% of the training values adds 0.69 by itself, and a PSI of several units often means whole bins stopped filling. Common rules of thumb: under 0.1, stable; 0.1 to 0.25, watch; over 0.25, act (retrain, or find the bug). They need a few hundred values. In a simulation with the lab's 279 training users, 20 values drawn from the training distribution itself scored 1.2 on average, and 100 values 0.13, by chance alone. So the lab's check answers `too few` below 300.
+
+Here is that example of two bins. Drag **Served in the first bin** to 100% to see what an empty bin costs.
+
+![A bin that grew and a bin that shrank both add to the PSI](../images/ch54-psi-bins.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#5bd79fb9-cf09).*
 
 The drift experiment sent the serve experiment's 2,001 requests, each at its rating's time, to a service with a frozen store, then only those from users under 25, each sent twice, and read `GET /drift`:
 
