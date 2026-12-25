@@ -93,6 +93,12 @@ An account's balance in its normal direction is what people mean by its balance:
 
 At the end of the day the provider owes us nothing, Alice's wallet holds $15, and Bob's holds $5. The 1867 cents in the bank plus the 133 in fees make the 2000 the wallets hold.
 
+The picture shows the same day as two bars: above, what we own, are owed or have spent; below, what we owe. Go through it with **Back** and **Next**. A transfer changes both bars by the same amount, or moves money within one.
+
+![After every transfer, the two bars are equally long](../images/ch34-two-bars.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#1f8c8f90-909b).*
+
 Postings never change. A mistake is fixed with a new transfer that reverses it, and both stay on the record, as accountants have always done (Ref: DDIA: chapter 11 page 460-461). The lab's schema refuses an `UPDATE` or `DELETE` on postings with a trigger, and checks at each commit that every transfer sums to zero.
 
 The lab keeps each account's balance as a column too, updated in the same transaction as its postings, so a balance is one read instead of a sum over every posting. That's a second copy of the truth, which `Check` compares with the sum of the postings. A `CHECK` constraint on the column refuses a wallet that would be overdrawn: the database says no, as Chapter 33's unique constraint did.
@@ -142,6 +148,12 @@ Webhooks are messages over the internet, with all of Chapter 26's troubles. Stri
 
 The payment's states only move forward: `created`, `pending`, then `succeeded` or `failed`, and from `succeeded` to `refunded`. An event that would move a payment backwards is old news, and so is a refund of a charge that failed: it moved no money, so there's nothing to give back.
 
+In the picture, the refund has just arrived, before the success. Try to break it: press **Deliver: succeeded** now, press either button twice, or press **Start over** and try another order. Two records protect the payment: the event ids seen, and its state.
+
+![In either order, and however often they arrive, the two events end the same way](../images/ch34-webhook-order.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#1f8c8f90-909b).*
+
 A refund can also come for money the user has already spent: Alice tops up $20, pays it all to Bob, then the provider refunds her card. The refund's `Post` breaks the wallet's `no_overdraft` constraint, so `HandleWebhook` fails, and the provider sends the event again and again until it gives up. A real system avoids most of these by starting refunds itself, only for money the wallet still holds, and holding that money first (Hard problem 1). A refund it didn't start, such as a chargeback, when the cardholder disputes the charge with their bank, goes to a person, or to a losses account (Hard problem 4).
 
 Before trusting a webhook at all, check that it came from the provider: anyone who can reach the endpoint could post a made-up success. Stripe signs every delivery with a secret only it and you know: an HMAC of the raw request body and a timestamp, in its `Stripe-Signature` header. Recompute it and compare before anything else, and refuse an old timestamp (Stripe's libraries allow five minutes), so a captured request can't be sent again later. Stripe also asks endpoints to answer 2xx quickly and to do the work from a queue: store the event in an inbox table, answer, then apply it in a worker. The lab calls `HandleWebhook` directly, with no HTTP in between, so there's no signature to check, and it applies each event in one transaction.
@@ -168,6 +180,10 @@ The lab's `Reconcile` reads the provider's file, one line per settled charge or 
 | A charge we have no payment for, by charge id or by key | Someone's wrong | Reports it as unknown, and posts its money to suspense |
 
 Reconciliation runs while webhooks and transfers keep arriving, so it takes its locks in the order they do. First it locks every payment the file names, in id order, as a webhook locks its payment before any account. Otherwise a webhook that holds one payment and waits for `provider:fake` deadlocks with a reconciliation that holds `provider:fake` and waits for that payment. Then it locks every account the file may change, in id order, as `Post` does: the house accounts, and those payments' wallets. Otherwise a reconciliation that has just credited Bob's lost top-up holds his wallet and waits for Alice's, while a transfer from Alice to Bob holds hers and waits for his. Each `Post` inside the reconciliation then asks only for locks it already holds.
+
+In the picture, payment 1 is a top-up of Alice's and payment 2 is one of Bob's. Read each row from the left: the first three ask for their locks in one order. The red one goes back, and that's the deadlock.
+
+![Everyone takes locks from left to right, so nobody waits in a circle](../images/ch34-lock-order.png)
 
 A refund the wallet can't cover fails only its own `Post`, which pgx runs in a savepoint: a mark inside the reconciliation's transaction. When that `Post` fails, Postgres rolls back to the mark, undoing only that transfer, and the reconciliation goes on. Without the savepoint, one failed statement would abort the whole transaction. The line is reported as blocked and stays recorded as settled in this batch, because the provider did take that money back, and the rest of the file still posts.
 
