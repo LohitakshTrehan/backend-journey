@@ -18,6 +18,12 @@ Read Committed still lets a transaction see the database change between two of i
 
 Snapshot isolation fixes it: each transaction reads from one consistent snapshot, as of its first statement, however long it runs (Ref: DDIA: chapter 7 page 238-239). Postgres does this with multi-version concurrency control, MVCC. An update writes a new version of the row and marks the old one with the ID of the transaction that replaced it, and each transaction reads the versions that were committed when its snapshot began. Readers never block writers, and writers never block readers (Ref: DDIA: chapter 7 page 239-241). Postgres calls snapshot isolation Repeatable Read; the SQL standard's names were written before snapshot isolation existed, so each database maps them differently (Ref: DDIA: chapter 7 page 242).
 
+Here is that report, with 102 as the ID of the transaction that puts carol on call. Switch from **Read Committed** to **Repeatable Read**, and watch which of carol's two versions the last query reads. **Back** and **Next** step through it.
+
+![When the snapshot is taken decides whether a report agrees with itself](../images/ch21-versions.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#6606516c-3da8).*
+
 | Anomaly, in Postgres | Read Committed, the default | Repeatable Read, a snapshot | Serializable |
 | --- | --- | --- | --- |
 | Dirty read or dirty write | Prevented | Prevented | Prevented |
@@ -39,13 +45,23 @@ A lost update happens when two transactions each read a value, change it in the 
 | Automatic detection | At Repeatable Read, Postgres aborts the second writer: `ERROR: could not serialize access due to concurrent update (SQLSTATE 40001)` | You run at Repeatable Read and retry |
 | Compare-and-set | `UPDATE notes SET body = 'new', version = version + 1 WHERE id = 'n1' AND version = 7`: no row updated means someone else got there first | Long edits, where a user holds data for minutes and no lock should last that long |
 
+Pick a fix and watch what B does: wait, fail or try again. Every way but **Repeatable Read** runs at Read Committed. **Back** and **Next** go one step at a time.
+
+![Two likes at once: one way loses a like, and four ways keep both](../images/ch21-two-likes.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#6606516c-3da8).*
+
 Compare-and-set is what Chapter 3's Hard problem 1 did over HTTP: a client sends `If-Match` with the ETag it read, and the server answers `412 Precondition Failed` if the note changed since.
 
 ## Write skew and phantoms
 
 Write skew is subtler. A team's rule is that at least one engineer stays on call. Alice and Bob are both on call, and both feel ill, so each asks to go off call at the same moment. Each transaction counts two engineers on call, so each decides it's safe, and each updates a different row: its own. No row is written twice, so no lock conflicts, and the team ends with nobody on call (Ref: DDIA: chapter 7 page 246-248). Snapshot isolation doesn't help: each snapshot really did show two engineers. The lab's `cmd/anomalies` runs it at Repeatable Read and ends with `On call now: 0.`
 
-![Both check, then both write: write skew](../images/ch21-write-skew.png)
+Compare **Serializable**, which refuses Bob at the end, with **Lock the rows first**, which makes him wait. The fixes below explain both.
+
+![Both check, then both write: a snapshot alone lets both through](../images/ch21-write-skew.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#6606516c-3da8).*
 
 The pattern always has three steps: a query checks a condition, the application decides from the result, and a write changes the condition, so that the earlier query would now answer differently. Booking a room twice, two players moving to one square, two sign-ups claiming one username and spending a balance twice all fit it (Ref: DDIA: chapter 7 page 249-250). When the check looks for rows that don't exist yet, such as "no booking overlaps this one", it's a phantom: a write in one transaction changes the result of a search in another (Ref: DDIA: chapter 7 page 250-251).
 
@@ -53,6 +69,12 @@ The fixes depend on whether there are rows to lock:
 
 - **The rows exist.** Lock the rows the decision depends on, with `SELECT ... FOR UPDATE`, in a fixed order: both on-call rows. The second transaction waits; then Postgres checks the rows it locked again, so it no longer counts the engineer who went off call. This works at Read Committed. At Repeatable Read, the second transaction's snapshot is older than its wait: Postgres aborts it if the rows it locked changed, and if they didn't, its snapshot can still miss rows it didn't lock, such as one inserted since it began.
 - **They don't.** With a free plan's limit of one pinned note, the user starts with none, so there is nothing to lock. Materializing the conflict means locking a row that stands for the thing you're checking: the lab locks the user's row, which holds the limit, so two pins by one user take turns. It works, but it leaks concurrency control into the data model, so treat it as a last resort (Ref: DDIA: chapter 7 page 251).
+
+  Try **Lock the pins** with **Free: none pinned** and **Paid: two pinned** (a paid plan allows three), then **Lock the user's row**. Everything here runs at Read Committed. A lock works only on a row that exists.
+
+  ![With no pins yet, locking the pins stops nobody](../images/ch21-pin-lock.png)
+
+  *Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#6606516c-3da8).*
 - **A constraint can say it.** Two sign-ups claiming one username need neither: a unique index rejects the second (Ref: DDIA: chapter 7 page 250).
 - **Anything.** Run at Serializable and retry when Postgres aborts a transaction.
 
@@ -272,7 +294,7 @@ A cycle can only form when a transaction starts waiting, so check then: walk the
 
 ## Write-up
 
-In `notes/ch21.md`, draw the write-skew timeline for Alice and Bob at Repeatable Read and at Serializable. Make the table of anomalies and levels in your own words, with the fix you used for each bug in the lab. Then explain materializing a conflict, with the pin limit as your example.
+In `notes/ch21.md`, draw from memory the write-skew timeline for Alice and Bob at Repeatable Read and at Serializable. Make the table of anomalies and levels in your own words, with the fix you used for each bug in the lab. Then explain materializing a conflict, with the pin limit as your example.
 
 ## At work
 
