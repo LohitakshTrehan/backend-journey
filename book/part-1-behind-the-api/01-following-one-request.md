@@ -37,7 +37,15 @@ Network round trips dominate: one California–Europe round trip costs as much a
 
 So designs that remove or shorten round trips usually win: reused connections, CDNs (content delivery networks, which answer from a server near the user), caches, and batching many requests into one. You already do this in the frontend with bundling, `preconnect` and avoiding request waterfalls. The backend version is avoiding chains of sequential calls, like one database query per item in a list (the "N+1 query" problem). A handler that loads 50 notes with one query, then each note's author with one more, makes 51 queries. At 0.5 ms a round trip, that's about 25 ms of waiting. Two queries, the notes and then all their authors at once, wait 1 ms.
 
-One request's time also says little on its own, because the same request takes a different time on every run. So teams sort a minute's response times and quote percentiles: the p50, or median, is the time within which half the requests finish, and the p99 the time within which 99% do (Ref: DDIA: chapter 1 page 13-16). Say 980 of 1,000 requests take 50 ms, and 20 take 2 seconds. The average is 89 ms, which no request took. The p50 is 50 ms, and the p99, 2 seconds, shows the problem. Those slowest few percent are called the tail. An average hides it, yet a page that makes many calls often waits on at least one slow one, which Hard problem 4 works out. Core Web Vitals judge your pages at the 75th percentile in the same way.
+One request's time also says little on its own, because the same request takes a different time on every run. So teams sort a minute's response times and quote percentiles: the p50, or median, is the time within which half the requests finish, and the p99 the time within which 99% do (Ref: DDIA: chapter 1 page 13-16). Say 980 of 1,000 requests take 50 ms, and 20 take 2 seconds. The average is 89 ms, which no request took. The p50 is 50 ms, and the p99, 2 seconds, shows the problem.
+
+Here are those 1,000 requests, sorted. Drag the slider down to 10, then up to 11, and watch which number moves.
+
+![A percentile picks a real request; the average can be a time no request took](../images/ch01-percentiles.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#72fd0619-646a).*
+
+Those slowest few percent are called the tail. An average hides it, yet a page that makes many calls often waits on at least one slow one, which Hard problem 4 works out. Core Web Vitals judge your pages at the 75th percentile in the same way.
 
 ## Words to know
 
@@ -98,11 +106,21 @@ Then run `ping -c 3 www.wikipedia.org`. It sends three tiny messages that ask th
 
 Next, run `curl -sv https://www.wikipedia.org -o /dev/null`. Lines starting with `*` are curl's notes on the connection and TLS, `>` lines are what you sent, and `<` lines are what came back. curl speaks HTTP/2 here and prints it as text. Add `--http1.1` to see the plain-text request of stage 5.
 
-Last, open Chrome DevTools on any site, click the page's own request, the first one in the Network tab, and open **Timing**. Match "DNS Lookup", "Initial connection", "SSL" and "Waiting for server response" to the stages above. "Initial connection" covers TCP and TLS together, and "SSL" is the TLS part of it, so the TCP handshake is the difference. Both show only on a request that opened a new connection. If they're missing, open the site in a new Incognito window and look again. Save all your numbers in `notes/ch01.md`.
+Last, open Chrome DevTools on any site, click the page's own request, the first one in the Network tab, and open **Timing**. Match "DNS Lookup", "Initial connection", "SSL" and "Waiting for server response" to the stages above. "Initial connection" covers TCP and TLS together, and "SSL" is the TLS part of it, so the TCP handshake is the difference.
+
+Find the TCP handshake, in blue, on both rulers. In curl it's a subtraction, and in DevTools it's the part of "Initial connection" that "SSL" doesn't cover.
+
+![One request, two rulers: curl counts from the start, DevTools measures each part](../images/ch01-timers.png)
+
+DevTools shows those two only on a request that opened a new connection. If they're missing, open the site in a new Incognito window and look again. Save all your numbers in `notes/ch01.md`.
 
 ### Part B: an HTTP server on a raw TCP socket
 
 Frameworks hide the fact that HTTP/1.1 is just text sent over TCP. Build a server using only `node:net`, without the `http` module. `net.createServer` calls your function once for each new connection, and gives it that connection's socket. The socket emits `data` when bytes arrive, as a `Buffer`, Node's type for raw bytes. Its `write()` sends bytes back, and its `end()` says you've sent everything.
+
+This is all that travels. Every line ends with two characters you normally never see, and the first line that holds nothing else is where the headers stop.
+
+![HTTP/1.1 is plain text, and a blank line ends the headers](../images/ch01-bytes.png)
 
 | Request | Status | Content-Type | Body |
 | --- | --- | --- | --- |
