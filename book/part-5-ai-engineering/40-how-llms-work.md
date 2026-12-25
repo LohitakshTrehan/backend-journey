@@ -29,6 +29,12 @@ The loop has two phases, and they run at very different speeds:
 
 Two numbers describe a model's speed, the same two a page's network waterfall shows: time to first token (loading the model, then prefill) and tokens per second after it. A long prompt hurts the first; a long answer hurts the second.
 
+Move **Prompt** and only the grey part grows; move **Answer** and only the blue part does. Three hundred written tokens take over six times as long as two thousand read ones. The times are worked out from the two speeds above, so they're approximate.
+
+![One pass reads the prompt; then every token of the answer is a pass](../images/ch40-read-write.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#6fbb8937-cf1b).*
+
 So that the model doesn't redo the whole prompt for each new token, it keeps the intermediate results of every token it has read so far: the *KV cache*. It grows with every token in the window, so a long context costs memory as well as time.
 
 ## Tokens
@@ -44,6 +50,12 @@ A model needs a fixed vocabulary: its last layer has one output per token, and i
 Almost every model now uses the third way. *Byte-pair encoding* (BPE) starts from bytes and learns *merges* from a large text: count every pair of adjacent tokens, merge the most frequent pair into a new token, and repeat until the vocabulary is the size you want. Because it starts from UTF-8 bytes, any text at all can be encoded: a word it never saw falls back to smaller pieces, down to single bytes. Before counting, the text is cut into pieces, a word with its leading space, a run of digits or of punctuation, so that no token ever spans two words.
 
 Encoding a new text replays the merges in the order they were learned. That order matters: in "abc", if `b`+`c` was learned before `a`+`b`, the result is `a` and `bc`, not `ab` and `c`. Decoding is simpler: each token stands for some bytes, and the bytes join back into the text.
+
+Six words are enough to watch it learn. Press **Back** and **Next merge**, and watch the counts: each merge changes which pair is the most frequent. Under the six words, the same merges cut a word that wasn't among them.
+
+![Common pieces become one token, one merge at a time](../images/ch40-merges.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#6fbb8937-cf1b).*
 
 Vocabularies differ a lot, so token counts don't transfer between model families:
 
@@ -63,7 +75,7 @@ Two practical rules follow. Count tokens with the tokenizer of the model you cal
 You don't need the mathematics to build on a model, but a rough picture explains its costs:
 
 1. **Embeddings.** Each token id picks a row from a table: a list of numbers, a vector, that stands for the token. Qwen3 4B's vectors hold 2,560 numbers each.
-2. **Layers.** Dozens of layers each update every token's vector. In *attention*, each token looks back at the tokens before it and mixes in what's relevant: in "the bank of the river", `bank` takes meaning from `river`. Then a small network works on each token alone.
+2. **Layers.** Dozens of layers each update every token's vector. In *attention*, each token looks back at the tokens before it and mixes in what's relevant: in "the river bank", `bank` takes meaning from `river`. Then a small network works on each token alone.
 3. **Logits.** The last token's vector is compared with every token in the vocabulary, giving one score each.
 
 The numbers in those tables and layers are the *parameters*: about 2 billion in a small model, hundreds of billions in a large one. Training sets them by showing the model trillions of tokens and adjusting the numbers whenever it guesses the next token wrong. A second round of training on conversations teaches it to answer questions. Each conversation is laid out with a *chat template*: special tokens that mark where the system message, each user turn and each answer start. That's why "hello" costs Gemma 4 two tokens sent raw (one start token, one word), and ten sent as a chat message.
@@ -111,6 +123,12 @@ The model's scores become probabilities through *softmax*: raise e to each score
 | Top-k | Keeps only the k most likely tokens | k = 64, Gemma 4's recommended setting | Cuts the long tail | A fixed k is too many when one token is certain, too few when many fit |
 | Top-p (nucleus) | Keeps the smallest set of likeliest tokens whose probabilities add up to p | p = 0.95 | Adapts: one token when the model is sure, many when it isn't | Needs a sort of the vocabulary every step |
 | Seed | Fixes the random draws | `seed: 42` | The same prompt and settings repeat their answer | Only on the same software and hardware |
+
+Try them on a real model's scores. On December 25, 2026, Gemma 4 E2B was sent the start of two sentences, raw, and the picture shows the ten tokens it found likeliest to come next. **Top-k** goes no higher than 10 here, so it always cuts every other token first. **Top-p** then adds up shares of what's left, in the column on the right, and stops at the first total that reaches its setting. Switch from **Saw a ...** to **A cup of ...**: the same **Top-p** keeps seven tokens where many fit, and two where the choice is clear. Then set **Top-p** to 1.00 and **Top-k** to 3, and three stay in both.
+
+![Top-k and top-p cut the list; temperature reshapes what's left](../images/ch40-sampling-knobs.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#6fbb8937-cf1b).*
 
 Engines apply these in different orders, and the order changes the result. llama.cpp, the engine Ollama runs this chapter's models on, applies top-k and top-p first and temperature last, so temperature reshapes only the tokens that survived. Hugging Face's transformers library applies temperature first, so a high temperature lets more tokens into the top-p set. The lab follows llama.cpp, and Ollama's server log confirms the order, printing each request's chain as `top-k -> ?typical -> top-p -> ?min-p -> ?xtc -> temp-ext`.
 
