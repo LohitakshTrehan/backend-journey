@@ -16,6 +16,12 @@ Part II adds what every production backend needs: users, security, caching, back
 
 Chapters 6 to 13 keep building `notes-app`. Each one's new files wait in `starters/chNN/` in your repo, and its tests join the suite, so all earlier tests keep running on every push.
 
+This is that app at the end of Chapter 13. Each number is the chapter that adds the part. Press **Back** to see how it got there.
+
+![One app, and the chapter that adds each part](../images/part-2-map.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#2209e4e2-00b1).*
+
 Chapter 14's lab stands alone, in `labs/ch14-machine-coding/`.
 
 Chapter 6 runs a little over a 6 to 8 hour week, and Chapter 8 a little under.
