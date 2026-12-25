@@ -97,7 +97,7 @@ The picture shows the same day as two bars: above, what we own, are owed or have
 
 ![After every transfer, the two bars are equally long](../images/ch34-two-bars.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#1f8c8f90-909b).*
+*[Click here to play with this interaction](../assets/ch34-two-bars/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#1f8c8f90-909b).*
 
 Postings never change. A mistake is fixed with a new transfer that reverses it, and both stay on the record, as accountants have always done (Ref: DDIA: chapter 11 page 460-461). The lab's schema refuses an `UPDATE` or `DELETE` on postings with a trigger, and checks at each commit that every transfer sums to zero.
 
@@ -152,7 +152,7 @@ In the picture, the refund has just arrived, before the success. Try to break it
 
 ![In either order, and however often they arrive, the two events end the same way](../images/ch34-webhook-order.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#1f8c8f90-909b).*
+*[Click here to play with this interaction](../assets/ch34-webhook-order/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#1f8c8f90-909b).*
 
 A refund can also come for money the user has already spent: Alice tops up $20, pays it all to Bob, then the provider refunds her card. The refund's `Post` breaks the wallet's `no_overdraft` constraint, so `HandleWebhook` fails, and the provider sends the event again and again until it gives up. A real system avoids most of these by starting refunds itself, only for money the wallet still holds, and holding that money first (Hard problem 1). A refund it didn't start, such as a chargeback, when the cardholder disputes the charge with their bank, goes to a person, or to a losses account (Hard problem 4).
 

@@ -6,7 +6,7 @@ Seven of these chapters extend the notes app from Part II, and four of the seven
 
 ![One stream of events, and the services that read it](../images/part-4-map.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#57bd601f-9b72).*
+*[Click here to play with this interaction](../assets/part-4-map/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#57bd601f-9b72).*
 
 | Chapter | Estimated hours | Week |
 | --- | --- | --- |

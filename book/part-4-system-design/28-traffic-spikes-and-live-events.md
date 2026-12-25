@@ -24,7 +24,7 @@ The picture uses made-up round numbers, not the lab's: one copy that can finish 
 
 ![Past 400 a second, every second of the spike makes the next request slower](../images/ch28-spike-wait.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#a8452eef-ddb4).*
+*[Click here to play with this interaction](../assets/ch28-spike-wait/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#a8452eef-ddb4).*
 
 Those queues sit everywhere at once: in nginx's connections, in Node's event loop, in the pool of Postgres connections. This chapter's lab measured it. It ran Chapter 13's stack with three copies of the app, each limited to half a CPU core, and sent reads at 100 a second, then 1,600 a second for 30 seconds, with 20 writes a second throughout.
 
@@ -59,7 +59,7 @@ The picture shows one copy with the lab's numbers: a limit of 16, with 4 reserve
 
 ![Once 12 requests run, only saves and sign-ins may start](../images/ch28-slots.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#a8452eef-ddb4).*
+*[Click here to play with this interaction](../assets/ch28-slots/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#a8452eef-ddb4).*
 
 How long should a request wait? Not long: a queue only helps if the slot it waits for comes soon. The lab waits at most 100 ms. Three ways to order the waiters:
 
@@ -95,7 +95,7 @@ The picture follows two lists, a save a second later, and the moment ten seconds
 
 ![nginx's configuration decides whether a refusal counts as a broken copy](../images/ch28-refused-copy.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#a8452eef-ddb4).*
+*[Click here to play with this interaction](../assets/ch28-refused-copy/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#a8452eef-ddb4).*
 
 Two ways to make them agree:
 

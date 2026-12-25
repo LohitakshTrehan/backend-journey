@@ -57,7 +57,7 @@ So the refill is arithmetic, not a timer: no job goes round topping up buckets. 
 
 ![Nothing refills the bucket: the next request works out what it gained](../images/ch27-token-bucket.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#d9cfc916-667e).*
+*[Click here to play with this interaction](../assets/ch27-token-bucket/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#d9cfc916-667e).*
 
 - Example: capacity 20 and refill 10 a second. A page that fires 15 requests when it loads gets all 15. A script that sends 50 at once, every second, gets 20 the first time, then 10 each second.
 - Pros: bursts up to the capacity, a steady rate after that, and two numbers per client. `Retry-After` is exact: the time to gain one token.
@@ -67,7 +67,7 @@ This picture sends the fixed window's two bursts, ten requests at 0:59 and ten a
 
 ![The same two bursts: only the fixed window forgets at 1:00](../images/ch27-windows.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#d9cfc916-667e).*
+*[Click here to play with this interaction](../assets/ch27-windows/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#d9cfc916-667e).*
 
 **Leaky bucket.** Requests join a queue that drains at a fixed rate, and a full queue refuses new ones. nginx's `limit_req` works this way: with its `burst` setting, extra requests wait in line instead of being refused.
 
@@ -161,7 +161,7 @@ Here a client has typed an address of its own into the header. With **One that l
 
 ![Only the last address was written by your own proxy](../images/ch27-forwarded-for.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#d9cfc916-667e).*
+*[Click here to play with this interaction](../assets/ch27-forwarded-for/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#d9cfc916-667e).*
 
 ## Telling clients: 429, Retry-After and RateLimit
 

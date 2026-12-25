@@ -120,7 +120,7 @@ Here are ten clicks that arrive out of order, six of them from the 9:00 window. 
 
 ![The watermark decides when the 9:00 count goes out, and which clicks come too late](../images/ch37-watermark-delay.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#4e8010c0-e49e).*
+*[Click here to play with this interaction](../assets/ch37-watermark-delay/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#4e8010c0-e49e).*
 
 The window's state has to go eventually, or memory grows forever. The lab forgets a window once the watermark is `AllowedLateness` past its end; an event for it after that is dropped.
 
@@ -140,7 +140,7 @@ The picture shows the end of a replay: the same ten clicks, a checkpoint after f
 
 ![A replay sends 9:00 a second time: an upsert keeps one row, an append keeps two](../images/ch37-replay-sink.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#4e8010c0-e49e).*
+*[Click here to play with this interaction](../assets/ch37-replay-sink/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#4e8010c0-e49e).*
 
 ## Three engines, one stream
 
@@ -152,7 +152,7 @@ Switch between **After every click (the lab)** and **After every five clicks**, 
 
 ![Same clicks, same delay: how often the watermark moves changes the count](../images/ch37-watermark-ticks.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#4e8010c0-e49e).*
+*[Click here to play with this interaction](../assets/ch37-watermark-ticks/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#4e8010c0-e49e).*
 
 That's why many systems run both a stream job and a batch job. The *lambda architecture* runs a fast stream job for fresh, approximate answers, and a batch job later that replaces them with exact ones. The *kappa architecture* runs only the stream, and recomputes by replaying the log through a new version of the job (Ref: DDIA: chapter 12 page 497-498). Lambda's pros: exact answers in the end, and fresh ones now. Its cons: the same logic written twice, for two systems, which drift apart. Kappa's pros: one codebase. Its cons: the log must be kept long enough to replay, a replay takes time, and, as above, it can give another answer unless the replay runs with enough allowed lateness or in Flink's batch mode.
 

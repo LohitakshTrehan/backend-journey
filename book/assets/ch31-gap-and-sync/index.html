@@ -1,0 +1,89 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bo's screen never skips a number, whatever the network does · Chapter 31</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const MOST = 49;
+const fresh = () => ({ stored: 41, last: 41, marks: [{ seq: 41, was: "shown" }], sync: null, again: false, now: [41], say: "Bo has everything. Send a message, or lose one." });
+const mark = (s, seq, was) => ({ ...s, marks: [...s.marks.filter((m) => m.seq !== seq), { seq, was }] });
+const ask = (s) => s.sync ? { ...s, again: true } : { ...s, sync: { after: s.last, to: s.stored } };
+const receive = (s, seq, was) => seq <= s.last ? mark(s, seq, "repeat") : seq > s.last + 1 ? ask(mark(s, seq, "gap")) : { ...mark(s, seq, was), last: seq };
+const live = (s, seq) => {
+  const t = { ...receive(s, seq, "shown"), now: [seq] };
+  return { ...t, say: seq <= s.last ? `Bo already has ${seq}, so his client drops it.` : seq === s.last + 1 ? `${seq} is the next seq, so Bo's client shows it.` : s.sync ? `${seq} still isn't next after ${s.last}. A sync is out already, so the client drops ${seq}, and will ask again when that one ends.` : `${seq} isn't next after ${s.last}, so Bo's client drops it, and asks the server for everything after ${s.last}.` };
+};
+const arrive = (s) => live({ ...s, stored: s.stored + 1 }, s.stored + 1);
+const lose = (s) => {
+  const seq = s.stored + 1;
+  return { ...mark({ ...s, stored: seq }, seq, "lost"), now: [seq], say: s.sync ? `${seq} is stored, but it never reached Bo. The sync that's out had already read Postgres.` : `${seq} is stored, but it never reached Bo. Nothing has told him yet.` };
+};
+const repeat = (s) => live(s, s.stored);
+const answer = (s) => {
+  const seqs = Array.from({ length: s.sync.to - s.sync.after }, (_, i) => s.sync.after + 1 + i);
+  const got = seqs.reduce((t, seq) => receive(t, seq, "synced"), s), done = { ...got, sync: null, again: false, now: seqs }, next = got.again ? ask(done) : done;
+  const words = seqs.length === 0 ? "The answer held nothing new." : seqs.length === 1 && seqs.at(0) <= s.last ? `The answer brought ${seqs.at(0)}, which Bo already has, so his client drops it.` : seqs.length === 1 ? `The answer brought ${seqs.at(0)}, the next seq.` : `The answer brought ${seqs.at(0)} ${seqs.length === 2 ? "and" : "to"} ${seqs.at(-1)}, in order, so each was the next one.`;
+  return { ...next, say: got.again ? `${words} A message was dropped meanwhile, so the client asks again, for everything after ${next.last}.` : words };
+};
+const opening = () => arrive(lose(fresh()));
+const BookWidget = () => {
+  const [s, setS] = useState(opening);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", bad = "var(--cds-chart-status-critical)", tint = "var(--cds-chart-reference-tint)";
+  const X = (seq) => 168 + (seq - 41) * 62, all = Array.from({ length: s.stored - 40 }, (_, i) => 41 + i), was = (seq) => s.marks.find((m) => m.seq === seq).was;
+  const cell = (seq, y, o) => /* @__PURE__ */ bookElement("g", null, /* @__PURE__ */ bookElement("rect", { x: X(seq), y, width: "54", height: "34", rx: "8", fill: o.fill ?? "none", fillOpacity: o.fill === accent || o.fill === bad ? 0.14 : 1, stroke: o.line ?? edge, strokeWidth: o.line ? 2 : 1.25, strokeDasharray: o.open ? "4 4" : "none" }), !o.blank && /* @__PURE__ */ bookElement("text", { x: X(seq) + 27, y: y + 22, textAnchor: "middle", fontWeight: "600", fill: ink }, seq));
+  const asked = s.sync && s.sync.to > s.sync.after ? s.sync : null;
+  const look = (seq) => {
+    const hot = s.now.includes(seq), w = was(seq);
+    return w === "lost" ? { open: true, line: bad, fill: bad } : { fill: hot ? accent : w === "gap" || w === "repeat" ? tint : "none", line: hot ? accent : void 0 };
+  };
+  const words = (w) => w === "lost" ? ["lost", ""] : w === "gap" ? ["not next:", "dropped"] : w === "repeat" ? ["repeat:", "dropped"] : w === "synced" ? ["shown,", "by a sync"] : ["shown", ""];
+  const again = repeat(s), still = again.say === s.say, full = s.stored >= MOST;
+  const btn = (off) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: "1px solid var(--cds-chart-axis)", background: "transparent", color: ink, cursor: "pointer", opacity: off ? 0.45 : 1 });
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 306", role: "img", "aria-label": "Bo's screen never skips a number, whatever the network does", fontSize: "13" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "Bo's screen never skips a number, whatever the network does"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "His client shows only the next seq. For anything further on, it asks for all it's missing: a sync."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "stored" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "stored", x: "24", y: "98", fontWeight: "600", fill: ink }, "Stored in Postgres"), all.map((seq) => /* @__PURE__ */ bookElement("g", { key: seq }, cell(seq, 76, {})))), asked && /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "sync" }, /* @__PURE__ */ bookElement("path", { d: `M${X(asked.after + 1)} 116v7H${X(asked.to) + 54}v-7`, fill: "none", stroke: accent, strokeWidth: "1.5" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "in-sync", x: (X(asked.after + 1) + X(asked.to) + 54) / 2, y: "140", textAnchor: "middle", fontSize: "12", fill: ink }, "the sync will bring")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "reached" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "reached", x: "24", y: "180", fontWeight: "600", fill: ink }, "What reached Bo"), all.map((seq) => /* @__PURE__ */ bookElement("g", { key: seq }, cell(seq, 158, look(seq)), /* @__PURE__ */ bookElement("text", { x: X(seq) + 27, y: "208", textAnchor: "middle", fontSize: "12", fill: ink }, words(was(seq)).at(0)), /* @__PURE__ */ bookElement("text", { x: X(seq) + 27, y: "223", textAnchor: "middle", fontSize: "12", fill: ink }, words(was(seq)).at(1))))), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "screen" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "screen", x: "24", y: "268", fontWeight: "600", fill: ink }, "Bo's screen"), all.map((seq) => /* @__PURE__ */ bookElement("g", { key: seq }, cell(seq, 246, seq <= s.last ? {} : { open: true, blank: true }))))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, `Stored up to ${s.stored}. Bo has up to ${s.last}. ${s.sync ? "A sync is out" : "No sync is out"}`), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", disabled: full, style: btn(full), onClick: () => setS(arrive) }, "Next message arrives"), /* @__PURE__ */ bookElement("button", { type: "button", disabled: full, style: btn(full), onClick: () => setS(lose) }, "Next one is lost"), /* @__PURE__ */ bookElement("button", { type: "button", disabled: still, style: btn(still), onClick: () => setS(repeat) }, "The last one repeats"), /* @__PURE__ */ bookElement("button", { type: "button", disabled: !s.sync, style: btn(!s.sync), onClick: () => setS(answer) }, "The sync answers"), /* @__PURE__ */ bookElement("button", { type: "button", style: btn(false), onClick: () => setS(fresh()) }, "Start again")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, s.say)));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

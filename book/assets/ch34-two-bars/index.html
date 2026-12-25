@@ -1,0 +1,93 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>After every transfer, the two bars are equally long · Chapter 34</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const DAY = [
+  { what: "Alice's $20 top-up succeeds", posts: [["provider:fake", 2e3], ["wallet:alice", -2e3]] },
+  { what: "Bob's $5 top-up succeeds", posts: [["provider:fake", 500], ["wallet:bob", -500]] },
+  { what: "Alice pays Bob $5", posts: [["wallet:alice", 500], ["wallet:bob", -500]] },
+  { what: "Bob's $5 top-up is refunded to his card", posts: [["wallet:bob", 500], ["provider:fake", -500]] },
+  { what: "The provider pays out, less its fees", posts: [["bank:operating", 1867], ["fees:provider", 133], ["provider:fake", -2e3]] }
+];
+const HAVE = ["provider:fake", "bank:operating", "fees:provider"], OWE = ["wallet:alice", "wallet:bob"];
+const sum = (xs) => xs.reduce((a, b) => a + b, 0);
+const balance = (name, step) => sum(DAY.slice(0, step).flatMap((t) => t.posts).filter((p) => p.at(0) === name).map((p) => p.at(1)));
+const bar = (names, step) => {
+  let x = 0;
+  return names.map((name) => {
+    const cents = balance(name, step), from = x;
+    x += Math.abs(cents);
+    return { name, cents, from, to: x };
+  }).filter((s) => s.cents !== 0);
+};
+const size = (names, step) => sum(bar(names, step).map((s) => s.to - s.from));
+const fresh = (names, step) => step === 0 ? [] : bar(names, step).flatMap((s) => {
+  const old = bar(names, step - 1).find((o) => o.name === s.name);
+  if (!old) return [{ from: s.from, to: s.to }];
+  return [{ from: s.from, to: Math.min(old.from, s.to) }, { from: Math.max(old.to, s.from), to: s.to }].filter((p) => p.to > p.from);
+});
+const kept = (names, step) => step === 0 ? [] : bar(names, step).flatMap((s) => {
+  const old = bar(names, step - 1).find((o) => o.name === s.name);
+  return old && s.to - s.from > old.to - old.from ? [{ name: s.name, from: Math.max(s.from, old.from), to: Math.min(s.to, old.to) }] : [];
+});
+const signed = (n) => `${n > 0 ? "+" : ""}${n}`;
+const result = (step) => step === 0 ? "The day starts with every account at 0" : `Alice sees $${(Math.abs(balance("wallet:alice", step)) / 100).toFixed(2)}, stored as ${balance("wallet:alice", step)}. All five accounts sum to ${sum([...HAVE, ...OWE].map((n) => balance(n, step)))}`;
+const BookWidget = () => {
+  const [step, setStep] = useState(3);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", tint = "var(--cds-chart-reference-tint)";
+  const K = 712 / 2500, X = (c) => 24 + c * K, last = DAY.length, day = step > 0 ? DAY.at(step - 1) : null, H = 42;
+  const draw = (names, y, label) => {
+    const now = size(names, step), was = step > 0 ? size(names, step - 1) : 0;
+    return /* @__PURE__ */ bookElement("g", null, was > now && /* @__PURE__ */ bookElement("g", null, /* @__PURE__ */ bookElement("rect", { x: X(now), y, width: (was - now) * K, height: H, fill: "none", stroke: quiet, strokeWidth: "1.25", strokeDasharray: "4 4" }), /* @__PURE__ */ bookElement("text", { x: X((now + was) / 2), y: y + 26, textAnchor: "middle", fill: quiet }, `${was - now} gone`)), bar(names, step).map((s) => /* @__PURE__ */ bookElement("rect", { key: s.name, x: X(s.from), y, width: (s.to - s.from) * K, height: H, fill: tint, stroke: edge, strokeWidth: "1.25" })), fresh(names, step).map((p) => /* @__PURE__ */ bookElement("g", { key: p.from }, /* @__PURE__ */ bookElement("rect", { x: X(p.from), y, width: (p.to - p.from) * K, height: H, fill: accent, fillOpacity: "0.16", stroke: accent, strokeWidth: "2" }), /* @__PURE__ */ bookElement("text", { x: X((p.from + p.to) / 2), y: y + 26, textAnchor: "middle", fontWeight: "600", fill: ink }, `${p.to - p.from}${step === 3 ? " from Alice" : ""}`))), kept(names, step).map((p) => /* @__PURE__ */ bookElement("text", { key: `kept-${p.name}`, x: X((p.from + p.to) / 2), y: y + 26, textAnchor: "middle", fill: quiet }, `${p.name === "wallet:bob" ? "Bob's " : ""}${p.to - p.from} before`)), bar(names, step).map((s) => /* @__PURE__ */ bookElement("text", { key: s.name, x: X((s.from + s.to) / 2), y: label, textAnchor: "middle", fill: ink }, `${s.name} ${s.cents}`)));
+  };
+  const btn = (off) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: "1px solid var(--cds-chart-axis)", background: "transparent", color: ink, cursor: "pointer", opacity: off ? 0.45 : 1 });
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 340", role: "img", "aria-label": "After every transfer, the two bars are equally long", fontSize: "13" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "After every transfer, the two bars are equally long"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "In cents. Blue is what the last transfer added or moved, and a dashed box is what it took away."), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "have", x: "24", y: "86", fontWeight: "600", fill: ink }, "What we own, are owed or have spent (+)"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "owe", x: "24", y: "249", fontWeight: "600", fill: ink }, "What we owe (-)"), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "have-bar" }, draw(HAVE, 116, 107)), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "owe-bar" }, draw(OWE, 168, 227)), /* @__PURE__ */ bookElement("path", { d: "M24 268H736", stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "transfer" }, /* @__PURE__ */ bookElement("text", { x: "24", y: "294", fontWeight: "600", fill: ink }, day ? `${step}. ${day.what}` : "No transfer yet"), /* @__PURE__ */ bookElement("text", { x: "24", y: "316", fill: ink }, day ? `${day.posts.map((p) => `${p.at(0)} ${signed(p.at(1))}`).join("  ·  ")}  ·  sum ${sum(day.posts.map((p) => p.at(1)))}` : "Press Next for the first one"))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, result(step)), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", style: btn(step === 0), disabled: step === 0, onClick: () => setStep((n) => Math.max(0, n - 1)) }, "Back"), /* @__PURE__ */ bookElement("button", { type: "button", style: btn(step === last), disabled: step === last, onClick: () => setStep((n) => Math.min(last, n + 1)) }, "Next")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, step === 0 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-0" }, "We have nothing, and we owe nothing."), step === 1 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-1" }, "Both bars grow. The provider owes us $20 more, and we owe Alice $20 more."), step === 2 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-2" }, "Both bars grow again, by Bob's $5."), step === 3 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-3" }, "Only the lower bar changes. Adding 500 to Alice's -2000 makes it -1500: we owe her less, and we owe Bob that much more."), step === 4 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-4" }, "Both bars shrink. We owe Bob $5 less, and the provider owes us $5 less."), step === 5 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-5" }, "Only the upper bar changes. The $20 the provider owed us becomes money in our bank, and fees we have spent. We still owe Alice and Bob."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

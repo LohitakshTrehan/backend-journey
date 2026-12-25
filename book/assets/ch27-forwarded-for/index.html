@@ -1,0 +1,68 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Only the last address was written by your own proxy · Chapter 27</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const CLIENT = "203.0.113.9", TYPED = "198.51.100.7", PROXY = "nginx";
+const headerOf = (lies) => lies ? [TYPED, CLIENT] : [CLIENT];
+const reqIp = (lies, trust) => {
+  const all = [PROXY, ...headerOf(lies).reverse()];
+  return trust === "unset" ? all.at(0) : trust === "one" ? all.at(1) : all.at(-1);
+};
+const BookWidget = () => {
+  const [lies, setLies] = useState(true);
+  const [trust, setTrust] = useState("all");
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", line = "var(--cds-text-secondary)", accent = "var(--cds-chart-categorical-1)", bad = "var(--cds-chart-status-critical)";
+  const ip = reqIp(lies, trust), typed = ip === TYPED;
+  const box = (x, w, y, h, on) => /* @__PURE__ */ bookElement("rect", { x, y, width: w, height: h, rx: "8", fill: on ? accent : "none", fillOpacity: "0.12", stroke: on ? accent : edge, strokeWidth: on ? 2 : 1.25 });
+  const mark = (x, on) => on ? /* @__PURE__ */ bookElement("g", null, /* @__PURE__ */ bookElement("path", { d: `M${x} 226V248`, fill: "none", stroke: line, strokeWidth: "1.5", markerEnd: "url(#xff-arrow)" }), /* @__PURE__ */ bookElement("text", { x, y: "266", textAnchor: "middle", fontWeight: "600", fill: typed ? bad : ink }, typed ? "req.ip, made up" : "req.ip")) : null;
+  const btn = (on) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: on ? "2px solid var(--cds-chart-categorical-1)" : "1px solid var(--cds-chart-axis)", background: on ? "color-mix(in srgb, var(--cds-chart-categorical-1) 12%, transparent)" : "transparent", color: ink, cursor: "pointer" });
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 290", role: "img", "aria-label": "Only the last address was written by your own proxy", fontSize: "13" }, /* @__PURE__ */ bookElement("defs", null, /* @__PURE__ */ bookElement("marker", { id: "xff-arrow", viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "6", markerHeight: "6", orient: "auto-start-reverse" }, /* @__PURE__ */ bookElement("path", { d: "M0 0L10 5L0 10z", fill: line }))), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "Only the last address was written by your own proxy"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "X-Forwarded-For as it reaches Express. nginx adds, at the end, the address it saw. Blue: what Express takes."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "path" }, box(24, 206, 70, 52, false), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "client", x: "127", y: "92", textAnchor: "middle", fontWeight: "600", fill: ink }, "The client"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "client-ip", x: "127", y: "111", textAnchor: "middle", fontSize: "12", fill: quiet }, "at 203.0.113.9"), box(290, 180, 70, 52, false), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "nginx", x: "380", y: "92", textAnchor: "middle", fontWeight: "600", fill: ink }, "nginx"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "nginx-is", x: "380", y: "111", textAnchor: "middle", fontSize: "12", fill: quiet }, "your own proxy"), box(530, 206, 70, 52, false), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "express", x: "633", y: "92", textAnchor: "middle", fontWeight: "600", fill: ink }, "Express"), /* @__PURE__ */ bookElement("text", { x: "633", y: "111", textAnchor: "middle", fontSize: "12", fill: quiet }, trust === "unset" ? "trust proxy not set" : `trust proxy: ${trust === "one" ? "1" : "true"}`), /* @__PURE__ */ bookElement("path", { d: "M230 96H288", fill: "none", stroke: line, strokeWidth: "1.5", markerEnd: "url(#xff-arrow)" }), /* @__PURE__ */ bookElement("path", { d: "M470 96H528", fill: "none", stroke: line, strokeWidth: "1.5", markerEnd: "url(#xff-arrow)" })), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "header" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "header-name", x: lies ? 24 : 264, y: "158", fill: ink }, "X-Forwarded-For"), lies ? /* @__PURE__ */ bookElement("g", null, box(24, 206, 172, 52, typed), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "typed-ip", x: "127", y: "194", textAnchor: "middle", fontWeight: "600", fill: ink }, "198.51.100.7"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "typed-by", x: "127", y: "213", textAnchor: "middle", fontSize: "12", fill: quiet }, "the client wrote this")) : /* @__PURE__ */ bookElement("g", { fontSize: "12" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "sent-none", x: "127", y: "194", textAnchor: "middle", fill: quiet }, "the client sent"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "sent-none-b", x: "127", y: "211", textAnchor: "middle", fill: quiet }, "no X-Forwarded-For")), box(264, 206, 172, 52, ip === CLIENT), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "seen-ip", x: "367", y: "194", textAnchor: "middle", fontWeight: "600", fill: ink }, "203.0.113.9"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "seen-by", x: "367", y: "213", textAnchor: "middle", fontSize: "12", fill: quiet }, "nginx wrote this")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "connection" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "connection", x: "530", y: "158", fill: ink }, "The connection itself"), box(530, 206, 172, 52, ip === PROXY), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "own-ip", x: "633", y: "194", textAnchor: "middle", fontWeight: "600", fill: ink }, "nginx's own address"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "own-by", x: "633", y: "213", textAnchor: "middle", fontSize: "12", fill: quiet }, "the same for every client")), mark(127, typed), mark(367, ip === CLIENT), mark(633, ip === PROXY)), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, ip === PROXY ? "req.ip is nginx's own address, whoever the client is" : typed ? `req.ip is ${ip}: whatever the client typed` : `req.ip is ${ip}: the address nginx saw`), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": !lies, style: btn(!lies), onClick: () => setLies(false) }, "An honest client"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": lies, style: btn(lies), onClick: () => setLies(true) }, "One that lies"), /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "setting", style: { marginLeft: 12 } }, "trust proxy:"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": trust === "unset", style: btn(trust === "unset"), onClick: () => setTrust("unset") }, "Not set"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": trust === "one", style: btn(trust === "one"), onClick: () => setTrust("one") }, "1"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": trust === "all", style: btn(trust === "all"), onClick: () => setTrust("all") }, "true")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, trust === "unset" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-unset" }, "Express trusts nobody, so it ignores the header and takes the address the connection came from."), trust === "one" && lies && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-one-lie" }, "Express trusts one proxy, nginx, so it takes the last address: the one nginx saw for itself. The typed one is ignored."), trust === "one" && !lies && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-one" }, "Express trusts one proxy, nginx, so it takes the last address, which nginx wrote."), trust === "all" && lies && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-all-lie" }, "Express trusts every address in the header, so it takes the first. Nobody checked that one."), trust === "all" && !lies && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-all" }, "There is only one address, so the first is also the last. With honest clients, true and 1 look the same."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

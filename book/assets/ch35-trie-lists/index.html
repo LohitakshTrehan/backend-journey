@@ -1,0 +1,76 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Each letter leads to a list that's already sorted · Chapter 35</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const WORDS = [{ w: "seattle", n: 80 }, { w: "see", n: 70 }, { w: "sea", n: 50 }, { w: "search", n: 50 }, { w: "season", n: 10 }];
+const PATH = ["", "s", "se", "sea", "seas"];
+const weights = (more) => WORDS.map((t) => t.w === "season" && more ? { w: t.w, n: t.n + 65 } : t);
+const listAt = (prefix, more) => weights(more).filter((t) => t.w.startsWith(prefix)).sort((a, b) => b.n - a.n || (a.w < b.w ? -1 : 1)).slice(0, 3);
+const answer = (typed, more) => listAt(PATH.at(typed), more).map((t) => t.w).join(", ");
+const result = (typed, more) => typed === 0 ? `Nothing typed, and the root's list says ${answer(0, more)}: 1 list read` : `Typed "${PATH.at(typed)}" and got ${answer(typed, more)}: ${typed} ${typed === 1 ? "step" : "steps"}, 1 list read`;
+const BookWidget = () => {
+  const [typed, setTyped] = useState(3);
+  const [more, setMore] = useState(false);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", line = "var(--cds-text-secondary)", accent = "var(--cds-chart-categorical-1)";
+  const X = (i) => 24 + i * 148, last = PATH.length - 1;
+  const stub = (x, w, from) => /* @__PURE__ */ bookElement("g", null, /* @__PURE__ */ bookElement("path", { d: `M${from} 200L${x + w / 2} 230`, fill: "none", stroke: edge, strokeWidth: "1.25", strokeDasharray: "4 3" }), /* @__PURE__ */ bookElement("rect", { x, y: "230", width: w, height: "26", rx: "8", fill: "none", stroke: edge, strokeWidth: "1.25", strokeDasharray: "4 3" }));
+  const btn = (off) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: "1px solid var(--cds-chart-axis)", background: "transparent", color: ink, cursor: "pointer", opacity: off ? 0.45 : 1 });
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 284", role: "img", "aria-label": "Each letter leads to a list that is already sorted", fontSize: "13" }, /* @__PURE__ */ bookElement("defs", null, /* @__PURE__ */ bookElement("marker", { id: "trie-arrow", viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "6", markerHeight: "6", orient: "auto-start-reverse" }, /* @__PURE__ */ bookElement("path", { d: "M0 0L10 5L0 10z", fill: line }))), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "Each letter leads to a list that's already sorted"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "Each prefix has a node with its heaviest words, three at most. Blue border: the list that's read."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "path" }, PATH.map((prefix, i) => {
+    const read = i === typed, x = X(i);
+    return /* @__PURE__ */ bookElement("g", { key: prefix, opacity: i > typed ? 0.4 : 1 }, i > 0 && /* @__PURE__ */ bookElement("g", null, /* @__PURE__ */ bookElement("path", { d: `M${x - 26} 146H${x - 3}`, fill: "none", stroke: line, strokeWidth: "1.5", markerEnd: "url(#trie-arrow)" }), /* @__PURE__ */ bookElement("text", { x: x - 15, y: "137", textAnchor: "middle", fontWeight: "600", fill: ink }, prefix.at(-1))), /* @__PURE__ */ bookElement("rect", { x, y: "92", width: "120", height: "108", rx: "8", fill: read ? accent : "none", fillOpacity: "0.12", stroke: read ? accent : edge, strokeWidth: read ? 2 : 1.25 }), /* @__PURE__ */ bookElement("text", { x: x + 12, y: "113", fontWeight: "600", fill: i === 0 ? quiet : ink }, i === 0 ? "root" : prefix), /* @__PURE__ */ bookElement("path", { d: `M${x} 122h120`, stroke: edge }), listAt(prefix, more).map((t, j) => {
+      const hot = more && t.w === "season";
+      return /* @__PURE__ */ bookElement("g", { key: t.w }, hot && /* @__PURE__ */ bookElement("rect", { x: x + 5, y: 127 + j * 23, width: "110", height: "21", rx: "5", fill: accent, fillOpacity: "0.2" }), /* @__PURE__ */ bookElement("text", { x: x + 12, y: 142 + j * 23, fontWeight: hot ? 600 : 400, fill: ink }, t.w), /* @__PURE__ */ bookElement("text", { x: x + 108, y: 142 + j * 23, textAnchor: "end", fontWeight: hot ? 600 : 400, fill: hot ? ink : quiet }, t.n));
+    }));
+  })), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "other-nodes", fontSize: "12" }, stub(X(2) + 32, 56, X(2) + 60), stub(X(3), 56, X(3) + 40), stub(X(3) + 64, 56, X(3) + 80), stub(X(4) + 32, 56, X(4) + 60), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "others", x: "24", y: "247", fill: quiet }, "other nodes: a suggestion here never visits them"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "see", x: X(2) + 60, y: "247", textAnchor: "middle", fill: quiet }, "see"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "sear", x: X(3) + 28, y: "247", textAnchor: "middle", fill: quiet }, "sear"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "seat", x: X(3) + 92, y: "247", textAnchor: "middle", fill: quiet }, "seat"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "seaso", x: X(4) + 60, y: "247", textAnchor: "middle", fill: quiet }, "seaso"))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, result(typed, more)), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", disabled: typed === last, style: btn(typed === last), onClick: () => setTyped((n) => Math.min(last, n + 1)) }, "Type a letter"), /* @__PURE__ */ bookElement("button", { type: "button", disabled: typed === 0, style: btn(typed === 0), onClick: () => setTyped((n) => Math.max(0, n - 1)) }, "Delete a letter"), /* @__PURE__ */ bookElement("button", { type: "button", style: btn(false), onClick: () => {
+    if (more) setTyped(3);
+    setMore(!more);
+  } }, more ? "Start again" : '65 people search "season"')), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, !more && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-read" }, "A suggestion walks down one node per letter and copies the list it finds. It never looks through the words below."), more && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-add" }, "Now season weighs 75, not 10, and every list on its own path has changed: the five here, then seaso's and season's. It pushed sea off three lists, and search off one."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

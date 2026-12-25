@@ -76,7 +76,7 @@ Here is an upload whose connection drops after the first of its three parts. Pre
 
 ![The browser remembers one id; the store remembers the parts](../images/ch36-resume-upload.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#d2a24fb9-f0d1).*
+*[Click here to play with this interaction](../assets/ch36-resume-upload/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#d2a24fb9-f0d1).*
 
 Completing must be safe to repeat, since the client can't tell a lost answer from a failure. The lab locks the attachment's row while it completes, returns a finished upload as it is, and treats "no such upload" as done if the object is already there with the right size: an earlier completion whose database transaction never committed. `uploadStatus` does the same, so a client that resumes such an upload is told nothing is missing, and goes on to complete it. If the store has no such upload and no object at its size, the upload is gone: a lifecycle rule aborted it, say. So is one the hourly sweep below gave up on. Then both fail with `upload_gone`, which the routes answer with 410 Gone. A 500 would tell the client to try again later, which can never work; 410 says the upload is gone for good, so the client starts a new one.
 
@@ -160,7 +160,7 @@ Below are five requests for one thumbnail, the last two made with an old link. S
 
 ![A new signature still finds the old copy](../images/ch36-signed-urls.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#d2a24fb9-f0d1).*
+*[Click here to play with this interaction](../assets/ch36-signed-urls/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#d2a24fb9-f0d1).*
 
 nginx's `secure_link` module signs with MD5, which is no longer considered safe as a hash: it's what nginx offers without an extra module. Production CDNs use stronger signatures: Google Cloud CDN signs with HMAC-SHA1, and CloudFront with an RSA or ECDSA key pair. The app and the edge also need the same secret, so rotating it means accepting the old and the new one for as long as a URL can live, up to two hours here. nginx's `secure_link_md5` checks one expression, so the second secret needs a second check.
 

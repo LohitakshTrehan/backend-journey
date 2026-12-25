@@ -1,0 +1,70 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The tenth use of a word adds far less than the second · Chapter 35</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const tfScore = (tf, ratio, k1, b) => tf * (k1 + 1) / (tf + k1 * (1 - b + b * ratio));
+const adds = (tf, ratio, k1, b) => tfScore(tf, ratio, k1, b) - tfScore(tf - 1, ratio, k1, b);
+const three = (n) => n.toFixed(3);
+const worth = (ratio, k1, b) => `1 use ${three(tfScore(1, ratio, k1, b))}, 2 uses ${three(tfScore(2, ratio, k1, b))}, 10 uses ${three(tfScore(10, ratio, k1, b))}`;
+const BookWidget = () => {
+  const [k, setK] = useState(12);
+  const [c, setC] = useState(15);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", line = "var(--cds-text-secondary)", accent = "var(--cds-chart-categorical-1)", grid = "var(--cds-chart-grid)";
+  const k1 = k / 10, b = c / 20;
+  const X = (n) => 56 + n * 27, Y = (v) => 302 - v * 66;
+  const gridEnd = (v) => v > k1 + 1 && Y(k1 + 1) - Y(v) < 20 ? 424 : 596;
+  const curve = (ratio) => Array.from({ length: 21 }, (_, n) => `${n === 0 ? "M" : "L"}${X(n).toFixed(1)} ${Y(tfScore(n, ratio, k1, b)).toFixed(1)}`).join("");
+  const uses = Array.from({ length: 20 }, (_, i) => i + 1);
+  const dots = (ratio, color) => uses.map((n) => /* @__PURE__ */ bookElement("circle", { key: n, cx: X(n), cy: Y(tfScore(n, ratio, k1, b)), r: n === 1 || n === 2 || n === 10 ? 4.5 : 2, fill: color }));
+  const endA = Y(tfScore(20, 1, k1, b)), endB = Y(tfScore(20, 2, k1, b)), mid = (endA + endB) / 2, half = Math.max(10, (endB - endA) / 2), same = b === 0;
+  const slider = { display: "flex", alignItems: "center", gap: 10, whiteSpace: "nowrap" };
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 362", role: "img", "aria-label": "The tenth use of a word adds far less than the second", fontSize: "13" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "The tenth use of a word adds far less than the second"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "What a word's uses are worth, in two documents. However many there are, TF stays under the dashed line."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "axes", fontSize: "12" }, /* @__PURE__ */ bookElement("path", { d: [1, 2, 3].map((v) => `M56 ${Y(v)}H${gridEnd(v)}`).join(""), fill: "none", stroke: grid }), /* @__PURE__ */ bookElement("path", { d: "M56 84V302H596", fill: "none", stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "tf", x: "46", y: "82", textAnchor: "end", fontWeight: "600", fill: ink }, "TF"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "y3", x: "46", y: Y(3) + 4, textAnchor: "end", fill: quiet }, "3"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "y2", x: "46", y: Y(2) + 4, textAnchor: "end", fill: quiet }, "2"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "y1", x: "46", y: Y(1) + 4, textAnchor: "end", fill: quiet }, "1"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "y0", x: "46", y: Y(0) + 4, textAnchor: "end", fill: quiet }, "0"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "x1", x: X(1), y: "320", textAnchor: "middle", fill: quiet }, "1"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "x2", x: X(2), y: "320", textAnchor: "middle", fill: quiet }, "2"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "x10", x: X(10), y: "320", textAnchor: "middle", fill: quiet }, "10"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "x20", x: X(20), y: "320", textAnchor: "middle", fill: quiet }, "20"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "uses", x: X(10), y: "340", textAnchor: "middle", fill: quiet }, "times the document uses the word")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "just-counting" }, /* @__PURE__ */ bookElement("path", { d: `M${X(0)} ${Y(0)}L${X(3.3)} ${Y(3.3)}`, fill: "none", stroke: edge, strokeWidth: "1.5" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "counting", x: "152", y: "82", fontSize: "12", fill: quiet }, "just counting: every use adds 1")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "ceiling" }, /* @__PURE__ */ bookElement("path", { d: `M56 ${Y(k1 + 1)}H596`, fill: "none", stroke: line, strokeWidth: "1.5", strokeDasharray: "5 4" }), /* @__PURE__ */ bookElement("text", { x: "596", y: Y(k1 + 1) - 7, textAnchor: "end", fill: ink }, `the ceiling, k1 + 1 = ${(k1 + 1).toFixed(1)}`)), !same && /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "long-document" }, /* @__PURE__ */ bookElement("path", { d: curve(2), fill: "none", stroke: line, strokeWidth: "1.5" }), dots(2, line), /* @__PURE__ */ bookElement("path", { d: `M606 ${mid + half}h14`, fill: "none", stroke: line, strokeWidth: "1.5" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "long", x: "626", y: mid + half + 4, fill: ink }, "twice as long")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "average-document" }, /* @__PURE__ */ bookElement("path", { d: curve(1), fill: "none", stroke: accent, strokeWidth: "2" }), dots(1, accent), /* @__PURE__ */ bookElement("path", { d: `M606 ${same ? mid : mid - half}h14`, fill: "none", stroke: accent, strokeWidth: "2" }), !same && /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "average", x: "626", y: mid - half + 4, fill: ink }, "average length"), same && /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "both", x: "626", y: mid + 4, fill: ink }, "both lengths"))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600 } }, `Average length: ${worth(1, k1, b)}`), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, `Twice as long: ${worth(2, k1, b)}`), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: "8px 28px", fontSize: 13 } }, /* @__PURE__ */ bookElement("label", { style: slider }, `k1: ${k1.toFixed(1)}`, /* @__PURE__ */ bookElement("input", { type: "range", min: "2", max: "20", step: "1", value: k, onChange: (e) => setK(Number(e.target.value)), style: { width: 200 } })), /* @__PURE__ */ bookElement("label", { style: slider }, `b: ${b.toFixed(2)}`, /* @__PURE__ */ bookElement("input", { type: "range", min: "0", max: "20", step: "1", value: c, onChange: (e) => setC(Number(e.target.value)), style: { width: 200 } }))), /* @__PURE__ */ bookElement("div", { style: { minHeight: 42, marginTop: 12 } }, /* @__PURE__ */ bookElement("span", null, `In the document of average length, the second use adds ${three(adds(2, 1, k1, b))} and the tenth ${three(adds(10, 1, k1, b))}. `), !same && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-first" }, "Its first use is worth 1, wherever the sliders are."), same && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-same" }, "With b at 0, length doesn't count, and the two curves are one."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

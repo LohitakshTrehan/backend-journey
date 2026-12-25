@@ -1,0 +1,70 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Snapshot first, and a write can fall between the two · Chapter 35</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const LAG = 1, EARLY = 3.5, LATE = 7.5;
+const way = (commit, mark, snapshot) => {
+  const inSnapshot = commit < snapshot, byEvent = commit + LAG > mark;
+  return inSnapshot && byEvent ? "both" : inSnapshot ? "snapshot" : byEvent ? "event" : "lost";
+};
+const words = { both: "kept, by the snapshot and by its event", snapshot: "kept, by the snapshot", event: "kept, by its event", lost: "lost" };
+const tell = (w) => Object.entries(words).find(([k]) => k === w).at(1);
+const BookWidget = () => {
+  const [commit, setCommit] = useState(5);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", bad = "var(--cds-chart-status-critical)", tint = "var(--cds-chart-reference-tint)", page = "var(--cds-surface-1)";
+  const T = (t) => 184 + t * 32, END = 12;
+  const first = way(commit, EARLY, LATE), other = way(commit, LATE, EARLY);
+  const lane = (y, mark, snapshot) => {
+    const w = way(commit, mark, snapshot), lost = w === "lost", color = lost ? bad : accent, a = commit < snapshot, b = commit + LAG > mark, r1 = y + 36, r2 = y + 88;
+    return /* @__PURE__ */ bookElement("g", null, /* @__PURE__ */ bookElement("rect", { x: T(0), y: r1, width: T(snapshot) - T(0), height: "26", rx: "6", fill: tint }), /* @__PURE__ */ bookElement("rect", { x: T(0), y: r1, width: T(END) - T(0), height: "26", rx: "6", fill: "none", stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("path", { d: `M${T(snapshot)} ${r1 - 4}v34`, stroke: ink, strokeWidth: "2" }), /* @__PURE__ */ bookElement("rect", { x: T(mark), y: r2, width: T(END) - T(mark), height: "26", rx: "6", fill: tint }), /* @__PURE__ */ bookElement("rect", { x: T(0), y: r2, width: T(END) - T(0), height: "26", rx: "6", fill: "none", stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("path", { d: `M${T(mark)} ${r2 - 4}v34`, stroke: ink, strokeWidth: "2" }), /* @__PURE__ */ bookElement("path", { d: `M${T(commit)} ${r1 + 13}L${T(commit + LAG)} ${r2 + 13}`, stroke: color, strokeWidth: "2" }), /* @__PURE__ */ bookElement("circle", { cx: T(commit), cy: r1 + 13, r: "6.5", fill: a ? color : page, stroke: color, strokeWidth: "2.5" }), /* @__PURE__ */ bookElement("circle", { cx: T(commit + LAG), cy: r2 + 13, r: "6.5", fill: b ? color : page, stroke: color, strokeWidth: "2.5" }), /* @__PURE__ */ bookElement("text", { x: "588", y: r1 + 18, fill: ink }, `in the snapshot: ${a ? "yes" : "no"}`), /* @__PURE__ */ bookElement("text", { x: "588", y: r2 + 18, fill: ink }, `by its event: ${b ? "yes" : "no"}`), /* @__PURE__ */ bookElement("rect", { x: "588", y: y - 15, width: "60", height: "24", rx: "8", fill: color, fillOpacity: "0.14", stroke: color, strokeWidth: "2" }), /* @__PURE__ */ bookElement("text", { x: "618", y: y + 2, textAnchor: "middle", fontWeight: "600", fill: ink }, lost ? "lost" : "kept"));
+  };
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 424", role: "img", "aria-label": "Snapshot first, and a write can fall between the two", fontSize: "13" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "Snapshot first, and a write can fall between the two"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "One write, in two orders of the same reindex. A dot on the grey gets into the new index."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "mark-first" }, lane(88, EARLY, LATE), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "order-lab", x: "24", y: "90", fontWeight: "600", fill: ink }, "Mark, then snapshot: the lab's order"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "snapshot-late", x: T(LATE), y: "115", textAnchor: "middle", fontSize: "12", fill: ink }, "snapshot"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "mark-early", x: T(EARLY), y: "220", textAnchor: "middle", fontSize: "12", fill: ink }, "mark"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "commits-a", x: "24", y: "142", fill: ink }, "the write commits"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "applied-a", x: "24", y: "194", fill: ink }, "its event is applied")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "snapshot-first" }, lane(256, LATE, EARLY), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "order-other", x: "24", y: "258", fontWeight: "600", fill: ink }, "Snapshot, then mark"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "snapshot-early", x: T(EARLY), y: "283", textAnchor: "middle", fontSize: "12", fill: ink }, "snapshot"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "mark-late", x: T(LATE), y: "388", textAnchor: "middle", fontSize: "12", fill: ink }, "mark"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "commits-b", x: "24", y: "310", fill: ink }, "the write commits"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "applied-b", x: "24", y: "362", fill: ink }, "its event is applied")), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "time", x: "184", y: "408", fontSize: "12", fill: quiet }, "Time runs to the right. Only the order matters, not the distances.")), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600 } }, `Mark first: ${tell(first)}`), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, `Snapshot first: ${tell(other)}`), /* @__PURE__ */ bookElement("label", { style: { display: "flex", alignItems: "center", gap: 12, fontSize: 13, whiteSpace: "nowrap" } }, /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "slider" }, "When the write commits"), /* @__PURE__ */ bookElement("input", { type: "range", min: "1", max: "10", step: "1", value: commit, onChange: (e) => setCommit(Number(e.target.value)), style: { width: 240 } })), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, other === "lost" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-lost" }, "With the snapshot first, this write commits too late to be in it, and its event is applied before generation 2 is marked, so only the old index gets it, and the swap retires that one."), other !== "lost" && first === "both" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-both" }, "With the mark first, this write gets in twice, with the same version, so whichever copy comes second changes nothing. The other order happens to work too, this time."), first === "snapshot" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-snapshot" }, "A write this early is in the snapshot, whichever comes first."), first === "event" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-event" }, "A write this late misses the snapshot, but by the time its event is applied, generation 2 gets every event."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

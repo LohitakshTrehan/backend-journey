@@ -1,0 +1,93 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Open, the breaker refuses at once, and Redis gets a rest · Chapter 38</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const fresh = () => ({ state: "closed", t: 0, openedAt: 0, kept: [], sent: [] });
+const wait = (s) => {
+  const t = s.t + 5;
+  return s.state === "open" && t - s.openedAt >= 5 ? { ...s, t, state: "half", kept: [] } : { ...s, t };
+};
+const send = (s, ok) => {
+  const how = ok ? "answered" : "timed out", t = s.t, log = (first, rest, probe) => [...s.sent, { t, probe, marks: [first, rest, rest, rest, rest] }].slice(-4);
+  if (s.state === "open") return { ...s, sent: log("refused", "refused", false) };
+  if (s.state === "half") return { ...s, state: ok ? "closed" : "open", openedAt: t, kept: [], sent: log(how, "refused", true) };
+  let kept = s.kept, open = false;
+  for (let i = 0; i < 5 && !open; i += 1) {
+    kept = [...kept, { t, bad: !ok }].filter((k) => k.t > t - 10);
+    open = kept.length >= 10 && kept.filter((k) => k.bad).length / kept.length >= 0.5;
+  }
+  return { ...s, state: open ? "open" : "closed", openedAt: open ? t : s.openedAt, kept: open ? [] : kept, sent: log(how, how, false) };
+};
+const tally = (s) => {
+  const now = s.kept.filter((k) => k.t > s.t - 10);
+  return { calls: now.length, failed: now.filter((k) => k.bad).length };
+};
+const why = (s) => {
+  const last = s.sent.at(-1), n = tally(s);
+  if (s.state === "half") return "half";
+  if (s.state === "open") return last.probe ? "probe-bad" : last.marks.at(0) === "refused" ? "refusing" : "tripped";
+  if (n.calls === 0) return last && last.probe ? "probe-good" : "empty";
+  if (n.calls < 10) return "few";
+  return n.failed / n.calls >= 0.5 ? "at-next" : "fine";
+};
+const BookWidget = () => {
+  const [s, setS] = useState(() => send(send(send(fresh(), true), false), false));
+  const [ok, setOk] = useState(false);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", bad = "var(--cds-chart-status-critical)";
+  const n = tally(s), say = why(s), blank = s.sent.length === 0 && s.t === 0;
+  const box = (x, y, on) => /* @__PURE__ */ bookElement("rect", { x, y, width: "216", height: "62", rx: "8", fill: on ? accent : "none", fillOpacity: on ? 0.14 : 1, stroke: on ? accent : edge, strokeWidth: on ? 2 : 1.25 });
+  const mark = (how, x, y) => how === "timed out" ? /* @__PURE__ */ bookElement("path", { d: `M${x - 5} ${y - 5}l10 10m0 -10l-10 10`, stroke: bad, strokeWidth: "2.5", strokeLinecap: "round" }) : how === "answered" ? /* @__PURE__ */ bookElement("circle", { cx: x, cy: y, r: "6", fill: quiet }) : /* @__PURE__ */ bookElement("circle", { cx: x, cy: y, r: "5.5", fill: "none", stroke: quiet, strokeWidth: "1.5", strokeDasharray: "2.5 2" });
+  const btn = (on, off) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: on ? "2px solid var(--cds-chart-categorical-1)" : "1px solid var(--cds-chart-axis)", background: on ? "color-mix(in srgb, var(--cds-chart-categorical-1) 12%, transparent)" : "transparent", color: ink, cursor: "pointer", opacity: off ? 0.45 : 1 });
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 432", role: "img", "aria-label": "Open, the breaker refuses at once, and Redis gets a rest", fontSize: "13" }, /* @__PURE__ */ bookElement("defs", null, /* @__PURE__ */ bookElement("marker", { id: "breaker-arrow", viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "6", markerHeight: "6", orient: "auto-start-reverse" }, /* @__PURE__ */ bookElement("path", { d: "M0 0L10 5L0 10z", fill: quiet }))), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "Open, the breaker refuses at once, and Redis gets a rest"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "The lab's defaults: open when half of at least 10 calls in 10 s have failed, and probe after 5 s. Blue: its state now."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "connectors", fill: "none", stroke: quiet, strokeWidth: "1.5" }, /* @__PURE__ */ bookElement("path", { d: "M242 111H517", markerEnd: "url(#breaker-arrow)" }), /* @__PURE__ */ bookElement("path", { d: "M584 144V218H491", markerEnd: "url(#breaker-arrow)" }), /* @__PURE__ */ bookElement("path", { d: "M490 246H656V145", markerEnd: "url(#breaker-arrow)" }), /* @__PURE__ */ bookElement("path", { d: "M272 232H132V145", markerEnd: "url(#breaker-arrow)" })), /* @__PURE__ */ bookElement("g", { fontSize: "12" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "to-open", x: "380", y: "101", textAnchor: "middle", fill: quiet }, "half of at least 10 calls failed"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "to-half", x: "576", y: "182", textAnchor: "end", fill: quiet }, "after 5 s"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "probe-fails", x: "664", y: "182", fill: quiet }, "probe fails"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "probe-ok", x: "140", y: "182", fill: quiet }, "probe succeeds")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "closed" }, box(24, 80, s.state === "closed"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "closed-name", x: "132", y: "106", textAnchor: "middle", fontWeight: "600", fill: ink }, "Closed"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "closed-body", x: "132", y: "126", textAnchor: "middle", fontSize: "12", fill: ink }, "calls go through, outcomes kept")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "open" }, box(520, 80, s.state === "open"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "open-name", x: "628", y: "106", textAnchor: "middle", fontWeight: "600", fill: ink }, "Open"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "open-body", x: "628", y: "126", textAnchor: "middle", fontSize: "12", fill: ink }, "every call refused at once")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "half-open" }, box(272, 202, s.state === "half"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "half-name", x: "380", y: "228", textAnchor: "middle", fontWeight: "600", fill: ink }, "Half-open"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "half-body", x: "380", y: "248", textAnchor: "middle", fontSize: "12", fill: ink }, "one probe, the rest refused")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "calls" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "calls", x: "24", y: "306", fontWeight: "600", fill: ink }, "The latest calls, five at a time"), /* @__PURE__ */ bookElement("text", { x: "736", y: "306", textAnchor: "end", fontWeight: "600", fill: ink }, `now: ${s.t} s`), s.sent.length === 0 && /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "no-calls", x: "24", y: "350", fill: quiet }, "none yet"), s.sent.map((b, i) => /* @__PURE__ */ bookElement("g", { key: i }, /* @__PURE__ */ bookElement("text", { x: 24 + i * 184, y: "330", fontSize: "12", fill: quiet }, `at ${b.t} s`), b.marks.map((how, j) => /* @__PURE__ */ bookElement("g", { key: j }, mark(how, 31 + i * 184 + j * 30, 350))), b.probe && /* @__PURE__ */ bookElement("text", { x: 24 + i * 184, y: "374", fontSize: "12", fill: ink }, "probe"))), /* @__PURE__ */ bookElement("path", { d: "M24 388H736", stroke: edge, strokeWidth: "1" }), mark("answered", 31, 407), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "key-1", x: "44", y: "411", fontSize: "12", fill: ink }, "answered"), mark("timed out", 131, 407), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "key-2", x: "144", y: "411", fontSize: "12", fill: ink }, "timed out"), mark("refused", 231, 407), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "key-3", x: "244", y: "411", fontSize: "12", fill: ink }, "refused at once: Redis never saw it"))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, s.state === "open" ? `Open until ${s.openedAt + 5} s: every call is refused` : s.state === "half" ? "Half-open: the next call is the probe" : n.calls === 0 ? "Closed, and nothing counted" : `Closed: ${n.calls} calls counted, ${n.failed} failed`), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": ok, style: btn(ok, false), onClick: () => setOk(true) }, "Redis answers"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": !ok, style: { ...btn(!ok, false), marginRight: 16 }, onClick: () => setOk(false) }, "Redis times out"), /* @__PURE__ */ bookElement("button", { type: "button", style: btn(false, false), onClick: () => setS((p) => send(p, ok)) }, "Send 5 calls"), /* @__PURE__ */ bookElement("button", { type: "button", style: btn(false, false), onClick: () => setS(wait) }, "Wait 5 seconds"), /* @__PURE__ */ bookElement("button", { type: "button", disabled: blank, style: btn(false, blank), onClick: () => {
+    setS(fresh());
+    setOk(true);
+  } }, "Start over")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, say === "tripped" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-tripped" }, "Of at least 10 calls, half or more had failed, so it opened. From here, only a probe that succeeds can close it."), say === "refusing" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-refusing" }, "Refused calls cost their callers no wait, and Redis no work. After 5 s open, the breaker lets one call try."), say === "probe-bad" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-probe-bad" }, "One call went through as the probe, and timed out. The breaker is open for 5 s more."), say === "half" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-half" }, "Of the next five calls, one goes to Redis. The other four are refused while it's out."), say === "probe-good" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-probe-good" }, "The probe was answered, so the breaker closed. It starts counting again from nothing."), say === "empty" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-empty" }, "Calls go through, and the breaker remembers for 10 s how each one ended."), say === "few" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-few" }, "With fewer than 10 calls to judge by, it stays closed, even if every one failed."), say === "fine" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-fine" }, "Fewer than half have failed, so every call still goes through."), say === "at-next" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-at-next" }, "Older calls have left the 10 s, and at least half of the rest failed. It's still closed only because the breaker checks as a call ends."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

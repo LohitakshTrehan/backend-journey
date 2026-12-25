@@ -106,7 +106,7 @@ Below, Redis answered five calls, then five timed out, and the breaker opened. P
 
 ![Open, the breaker refuses at once, and Redis gets a rest](../images/ch38-breaker.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#4ee41be3-0648).*
+*[Click here to play with this interaction](../assets/ch38-breaker/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#4ee41be3-0648).*
 
 Three ways to decide when to open:
 
@@ -210,7 +210,7 @@ Slide the **Outage** and watch the two grey bars: the page needs both at once. T
 
 ![The hour decides when the page starts, and the last 5 minutes when it stops](../images/ch38-page-windows.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#4ee41be3-0648).*
+*[Click here to play with this interaction](../assets/ch38-page-windows/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#4ee41be3-0648).*
 
 **Several burn rates, each over two windows,** the workbook's recommendation and the lab's:
 

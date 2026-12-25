@@ -1,0 +1,76 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A retry reuses its key, so it can't send a second email; a redrive can · Chapter 32</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const MOST = 5;
+const fresh = () => ({ gen: 0, status: "pending", next: "now", tries: [], inbox: [], last: "fresh" });
+const keyOf = (s) => `9001:ada:email:${s.gen}`;
+const known = (s) => s.inbox.includes(s.gen);
+const send = (s, what) => {
+  const n = s.tries.length + 1, had = known(s), goes = (what === "ok" || what === "lost") && !had, inbox = goes ? [...s.inbox, s.gen] : s.inbox, id = `email-${inbox.indexOf(s.gen) + 1}`;
+  const status = what === "ok" ? "sent" : what === "400" || n === MOST ? "dead" : "pending";
+  const next = status !== "pending" ? "none" : what === "429" ? "in 30 to 60 s" : `in 0 to ${2 ** (n - 1)} s`;
+  const did = goes ? `sends ${id}` : what === "ok" || what === "lost" ? "knows the key: sends nothing" : what === "400" ? "refuses it" : "sends nothing";
+  const hears = what === "ok" ? `sent, ${id}` : what === "lost" ? "nothing, for 5 s" : what === "429" ? "429, wait 30 s" : what;
+  return { ...s, status, next, inbox, tries: [...s.tries, { key: keyOf(s), did, hears, then: status === "sent" ? "done" : status === "dead" ? "gives up" : `tries again ${next}` }], last: status === "dead" ? what === "400" ? "refused" : inbox.includes(s.gen) ? "gave-up-sent" : "gave-up" : what === "ok" || what === "lost" ? `${what}-${had ? "known" : "new"}` : what };
+};
+const redrive = (s) => ({ ...s, gen: s.gen + 1, status: "pending", next: "now", tries: [], last: "redrive" });
+const words = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+const BookWidget = () => {
+  const [s, setS] = useState(() => send(send(fresh(), "lost"), "ok"));
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", bad = "var(--cds-chart-status-critical)", grid = "var(--cds-chart-grid)";
+  const over = s.status !== "pending", no400 = over || known(s), dead = s.status === "dead";
+  const btn = (off) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: "1px solid var(--cds-chart-axis)", background: "transparent", color: ink, cursor: "pointer", opacity: off ? 0.45 : 1 });
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 378", role: "img", "aria-label": "A retry reuses its key, so it cannot send a second email; a redrive can", fontSize: "13" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "A retry reuses its key, so it can't send a second email; a redrive can"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "One row of the deliveries table. The provider sends one message per key, however often it's asked."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "row" }, /* @__PURE__ */ bookElement("rect", { x: "24", y: "68", width: "712", height: "52", rx: "8", fill: "none", stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "h-status", x: "38", y: "88", fontSize: "12", fill: quiet }, "status"), /* @__PURE__ */ bookElement("text", { x: "38", y: "108", fontWeight: "600", fill: ink }, s.status), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "h-tries", x: "138", y: "88", fontSize: "12", fill: quiet }, "tries so far"), /* @__PURE__ */ bookElement("text", { x: "138", y: "108", fontWeight: "600", fill: ink }, `${s.tries.length} of ${MOST}`), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "h-next", x: "248", y: "88", fontSize: "12", fill: quiet }, "next try"), /* @__PURE__ */ bookElement("text", { x: "248", y: "108", fontWeight: "600", fill: ink }, s.next), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "h-key", x: "392", y: "88", fontSize: "12", fill: quiet }, "idempotency key: event, user, channel, generation"), /* @__PURE__ */ bookElement("text", { x: "392", y: "108", fontWeight: "600", fill: ink }, keyOf(s))), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "tries", fontSize: "12" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "c-try", x: "38", y: "148", fill: quiet }, "try"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "c-key", x: "76", y: "148", fill: quiet }, "key sent with it"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "c-did", x: "202", y: "148", fill: quiet }, "the provider"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "c-hears", x: "392", y: "148", fill: quiet }, "the dispatcher hears"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "c-then", x: "544", y: "148", fill: quiet }, "and then"), [0, 1, 2, 3, 4].map((i) => {
+    const t = s.tries.at(i), has = i < s.tries.length, y = 176 + i * 28;
+    return /* @__PURE__ */ bookElement("g", { key: i }, /* @__PURE__ */ bookElement("path", { d: `M24 ${y - 18}H736`, stroke: grid }), /* @__PURE__ */ bookElement("text", { x: "38", y, fill: has ? ink : quiet, opacity: has ? 1 : 0.6 }, `${i + 1}`), has && /* @__PURE__ */ bookElement("rect", { x: "70", y: y - 14, width: "116", height: "20", rx: "5", fill: accent, fillOpacity: "0.14" }), has && /* @__PURE__ */ bookElement("g", { fill: ink }, /* @__PURE__ */ bookElement("text", { x: "76", y, fontWeight: "600" }, t.key), /* @__PURE__ */ bookElement("text", { x: "202", y }, t.did), /* @__PURE__ */ bookElement("text", { x: "392", y }, t.hears), /* @__PURE__ */ bookElement("text", { x: "544", y }, t.then)));
+  }), /* @__PURE__ */ bookElement("path", { d: "M24 298H736", stroke: grid })), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "inbox" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "inbox", x: "24", y: "336", fontWeight: "600", fill: ink }, "Ada's inbox"), s.inbox.length === 0 && /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "empty", x: "116", y: "336", fill: quiet }, "empty"), s.inbox.slice(0, 4).map((g, i) => /* @__PURE__ */ bookElement("g", { key: g }, /* @__PURE__ */ bookElement("rect", { x: 116 + i * 126, y: "314", width: "116", height: "36", rx: "8", fill: i === 0 ? accent : bad, fillOpacity: "0.12", stroke: i === 0 ? accent : bad, strokeWidth: "2" }), /* @__PURE__ */ bookElement("text", { x: 174 + i * 126, y: "336", textAnchor: "middle", fontWeight: "600", fill: ink }, i === 0 ? "email-1" : `email-${i + 1}, again`))), s.inbox.length > 4 && /* @__PURE__ */ bookElement("text", { x: "624", y: "336", fill: ink }, `and ${s.inbox.length - 4} more`))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, `Tried ${words(s.tries.length, "time", "times")}${s.gen > 1 ? " since the last redrive" : s.gen > 0 ? " since the redrive" : ""}, ${words(s.inbox.length, "email", "emails")} in the inbox`), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "provider" }, "The provider"), /* @__PURE__ */ bookElement("button", { type: "button", disabled: over, style: btn(over), onClick: () => setS((o) => send(o, "ok")) }, "Sends it"), /* @__PURE__ */ bookElement("button", { type: "button", disabled: over, style: btn(over), onClick: () => setS((o) => send(o, "lost")) }, "Sends it, but the answer is lost"), /* @__PURE__ */ bookElement("button", { type: "button", disabled: over, style: btn(over), onClick: () => setS((o) => send(o, "503")) }, "503"), /* @__PURE__ */ bookElement("button", { type: "button", disabled: over, style: btn(over), onClick: () => setS((o) => send(o, "429")) }, "429, wait 30 s"), /* @__PURE__ */ bookElement("button", { type: "button", disabled: no400, style: btn(no400), onClick: () => setS((o) => send(o, "400")) }, "400")), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, marginTop: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", disabled: !dead, style: btn(!dead), onClick: () => setS(redrive) }, "Redrive"), /* @__PURE__ */ bookElement("button", { type: "button", disabled: s.last === "fresh", style: btn(s.last === "fresh"), onClick: () => setS(fresh()) }, "Start again")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, s.last === "fresh" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-fresh" }, "An event has just made this row. Choose what the provider does with the first try."), s.last === "ok-new" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-ok-new" }, "The provider had never sent a message with this key, so it sent one, and the answer came back."), s.last === "ok-known" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-ok-known" }, "An earlier try had sent the email, though its answer was lost. The provider knew the key, so it answered with that email's id."), s.last === "lost-new" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-lost-new" }, "The email went out, and the dispatcher has no way to know. It will try again, with the same key."), s.last === "lost-known" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-lost-known" }, "The provider knew the key and sent nothing new. That answer was lost too, so the dispatcher still doesn't know."), s.last === "503" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-503" }, "Nothing was sent this time. The wait is random: up to 1 s after the first try, then 2, 4 and 8 s."), s.last === "429" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-429" }, "Nothing was sent this time. The wait is the 30 s the provider asked for, plus a random 0 to 30 s."), s.last === "refused" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-refused" }, "The request itself is wrong, such as a bad address, so a retry can't help. The row is now a dead letter, for a person to fix and redrive."), s.last === "gave-up" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-gave-up" }, "Five tries with this key, and none of them sent anything. The row is now a dead letter, for a person to look at."), s.last === "gave-up-sent" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-gave-up-sent" }, "Five tries with this key, and no answer said that the email went out. It did, so a redrive can send it again."), s.last === "redrive" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-redrive" }, "The same row, with a new generation and so a new key. To the provider, this is a message it has never seen."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

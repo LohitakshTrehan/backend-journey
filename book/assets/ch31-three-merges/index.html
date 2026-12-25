@@ -1,0 +1,77 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ann adds an s, Bo deletes the c: a position goes stale, an id doesn't · Chapter 31</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const CAT = [{ c: "c", id: "bo 1" }, { c: "a", id: "bo 2" }, { c: "t", id: "bo 3" }], S = { c: "s", id: "ann 7" };
+const insertAt = (text, i) => i > text.length ? null : [...text.slice(0, i), S, ...text.slice(i)];
+const removeAt = (text, i) => text.filter((_, k) => k !== i);
+const insertAfter = (text, id) => text.flatMap((l) => l.id === id ? [l, S] : [l]);
+const hide = (text, id) => text.map((l) => l.id === id ? { ...l, gone: true } : l);
+const moved = (i, removed) => removed < i ? i - 1 : i;
+const run = (way) => {
+  if (way === "id") return { ann: insertAfter(CAT, "bo 3"), bo: hide(CAT, "bo 1"), annEnd: hide(insertAfter(CAT, "bo 3"), "bo 1"), boEnd: insertAfter(hide(CAT, "bo 1"), "bo 3"), annOp: "insert s after (bo, 3)", boOp: "delete (bo, 1)", told: "insert s after (bo, 3)" };
+  const at = way === "moved" ? moved(3, 0) : 3;
+  return { ann: insertAt(CAT, 3), bo: removeAt(CAT, 0), annEnd: removeAt(insertAt(CAT, 3), 0), boEnd: insertAt(removeAt(CAT, 0), at), annOp: "insert s at 3", boOp: "delete at 0", told: `insert s at ${at}` };
+};
+const read = (text) => text.filter((l) => !l.gone).map((l) => l.c).join("");
+const BookWidget = () => {
+  const [way, setWay] = useState("sent");
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", bad = "var(--cds-chart-status-critical)", page = "var(--cds-surface-1)";
+  const r = run(way), byId = way === "id";
+  const letters = (text, x, y, hot) => text.map((l, i) => {
+    const on = hot && l.c === "s";
+    return /* @__PURE__ */ bookElement("g", { key: l.id }, /* @__PURE__ */ bookElement("g", { opacity: l.gone ? 0.6 : 1 }, /* @__PURE__ */ bookElement("rect", { x: x + i * 38, y, width: "34", height: "34", rx: "6", fill: on ? accent : "none", fillOpacity: "0.14", stroke: on ? accent : edge, strokeWidth: on ? 2 : 1.25, strokeDasharray: l.gone ? "4 4" : "none" }), /* @__PURE__ */ bookElement("text", { x: x + i * 38 + 17, y: y + 23, textAnchor: "middle", fontSize: "15", fontWeight: "600", textDecoration: l.gone ? "line-through" : "none", fill: ink }, l.c)), /* @__PURE__ */ bookElement("text", { x: x + i * 38 + 17, y: y + 50, textAnchor: "middle", fontSize: "12", fill: quiet }, byId ? l.id : i));
+  });
+  const slot = (x, y, i, no) => /* @__PURE__ */ bookElement("g", null, /* @__PURE__ */ bookElement("rect", { x: x + i * 38, y, width: "34", height: "34", rx: "6", fill: no ? bad : "none", fillOpacity: "0.12", stroke: no ? bad : edge, strokeWidth: no ? 2 : 1.25, strokeDasharray: "4 4" }), no && /* @__PURE__ */ bookElement("text", { x: x + i * 38 + 17, y: y + 23, textAnchor: "middle", fontSize: "15", fontWeight: "600", fill: ink }, "s"), /* @__PURE__ */ bookElement("text", { x: x + i * 38 + 17, y: y + 50, textAnchor: "middle", fontSize: "12", fill: quiet }, i));
+  const go = (d) => /* @__PURE__ */ bookElement("path", { d, fill: "none", stroke: quiet, strokeWidth: "1.5", markerEnd: "url(#edit-arrow)" });
+  const btn = (on) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: on ? "2px solid var(--cds-chart-categorical-1)" : "1px solid var(--cds-chart-axis)", background: on ? "color-mix(in srgb, var(--cds-chart-categorical-1) 12%, transparent)" : "transparent", color: ink, cursor: "pointer" });
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 350", role: "img", "aria-label": "Ann adds an s, Bo deletes the c: a position goes stale, an id doesn't", fontSize: "13" }, /* @__PURE__ */ bookElement("defs", null, /* @__PURE__ */ bookElement("marker", { id: "edit-arrow", viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "6", markerHeight: "6", orient: "auto-start-reverse" }, /* @__PURE__ */ bookElement("path", { d: "M0 0L10 5L0 10z", fill: quiet }))), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "Ann adds an s, Bo deletes the c: a position goes stale, an id doesn't"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, `Both edit "cat" at the same moment. Then each copy hears of the other's edit.`), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "columns" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "col-1", x: "112", y: "84", fill: quiet }, "Both start with"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "col-2", x: "262", y: "84", fill: quiet }, "After their own edit"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "col-3", x: "584", y: "84", fill: quiet }, "After the other's edit")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "ann" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "ann", x: "24", y: "123", fontWeight: "600", fill: ink }, "Ann's copy"), letters(CAT, 112, 101, false), letters(r.ann, 262, 101, false), letters(r.annEnd, 584, 101, false), /* @__PURE__ */ bookElement("text", { x: "262", y: "178", fill: ink }, r.annOp), /* @__PURE__ */ bookElement("text", { x: "584", y: "178", fill: ink }, r.boOp)), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "bo" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "bo", x: "24", y: "263", fontWeight: "600", fill: ink }, "Bo's copy"), letters(CAT, 112, 241, false), letters(r.bo, 262, 241, false), r.boEnd ? letters(r.boEnd, 584, 241, true) : /* @__PURE__ */ bookElement("g", null, letters(r.bo, 584, 241, false), slot(584, 241, 2, false), slot(584, 241, 3, true)), /* @__PURE__ */ bookElement("text", { x: "262", y: "318", fill: ink }, r.boOp), /* @__PURE__ */ bookElement("text", { x: "584", y: "318", fontWeight: "600", fill: ink }, r.told), !r.boEnd && /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "past-end", x: "584", y: "336", fill: ink }, "past the end of the text")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "edits-travel" }, go("M226 118H256"), go("M226 258H256"), way === "moved" ? /* @__PURE__ */ bookElement("g", null, go("M416 118L469 163M525 213L576 256"), go("M342 258L439 201M501 163L576 119")) : /* @__PURE__ */ bookElement("g", null, go("M416 118L576 256"), go(`M${266 + r.bo.length * 38} 258L576 120`))), way === "moved" && /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "server" }, /* @__PURE__ */ bookElement("rect", { x: "440", y: "164", width: "112", height: "48", rx: "8", fill: page, stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "server", x: "496", y: "184", textAnchor: "middle", fontWeight: "600", fill: ink }, "a server"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "server-2", x: "496", y: "202", textAnchor: "middle", fontSize: "12", fill: ink }, "turns 3 into 2"))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, r.boEnd ? read(r.annEnd) === read(r.boEnd) ? `Both copies say ${read(r.boEnd)}` : "The copies differ" : `Ann's copy says ${read(r.annEnd)}. Bo's has no position 3 to put the s in`), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": way === "sent", style: btn(way === "sent"), onClick: () => setWay("sent") }, "As sent"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": way === "moved", style: btn(way === "moved"), onClick: () => setWay("moved") }, "Transformed"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": way === "id", style: btn(way === "id"), onClick: () => setWay("id") }, "By id")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, way === "sent" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-sent" }, `Position 3 was the end of "cat", the text Ann saw. By the time her edit arrives, Bo's copy says "at", which ends at position 2.`), way === "moved" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-moved" }, "Bo's delete took a letter out before position 3, so the server passes Ann's insert on as position 2. That is operational transformation."), way === "id" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-id" }, 'Bo typed "cat", so its letters are (bo, 1) to (bo, 3), and they stay that way. The deleted c is kept, hidden: a tombstone. That is a CRDT.'))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,51 @@
+const STEPS = [26, 27, 28, 32, 35, 36, 38];
+export default () => {
+const [ch, setCh] = useState(38);
+const ink = 'var(--cds-text-primary)', quiet = 'var(--cds-text-secondary)', edge = 'var(--cds-chart-axis)', accent = 'var(--cds-chart-categorical-1)', tint = 'var(--cds-chart-reference-tint)', page = 'var(--cds-surface-1)';
+const see = n => ({ opacity: ch >= n ? 1 : 0.12, transition: 'opacity 0.3s ease' });
+const badge = (x, y, n) => <g><circle cx={x} cy={y} r='11' fill={n === ch ? accent : page} stroke={n === ch ? accent : edge} strokeWidth='1.25'/><text x={x} y={y + 4} textAnchor='middle' fontSize='12' fontWeight='600' fill={n === ch ? page : ink}>{n}</text></g>;
+const box = (x, y, w, h, n) => <g><rect x={x} y={y} width={w} height={h} rx='8' fill={page} stroke={edge} strokeWidth='1.25'/>{n === ch && <rect x={x} y={y} width={w} height={h} rx='8' fill={accent} fillOpacity='0.12' stroke={accent} strokeWidth='2'/>}</g>;
+const go = (d, n) => <path d={d} fill='none' stroke={quiet} strokeWidth='1.5' markerEnd='url(#p4-arrow)' style={see(n)}/>;
+const at = STEPS.indexOf(ch), end = ch >= 35 ? 736 : ch >= 32 ? 614 : 492, btn = off => ({ font: 'inherit', fontSize: 13, padding: '6px 12px', borderRadius: 8, border: '1px solid var(--cds-chart-axis)', background: 'transparent', color: ink, cursor: 'pointer', opacity: off ? 0.45 : 1 });
+return <div>
+<svg viewBox='0 0 760 536' role='img' aria-label='One stream of events, and the services that read it' fontSize='13'>
+<defs><marker id='p4-arrow' viewBox='0 0 10 10' refX='9' refY='5' markerWidth='6' markerHeight='6' orient='auto-start-reverse'><path d='M0 0L10 5L0 10z' fill={quiet}/></marker></defs>
+<text data-claude-text-id='title' x='24' y='30' fontSize='15' fontWeight='600' fill={ink}>One stream of events, and the services that read it</text>
+<text data-claude-text-id='subtitle' x='24' y='50' fill={quiet}>A part with no number comes from Part I or II. Blue is new in the chapter picked below.</text>
+<g data-claude-anchor='connections'>{go('M116 148H142', 26)}{go('M228 148H254', 26)}{go('M472 130H498', 26)}{go('M648 190V212', 26)}{go('M648 250V272', 26)}{go('M232 218H254', 28)}{go('M313 316V340', 36)}{go('M435 316V340', 26)}{go('M557 316V340', 32)}{go('M679 316V340', 35)}{go('M44 172V340', 36)}{go('M96 172V300H186V340', 36)}{go('M116 381H138', 36)}{go('M256 381H234', 36)}</g>
+<g data-claude-anchor='browser'>{box(24, 124, 92, 48, 0)}<text data-claude-text-id='browser' x='70' y='153' textAnchor='middle' fontWeight='600' fill={ink}>Browser</text></g>
+<g data-claude-anchor='nginx'>{box(144, 124, 84, 48, 0)}<text data-claude-text-id='nginx' x='186' y='153' textAnchor='middle' fontWeight='600' fill={ink}>nginx</text></g>
+<g data-claude-anchor='scaler' style={see(28)}>{box(140, 204, 92, 40, 28)}{badge(160, 224, 28)}<text data-claude-text-id='scaler' x='178' y='228' fontWeight='600' fill={ink}>Scaler</text></g>
+<g data-claude-anchor='app'>{box(256, 72, 216, 152, 0)}<text data-claude-text-id='app' x='272' y='96' fontWeight='600' fill={ink}>The notes app</text>
+<g style={see(27)}>{badge(283, 120, 27)}<text data-claude-text-id='limits' x='304' y='124' fill={ink}>rate limits</text></g><g style={see(28)}>{badge(283, 147, 28)}<text data-claude-text-id='sheds' x='304' y='151' fill={ink}>sheds load when full</text></g><g style={see(36)}>{badge(283, 174, 36)}<text data-claude-text-id='signs' x='304' y='178' fill={ink}>signs uploads and links</text></g><g style={see(38)}>{badge(283, 201, 38)}<text data-claude-text-id='breaker' x='304' y='205' fill={ink}>a breaker, and deadlines</text></g></g>
+<g data-claude-anchor='postgres'>{box(500, 72, 236, 118, 0)}<text data-claude-text-id='postgres' x='516' y='96' fontWeight='600' fill={ink}>Postgres</text><text data-claude-text-id='pg-notes' x='516' y='119' fill={ink}>notes, users, sessions</text>{badge(527, 142, 26)}<text data-claude-text-id='outbox' x='548' y='146' fill={ink}>the outbox</text><g style={see(36)}>{badge(527, 169, 36)}<text data-claude-text-id='attachments' x='548' y='173' fill={ink}>attachments</text></g></g>
+<g data-claude-anchor='relay'>{box(560, 214, 176, 36, 26)}{badge(582, 232, 26)}<text data-claude-text-id='relay' x='603' y='236' fontWeight='600' fill={ink}>The relay</text></g>
+<g data-claude-anchor='stream'>{box(256, 274, 480, 42, 26)}{badge(278, 295, 26)}<text data-claude-text-id='stream' x='299' y='299' fontWeight='600' fill={ink}>The stream of events</text><text data-claude-text-id='stream-on' x='722' y='299' textAnchor='end' fill={quiet}>on Redis, or on Kafka</text></g>
+<g data-claude-anchor='thumbnails' style={see(36)}>{box(256, 342, 114, 78, 36)}{badge(276, 361, 36)}<text data-claude-text-id='thumbnails' x='267' y='391' fontWeight='600' fill={ink}>Thumbnails</text><text data-claude-text-id='thumbnails-2' x='267' y='409' fontSize='12' fill={ink}>for each image</text></g>
+<g data-claude-anchor='history'>{box(378, 342, 114, 78, 26)}{badge(398, 361, 26)}<text data-claude-text-id='history' x='389' y='391' fontWeight='600' fill={ink}>History</text><text data-claude-text-id='history-2' x='389' y='409' fontSize='12' fill={ink}>every version</text></g>
+<g data-claude-anchor='notifications' style={see(32)}>{box(500, 342, 114, 78, 32)}{badge(520, 361, 32)}<text data-claude-text-id='notifications' x='511' y='391' fontWeight='600' fill={ink}>Notifications</text><text data-claude-text-id='notifications-2' x='511' y='409' fontSize='12' fill={ink}>to tag watchers</text></g>
+<g data-claude-anchor='search' style={see(35)}>{box(622, 342, 114, 78, 35)}{badge(642, 361, 35)}<text data-claude-text-id='search' x='633' y='391' fontWeight='600' fill={ink}>Search</text><text data-claude-text-id='search-2' x='633' y='409' fontSize='12' fill={ink}>ranked results</text></g>
+<g data-claude-anchor='own-data'><path d={`M378 426v6H${end}v-6`} fill='none' stroke={quiet} strokeWidth='1.25'/>{ch < 32 && <text data-claude-text-id='own-data-one' x='435' y='448' textAnchor='middle' fontSize='12' fill={quiet}>with a database of its own</text>}{ch >= 32 && <text data-claude-text-id='own-data' x={(378 + end) / 2} y='448' textAnchor='middle' fontSize='12' fill={quiet}>each with a database of its own</text>}</g>
+<g data-claude-anchor='edge' style={see(36)}>{box(24, 342, 92, 78, 36)}{badge(44, 361, 36)}<text data-claude-text-id='edge' x='35' y='391' fontWeight='600' fill={ink}>Edge</text><text data-claude-text-id='edge-2' x='35' y='409' fontSize='12' fill={ink}>cached files</text><text data-claude-text-id='views' x='50' y='256' fontSize='12' fill={ink}>views</text></g>
+<g data-claude-anchor='store' style={see(36)}>{box(140, 342, 92, 78, 36)}{badge(160, 361, 36)}<text data-claude-text-id='store' x='151' y='391' fontWeight='600' fill={ink}>File store</text><text data-claude-text-id='store-2' x='151' y='409' fontSize='12' fill={ink}>the bytes</text><text data-claude-text-id='uploads' x='141' y='293' textAnchor='middle' fontSize='12' fill={ink}>uploads</text></g>
+<g data-claude-anchor='on-their-own'><rect x='24' y='462' width='712' height='58' rx='8' fill={tint}/><text data-claude-text-id='alone' x='40' y='486' fontWeight='600' fill={ink}>Labs that stand alone</text><text data-claude-text-id='alone-1' x='196' y='486' fill={ink}>25 estimates · 29 IDs · 30 a feed · 31 a chat · 33 bookings · 34 a ledger</text><text data-claude-text-id='alone-2' x='196' y='507' fill={ink}>35 a search engine (its first week) · 37 batch and streams · 39 design docs</text></g>
+</svg>
+<div style={{ padding: '4px 21px 8px', color: ink, fontSize: 14, lineHeight: 1.45 }}>
+<div aria-live='polite' style={{ fontSize: 15, fontWeight: 600, marginBottom: 12 }}>
+{ch === 26 && <span data-claude-text-id='is-26'>26. Every change to a note goes out as an event, and history listens</span>}{ch === 27 && <span data-claude-text-id='is-27'>27. Each client gets a limit, whichever copy of the app it reaches</span>}{ch === 28 && <span data-claude-text-id='is-28'>28. When it's full, the app turns away its least urgent work</span>}{ch === 32 && <span data-claude-text-id='is-32'>32. Notifications read the same stream</span>}{ch === 35 && <span data-claude-text-id='is-35'>35. Search reads it too, and keeps an index of its own</span>}{ch === 36 && <span data-claude-text-id='is-36'>36. Files go straight to a store, and never through the app</span>}{ch === 38 && <span data-claude-text-id='is-38'>38. No request waits long for a slow Redis or Postgres</span>}</div>
+<div style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13 }}>
+<button type='button' style={btn(at === 0)} disabled={at === 0} onClick={() => setCh(n => STEPS.at(Math.max(0, STEPS.indexOf(n) - 1)))}>Back</button>
+<button type='button' style={btn(at === STEPS.length - 1)} disabled={at === STEPS.length - 1} onClick={() => setCh(n => STEPS.at(Math.min(STEPS.length - 1, STEPS.indexOf(n) + 1)))}>Next</button>
+</div>
+<div aria-live='polite' style={{ minHeight: 42, marginTop: 12 }}>
+{ch === 26 && <span data-claude-text-id='say-26'>The app writes each event into an outbox, a table in its own database, in the note's own transaction. A relay publishes it, and a new service keeps the history.</span>}
+{ch === 27 && <span data-claude-text-id='say-27'>The counts live in Redis, so every copy of the app checks the same ones.</span>}
+{ch === 28 && <span data-claude-text-id='say-28'>The scaler decides how many copies to run. A schedule starts them before the crowd comes, and a rising load can add more once it's here.</span>}
+{ch === 32 && <span data-claude-text-id='say-32'>The app didn't change for it. A user who watches a tag gets an email, an SMS or a push when one of their notes with that tag changes.</span>}
+{ch === 35 && <span data-claude-text-id='say-35'>That is the second week's lab. The service can build a new index beside the old one, then swap them without a moment of downtime.</span>}
+{ch === 36 && <span data-claude-text-id='say-36'>The app signs each upload and each link. A worker hears of the upload on the stream, checks the image and makes its thumbnails.</span>}
+{ch === 38 && <span data-claude-text-id='say-38'>A circuit breaker skips the cache while its Redis keeps failing, and a query that takes too long fails at a deadline. You also write the app's SLO, its target for how often it works.</span>}
+</div>
+</div>
+</div>;
+};

@@ -1,0 +1,93 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A takeover that forgets the old token leaves a seat nobody can buy · Chapter 33</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const story = (takeover) => {
+  const rows = [];
+  let tokens = 2, held = null;
+  const put = (time, what, more) => rows.push({ time, what, more, tokens, held, taken: held ? 1 : 0, stuck: tokens === 0 });
+  put("Start", "The sale opens", "two seats, a token for each");
+  tokens -= 1;
+  held = { who: "Ada", say: "Ada, to 10:10" };
+  put("10:00", "Ada takes a token, holds 17", "for ten minutes");
+  held = { who: "Ada", say: "Ada, run out" };
+  put("10:10", "Ada's hold runs out", "no sweep has come yet");
+  tokens -= 1;
+  if (takeover) held = { who: "Bob", say: "Bob, to 10:20" };
+  else tokens += 1;
+  put("10:10", "Bob takes a token, asks for 17", takeover ? "and it's his, for ten minutes" : "refused, so his token goes back");
+  if (takeover) put("10:11", "The sweep finds no ended hold", "so it gives no token back");
+  else {
+    held = null;
+    tokens += 1;
+    put("10:11", "The sweep frees 17", "and gives Ada's token back");
+  }
+  return rows;
+};
+const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+const result = (r) => `${count(r.tokens, "token", "tokens")} left + ${count(r.taken, "seat", "seats")} taken = ${r.tokens + r.taken}${r.tokens + r.taken < 2 ? ": a token is lost" : ""}`;
+const BookWidget = () => {
+  const [over, setOver] = useState(true);
+  const [step, setStep] = useState(4);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", bad = "var(--cds-chart-status-critical)", tint = "var(--cds-chart-reference-tint)";
+  const rows = story(over), y0 = 98, rh = 50;
+  const tile = (x, y, say, kind) => /* @__PURE__ */ bookElement("g", null, /* @__PURE__ */ bookElement("rect", { x, y, width: "122", height: "38", rx: "8", fill: kind === "bad" ? bad : kind === "held" ? tint : "none", fillOpacity: kind === "bad" ? 0.12 : 1, stroke: kind === "bad" ? bad : edge, strokeWidth: kind === "bad" ? 2 : 1.25 }), /* @__PURE__ */ bookElement("text", { x: x + 61, y: y + 24, textAnchor: "middle", fontWeight: kind === "bad" ? 600 : 400, fill: ink }, say));
+  const coin = (x, y, on) => /* @__PURE__ */ bookElement("circle", { cx: x, cy: y, r: "9", fill: on ? accent : "none", fillOpacity: "0.16", stroke: on ? accent : edge, strokeWidth: on ? 2 : 1.25, strokeDasharray: on ? "none" : "3 3" });
+  const btn = (o) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: o ? "2px solid var(--cds-chart-categorical-1)" : "1px solid var(--cds-chart-axis)", background: o ? "color-mix(in srgb, var(--cds-chart-categorical-1) 12%, transparent)" : "transparent", color: ink, cursor: "pointer" });
+  const pick = (o) => {
+    setOver(o);
+    setStep(4);
+  };
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 366", role: "img", "aria-label": "A takeover that forgets the old token leaves a seat nobody can buy", fontSize: "13" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "A takeover that forgets the old token leaves a seat nobody can buy"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "Two seats, so two tokens. Tokens left plus seats taken should always make two."), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "h17", x: "378", y: "86", textAnchor: "middle", fontWeight: "600", fill: ink }, "Seat 17"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "h18", x: "508", y: "86", textAnchor: "middle", fontWeight: "600", fill: ink }, "Seat 18"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "htokens", x: "616", y: "86", textAnchor: "middle", fontWeight: "600", fill: ink }, "Tokens left"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "hsum", x: "736", y: "86", textAnchor: "end", fontWeight: "600", fill: ink }, "+ taken"), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "steps" }, rows.map((r, i) => {
+    const y = y0 + i * rh, sum = r.tokens + r.taken;
+    return /* @__PURE__ */ bookElement("g", { key: i, opacity: step >= i ? 1 : 0.25 }, /* @__PURE__ */ bookElement("text", { x: "24", y: y + 16, fontWeight: "600", fill: ink }, r.time), /* @__PURE__ */ bookElement("text", { x: "76", y: y + 16, fill: ink }, r.what), /* @__PURE__ */ bookElement("text", { x: "76", y: y + 33, fontSize: "12", fill: quiet }, r.more), tile(317, y, r.held ? r.held.say : "free", r.held ? "held" : ""), tile(447, y, r.stuck ? "free, no token" : "free", r.stuck ? "bad" : ""), coin(604, y + 19, r.tokens > 0), coin(628, y + 19, r.tokens > 1), /* @__PURE__ */ bookElement("text", { x: "736", y: y + 24, textAnchor: "end", fontWeight: "600", fill: sum < 2 ? bad : ink }, `${r.tokens} + ${r.taken} = ${sum}`));
+  }))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, result(rows.at(step))), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": !over, style: btn(!over), onClick: () => pick(false) }, "Only the sweep ends a hold"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": over, style: btn(over), onClick: () => pick(true) }, "A buyer may take it over")), /* @__PURE__ */ bookElement("div", { style: { display: "flex", gap: 8, marginTop: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", style: { ...btn(false), opacity: step === 0 ? 0.45 : 1 }, disabled: step === 0, onClick: () => setStep((n) => Math.max(0, n - 1)) }, "Back"), /* @__PURE__ */ bookElement("button", { type: "button", style: { ...btn(false), opacity: step === 4 ? 0.45 : 1 }, disabled: step === 4, onClick: () => setStep((n) => Math.min(4, n + 1)) }, "Next")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, step === 0 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-0" }, "A buyer needs a token to reach Postgres, so two tokens let two buyers hold or buy a seat."), step === 1 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-1" }, "Ada's token is out while the seat is hers. One token is left for seat 18."), step === 2 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-2" }, "Ada can't confirm any more. But the seat still says held, and her token is still out."), step === 3 && !over && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-3s" }, "A seat whose hold has run out isn't free until the sweep. Bob got in, but the seat he asked for is taken, so his token goes back."), step === 3 && over && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-3t" }, "Bob used a token of his own, and Ada's never came back. The takeover should have returned it here."), step === 4 && !over && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-4s" }, "Every unpaid hold ends in the sweep, so the sweep can give its token back. The price: seat 17 stood empty for a minute."), step === 4 && over && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-4t" }, `The sweep gives a token back for each ended hold it finds. Bob's hold replaced Ada's, so it finds none. Seat 18 is free, but the gate tells every buyer "sold out".`))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

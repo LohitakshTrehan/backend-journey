@@ -1,0 +1,72 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The browser remembers one id; the store remembers the parts · Chapter 36</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const HAS = [[], [], [1], [1], [1, 2, 3], [1, 2, 3]];
+const holds = (step) => {
+  const has = HAS.at(step);
+  return step === 5 || step === 0 ? "one object, 11 MiB" : has.length === 0 ? "no parts yet" : has.length === 1 ? "part 1 of 3" : "parts 1, 2 and 3 of 3";
+};
+const BookWidget = () => {
+  const [step, setStep] = useState(0);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", line = "var(--cds-text-secondary)", accent = "var(--cds-chart-categorical-1)", bad = "var(--cds-chart-status-critical)", tint = "var(--cds-chart-reference-tint)";
+  const B = 176, A = 402, S = 612, now = step === 0 ? 3 : step;
+  const band = (n, y, h) => now === n && /* @__PURE__ */ bookElement("rect", { x: "24", y, width: "712", height: h, rx: "8", fill: accent, fillOpacity: "0.12", stroke: accent, strokeWidth: "2" });
+  const dim = (n) => step === 0 || n <= step ? 1 : 0.25;
+  const ask = (x1, x2, y, both) => /* @__PURE__ */ bookElement("path", { d: `M${x1} ${y}H${x2}`, fill: "none", stroke: line, strokeWidth: "1.5", markerEnd: "url(#resume-arrow)", markerStart: both ? "url(#resume-arrow)" : void 0 });
+  const bytes = (x2, y) => /* @__PURE__ */ bookElement("path", { d: `M${B} ${y}H${x2}`, fill: "none", stroke: line, strokeWidth: "6" });
+  const tip = (y) => /* @__PURE__ */ bookElement("path", { d: `M${S - 16} ${y - 9}L${S - 2} ${y}L${S - 16} ${y + 9}z`, fill: line });
+  const app = (y, h) => /* @__PURE__ */ bookElement("rect", { x: A - 6, y, width: "12", height: h, rx: "3", fill: tint, stroke: edge, strokeWidth: "1.25" });
+  const slots = (y, has) => [1, 2, 3].map((n) => /* @__PURE__ */ bookElement("g", { key: n }, /* @__PURE__ */ bookElement("rect", { x: 600 + n * 30, y, width: "26", height: "24", rx: "5", fill: has.includes(n) ? tint : "none", stroke: edge, strokeWidth: "1.25", strokeDasharray: has.includes(n) ? "none" : "3 3" }), has.includes(n) && /* @__PURE__ */ bookElement("text", { x: 613 + n * 30, y: y + 17, textAnchor: "middle", fontWeight: "600", fill: ink }, n)));
+  const head = (x, w) => /* @__PURE__ */ bookElement("rect", { x: x - w / 2, y: "64", width: w, height: "28", rx: "8", fill: "none", stroke: edge, strokeWidth: "1.25" });
+  const btn = (off) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: "1px solid var(--cds-chart-axis)", background: "transparent", color: ink, cursor: "pointer", opacity: off ? 0.45 : 1 });
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 494", role: "img", "aria-label": "The browser remembers one id; the store remembers the parts", fontSize: "13" }, /* @__PURE__ */ bookElement("defs", null, /* @__PURE__ */ bookElement("marker", { id: "resume-arrow", viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "6", markerHeight: "6", orient: "auto-start-reverse" }, /* @__PURE__ */ bookElement("path", { d: "M0 0L10 5L0 10z", fill: line }))), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "The browser remembers one id; the store remembers the parts"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "An 11 MiB file in parts of 5, 5 and 1 MiB. Time runs down, and thick arrows carry the file's bytes."), band(1, 102, 82), band(2, 190, 66), band(3, 262, 82), band(4, 350, 40), band(5, 396, 82), /* @__PURE__ */ bookElement("path", { d: `M${B} 92V478M${S} 92V478`, fill: "none", stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "parties" }, head(B, 88), head(A, 96), head(S, 104), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "browser", x: B, y: "83", textAnchor: "middle", fontWeight: "600", fill: ink }, "Browser"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "app", x: A, y: "83", textAnchor: "middle", fontWeight: "600", fill: ink }, "Notes app"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "store", x: S, y: "83", textAnchor: "middle", fontWeight: "600", fill: ink }, "Object store")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "start", opacity: dim(1) }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "one", x: "36", y: "126", fontWeight: "600", fill: ink }, "1. Start"), app(110, 66), ask(B, A - 8, 128), ask(A + 8, S - 2, 148, true), ask(A - 6, B + 2, 172), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "start-ask", x: "289", y: "122", textAnchor: "middle", fill: ink }, "file name, type, size"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "start-store", x: "507", y: "142", textAnchor: "middle", fill: ink }, "start an upload"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "start-answer", x: "289", y: "166", textAnchor: "middle", fill: ink }, "an id, and 3 signed URLs")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "cut-off", opacity: dim(2) }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "two", x: "36", y: "216", fontWeight: "600", fill: ink }, "2. Send"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "two-note", x: "36", y: "234", fontSize: "12", fill: quiet }, "the network drops"), bytes(S - 14, 218), tip(218), bytes(300, 242), /* @__PURE__ */ bookElement("path", { d: "M302 235l14 14M316 235l-14 14", fill: "none", stroke: bad, strokeWidth: "2.5" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "part-one", x: "394", y: "209", textAnchor: "middle", fill: ink }, "part 1 arrives"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "cut", x: "326", y: "247", fill: ink }, "parts 2 and 3 are cut off"), slots(206, HAS.at(2))), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "resume", opacity: dim(3) }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "three", x: "36", y: "286", fontWeight: "600", fill: ink }, "3. Ask"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "three-note", x: "36", y: "304", fontSize: "12", fill: quiet }, "hours later, perhaps"), app(270, 66), ask(B, A - 8, 288), ask(A + 8, S - 2, 308, true), ask(A - 6, B + 2, 332), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "resume-ask", x: "289", y: "282", textAnchor: "middle", fill: ink }, "the id: what's missing?"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "resume-store", x: "507", y: "302", textAnchor: "middle", fill: ink }, "which parts? part 1"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "resume-answer", x: "289", y: "326", textAnchor: "middle", fill: ink }, "fresh URLs for 2 and 3")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "rest", opacity: dim(4) }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "four", x: "36", y: "375", fontWeight: "600", fill: ink }, "4. Send the rest"), bytes(S - 14, 378), tip(378), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "parts-rest", x: "394", y: "369", textAnchor: "middle", fill: ink }, "parts 2 and 3"), slots(358, HAS.at(4))), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "finish", opacity: dim(5) }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "five", x: "36", y: "420", fontWeight: "600", fill: ink }, "5. Finish"), app(404, 66), ask(B, A - 8, 422), ask(A + 8, S - 2, 442, true), ask(A - 6, B + 2, 466), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "finish-ask", x: "289", y: "416", textAnchor: "middle", fill: ink }, "the id: finish it"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "finish-store", x: "507", y: "436", textAnchor: "middle", fill: ink }, "all 3 there? join them"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "finish-answer", x: "289", y: "460", textAnchor: "middle", fill: ink }, "uploaded"), /* @__PURE__ */ bookElement("rect", { x: "630", y: "430", width: "86", height: "24", rx: "5", fill: tint, stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "whole", x: "673", y: "447", textAnchor: "middle", fontWeight: "600", fill: ink }, "11 MiB"))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, `${step === 0 ? "At the end" : `After step ${step}`}, the store holds ${holds(step)}`), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", disabled: step === 0, style: btn(step === 0), onClick: () => setStep((n) => Math.max(0, n - 1)) }, "Back"), /* @__PURE__ */ bookElement("button", { type: "button", disabled: step === 5, style: btn(step === 5), onClick: () => setStep((n) => Math.min(5, n + 1)) }, "Next")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, step === 0 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-0" }, "In blue: the question that makes resuming work. Press Next to follow the upload from the start."), step === 1 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-1" }, "The app checks what the browser says about the file, and signs one URL for each part. Each works for an hour."), step === 2 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-2" }, "The parts go straight to the store. Say only part 1 gets there whole: the store keeps it, and nothing of the two that are cut off."), step === 3 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-3" }, "The browser sends only the id. The app asks the store what it has, and signs new URLs for the rest, because the first ones may have expired."), step === 4 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-4" }, "Only the missing parts go up. Part 1 isn't sent again."), step === 5 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-5" }, "The store joins the parts into one object. Then the attachment's row becomes uploaded, and its event goes into the outbox, in one commit."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

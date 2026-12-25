@@ -1,0 +1,71 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nothing refills the bucket: the next request works out what it gained · Chapter 27</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const HOLDS = 20, REFILL = 10;
+const full = (s) => Math.min(HOLDS, s.tokens + (s.now - s.ts) * REFILL / 1e3);
+const take = (s) => {
+  const tokens = full(s);
+  return tokens >= 1 ? { ...s, tokens: tokens - 1, ts: s.now, passed: s.passed + 1 } : { ...s, tokens, ts: s.now };
+};
+const send = (s, n) => Array.from({ length: n }).reduce(take, { ...s, sent: n, sentAt: s.now, passed: 0, did: "send" });
+const pause = (s, ms) => ({ ...s, now: s.now + ms, did: "wait" });
+const first = () => pause(send({ tokens: HOLDS, ts: 0, now: 0 }, 15), 1e3);
+const secs = (ms) => `${(ms / 1e3).toFixed(1)} s`;
+const count = (n) => n === 1 ? "1 token" : `${n} tokens`;
+const BookWidget = () => {
+  const [s, setS] = useState(first);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", line = "var(--cds-text-secondary)", accent = "var(--cds-chart-categorical-1)", bad = "var(--cds-chart-status-critical)";
+  const now = full(s), gained = now - s.tokens, idle = s.now - s.ts, over = s.tokens + idle * REFILL / 1e3 > HOLDS, refused = s.sent - s.passed;
+  const X = (i) => 24 + i * 35.8;
+  const btn = (off) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: "1px solid var(--cds-chart-axis)", background: "transparent", color: ink, cursor: "pointer", opacity: off ? 0.45 : 1 });
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 306", role: "img", "aria-label": "Nothing refills the bucket: the next request works out what it gained", fontSize: "13" }, /* @__PURE__ */ bookElement("defs", null, /* @__PURE__ */ bookElement("marker", { id: "bucket-arrow", viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "6", markerHeight: "6", orient: "auto-start-reverse" }, /* @__PURE__ */ bookElement("path", { d: "M0 0L10 5L0 10z", fill: line }))), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "Nothing refills the bucket: the next request works out what it gained"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "Holds 20 tokens, gains 10 a second. Redis stores two numbers, and only a request changes them."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "last-sent" }, /* @__PURE__ */ bookElement("text", { x: "24", y: "88", fontWeight: "600", fill: ink }, `${s.sent > 1 ? "Page load" : "One request"}, at ${secs(s.sentAt)}`), Array.from({ length: s.sent }, (_, i) => i < s.passed ? /* @__PURE__ */ bookElement("circle", { key: i, cx: 196 + i * 17, cy: "84", r: "6", fill: accent }) : /* @__PURE__ */ bookElement("circle", { key: i, cx: 196 + i * 17, cy: "84", r: "5.2", fill: "none", stroke: bad, strokeWidth: "1.6" })), /* @__PURE__ */ bookElement("text", { x: 196 + s.sent * 17 + 2, y: "88", fill: ink }, refused === 0 ? `${s.passed} passed` : s.passed === 0 ? `${refused} refused` : `${s.passed} passed, ${refused} refused`)), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "stored" }, /* @__PURE__ */ bookElement("rect", { x: "24", y: "110", width: "246", height: "88", rx: "8", fill: idle === 0 ? accent : "none", fillOpacity: "0.12", stroke: idle === 0 ? accent : edge, strokeWidth: idle === 0 ? 2 : 1.25 }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "in-redis", x: "40", y: "132", fontWeight: "600", fill: ink }, "Stored in Redis"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "tokens", x: "40", y: "156", fill: quiet }, "tokens"), /* @__PURE__ */ bookElement("text", { x: "150", y: "156", fontWeight: "600", fill: ink }, s.tokens), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "counted", x: "40", y: "180", fill: quiet }, "last counted at"), /* @__PURE__ */ bookElement("text", { x: "150", y: "180", fontWeight: "600", fill: ink }, secs(s.ts))), /* @__PURE__ */ bookElement("path", { d: "M270 154H328", fill: "none", stroke: line, strokeWidth: "1.5", markerEnd: "url(#bucket-arrow)" }), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "worked-out" }, /* @__PURE__ */ bookElement("rect", { x: "330", y: "110", width: "406", height: "88", rx: "8", fill: "none", stroke: edge, strokeWidth: "1.25", strokeDasharray: "5 4" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "next-request", x: "346", y: "132", fontWeight: "600", fill: ink }, "What a request would work out now"), /* @__PURE__ */ bookElement("text", { x: "346", y: "156", fill: quiet }, `the time is ${secs(s.now)}, so ${secs(idle)} has passed`), /* @__PURE__ */ bookElement("text", { x: "346", y: "180", fill: ink }, `${s.tokens} + ${secs(idle)} × 10 = ${s.tokens + idle * REFILL / 1e3}${over ? `, but it holds ${HOLDS}` : ""}`)), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "cells" }, Array.from({ length: HOLDS }, (_, i) => /* @__PURE__ */ bookElement("rect", { key: i, x: X(i), y: "224", width: "31", height: "36", rx: "6", fill: i < s.tokens ? accent : "none", fillOpacity: "0.16", stroke: i < now ? accent : edge, strokeWidth: i < now ? 2 : 1.25, strokeDasharray: i < now && i >= s.tokens ? "4 3" : "none" })), /* @__PURE__ */ bookElement("text", { x: "24", y: "282", fontSize: "12", fill: quiet }, gained > 0 ? `Solid: ${count(s.tokens)} stored. Dashed: ${count(gained)} gained since, and written nowhere yet.` : `Solid: ${count(s.tokens)} stored.`))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, gained > 0 ? `Redis says ${count(s.tokens)}. A request now would find ${now}` : `Redis says ${count(s.tokens)}, and a request now would find the same`), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", style: btn(false), onClick: () => setS((p) => send(p, 15)) }, "Page load: 15 at once"), /* @__PURE__ */ bookElement("button", { type: "button", style: btn(false), onClick: () => setS((p) => send(p, 1)) }, "One request"), /* @__PURE__ */ bookElement("button", { type: "button", disabled: now === HOLDS, style: btn(now === HOLDS), onClick: () => setS((p) => pause(p, 100)) }, "Wait 100 ms"), /* @__PURE__ */ bookElement("button", { type: "button", disabled: now === HOLDS, style: btn(now === HOLDS), onClick: () => setS((p) => pause(p, 1e3)) }, "Wait 1 s"), /* @__PURE__ */ bookElement("button", { type: "button", style: btn(false), onClick: () => setS(first()) }, "Start again")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, s.did === "wait" && now < HOLDS && /* @__PURE__ */ bookElement("span", null, `Waiting changed nothing in Redis. The next request adds the dashed ${gained === 1 ? "token" : "tokens"} itself, before it takes one.`), s.did === "wait" && now === HOLDS && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-full" }, "The bucket is full, so waiting longer adds nothing. Redis still holds the old numbers."), s.did === "send" && refused === 0 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-passed" }, "A request adds what the bucket has gained since the stored time, takes a token, and writes both numbers back."), s.did === "send" && refused > 0 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-refused" }, "A request that finds less than one token is refused. It still writes both numbers back."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

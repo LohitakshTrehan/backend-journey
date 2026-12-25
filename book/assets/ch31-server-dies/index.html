@@ -1,0 +1,99 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wherever server A dies, Bo sees the message once · Chapter 31</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const run = (dies) => {
+  const list = [], table = [];
+  let has = 42, sent = 0, published = 0, shown = 0;
+  const attempt = (server, stop) => {
+    sent += 1;
+    list.push({ kind: "send", again: sent > 1 });
+    if (stop === "before") return;
+    const found = table.includes("k7");
+    if (!found) table.push("k7");
+    list.push({ kind: "store", found });
+    if (stop === "stored") return;
+    const next = has === 42;
+    if (next) {
+      has = 43;
+      shown += 1;
+    }
+    published += 1;
+    list.push({ kind: "publish", next });
+    if (stop === "published") return;
+    list.push({ kind: "ack" });
+  };
+  attempt("A", dies);
+  list.push({ kind: "die" });
+  attempt("B", "never");
+  return { list, sent, stored: table.length, published, shown };
+};
+const place = (list) => {
+  let y = 138;
+  return list.map((e) => {
+    const at = y;
+    y += e.kind === "die" ? 66 : 34;
+    return { ...e, y: at };
+  });
+};
+const times = (n) => n === 1 ? "once" : "twice";
+const BookWidget = () => {
+  const [dies, setDies] = useState("stored");
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", bad = "var(--cds-chart-status-critical)", tint = "var(--cds-chart-reference-tint)", page = "var(--cds-surface-1)";
+  const r = run(dies), rows = place(r.list), death = rows.find((e) => e.kind === "die").y, acked = rows.find((e) => e.kind === "ack").y;
+  const ANN = 112, SRV = 330, PG = 524, BO = 676, END = 424;
+  const line = (x, a, b) => /* @__PURE__ */ bookElement("path", { d: `M${x} ${a}V${b}`, stroke: edge, strokeWidth: "1.25" });
+  const go = (d) => /* @__PURE__ */ bookElement("path", { d, fill: "none", stroke: quiet, strokeWidth: "1.5", markerEnd: "url(#dies-arrow)" });
+  const head = (x, y) => /* @__PURE__ */ bookElement("rect", { x: x - 55, y, width: "110", height: "28", rx: "8", fill: page, stroke: edge, strokeWidth: "1.25" });
+  const say = (words, x, y, hot, wide) => /* @__PURE__ */ bookElement("g", null, hot && /* @__PURE__ */ bookElement("rect", { x: x - wide / 2, y: y - 22, width: wide, height: "20", rx: "6", fill: accent, fillOpacity: "0.14", stroke: accent, strokeWidth: "1.5" }), /* @__PURE__ */ bookElement("text", { x, y: y - 8, textAnchor: "middle", fontSize: "12", fontWeight: hot ? 600 : 400, fill: ink }, words));
+  const btn = (on) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: on ? "2px solid var(--cds-chart-categorical-1)" : "1px solid var(--cds-chart-axis)", background: on ? "color-mix(in srgb, var(--cds-chart-categorical-1) 12%, transparent)" : "transparent", color: ink, cursor: "pointer" });
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 444", role: "img", "aria-label": "Wherever server A dies, Bo sees the message once", fontSize: "13" }, /* @__PURE__ */ bookElement("defs", null, /* @__PURE__ */ bookElement("marker", { id: "dies-arrow", viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "6", markerHeight: "6", orient: "auto-start-reverse" }, /* @__PURE__ */ bookElement("path", { d: "M0 0L10 5L0 10z", fill: quiet }))), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "Wherever server A dies, Bo sees the message once"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "Time runs down. k7 is the clientMsgId. Each publish reaches Bo through Redis and his own server."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "lifelines" }, line(ANN, 98, END), line(SRV, 98, death), line(SRV, death + 46, END), line(PG, 98, END), line(BO, 98, END)), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "heads" }, head(ANN, 70), head(SRV, 70), head(PG, 70), head(BO, 70), head(SRV, death + 18), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "ann", x: "112", y: "89", textAnchor: "middle", fontWeight: "600", fill: ink }, "Ann's client"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "server-a", x: "330", y: "89", textAnchor: "middle", fontWeight: "600", fill: ink }, "Server A"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "postgres", x: "524", y: "89", textAnchor: "middle", fontWeight: "600", fill: ink }, "Postgres"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "bo", x: "676", y: "89", textAnchor: "middle", fontWeight: "600", fill: ink }, "Bo's client"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "server-b", x: "330", y: death + 37, textAnchor: "middle", fontWeight: "600", fill: ink }, "Server B")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "kept" }, /* @__PURE__ */ bookElement("rect", { x: ANN - 5, y: "138", width: "10", height: acked - 138, fill: page }), /* @__PURE__ */ bookElement("rect", { x: ANN - 5, y: "138", width: "10", height: acked - 138, rx: "3", fill: dies === "before" ? accent : tint, fillOpacity: dies === "before" ? 0.3 : 1, stroke: dies === "before" ? accent : edge, strokeWidth: dies === "before" ? 2 : 1.25 }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "kept", x: "98", y: (138 + acked) / 2, textAnchor: "end", fontSize: "12", fontWeight: dies === "before" ? 600 : 400, fill: ink }, "kept until"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "kept-2", x: "98", y: (138 + acked) / 2 + 16, textAnchor: "end", fontSize: "12", fontWeight: dies === "before" ? 600 : 400, fill: ink }, "the ack")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "death" }, /* @__PURE__ */ bookElement("path", { d: `M${SRV - 8} ${death - 8}L${SRV + 8} ${death + 8}M${SRV + 8} ${death - 8}L${SRV - 8} ${death + 8}`, stroke: bad, strokeWidth: "2.5", strokeLinecap: "round" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "dies", x: "348", y: death + 5, fontWeight: "600", fill: ink }, "server A dies")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "messages" }, rows.map((e) => /* @__PURE__ */ bookElement("g", { key: e.y }, e.kind === "send" && /* @__PURE__ */ bookElement("g", null, go(`M${ANN + 6} ${e.y}H${SRV - 2}`), say(e.again ? "reconnects, sends k7 again" : "sends it, with the id k7", 221, e.y, false, 0)), e.kind === "store" && /* @__PURE__ */ bookElement("g", null, go(`M${SRV} ${e.y}H${PG - 2}`), say(e.found ? "k7 is already here, as 43" : "stores it, as seq 43", 427, e.y, e.found && dies === "stored", 172)), e.kind === "publish" && /* @__PURE__ */ bookElement("g", null, go(`M${SRV} ${e.y}H${BO - 2}`), say("publishes 43", 427, e.y, false, 0), say(e.next ? "the next seq: shown" : "has 43: drops it", 600, e.y, !e.next, 120)), e.kind === "ack" && /* @__PURE__ */ bookElement("g", null, go(`M${SRV} ${e.y}H${ANN + 7}`), say("acks 43", 221, e.y, false, 0)))))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, `Sent ${times(r.sent)}, stored ${times(r.stored)}, published ${times(r.published)}, shown ${times(r.shown)}`), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "when" }, "Server A dies"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": dies === "before", style: btn(dies === "before"), onClick: () => setDies("before") }, "Before it stores"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": dies === "stored", style: btn(dies === "stored"), onClick: () => setDies("stored") }, "After it stores"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": dies === "published", style: btn(dies === "published"), onClick: () => setDies("published") }, "After it publishes")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, dies === "before" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-before" }, "Only Ann's client still has the message, so the copy it kept is what saves it. Postgres has no k7, so server B stores it."), dies === "stored" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-stored" }, "43 is in Postgres, but nobody has been told. The kept copy comes again, and the stored k7 stops server B from storing it a second time."), dies === "published" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-published" }, "Ann's client saw no ack, so it sends again, and 43 goes out a second time. Bo's client has 43 already, and drops it."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

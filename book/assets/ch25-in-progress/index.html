@@ -1,0 +1,63 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Slower answers mean more requests in progress, at the same traffic · Chapter 25</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const EVERY = 0.5, LINE = 60, END = 70;
+const bars = (takes) => Array.from({ length: END / EVERY }, (_, i) => ({ i, from: i * EVERY, to: i * EVERY + takes }));
+const crossed = (list) => list.filter((b) => b.from <= LINE && b.to > LINE);
+const BookWidget = () => {
+  const [takes, setTakes] = useState(25);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)";
+  const all = bars(takes), hit = crossed(all), X = (t) => 24 + t * 8.2, Y = (i) => 90 + i * 2;
+  const draw = (list) => list.map((b) => `M${X(b.from).toFixed(1)} ${Y(b.i)}H${X(Math.min(b.to, END)).toFixed(1)}`).join("");
+  const y1 = Y(hit.at(0).i) - 1, y2 = Y(hit.at(-1).i) + 1, mid = (y1 + y2) / 2;
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 416", role: "img", "aria-label": "Slower answers mean more requests in progress, at the same traffic", fontSize: "13" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "Slower answers mean more requests in progress, at the same traffic"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "One bar per request, 2,000 starting every second. The line is one moment, and blue bars cross it."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "requests" }, /* @__PURE__ */ bookElement("path", { d: draw(all.filter((b) => !hit.includes(b))), fill: "none", stroke: edge, strokeWidth: "1.4" }), /* @__PURE__ */ bookElement("path", { d: draw(hit), fill: "none", stroke: accent, strokeWidth: "1.4" })), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "moment" }, /* @__PURE__ */ bookElement("path", { d: `M${X(LINE)} 82V376`, stroke: ink, strokeWidth: "1.5" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "moment", x: X(LINE), y: "76", textAnchor: "middle", fill: ink }, "one moment")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "count" }, /* @__PURE__ */ bookElement("path", { d: `M604 ${y1}h8V${y2}h-8`, fill: "none", stroke: accent, strokeWidth: "2" }), /* @__PURE__ */ bookElement("text", { x: "622", y: mid + 4, fontWeight: "600", fill: ink }, `${hit.length} in progress`)), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "pool" }, /* @__PURE__ */ bookElement("path", { d: "M32 309h-8V329h8", fill: "none", stroke: quiet, strokeWidth: "1.5" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "pool", x: "42", y: "323", fill: ink }, "10 bars: all that a pool of 10 can hold")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "time", fontSize: "12" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "t0", x: "24", y: "392", fill: quiet }, "0 ms"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "t60", x: X(LINE), y: "392", textAnchor: "middle", fill: quiet }, "60 ms"))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, `2,000 a second × ${takes} ms = ${2e3 * takes / 1e3} in progress`), /* @__PURE__ */ bookElement("label", { style: { display: "flex", alignItems: "center", gap: 12, fontSize: 13, whiteSpace: "nowrap" } }, `Each takes: ${takes} ms`, /* @__PURE__ */ bookElement("input", { type: "range", min: "5", max: "50", step: "5", value: takes, onChange: (e) => setTakes(Number(e.target.value)), style: { width: 220 } })), /* @__PURE__ */ bookElement("div", { style: { minHeight: 42, marginTop: 12 } }, takes > 5 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-many" }, "If each request holds a database connection all that time, a pool of 10 can't keep up. The traffic is the same at every setting."), takes === 5 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-ten" }, "If each request holds a database connection all that time, a pool of 10 has just enough, and only because these come evenly spaced. At random times, a queue would grow."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

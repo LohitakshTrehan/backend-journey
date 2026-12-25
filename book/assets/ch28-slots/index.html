@@ -1,0 +1,83 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Once 12 requests run, only saves and sign-ins may start · Chapter 28</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const LIMIT = 16, KEPT = 4;
+const may = (s, kind) => s.running.length < (kind === "save" ? LIMIT : LIMIT - KEPT);
+const start = (s, kind) => ({ ...s, running: [...s.running, kind] });
+const arrive = (s, kind) => {
+  if (may(s, kind)) return { ...start(s, kind), did: `${kind}-starts` };
+  if (kind === "save" && s.saves < 100) return { ...s, saves: s.saves + 1, did: "save-waits" };
+  if (kind === "note" && s.notes < 50) return { ...s, notes: s.notes + 1, did: "note-waits" };
+  return { ...s, refused: [...s.refused, kind], did: `${kind}-refused` };
+};
+const finish = (s) => {
+  const left = { ...s, running: s.running.slice(1) };
+  if (left.saves > 0 && may(left, "save")) return { ...start(left, "save"), saves: left.saves - 1, did: "save-next" };
+  if (left.notes > 0 && may(left, "note")) return { ...start(left, "note"), notes: left.notes - 1, did: "note-next" };
+  return { ...left, did: left.notes > 0 ? "still-full" : "nobody" };
+};
+const timeout = (s) => ({ ...s, refused: [...s.refused, ...Array.from({ length: s.saves }, () => "save"), ...Array.from({ length: s.notes }, () => "note")], saves: 0, notes: 0, did: "timeout" });
+const empty = () => ({ running: [], saves: 0, notes: 0, refused: [], did: "empty" });
+const first = () => ({ ...["list", "list", "save", "list", "note", "list", "list", "note", "list", "list", "save", "list", "save", "note", "list", "note"].reduce(arrive, empty()), did: "first" });
+const tally = (list, kind) => {
+  const n = list.filter((k) => k === kind).length;
+  return `${n} ${kind}${n === 1 ? "" : "s"}`;
+};
+const BookWidget = () => {
+  const [s, setS] = useState(first);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", bad = "var(--cds-chart-status-critical)", tint = "var(--cds-chart-reference-tint)";
+  const X = (i) => 24 + i * 44.2 + (i > 11 ? 8 : 0), n = s.running.length, wait = s.saves + s.notes, none = s.refused.length === 0;
+  const cell = (kind, i) => /* @__PURE__ */ bookElement("g", { key: i }, /* @__PURE__ */ bookElement("rect", { x: X(i), y: "104", width: "40", height: "44", rx: "8", fill: kind === "save" ? accent : "none", fillOpacity: "0.14", stroke: kind === "save" ? accent : edge, strokeWidth: kind === "save" ? 2 : 1.25, strokeDasharray: kind === "" ? "3 4" : "none" }), /* @__PURE__ */ bookElement("text", { x: X(i) + 20, y: "130", textAnchor: "middle", fontSize: "12", fill: ink }, kind));
+  const queue = (kind, count, y) => /* @__PURE__ */ bookElement("g", null, Array.from({ length: Math.min(count, 10) }, (_, i) => /* @__PURE__ */ bookElement("g", { key: i }, /* @__PURE__ */ bookElement("rect", { x: 164 + i * 44.2, y, width: "40", height: "32", rx: "8", fill: tint, stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("text", { x: 184 + i * 44.2, y: y + 21, textAnchor: "middle", fontSize: "12", fill: ink }, kind))), /* @__PURE__ */ bookElement("text", { x: 164 + Math.min(count, 10) * 44.2 + 6, y: y + 21, fontSize: "12", fill: quiet }, count > 10 ? `and ${count - 10} more` : count === 0 ? "none" : ""));
+  const btn = (off) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: "1px solid var(--cds-chart-axis)", background: "transparent", color: ink, cursor: "pointer", opacity: off ? 0.45 : 1 });
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 324", role: "img", "aria-label": "Once 12 requests run, only saves and sign-ins may start", fontSize: "13" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "Once 12 requests run, only saves and sign-ins may start"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "One copy runs at most 16 at once. Blue: a save. Grey: waiting, for 100 ms at most."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "running" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "running", x: "24", y: "88", fontWeight: "600", fill: ink }, "Running, oldest first"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "past-line", x: "736", y: "88", textAnchor: "end", fontSize: "12", fill: ink }, "saves and sign-ins only"), Array.from({ length: LIMIT }, (_, i) => cell(s.running.at(i) && i < n ? s.running.at(i) : "", i)), /* @__PURE__ */ bookElement("path", { d: `M${X(12) - 6} 76V158`, stroke: ink, strokeWidth: "1.5" })), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "waiting" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "saves-wait", x: "24", y: "199", fontWeight: "600", fill: ink }, "Saves waiting"), queue("save", s.saves, 178), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "notes-wait", x: "24", y: "241", fontWeight: "600", fill: ink }, "Notes waiting"), queue("note", s.notes, 220)), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "refused" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "refused", x: "24", y: "283", fontWeight: "600", fill: ink }, "Refused, 503"), /* @__PURE__ */ bookElement("rect", { x: "164", y: "262", width: "262", height: "32", rx: "8", fill: none ? "none" : bad, fillOpacity: "0.12", stroke: none ? edge : bad, strokeWidth: none ? 1.25 : 2 }), /* @__PURE__ */ bookElement("text", { x: "180", y: "283", fill: ink }, none ? "none" : `${tally(s.refused, "list")}, ${tally(s.refused, "note")}, ${tally(s.refused, "save")}`))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, `${n} of 16 running, ${wait} waiting, ${s.refused.length} refused`), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", style: btn(false), onClick: () => setS((p) => arrive(p, "list")) }, "A list"), /* @__PURE__ */ bookElement("button", { type: "button", style: btn(false), onClick: () => setS((p) => arrive(p, "note")) }, "A note"), /* @__PURE__ */ bookElement("button", { type: "button", style: btn(false), onClick: () => setS((p) => arrive(p, "save")) }, "A save"), /* @__PURE__ */ bookElement("button", { type: "button", disabled: n === 0, style: btn(n === 0), onClick: () => setS(finish) }, "One finishes"), /* @__PURE__ */ bookElement("button", { type: "button", disabled: wait === 0, style: btn(wait === 0), onClick: () => setS(timeout) }, "100 ms pass"), /* @__PURE__ */ bookElement("button", { type: "button", disabled: n === 0 && none, style: btn(n === 0 && none), onClick: () => setS(empty()) }, "Start empty")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, s.did === "first" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-first" }, "The last save started past the line. After it, two notes and a list arrived: the notes wait, and the list was refused at once."), s.did === "empty" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-empty" }, "Nothing runs, so anything may start."), s.did === "list-starts" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-list-starts" }, "Fewer than 12 were running, so the list started at once."), s.did === "note-starts" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-note-starts" }, "Fewer than 12 were running, so the note started at once."), s.did === "save-starts" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-save-starts" }, "Fewer than 16 were running, so the save started at once."), s.did === "list-refused" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-list-refused" }, "12 or more are running, so the list was refused at once. Lists never wait."), s.did === "note-waits" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-note-waits" }, "12 or more are running, so the note waits. Once fewer than 12 run, the oldest waiting note starts."), s.did === "note-refused" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-note-refused" }, "50 notes wait already, the most that may, so this one was refused at once."), s.did === "save-waits" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-save-waits" }, "All 16 are running, so even a save has to wait. It will go before any note."), s.did === "save-refused" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-save-refused" }, "100 saves wait already, the most that may, so this one was refused at once."), s.did === "save-next" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-save-next" }, "The oldest one finished, and the save that had waited longest took its slot."), s.did === "note-next" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-note-next" }, "The oldest one finished, which left 11 running, so the note that had waited longest started."), s.did === "still-full" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-still-full" }, "The oldest one finished, but 12 or more still run, so no note may start yet."), s.did === "nobody" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-nobody" }, "The oldest one finished, and nobody was waiting."), s.did === "timeout" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-timeout" }, "Nothing finished in those 100 ms, so everyone who was waiting got a 503."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

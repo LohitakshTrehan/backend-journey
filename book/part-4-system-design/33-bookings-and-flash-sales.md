@@ -75,7 +75,7 @@ In the picture, Ada and Bob both want the last seat. Pick a way, step through it
 
 ![Every way makes the second buyer wait. The safe ones check once the wait is over](../images/ch33-four-ways.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#e36b77c6-c0cb).*
+*[Click here to play with this interaction](../assets/ch33-four-ways/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#e36b77c6-c0cb).*
 
 Three more options, each with a place:
 
@@ -127,7 +127,7 @@ In the picture, two seats are on sale behind a gate that starts with two tokens,
 
 ![A takeover that forgets the old token leaves a seat nobody can buy](../images/ch33-lost-token.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#e36b77c6-c0cb).*
+*[Click here to play with this interaction](../assets/ch33-lost-token/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#e36b77c6-c0cb).*
 
 **A hold in Redis with a time to live**, such as `SET` with `NX` and `PX 600000` on a key per seat.
 

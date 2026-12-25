@@ -1,0 +1,77 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>In either order, and however often they arrive, the two events end the same way · Chapter 34</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const fresh = () => ({ status: "pending", ok: 0, back: 0, posts: [], did: "none" });
+const deliver = (s, kind) => {
+  const seen = kind === "succeeded" ? s.ok > 0 : s.back > 0;
+  const n = kind === "succeeded" ? { ...s, ok: s.ok + 1 } : { ...s, back: s.back + 1 };
+  if (seen) return { ...n, did: "seen" };
+  const open = s.status === "pending";
+  if (kind === "succeeded") return open ? { ...n, status: "succeeded", posts: ["top-up"], did: "credit" } : { ...n, did: "old" };
+  return { ...n, status: "refunded", posts: ["top-up", "refund"], did: open ? "both" : "back" };
+};
+const wallet = (s) => s.posts.reduce((sum, p) => sum + (p === "top-up" ? 2e3 : -2e3), 0);
+const touched = (did) => did === "credit" ? ["succeeded", "evt_1", "top-up"] : did === "back" ? ["refunded", "evt_2", "refund"] : did === "both" ? ["refunded", "evt_2", "top-up", "refund"] : did === "old" ? ["evt_1"] : [];
+const arrived = (n) => n === 0 ? "still on its way" : n === 1 ? "arrived once, recorded" : `arrived ${n} times, recorded once`;
+const result = (s) => `Payment: ${s.status}. Alice's wallet: $${(wallet(s) / 100).toFixed(2)}`;
+const BookWidget = () => {
+  const [s, setS] = useState(() => deliver(fresh(), "refunded"));
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", tint = "var(--cds-chart-reference-tint)";
+  const hot = (what) => touched(s.did).includes(what), clean = s.ok + s.back === 0;
+  const tile = (x, y, w, on, name, dash) => /* @__PURE__ */ bookElement("rect", { x, y, width: w, height: "50", rx: "8", fill: hot(name) ? accent : on ? tint : "none", fillOpacity: hot(name) ? 0.14 : 1, stroke: hot(name) ? accent : edge, strokeWidth: hot(name) ? 2 : 1.25, strokeDasharray: dash && !on ? "4 4" : "none" });
+  const word = (x, y, on, say) => /* @__PURE__ */ bookElement("text", { x, y, textAnchor: "middle", fontWeight: on ? 600 : 400, fill: on ? ink : quiet }, say);
+  const state = (x, name) => /* @__PURE__ */ bookElement("g", null, tile(x, 74, 156, s.status === name, name, false), word(x + 78, 104, s.status === name, name));
+  const event = (x, id, type, n) => /* @__PURE__ */ bookElement("g", null, tile(x, 156, 254, n > 0, id, true), word(x + 127, 177, n > 0, `${id} · ${type}`), /* @__PURE__ */ bookElement("text", { x: x + 127, y: "195", textAnchor: "middle", fontSize: "12", fill: quiet }, arrived(n)));
+  const post = (x, name, amount) => /* @__PURE__ */ bookElement("g", null, tile(x, 238, 156, s.posts.includes(name), name, true), word(x + 78, 268, s.posts.includes(name), s.posts.includes(name) ? `${name} ${amount}` : `no ${name} yet`));
+  const btn = (off) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: "1px solid var(--cds-chart-axis)", background: "transparent", color: ink, cursor: "pointer", opacity: off ? 0.45 : 1 });
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 312", role: "img", "aria-label": "In either order, and however often they arrive, the two events end the same way", fontSize: "13" }, /* @__PURE__ */ bookElement("defs", null, /* @__PURE__ */ bookElement("marker", { id: "webhook-arrow", viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "6", markerHeight: "6", orient: "auto-start-reverse" }, /* @__PURE__ */ bookElement("path", { d: "M0 0L10 5L0 10z", fill: "var(--cds-text-secondary)" }))), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "In either order, and however often they arrive, the two events end the same way"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "Alice's $20 top-up. Blue is what the last delivery changed, grey what was there before it."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "payment" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "payment", x: "24", y: "96", fontWeight: "600", fill: ink }, "The payment"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "payment-sub", x: "24", y: "114", fontSize: "12", fill: quiet }, "only moves forward"), state(200, "pending"), state(390, "succeeded"), state(580, "refunded"), /* @__PURE__ */ bookElement("path", { d: "M360 99H386", fill: "none", stroke: quiet, strokeWidth: "1.5", markerEnd: "url(#webhook-arrow)" }), /* @__PURE__ */ bookElement("path", { d: "M550 99H576", fill: "none", stroke: quiet, strokeWidth: "1.5", markerEnd: "url(#webhook-arrow)" })), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "events" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "events", x: "24", y: "178", fontWeight: "600", fill: ink }, "Event ids seen"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "events-sub", x: "24", y: "196", fontSize: "12", fill: quiet }, "each is handled once"), event(200, "evt_1", "charge.succeeded", s.ok), event(482, "evt_2", "charge.refunded", s.back)), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "wallet" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "wallet", x: "24", y: "260", fontWeight: "600", fill: ink }, "Alice's wallet"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "wallet-sub", x: "24", y: "278", fontSize: "12", fill: quiet }, "in dollars, as Alice sees it"), post(200, "top-up", "+$20.00"), post(390, "refund", "-$20.00"), /* @__PURE__ */ bookElement("text", { x: "658", y: "268", textAnchor: "middle", fontWeight: "600", fill: ink }, `holds $${(wallet(s) / 100).toFixed(2)}`))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, result(s)), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", style: btn(false), onClick: () => setS((p) => deliver(p, "succeeded")) }, "Deliver: succeeded"), /* @__PURE__ */ bookElement("button", { type: "button", style: btn(false), onClick: () => setS((p) => deliver(p, "refunded")) }, "Deliver: refunded"), /* @__PURE__ */ bookElement("button", { type: "button", style: btn(clean), disabled: clean, onClick: () => setS(fresh()) }, "Start over")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, s.did === "none" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-none" }, "The provider has charged the card, and then refunded it. Neither event has reached us, so no money has moved in the ledger."), s.did === "both" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-both" }, "The refund came first. Only a charge that succeeded can be refunded, so the ledger adds the $20 and takes it back, together."), s.did === "credit" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-credit" }, "The charge succeeded, so the ledger adds $20 to Alice's wallet."), s.did === "back" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-back" }, "The top-up was already there, so the ledger only takes the $20 back."), s.did === "old" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-old" }, "A new id, so it's recorded. But the payment is already past succeeded, so no money moves."), s.did === "seen" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-seen" }, "This id was recorded the first time, so nothing changes, whatever the event says."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

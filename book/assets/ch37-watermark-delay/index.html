@@ -1,0 +1,87 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The watermark decides when the 9:00 count goes out, and which clicks come too late · Chapter 37</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const CLICKS = [5, 20, 50, 65, 55, 72, 40, 85, 30, 110];
+const run = (delay, late) => {
+  let mark = -999, newest = -999, count = 0, sent = false;
+  return CLICKS.map((t) => {
+    const was = mark, own = t < 60, gone = own && was >= 60 + late;
+    if (own && !gone) count += 1;
+    const fixed = own && !gone && sent, leads = t > newest;
+    newest = Math.max(newest, t);
+    mark = Math.max(mark, newest - delay);
+    const fires = !sent && mark >= 60;
+    if (fires) sent = true;
+    return { t, was, mark, own, gone, fixed, leads, fires, count };
+  });
+};
+const clock = (t) => `9:0${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
+const X = (t) => 104 + t * 3.9, Y = (i) => 104 + i * 23;
+const stairs = (rows) => {
+  let d = "";
+  rows.forEach((r, i) => {
+    if (r.mark < 0) return;
+    if (d === "") d = `M${X(0)} ${Y(i) + 11.5}`;
+    d += `H${X(r.mark)}V${Y(i + 1) + 11.5}`;
+  });
+  return d;
+};
+const BookWidget = () => {
+  const [delay, setDelay] = useState(10);
+  const [fix, setFix] = useState(false);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", bad = "var(--cds-chart-status-critical)", tint = "var(--cds-chart-reference-tint)";
+  const calm = delay === 30, late = fix && !calm ? 30 : 0, rows = run(delay, late), fired = rows.find((r) => r.fires), dropped = rows.filter((r) => r.gone).length, last = rows.at(-1).count;
+  const word = (r) => r.fires ? `9:00 fires: ${r.count}` : r.gone ? "dropped" : r.fixed ? `corrected: ${r.count}` : "";
+  const btn = (on, off) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: on ? "2px solid var(--cds-chart-categorical-1)" : "1px solid var(--cds-chart-axis)", background: on ? "color-mix(in srgb, var(--cds-chart-categorical-1) 12%, transparent)" : "transparent", color: ink, cursor: "pointer", opacity: off ? 0.45 : 1 });
+  const end = Y(10) + 11.5;
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 374", role: "img", "aria-label": "The watermark decides when the 9:00 count goes out, and which clicks come too late", fontSize: "13" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "The watermark decides when the 9:00 count goes out, and which clicks come too late"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "Across: when a click happened. Down: the order they arrived. Blue staircase: the watermark."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "nine-window" }, /* @__PURE__ */ bookElement("rect", { x: X(0), y: "88", width: X(60) - X(0), height: end - 88, fill: tint }), /* @__PURE__ */ bookElement("path", { d: `M${X(60)} 88V${end}`, stroke: quiet, strokeWidth: "1.5" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "nine", x: X(0) + 8, y: end - 7, fontSize: "12", fill: quiet }, "the 9:00 window")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "axis", fontSize: "12" }, [0, 30, 60, 90, 120].map((t) => /* @__PURE__ */ bookElement("text", { key: t, x: X(t), y: "80", textAnchor: "middle", fill: quiet }, clock(t)))), late > 0 && /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "lateness" }, /* @__PURE__ */ bookElement("path", { d: `M${X(90)} 88V${end}`, stroke: quiet, strokeWidth: "1.5", strokeDasharray: "4 4" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "fixes-end", x: X(90) - 8, y: end - 7, textAnchor: "end", fontSize: "12", fill: ink }, "corrections end")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "clicks" }, rows.map((r, i) => /* @__PURE__ */ bookElement("g", { key: r.t }, /* @__PURE__ */ bookElement("text", { x: "24", y: Y(i) + 4, fontSize: "12", fill: r.own ? ink : quiet }, clock(r.t)), r.leads && delay > 0 && r.mark >= 0 && /* @__PURE__ */ bookElement("path", { d: `M${X(r.t)} ${Y(i)}V${Y(i) + 11.5}H${X(r.mark)}`, fill: "none", stroke: quiet, strokeWidth: "1", strokeDasharray: "2 3" }), r.gone ? /* @__PURE__ */ bookElement("path", { d: `M${X(r.t) - 5} ${Y(i) - 5}l10 10m0 -10l-10 10`, stroke: bad, strokeWidth: "2.5", strokeLinecap: "round" }) : /* @__PURE__ */ bookElement("circle", { cx: X(r.t), cy: Y(i), r: "5.5", fill: r.own ? accent : quiet }), word(r) !== "" && /* @__PURE__ */ bookElement("text", { x: "592", y: Y(i) + 4, fontWeight: "600", fill: ink }, word(r))))), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "watermark" }, /* @__PURE__ */ bookElement("path", { d: stairs(rows), fill: "none", stroke: accent, strokeWidth: "2.5" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "mark", x: X(110 - delay) + 9, y: end - 7, fontSize: "12", fill: ink }, "watermark"))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, `${clock(fired.t)} makes 9:00 fire, with ${fired.count} of its 6 clicks. ${dropped > 0 ? `${dropped} dropped.` : last > fired.count ? `${last - fired.count === 1 ? "One correction brings" : "Corrections bring"} it to ${last}.` : "None dropped."}`), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("label", { style: { display: "flex", alignItems: "center", gap: 12, marginRight: 16, whiteSpace: "nowrap" } }, `Delay: ${delay} s`, /* @__PURE__ */ bookElement("input", { type: "range", min: "0", max: "30", step: "10", value: delay, onChange: (e) => setDelay(Number(e.target.value)), style: { width: 180 } })), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": !fix, disabled: calm, style: btn(!fix, calm), onClick: () => setFix(false) }, "Drop late clicks"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": fix, disabled: calm, style: btn(fix, calm), onClick: () => setFix(true) }, "Correct for 30 s")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, !calm && late === 0 && delay < 20 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-drop" }, "Each red click happened in 9:00, but the watermark had passed 9:01 when it arrived."), !calm && late === 0 && delay === 20 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-drop-20" }, "9:00:30 came after the watermark had passed 9:01. 9:00:40 was older than the watermark too, but 9:00 hadn't fired, so it counts."), late > 0 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-fix" }, "9:00 stays open after it fires, and each late click sends a new count, until the watermark is 30 s past the window's end."), calm && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-calm" }, "Nothing is left to drop or correct. 9:00:40 and 9:00:30 were older than the watermark when they came, but 9:00 hadn't fired, so they count."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

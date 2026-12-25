@@ -62,7 +62,7 @@ The picture shows the three fields and the one number they make. The sequence co
 
 ![A Snowflake ID: 41 bits of time, 10 of worker, 12 of sequence](../images/ch29-layout.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#db6fdbd7-0e70).*
+*[Click here to play with this interaction](../assets/ch29-layout/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#db6fdbd7-0e70).*
 
 - Example: worker 174 makes up to 4,096 IDs in each millisecond, numbered 0 to 4,095, and no other worker can make the same ones.
 - Pros: 64 bits, roughly sorted by time (Twitter promised within a second across machines, aiming for tens of milliseconds), and no coordination per ID. Discord uses them for every message, as part of the key that orders a channel's history.
@@ -96,7 +96,7 @@ The picture shows that freeze, right after a renewal. Stop **Frozen for** at 9 s
 
 ![The process stops trusting its worker ID before Redis gives it away](../images/ch29-frozen-lease.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#db6fdbd7-0e70).*
+*[Click here to play with this interaction](../assets/ch29-frozen-lease/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#db6fdbd7-0e70).*
 
 A lease in one Redis isn't proof against every failure. If Redis fails over and loses the write that recorded a lease, two processes can hold the same worker ID. A fencing token (Chapter 22) doesn't help here: it needs a resource that checks it, and nothing checks a worker ID when an ID is made. So where duplicate IDs would be costly, take worker IDs from a consensus store such as etcd or ZooKeeper (Chapter 23), which keeps an acknowledged write when its leader fails.
 
@@ -113,7 +113,7 @@ The lab's generator gives the first two answers. The picture starts with a step 
 
 ![A small step back makes callers wait, and a big one gives them errors first](../images/ch29-clock-back.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#db6fdbd7-0e70).*
+*[Click here to play with this interaction](../assets/ch29-clock-back/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#db6fdbd7-0e70).*
 
 ## IDs in JSON
 

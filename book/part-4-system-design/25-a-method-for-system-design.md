@@ -127,7 +127,7 @@ The picture draws that estimate. It runs each process at 70% of its ceiling, whi
 
 ![Two chains: requests size the servers, and writes size the storage](../images/ch25-two-chains.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#4cf9c9e5-67da).*
+*[Click here to play with this interaction](../assets/ch25-two-chains/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#4cf9c9e5-67da).*
 
 ## From a rate to machines
 
@@ -139,7 +139,7 @@ Each bar in the picture is one request, from its start to its answer. Slide **Ea
 
 ![Slower answers mean more requests in progress, at the same traffic](../images/ch25-in-progress.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#4cf9c9e5-67da).*
+*[Click here to play with this interaction](../assets/ch25-in-progress/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#4cf9c9e5-67da).*
 
 **The utilization law: busy share = rate × work per request.** Measure how much of a resource one request uses, its demand (`demandSeconds` in the lab), while the load is low. If one request costs 0.85 ms of the app's CPU, then 1,000 requests a second keep the app's single thread 85% busy, and about 1,180 a second keep it 100% busy. That 0.85 ms is the whole process's CPU, and a little of it runs on other threads, such as the garbage collector's, so charging it all to the one main thread makes the ceiling a little low. Do that for each resource, and the one that reaches 100% at the lowest rate is the bottleneck:
 
@@ -155,7 +155,7 @@ Both servers in the picture are equally busy, and only one of them has a queue. 
 
 ![When requests come at random, they queue long before the server is full](../images/ch25-queueing.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#4cf9c9e5-67da).*
+*[Click here to play with this interaction](../assets/ch25-queueing/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#4cf9c9e5-67da).*
 
 ## The estimate meets the load test
 

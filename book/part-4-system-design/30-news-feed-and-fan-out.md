@@ -50,7 +50,7 @@ The picture runs one small graph under each design. Press **The star posts**, th
 
 ![Ordinary posts are copied ahead; the star's are fetched when you read](../images/ch30-feed-paths.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#e492f017-838e).*
+*[Click here to play with this interaction](../assets/ch30-feed-paths/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#e492f017-838e).*
 
 The stored timeline is a cache of a query, kept up to date as posts arrive. It's a read-optimized copy of the data, written in the shape a read wants: denormalized, because one post appears in many timelines (Ref: DDIA: chapter 11 page 461-462). Caches, indexes and materialized views (a query's result, stored and kept up to date) all move work from the read path, done when someone asks, to the write path, done as data arrives. Fan-out on write moves the merge to the write path, and the hybrid draws that line differently for celebrities (Ref: DDIA: chapter 12 page 509-511).
 

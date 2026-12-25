@@ -74,7 +74,7 @@ The picture follows one email whose first answer was lost. Press **Start again**
 
 ![A retry reuses its key, so it can't send a second email; a redrive can](../images/ch32-one-delivery.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#e40bad22-d8c2).*
+*[Click here to play with this interaction](../assets/ch32-one-delivery/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#e40bad22-d8c2).*
 
 Many providers don't take keys: neither Amazon SES's `SendEmail`, nor Twilio's Messages API, nor Firebase Cloud Messaging documents one. Four answers when yours doesn't:
 

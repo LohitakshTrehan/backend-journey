@@ -112,7 +112,7 @@ Here is that curve for a document of average length, and for one twice as long. 
 
 ![The tenth use of a word adds far less than the second](../images/ch35-bm25-curve.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#9544508a-d865).*
+*[Click here to play with this interaction](../assets/ch35-bm25-curve/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#9544508a-d865).*
 
 A document's score is the sum of IDF times TF over the query's terms. In the three documents, with an average length of 8 terms:
 
@@ -148,7 +148,7 @@ Here is a small trie of five words, weighted by how often people searched for th
 
 ![Each letter leads to a list that's already sorted](../images/ch35-trie-lists.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#9544508a-d865).*
+*[Click here to play with this interaction](../assets/ch35-trie-lists/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#9544508a-d865).*
 
 **A table of prefixes, built offline.** Example: every night, a batch job reads the day's query log and writes each prefix's top ten into a key-value store or a Redis sorted set. Pros: the fastest reads, and the answers for short prefixes can be cached by a CDN (Chapter 36), since they're the same for everyone. Cons: suggestions lag by a day, and every prefix of every query is a row.
 
@@ -222,7 +222,7 @@ The next picture puts one write through both orders. Slide **When the write comm
 
 ![Snapshot first, and a write can fall between the two](../images/ch35-mark-first.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#9544508a-d865).*
+*[Click here to play with this interaction](../assets/ch35-mark-first/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#9544508a-d865).*
 
 The version comes from a fact Chapter 26 built in: a note and its outbox row commit in the same transaction, and two writes to one note take its row lock in turn. So in any snapshot, a note's state is exactly what its newest visible note event says, and that event's id is its version. Only note events count: Chapter 36's attachment events name a note without taking its row lock, so one can take a newer id while an update to the note is still open. The usual recipe records one position in the change log for the whole snapshot (Ref: DDIA: chapter 11 page 455); per-note versions do the same job here, because the events carry ids that order the writes to each note.
 

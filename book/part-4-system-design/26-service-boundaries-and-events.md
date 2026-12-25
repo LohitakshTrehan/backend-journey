@@ -57,7 +57,7 @@ The picture kills the process at every place, for the two orders above and for t
 
 ![Two writes can be cut apart; one transaction can't](../images/ch26-dual-write.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#582c6aae-c7ca).*
+*[Click here to play with this interaction](../assets/ch26-dual-write/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#582c6aae-c7ca).*
 
 ## Four ways to get events out of a database
 
@@ -109,7 +109,7 @@ The picture starts with event 2 arriving last. Its outcome is "stale": older tha
 
 ![However the events arrive, the history and the tags come out right](../images/ch26-late-event.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#582c6aae-c7ca).*
+*[Click here to play with this interaction](../assets/ch26-late-event/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#582c6aae-c7ca).*
 
 ## Redis Streams or Kafka
 
@@ -161,7 +161,7 @@ In the picture, each piece is one write to the log, and the bookmark is the posi
 
 ![A relay with nothing to send can still make Postgres keep its log](../images/ch26-slot-heartbeat.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#582c6aae-c7ca).*
+*[Click here to play with this interaction](../assets/ch26-slot-heartbeat/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#582c6aae-c7ca).*
 
 A slot only sees changes made after it was created. A new derived system therefore starts from a consistent snapshot of the data, taken at a known log position, and applies changes from that position on (Ref: DDIA: chapter 11 page 455). This lab sidesteps that: switching from the polling relay to CDC, start the CDC relay first, so its slot exists, and stop the poller once it has published everything older; any event both relays send is a duplicate that the history service ignores.
 

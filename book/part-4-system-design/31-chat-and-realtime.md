@@ -100,7 +100,7 @@ Three things together make the lab's choice work: the copy Ann's client keeps, t
 
 ![Wherever server A dies, Bo sees the message once](../images/ch31-server-dies.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#29c31219-761d).*
+*[Click here to play with this interaction](../assets/ch31-server-dies/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#29c31219-761d).*
 
 A message broker works the same way. It redelivers a message whose ack never arrived, and redelivery can change the order of messages (Ref: DDIA: chapter 11 page 445-446). So the lab's client hands on a message only when its seq is the next one. On a gap it asks the server for everything after the last seq it has.
 
@@ -108,7 +108,7 @@ That request is a sync, and the picture starts with one out: 42 never reached Bo
 
 ![Bo's screen never skips a number, whatever the network does](../images/ch31-gap-and-sync.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#29c31219-761d).*
+*[Click here to play with this interaction](../assets/ch31-gap-and-sync/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#29c31219-761d).*
 
 Many apps show a second kind of ack: delivered, then read, as WhatsApp's ticks do. Those are acks from the receivers' devices, not the server's, and Hard problem 2 builds them.
 
@@ -142,7 +142,7 @@ The picture sends Ann's and Bo's edits to `cat` in three ways. Switch between **
 
 ![Ann adds an s, Bo deletes the c: a position goes stale, an id doesn't](../images/ch31-three-merges.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#29c31219-761d).*
+*[Click here to play with this interaction](../assets/ch31-three-merges/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#29c31219-761d).*
 
 Hard problem 1 builds a text CRDT and runs it over the lab's chat.
 

@@ -1,0 +1,64 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The process stops trusting its worker ID before Redis gives it away · Chapter 29</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const TRUSTS = 8, EXPIRES = 10, EVERY = 10 / 3, END = 15;
+const wake = (frozen) => {
+  const zone = frozen < TRUSTS ? "valid" : frozen < EXPIRES ? "late" : "gone";
+  return { zone, asks: Math.max(frozen, EVERY), renewed: zone === "gone" ? null : Math.max(frozen, EVERY) };
+};
+const BookWidget = () => {
+  const [frozen, setFrozen] = useState(12);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", bad = "var(--cds-chart-status-critical)", tint = "var(--cds-chart-reference-tint)";
+  const w = wake(frozen), gone = w.zone === "gone", X = (t) => 120 + t * 40, moved = (m) => !gone && w.renewed < m;
+  const say = { valid: "the lease still holds, so it carries on", late: "no IDs until it has renewed", gone: "the key is gone, so it logs the loss and exits" };
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 262", role: "img", "aria-label": "The process stops trusting its worker ID before Redis gives it away", fontSize: "13" }, /* @__PURE__ */ bookElement("defs", null, /* @__PURE__ */ bookElement("marker", { id: "freeze-arrow", viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "6", markerHeight: "6", orient: "auto-start-reverse" }, /* @__PURE__ */ bookElement("path", { d: "M0 0L10 5L0 10z", fill: quiet }))), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "The process stops trusting its worker ID before Redis gives it away"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "Renewed at 0 s, for 10 s. The process counts on only 8 of them, and freezes right after 0 s."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "redis" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "redis", x: "24", y: "131", fontWeight: "600", fill: ink }, "Redis"), /* @__PURE__ */ bookElement("rect", { x: X(0), y: "108", width: X(gone ? EXPIRES : END) - X(0), height: "36", rx: "8", fill: "none", stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "ours", x: X(0) + 14, y: "131", fill: ink }, "worker 365 is ours"), gone && /* @__PURE__ */ bookElement("g", null, /* @__PURE__ */ bookElement("rect", { x: X(EXPIRES), y: "108", width: X(END) - X(EXPIRES), height: "36", rx: "8", fill: tint, stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "free", x: X(12.5), y: "131", textAnchor: "middle", fill: ink }, "free for another process"))), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "process" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "process", x: "24", y: "195", fontWeight: "600", fill: ink }, "The process"), frozen > 0 && /* @__PURE__ */ bookElement("rect", { x: X(0), y: "172", width: X(frozen) - X(0), height: "36", rx: "8", fill: tint, stroke: edge, strokeWidth: "1.25" }), frozen > 1 && /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "frozen", x: X(0) + 14, y: "195", fill: ink }, "frozen"), !gone && /* @__PURE__ */ bookElement("g", null, /* @__PURE__ */ bookElement("rect", { x: X(frozen), y: "172", width: X(END) - X(frozen), height: "36", rx: "8", fill: accent, fillOpacity: "0.14", stroke: accent, strokeWidth: "2" }), /* @__PURE__ */ bookElement("text", { x: X(frozen) + 14, y: "195", fontWeight: "600", fill: ink }, w.zone === "late" ? "renews first, then makes IDs" : "makes IDs")), gone && /* @__PURE__ */ bookElement("g", null, /* @__PURE__ */ bookElement("rect", { x: X(frozen) + 1, y: "170", width: "4", height: "40", rx: "2", fill: bad }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "exits", x: X(frozen) + 12, y: "195", fontWeight: "600", fill: ink }, "exits"))), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "deadlines" }, /* @__PURE__ */ bookElement("g", { opacity: moved(TRUSTS) ? 0.35 : 1 }, /* @__PURE__ */ bookElement("path", { d: `M${X(TRUSTS)} ${frozen < TRUSTS ? 212 : 166}V222`, stroke: ink, strokeWidth: "1.5", strokeDasharray: "4 4" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "trusts", x: X(TRUSTS), y: "238", textAnchor: "middle", fill: ink }, "8 s: the process stops trusting it")), /* @__PURE__ */ bookElement("g", { opacity: moved(EXPIRES) ? 0.35 : 1 }, /* @__PURE__ */ bookElement("path", { d: `M${X(EXPIRES)} 92V${gone ? 150 : 104}`, stroke: ink, strokeWidth: "1.5", strokeDasharray: "4 4" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "expires", x: X(EXPIRES), y: "84", textAnchor: "middle", fill: ink }, "10 s: the key expires"))), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "renewal" }, /* @__PURE__ */ bookElement("path", { d: `M${X(w.asks)} 172V146`, fill: "none", stroke: quiet, strokeWidth: "1.5", markerEnd: "url(#freeze-arrow)" }), /* @__PURE__ */ bookElement("text", { x: X(w.asks) + (frozen > 12 ? -7 : 7), y: "162", textAnchor: frozen > 12 ? "end" : "start", fontSize: "12", fill: ink }, gone ? "too late" : "renews")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "time", fontSize: "12" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "t0", x: X(0), y: "228", fill: quiet }, "0 s"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "t15", x: X(END), y: "228", textAnchor: "end", fill: quiet }, "15 s"))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, `Frozen for ${frozen} s: ${w.zone === "valid" ? say.valid : w.zone === "late" ? say.late : say.gone}`), /* @__PURE__ */ bookElement("label", { style: { display: "flex", alignItems: "center", gap: 12, fontSize: 13, whiteSpace: "nowrap" } }, `Frozen for: ${frozen} s`, /* @__PURE__ */ bookElement("input", { type: "range", min: "0", max: "14", step: "1", value: frozen, onChange: (e) => setFrozen(Number(e.target.value)), style: { width: 220 } })), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 62, marginTop: 12 } }, w.zone === "valid" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-valid" }, "Neither deadline has passed, so its number is still safe to use. Its next renewal, due every 3.3 seconds, starts both of them again."), w.zone === "late" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-late" }, "The key is still there, but the process can't tell that by its own clock. It answers every request for an ID with an error until Redis has renewed the key, and then both deadlines start again."), gone && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-gone" }, "Another process may hold the number by now. The check before every ID refuses from 8 s on, so this one can't make an ID with it."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>
