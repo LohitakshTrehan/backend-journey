@@ -48,7 +48,7 @@ Here are those two requests, taking turns. At step 5, ask each column on the rig
 
 ![One thread, two requests: a global variable forgets whose turn it is](../images/ch11-context.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#a3d4119d-a853).*
+*[Click here to play with this interaction](../assets/ch11-context/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#a3d4119d-a853).*
 
 Between processes, the trace travels in a header. The W3C Trace Context standard defines `traceparent`, as in `00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01`: a version, the trace id, the caller's span id, and a flag that says whether it's sampled. A busy service cannot keep every trace, so it samples: it keeps some traces and drops the rest. The decision is made once, where the trace starts, and this flag carries it, so every service keeps or drops its spans together. This lab keeps every trace, which is the SDK's default. A server that receives a `traceparent` continues the caller's trace instead of starting a new one. On a public server that caller can be anyone, so an edge you control usually sets the header itself. Cloud Run does, and it samples at most one request every 10 seconds per instance. There, most requests have a trace id in the log and no trace.
 
@@ -72,7 +72,7 @@ The picture draws that guess. Drag from p95 to p99: the answer more than doubles
 
 ![A histogram knows the bucket, and guesses the place inside it](../images/ch11-histogram.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#a3d4119d-a853).*
+*[Click here to play with this interaction](../assets/ch11-histogram/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#a3d4119d-a853).*
 
 The buckets decide how good that guess is. OpenTelemetry's default buckets end at 0, 5, 10, 25 and so on up to 10,000, which suits milliseconds. Record seconds with them, and every request lands in the bucket from 0 to 5. In this lab's sandbox, 300 reads that took about 2 ms each were reported with a p99 of 4.95 seconds. With OpenTelemetry's recommended HTTP buckets, starting at 5 ms, the same reads were reported at 5.0 ms: the right scale, though still a guess at the top of the first bucket, where nearly all of them fell. For an app this fast, buckets at 1 and 2.5 ms would sharpen it. A histogram can also keep **exemplars**, the trace ids of a few sample requests in each bucket, which lead from a slow bucket to a real trace. Prometheus and Grafana can show them, but the OpenTelemetry JavaScript SDK this lab uses doesn't record them.
 
@@ -95,7 +95,7 @@ Read the first query from the inside out, like nested function calls. Press **Ba
 
 ![The query adds the copies first, and takes the percentile last](../images/ch11-p99-query.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#a3d4119d-a853).*
+*[Click here to play with this interaction](../assets/ch11-p99-query/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#a3d4119d-a853).*
 
 The last query uses `max`, not `sum`, because every copy of the app reports the same queue. Chapter 13 runs three copies, and summing would count each waiting job three times.
 

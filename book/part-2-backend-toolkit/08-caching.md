@@ -49,7 +49,7 @@ Go through the four orders, and compare the two stores at the end of each. The p
 
 ![The order of a write decides whether the cache ends up right](../images/ch08-write-order.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#112a4618-f6b4).*
+*[Click here to play with this interaction](../assets/ch08-write-order/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#112a4618-f6b4).*
 
 | Pattern | Who fills the cache | On a write | The risk |
 | --- | --- | --- | --- |

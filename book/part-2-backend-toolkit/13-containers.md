@@ -28,7 +28,7 @@ Here are both orders after that one-line change. Count what rebuilds, then try *
 
 ![A changed layer rebuilds, and so does every layer on top of it](../images/ch13-layers.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#5345c507-42ce).*
+*[Click here to play with this interaction](../assets/ch13-layers/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#5345c507-42ce).*
 
 The first step names a **base image** to start from. `node:22-slim` comes from Docker Hub, a public registry, which is to images what npm is to packages. The part after the colon is its tag, which picks a version: here Node 22 on a small Debian Linux.
 

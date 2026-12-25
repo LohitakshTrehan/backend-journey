@@ -1,0 +1,83 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The same hashes: on the pool they overlap, on the main thread they line up · Chapter 14</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const EVERY = 5, THREADS = 4;
+const onPool = (n, hash) => {
+  const free = Array.from({ length: THREADS }, () => 0);
+  return Array.from({ length: n }, (_, i) => {
+    const at = Math.min(...free), row = free.indexOf(at), start = Math.max(at, i * EVERY);
+    free.splice(row, 1, start + hash);
+    return { i, row, start, end: start + hash };
+  });
+};
+const onMain = (n, hash) => {
+  let free = 0;
+  return Array.from({ length: n }, (_, i) => {
+    const start = Math.max(free, i * EVERY);
+    free = start + hash;
+    return { i, start, end: free };
+  });
+};
+const total = (jobs) => Math.max(...jobs.map((j) => j.end));
+const BookWidget = () => {
+  const [hash, setHash] = useState(25);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", bad = "var(--cds-chart-status-critical)";
+  const pool = onPool(8, hash), main = onMain(8, hash), all = onPool(40, hash), last = total(onMain(40, hash));
+  const rowEnd = (jobs, k) => total(jobs.filter((j) => j.row === k));
+  const rest = (y, from, to, color) => /* @__PURE__ */ bookElement("rect", { x: X(from), y: y + 1.5, width: Math.max(0, Math.min(735.5, X(to)) - X(from)), height: r - 3, fill: color, fillOpacity: "0.12" });
+  const X = (ms) => 136 + ms * 1.74, r = 20;
+  const lane = (y) => /* @__PURE__ */ bookElement("rect", { x: "136", y, width: "600", height: r, fill: "none", stroke: edge, strokeWidth: "1" });
+  const job = (j, y, color) => /* @__PURE__ */ bookElement("g", { key: j.i }, /* @__PURE__ */ bookElement("rect", { x: X(j.start) + 0.75, y: y + 1.5, width: hash * 1.74 - 1.5, height: r - 3, rx: "3", fill: color, fillOpacity: "0.2", stroke: color, strokeWidth: "1.5" }), /* @__PURE__ */ bookElement("text", { x: (X(j.start) + X(j.end)) / 2, y: y + 14.5, textAnchor: "middle", fontSize: "12", fill: ink }, j.i + 1));
+  const arrivals = (y) => all.map((j) => /* @__PURE__ */ bookElement("path", { key: j.i, d: `M${X(j.i * EVERY)} ${y - 9}v7`, stroke: ink, strokeWidth: "1.5", fill: "none" }));
+  const secs = (ms) => `${(ms / 1e3).toFixed(2)} s`;
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 350", role: "img", "aria-label": "The same hashes: on the pool they overlap, on the main thread they line up", fontSize: "13" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "The same hashes: on the pool they overlap, on the main thread they line up"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "40 sign-ins, 5 ms apart. A tick is one arriving, a box is one of the first 8 hashes, and the tint is the rest."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "async" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "async", x: "24", y: "84", fontWeight: "600", fill: ink }, "scrypt"), arrivals(104), lane(104), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "main-1", x: "24", y: "119", fill: ink }, "main thread"), all.map((j) => /* @__PURE__ */ bookElement("rect", { key: j.i, x: X(j.i * EVERY), y: "105.5", width: "2.5", height: r - 3, fill: accent })), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "free", x: "560", y: "119", fontSize: "12", fill: quiet }, "free for other requests"), [0, 1, 2, 3].map((k) => /* @__PURE__ */ bookElement("g", { key: k }, lane(134 + k * 24), /* @__PURE__ */ bookElement("text", { x: "24", y: 149 + k * 24, fill: quiet }, `pool, thread ${k + 1}`), rest(134 + k * 24, rowEnd(pool, k), rowEnd(all, k), accent))), pool.map((j) => job(j, 134 + j.row * 24, accent))), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "sync" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "sync", x: "24", y: "264", fontWeight: "600", fill: ink }, "scryptSync"), /* @__PURE__ */ bookElement("text", { x: "136", y: "264", fontSize: "12", fill: quiet }, `hashes 9 to 40 follow with no gap, until ${secs(last)}`), arrivals(284), lane(284), rest(284, total(main), last, bad), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "main-2", x: "24", y: "299", fill: ink }, "main thread"), main.map((j) => job(j, 284, bad))), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "axis", fontSize: "12" }, [0, 100, 200, 300].map((ms) => /* @__PURE__ */ bookElement("text", { key: ms, x: X(ms), y: "330", textAnchor: "middle", fill: quiet }, ms === 0 ? "0" : `${ms} ms`)))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, `All 40 sign-ins: ${secs(total(onPool(40, hash)))} on the pool, ${secs(total(onMain(40, hash)))} on the main thread`), /* @__PURE__ */ bookElement("label", { style: { display: "flex", alignItems: "center", gap: 12, fontSize: 13, whiteSpace: "nowrap" } }, `One hash takes ${hash} ms`, /* @__PURE__ */ bookElement("input", { type: "range", min: "25", max: "42", step: "1", value: hash, onChange: (e) => setHash(Number(e.target.value)), style: { width: 200 } })), /* @__PURE__ */ bookElement("div", { style: { minHeight: 62, marginTop: 12 } }, /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say" }, "In red, nothing else runs: a request that arrives now can wait for most of the line. This is the schedule alone. The real demo, with its own overhead, took 0.3 to 0.5 s and 1.0 to 1.7 s."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

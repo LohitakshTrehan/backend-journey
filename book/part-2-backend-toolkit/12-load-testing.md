@@ -33,7 +33,7 @@ Here are both tests of that server. Drag **The freeze** and compare the two p99s
 
 ![The closed test goes quiet exactly when the server is slow](../images/ch12-freeze.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#8f8dba8f-715d).*
+*[Click here to play with this interaction](../assets/ch12-freeze/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#8f8dba8f-715d).*
 
 In this lab's sandbox, against the unfixed app, 200 closed-model users with half a second between requests were meant to send 400 reads a second. They sent only 310 to 340, because each user waited for an answer as well as the half second. They reported a p99 of 0.36 to 0.46 seconds for tag pages, the lists of notes with one tag. The open model, at 400 a second, reported 2.1 to 2.2 seconds, about five times as long. The closed test backed off exactly when the server struggled.
 
@@ -105,7 +105,7 @@ Pick a version and a tag, and watch what Postgres reads. Follow `work` through a
 
 ![What Postgres reads to fill one page of 20 notes](../images/ch12-reads.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#8f8dba8f-715d).*
+*[Click here to play with this interaction](../assets/ch12-reads/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#8f8dba8f-715d).*
 
 ## Each fix moved the knee
 

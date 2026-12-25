@@ -72,7 +72,7 @@ Now work one by hand. Press **anna crashes**, **Wait 60 s** and **bob claims**, 
 
 ![Nothing leaves the stream; the pending list is what changes](../images/ch09-stream.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#20c43646-50ca).*
+*[Click here to play with this interaction](../assets/ch09-stream/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#20c43646-50ca).*
 
 An idle worker shouldn't ask for new entries in a tight loop. With `BLOCK 2000` added, `XREADGROUP` waits inside Redis for up to 2 seconds and answers as soon as an entry arrives, like a long poll.
 
@@ -88,7 +88,7 @@ Here are 50 jobs that failed together, and the four retries of each, with that r
 
 ![Without randomness, every retry is a crowd of its own](../images/ch09-backoff.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#20c43646-50ca).*
+*[Click here to play with this interaction](../assets/ch09-backoff/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#20c43646-50ca).*
 
 All of it together is the life of one job:
 

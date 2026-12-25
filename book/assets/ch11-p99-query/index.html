@@ -1,0 +1,72 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The query adds the copies first, and takes the percentile last · Chapter 11</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const SECONDS = 300, BOUNDS = [0.01, 0.75, 1];
+const COPIES = [{ name: "copy A", counts: [990, 990, 990] }, { name: "copy B", counts: [0, 0, 10] }];
+const rate = (counts) => counts.map((c) => c / SECONDS);
+const sumByLe = COPIES.map((c) => rate(c.counts)).reduce((a, b) => a.map((v, i) => v + b.at(i)));
+const quantile = (q, bounds, sums, from) => {
+  const rank = q * sums.at(-1), i = sums.findIndex((v) => v >= rank - 1e-9), low = i === 0 ? from : bounds.at(i - 1), before = i === 0 ? 0 : sums.at(i - 1);
+  return low + (bounds.at(i) - low) * (rank - before) / (sums.at(i) - before);
+};
+const BookWidget = () => {
+  const [step, setStep] = useState(4);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)";
+  const mono = { fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" };
+  const X = (i) => 424 + i * 106, show = (v) => v === 0 ? "0" : Number.isInteger(v) ? `${v}` : `${v < 1 ? v.toFixed(3) : v.toFixed(2)}`;
+  const dim = (n) => ({ opacity: step >= n ? 1 : 0.25, transition: "opacity 0.3s ease" });
+  const band = (n, y, h) => step === n ? /* @__PURE__ */ bookElement("rect", { x: "14", y, width: "732", height: h, rx: "8", fill: accent, fillOpacity: "0.1", stroke: accent, strokeWidth: "2" }) : null;
+  const line = (y, name, values) => /* @__PURE__ */ bookElement("g", { key: `${y}` }, name !== "" && /* @__PURE__ */ bookElement("text", { x: "344", y, fontSize: "12", fill: quiet }, name), values.map((v, i) => /* @__PURE__ */ bookElement("text", { key: i, x: X(i) + 78, y, textAnchor: "end", fill: ink }, show(v))));
+  const answer = quantile(0.99, BOUNDS, sumByLe, 5e-3);
+  const btn = { font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: "1px solid var(--cds-chart-axis)", background: "transparent", color: ink, cursor: "pointer" };
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 398", role: "img", "aria-label": "The query adds the copies first, and takes the percentile last", fontSize: "13" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "The query adds the copies first, and takes the percentile last"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "Copy A answered 990 requests in 10 ms each, copy B 10 in 1 s each, all in the last 5 minutes."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "columns", fontSize: "12" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "h-le", x: "344", y: "84", fill: quiet }, "up to (le)"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "h-1", x: X(0) + 78, y: "84", textAnchor: "end", fill: quiet }, "10 ms"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "h-2", x: X(1) + 78, y: "84", textAnchor: "end", fill: quiet }, "750 ms"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "h-3", x: X(2) + 78, y: "84", textAnchor: "end", fill: quiet }, "1 s"), /* @__PURE__ */ bookElement("path", { d: "M24 94H736", stroke: edge, strokeWidth: "1.25" })), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "layer-1", style: dim(1) }, band(1, 100, 66), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "q1", x: "28", y: "124", style: mono, fontSize: "12", fill: ink }, "..._seconds_bucket[5m]"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "q1-is", x: "28", y: "146", fontSize: "12", fill: quiet }, "a counter for each copy and bucket"), line(124, "copy A", COPIES.at(0).counts), line(148, "copy B", COPIES.at(1).counts)), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "layer-2", style: dim(2) }, band(2, 174, 66), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "q2", x: "28", y: "198", style: mono, fontSize: "12", fill: ink }, "rate( ... )"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "q2-is", x: "28", y: "220", fontSize: "12", fill: quiet }, "how fast each one grew, a second"), line(198, "copy A", rate(COPIES.at(0).counts)), line(222, "copy B", rate(COPIES.at(1).counts))), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "layer-3", style: dim(3) }, band(3, 248, 56), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "q3", x: "28", y: "272", style: mono, fontSize: "12", fill: ink }, "sum by (le, ...) ( ... )"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "q3-is", x: "28", y: "293", fontSize: "12", fill: quiet }, "the copies, added bucket by bucket"), line(282, "both", sumByLe)), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "layer-4", style: dim(4) }, band(4, 312, 70), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "q4", x: "28", y: "338", style: mono, fontSize: "12", fill: ink }, "histogram_quantile(0.99, ... )"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "q4-is", x: "28", y: "360", fontSize: "12", fill: quiet }, "where 99% of the total is reached"), /* @__PURE__ */ bookElement("text", { x: "344", y: "342", fontSize: "15", fontWeight: "600", fill: ink }, `${(answer * 1e3).toFixed(0)} ms`), /* @__PURE__ */ bookElement("text", { x: "344", y: "364", fontSize: "12", fill: ink }, `99% of ${show(sumByLe.at(-1))} is ${show(0.99 * sumByLe.at(-1))}, and the 10 ms bucket gets there`))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { style: { display: "flex", gap: 8, alignItems: "center", fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", style: { ...btn, opacity: step === 1 ? 0.45 : 1 }, disabled: step === 1, onClick: () => setStep((s) => Math.max(1, s - 1)) }, "Back"), /* @__PURE__ */ bookElement("button", { type: "button", style: { ...btn, opacity: step === 4 ? 0.45 : 1 }, disabled: step === 4, onClick: () => setStep((s) => Math.min(4, s + 1)) }, "Next"), /* @__PURE__ */ bookElement("span", null, `Layer ${step} of 4`)), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 62, marginTop: 12 } }, step === 1 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-1" }, "Each bucket includes the smaller ones. Copy A's 990 requests are in all three, and copy B's 10 only in the last. The other 12 buckets are left out here."), step === 2 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-2" }, "990 in 300 seconds is 3.30 a second. rate uses how much each counter grew, not its total, so it doesn't matter when each copy started."), step === 3 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-3" }, "The copies disappear, and the buckets stay. Keep le in the list, or there'd be no buckets left to find a percentile in."), step === 4 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-4" }, "10 ms, the real p99. Taking a percentile of each copy first and averaging the two would have said about 505 ms."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

@@ -26,7 +26,7 @@ The picture shows the table's second row happening. Someone added a note after p
 
 ![An offset counts from the top, and the top moves](../images/ch10-pages.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#47066fe5-80ba).*
+*[Click here to play with this interaction](../assets/ch10-pages/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#47066fe5-80ba).*
 
 The lab's cursor marks the last note of a page: its creation time, to the microsecond, and its id, which breaks ties. It's JSON in base64url (base64 with `-` and `_` instead of `+` and `/`, so it's safe in a URL). Clients must treat it as **opaque**: they send it back unchanged and never look inside. Opaque isn't secret, though: anyone can decode and edit it. That's safe here only because the owner check is in the query, so an edited cursor can move you around your own notes, and nowhere else.
 
@@ -68,7 +68,7 @@ Four details make it correct:
 
   ![Looking and then inserting lets two requests both come first](../images/ch10-one-insert.png)
 
-  *Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#47066fe5-80ba).*
+  *[Click here to play with this interaction](../assets/ch10-one-insert/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#47066fe5-80ba).*
 - **Keys belong to one user.** Otherwise Bob could send Ada's key and receive her saved response, note and all.
 - **Save before you send.** A fast retry must never find the key still "running" after the first response has gone out.
 - **Store the body as `json`, not `jsonb`.** Postgres has two column types for JSON. `json` keeps the text exactly as it came. `jsonb` keeps a parsed, binary form, which is faster to query but reorders an object's keys, so the replay wouldn't be byte for byte the first response.

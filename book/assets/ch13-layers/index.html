@@ -1,0 +1,69 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A changed layer rebuilds, and so does every layer on top of it · Chapter 13</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const GOOD = [{ id: "base", name: "node:22-slim", size: "most of the 408 MB" }, { id: "manifest", name: "package*.json", size: "tiny" }, { id: "deps", name: "npm ci", size: "69 MB" }, { id: "code", name: "your code", size: "under 0.5 MB" }];
+const BAD = [{ id: "base", name: "node:22-slim", size: "most of the 408 MB" }, { id: "code", name: "your code, package*.json too", size: "under 0.5 MB" }, { id: "deps", name: "npm ci", size: "69 MB" }];
+const rebuilt = (steps, change) => {
+  const from = steps.findIndex((s) => s.id === change || s.id === "code" && change === "manifest");
+  return steps.map((s, i) => i >= from);
+};
+const BookWidget = () => {
+  const [change, setChange] = useState("code");
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)";
+  const g = rebuilt(GOOD, change), b = rebuilt(BAD, change);
+  const stack = (x, steps, flags) => steps.map((s, i) => {
+    const y = 282 - i * 50, on = flags.at(i);
+    return /* @__PURE__ */ bookElement("g", { key: s.id }, /* @__PURE__ */ bookElement("rect", { x, y, width: "340", height: "42", rx: "8", fill: on ? accent : "none", fillOpacity: "0.14", stroke: on ? accent : edge, strokeWidth: on ? 2 : 1.25 }), /* @__PURE__ */ bookElement("text", { x: x + 16, y: y + 26, fontWeight: on ? 600 : 400, fill: ink }, s.name), /* @__PURE__ */ bookElement("text", { x: x + 324, y: y + 26, textAnchor: "end", fontSize: "12", fill: on ? ink : quiet }, on ? "rebuilt" : "from the cache"));
+  });
+  const btn = (o) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: o ? "2px solid var(--cds-chart-categorical-1)" : "1px solid var(--cds-chart-axis)", background: o ? "color-mix(in srgb, var(--cds-chart-categorical-1) 12%, transparent)" : "transparent", color: ink, cursor: "pointer" });
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 340", role: "img", "aria-label": "A changed layer rebuilds, and so does every layer on top of it", fontSize: "13" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "A changed layer rebuilds, and so does every layer on top of it"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "Two orders for the same steps. The first step is at the bottom."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "good-order" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "good", x: "24", y: "92", fontWeight: "600", fill: ink }, "Dependencies first"), stack(24, GOOD, g)), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "bad-order" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "bad", x: "396", y: "92", fontWeight: "600", fill: ink }, "Code first"), stack(396, BAD, b))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, change === "code" ? "Rebuilt in 0.36 s with dependencies first, in 7.2 s with code first" : "npm ci runs again in both orders"), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": change === "code", style: btn(change === "code"), onClick: () => setChange("code") }, "Change one line of code"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": change === "manifest", style: btn(change === "manifest"), onClick: () => setChange("manifest") }, "Add a dependency")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, change === "code" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-code" }, "Your code changes many times a day. On top, it drags nothing along. Under npm ci, it makes every rebuild install everything again."), change === "manifest" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-dep" }, "package.json changed, so the install has to run again whichever way you order it. That's rare, and the wait is worth it."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

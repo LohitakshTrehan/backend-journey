@@ -1,0 +1,77 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The list knows its oldest entry; the Map walks past holes to find it · Chapter 14</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const SLOTS = 12, NAMES = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
+const start = () => ({ slots: ["A", "B", "C", "D"], made: 4, last: "start" });
+const add = (slots, key) => slots.length < SLOTS ? { slots: [...slots, key], rebuilt: false } : { slots: [...slots.filter((k) => k !== ""), key], rebuilt: true };
+const live = (s) => s.slots.filter((k) => k !== "");
+const drop = (slots, key) => slots.map((k) => k === key ? "" : k);
+const getOldest = (s) => {
+  const key = live(s).at(0), next = add(drop(s.slots, key), key);
+  return { ...s, slots: next.slots, last: next.rebuilt ? "rebuilt" : "get" };
+};
+const setNew = (s) => {
+  const key = NAMES.at(s.made % 26), next = add(drop(s.slots, live(s).at(0)), key);
+  return { slots: next.slots, made: s.made + 1, last: next.rebuilt ? "rebuilt" : "set" };
+};
+const passed = (s) => s.slots.findIndex((k) => k !== "");
+const first = () => [1, 2, 3, 4, 5].reduce((s) => getOldest(s), start());
+const BookWidget = () => {
+  const [s, setS] = useState(first);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", line = "var(--cds-text-secondary)", accent = "var(--cds-chart-categorical-1)", tint = "var(--cds-chart-reference-tint)";
+  const keys = live(s), holes = passed(s), LX = (i) => 152 + i * 124, SX = (i) => 24 + i * 59.8;
+  const btn = { font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: "1px solid var(--cds-chart-axis)", background: "transparent", color: ink, cursor: "pointer" };
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 330", role: "img", "aria-label": "The list knows its oldest entry; the Map walks past holes to find it", fontSize: "13" }, /* @__PURE__ */ bookElement("defs", null, /* @__PURE__ */ bookElement("marker", { id: "lru-arrow", viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "6", markerHeight: "6", orient: "auto-start-reverse" }, /* @__PURE__ */ bookElement("path", { d: "M0 0L10 5L0 10z", fill: line })), /* @__PURE__ */ bookElement("marker", { id: "lru-arrow-on", viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "5", markerHeight: "5", orient: "auto-start-reverse" }, /* @__PURE__ */ bookElement("path", { d: "M0 0L10 5L0 10z", fill: accent }))), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "The list knows its oldest entry; the Map walks past holes to find it"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "One cache of four entries, kept in two ways. Blue is the oldest entry, the next to go."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "linked-list" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "list", x: "24", y: "88", fontWeight: "600", fill: ink }, "A Map and a linked list"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "head", x: "24", y: "130", fill: ink }, "head, oldest"), keys.map((k, i) => /* @__PURE__ */ bookElement("g", { key: k }, /* @__PURE__ */ bookElement("rect", { x: LX(i), y: "106", width: "84", height: "38", rx: "8", fill: i === 0 ? accent : "none", fillOpacity: "0.14", stroke: i === 0 ? accent : edge, strokeWidth: i === 0 ? 2 : 1.25 }), /* @__PURE__ */ bookElement("text", { x: LX(i) + 42, y: "130", textAnchor: "middle", fontSize: "15", fontWeight: "600", fill: ink }, k), i < 3 && /* @__PURE__ */ bookElement("g", null, /* @__PURE__ */ bookElement("path", { d: `M${LX(i) + 86} 119H${LX(i) + 122}`, fill: "none", stroke: line, strokeWidth: "1.5", markerEnd: "url(#lru-arrow)" }), /* @__PURE__ */ bookElement("path", { d: `M${LX(i) + 122} 131H${LX(i) + 86}`, fill: "none", stroke: line, strokeWidth: "1.5", markerEnd: "url(#lru-arrow)" })))), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "tail", x: "624", y: "130", fill: ink }, "tail, newest"), /* @__PURE__ */ bookElement("path", { d: "M124 126H150", fill: "none", stroke: accent, strokeWidth: "2.5", markerEnd: "url(#lru-arrow-on)" })), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "map-alone" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "map", x: "24", y: "190", fontWeight: "600", fill: ink }, "A Map alone"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "map-is", x: "114", y: "190", fill: quiet }, "its slots, in the order they were filled"), Array.from({ length: SLOTS }, (_, i) => {
+    const k = s.slots.at(i), used = i < s.slots.length, hole = used && k === "", old = i === holes;
+    return /* @__PURE__ */ bookElement("g", { key: i }, /* @__PURE__ */ bookElement("rect", { x: SX(i), y: "204", width: "54", height: "38", rx: "8", fill: hole ? tint : old ? accent : "none", fillOpacity: old ? 0.14 : 1, stroke: old ? accent : edge, strokeWidth: old ? 2 : 1.25, strokeDasharray: used ? "none" : "3 4" }), /* @__PURE__ */ bookElement("text", { x: SX(i) + 27, y: "228", textAnchor: "middle", fontSize: hole ? 12 : 15, fontWeight: hole ? 400 : 600, fill: hole ? quiet : ink }, hole ? "hole" : used ? k : ""));
+  }), /* @__PURE__ */ bookElement("path", { d: `M24 268H${SX(holes) + 27}V246`, fill: "none", stroke: accent, strokeWidth: "2.5", markerEnd: "url(#lru-arrow-on)" }), /* @__PURE__ */ bookElement("text", { x: "24", y: "292", fill: ink }, holes === 0 ? "the first slot is live" : `keys().next() walks past ${holes} ${holes === 1 ? "hole" : "holes"}`))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, `To find the oldest: the list looks at 1 entry, the Map at ${holes + 1} ${holes === 0 ? "slot" : "slots"}`), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", style: btn, onClick: () => setS(getOldest) }, "Get the oldest entry"), /* @__PURE__ */ bookElement("button", { type: "button", style: btn, onClick: () => setS(setNew) }, "Set a new key"), /* @__PURE__ */ bookElement("button", { type: "button", style: btn, onClick: () => setS(start()) }, "Start again")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 62, marginTop: 12 } }, s.last === "start" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-start" }, "Four entries, and no holes yet. Get the oldest a few times."), s.last === "get" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-get" }, "The entry you get becomes the newest. The list relinks it at the tail. The Map deletes the key and adds it again at the end, and its old slot stays behind as a hole."), s.last === "set" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-set" }, "The cache is full, so the oldest entry goes, and the new one joins at the end. In the Map, that's one more hole at the front."), s.last === "rebuilt" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-rebuilt" }, "The table was full, so V8 rebuilt it without the holes. A cache of thousands of entries has a far bigger table, so many more holes pile up first."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

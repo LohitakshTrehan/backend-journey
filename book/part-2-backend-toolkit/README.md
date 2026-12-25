@@ -20,7 +20,7 @@ This is that app at the end of Chapter 13. Each number is the chapter that adds 
 
 ![One app, and the chapter that adds each part](../images/part-2-map.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#2209e4e2-00b1).*
+*[Click here to play with this interaction](../assets/part-2-map/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#2209e4e2-00b1).*
 
 Chapter 14's lab stands alone, in `labs/ch14-machine-coding/`.
 

@@ -10,7 +10,7 @@ Rules: no change to a widget's behavior or a chapter's text, except the line und
 Each part: read its widgets, save, build, check, look at every sheet, write the lines (`tools/postprocess_book.py` on a fresh export, or its `play_line` on the chapter), compare an export, check the links, commit, push.
 
 - [x] Part I and its page (13)
-- [ ] Part II and its page (19)
+- [x] Part II and its page (19)
 - [ ] Part III and its page (27 more)
 - [ ] Part IV and its page (35)
 - [ ] Part V and its page (26)

@@ -67,7 +67,7 @@ Here are those 40 sign-ins, both ways. It's the same work on the same machine: l
 
 ![The same hashes: on the pool they overlap, on the main thread they line up](../images/ch14-hashes.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#8eec59cd-71a2).*
+*[Click here to play with this interaction](../assets/ch14-hashes/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#8eec59cd-71a2).*
 
 **Interleaving.** At every `await`, other callbacks may run before your function resumes. So "check, then act" across an `await` is a race, even on one thread. Chapter 10's Break it 2 raced exactly this way: several requests checked for an idempotency key, found none, and all tried to insert it, so all but one failed on the primary key. Chapter 8's single flight is the fix pattern: decide and record in the same synchronous step, before anything can await.
 
@@ -100,7 +100,7 @@ Press **Get the oldest entry** a few times, and watch the bottom row look for it
 
 ![The list knows its oldest entry; the Map walks past holes to find it](../images/ch14-lru.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#8eec59cd-71a2).*
+*[Click here to play with this interaction](../assets/ch14-lru/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#8eec59cd-71a2).*
 
 ## Read alongside
 

@@ -44,7 +44,7 @@ The picture puts the three together. It starts with the sibling subdomain: `Same
 
 ![The browser says who is asking, and your server decides on that](../images/ch07-csrf.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#d465a765-3a53).*
+*[Click here to play with this interaction](../assets/ch07-csrf/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#d465a765-3a53).*
 
 ## Server-side request forgery (SSRF)
 
@@ -58,7 +58,7 @@ Look at who connects to what. The attacker's arrow stops at your server, and you
 
 ![The attacker can't get in, but your server is in already](../images/ch07-ssrf.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#d465a765-3a53).*
+*[Click here to play with this interaction](../assets/ch07-ssrf/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#d465a765-3a53).*
 
 In 2019, an attacker used SSRF against a cloud metadata service in a breach of Capital One that exposed data on over 100 million people. The credentials that the service handed out could list and read the bank's stored files. The defenses:
 
@@ -75,7 +75,7 @@ In 2019, an attacker used SSRF against a cloud metadata service in a breach of C
 
    ![The number after the slash says how many bits are fixed](../images/ch07-address-range.png)
 
-   *Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#d465a765-3a53).*
+   *[Click here to play with this interaction](../assets/ch07-address-range/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#d465a765-3a53).*
 
    An IPv4 address written as IPv6 (::ffff:0:0/96) needs its IPv4 part checked the same way. IANA, which assigns address ranges, lists the special ones for [IPv4](https://www.iana.org/assignments/iana-ipv4-special-registry/) and [IPv6](https://www.iana.org/assignments/iana-ipv6-special-registry/). Other IPv6 ranges carry an IPv4 address too, and a translator on the network may deliver to it. They are NAT64 (64:ff9b::/96 and 64:ff9b:1::/48), 6to4 (2002::/16), Teredo (2001::/32) and the old IPv4-compatible form (::/96). Refuse them all. The exception is a network that reaches IPv4 only through NAT64: there, check the address in the last 32 bits instead, or you'd refuse every IPv4-only site.
 3. Don't follow redirects blindly. The attacker's own public page passes your check, then answers `302` with `Location: http://169.254.169.254/`, and `fetch` follows it by default. Each hop needs the same check.

@@ -1,0 +1,81 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The order of a write decides whether the cache ends up right · Chapter 8</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const ORDERS = [
+  { id: "first", button: "Delete, then save", who: ["A writer", "A reader"], redis: 1, steps: [{ at: 0, op: "del", say: "deletes the key" }, { at: 1, op: "load", say: "misses, and reads v1" }, { at: 1, op: "store", say: "stores v1 in Redis" }, { at: 0, op: "save", v: 2, say: "saves v2 in Postgres" }] },
+  { id: "over", button: "Save, then overwrite", who: ["Writer A", "Writer B"], redis: 1, steps: [{ at: 0, op: "save", v: 2, say: "saves v2 in Postgres" }, { at: 1, op: "save", v: 3, say: "saves v3 in Postgres" }, { at: 1, op: "set", v: 3, say: "puts v3 in Redis" }, { at: 0, op: "set", v: 2, say: "puts v2 in Redis" }] },
+  { id: "del", button: "Save, then delete", who: ["Writer A", "Writer B"], redis: 1, steps: [{ at: 0, op: "save", v: 2, say: "saves v2 in Postgres" }, { at: 1, op: "save", v: 3, say: "saves v3 in Postgres" }, { at: 1, op: "del", say: "deletes the key" }, { at: 0, op: "del", say: "deletes the key" }, { at: 2, op: "read", say: "The next read misses, loads v3 and stores it" }] },
+  { id: "rare", button: "The rare race", who: ["A reader", "A writer"], redis: 0, steps: [{ at: 0, op: "load", say: "misses, and reads v1" }, { at: 1, op: "save", v: 2, say: "saves v2 in Postgres" }, { at: 1, op: "del", say: "deletes the key" }, { at: 0, op: "store", say: "stores v1 in Redis" }] }
+];
+const play = (order) => {
+  let now = { pg: 1, redis: order.redis, held: 0 };
+  return [now, ...order.steps.map((s) => {
+    now = s.op === "save" ? { ...now, pg: s.v } : s.op === "set" ? { ...now, redis: s.v } : s.op === "del" ? { ...now, redis: 0 } : s.op === "load" ? { ...now, held: now.pg } : s.op === "store" ? { ...now, redis: now.held } : { ...now, redis: now.pg };
+    return now;
+  })];
+};
+const BookWidget = () => {
+  const [id, setId] = useState("over");
+  const [step, setStep] = useState(4);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", bad = "var(--cds-chart-status-critical)", tint = "var(--cds-chart-reference-tint)";
+  const order = ORDERS.find((o) => o.id === id), hist = play(order), last = order.steps.length, now = hist.at(step), done = step === last, stale = now.redis !== 0 && now.redis !== now.pg;
+  const y0 = 98, rh = 44, name = (v) => v === 0 ? "empty" : `v${v}`;
+  const cell = (x, y, v, changed, wrong) => /* @__PURE__ */ bookElement("g", null, /* @__PURE__ */ bookElement("rect", { x, y, width: "100", height: "34", rx: "8", fill: wrong ? bad : changed ? accent : "none", fillOpacity: "0.14", stroke: wrong ? bad : changed ? accent : edge, strokeWidth: wrong || changed ? 2 : 1.25 }), /* @__PURE__ */ bookElement("text", { x: x + 50, y: y + 22, textAnchor: "middle", fontWeight: changed || wrong ? 600 : 400, fill: v === 0 ? quiet : ink }, name(v)));
+  const btn = (o) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: o ? "2px solid var(--cds-chart-categorical-1)" : "1px solid var(--cds-chart-axis)", background: o ? "color-mix(in srgb, var(--cds-chart-categorical-1) 12%, transparent)" : "transparent", color: ink, cursor: "pointer" });
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 370", role: "img", "aria-label": "The order of a write decides whether the cache ends up right", fontSize: "13" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "The order of a write decides whether the cache ends up right"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "Two requests for one note at the same time, step by step. v1 is the note as it was."), /* @__PURE__ */ bookElement("text", { x: "48", y: "84", fontWeight: "600", fill: ink }, order.who.at(0)), /* @__PURE__ */ bookElement("text", { x: "264", y: "84", fontWeight: "600", fill: ink }, order.who.at(1)), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "pg", x: "562", y: "84", textAnchor: "middle", fontWeight: "600", fill: ink }, "Postgres"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "redis", x: "686", y: "84", textAnchor: "middle", fontWeight: "600", fill: ink }, "Redis"), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "start" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "start", x: "48", y: y0 + 22, fill: quiet }, "at the start"), cell(512, y0, 1, false, false), cell(636, y0, order.redis, false, false)), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "steps" }, order.steps.map((s, i) => {
+    const y = y0 + (i + 1) * rh, a = hist.at(i), b = hist.at(i + 1), shown = step > i, end = i + 1 === last;
+    return /* @__PURE__ */ bookElement("g", { key: `${id}${i}`, opacity: shown ? 1 : 0.25 }, /* @__PURE__ */ bookElement("text", { x: "24", y: y + 22, fontSize: "12", fill: quiet }, i + 1), /* @__PURE__ */ bookElement("rect", { x: s.at === 1 ? 264 : 48, y, width: s.at === 2 ? 416 : 200, height: "34", rx: "8", fill: tint, stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("text", { x: s.at === 1 ? 278 : 62, y: y + 22, fill: ink }, s.say), cell(512, y, b.pg, a.pg !== b.pg, false), cell(636, y, b.redis, a.redis !== b.redis, end && b.redis !== 0 && b.redis !== b.pg));
+  }))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, `${step === 0 ? "At the start" : `After step ${step}`}: Postgres ${name(now.pg)}, Redis ${name(now.redis)}${done ? stale ? ". Wrong until the TTL ends or the next write" : ". They agree" : ""}`), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, fontSize: 13 } }, ORDERS.map((o) => /* @__PURE__ */ bookElement("button", { key: o.id, type: "button", "aria-pressed": o.id === id, style: btn(o.id === id), onClick: () => {
+    setId(o.id);
+    setStep(o.steps.length);
+  } }, o.button))), /* @__PURE__ */ bookElement("div", { style: { display: "flex", gap: 8, marginTop: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", style: { ...btn(false), opacity: step === 0 ? 0.45 : 1 }, disabled: step === 0, onClick: () => setStep((s) => Math.max(0, s - 1)) }, "Back"), /* @__PURE__ */ bookElement("button", { type: "button", style: { ...btn(false), opacity: done ? 0.45 : 1 }, disabled: done, onClick: () => setStep((s) => Math.min(last, s + 1)) }, "Next")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, id === "first" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-first" }, "The reader slips in between the writer's two steps, and puts the old note back after the delete, so it stays."), id === "over" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-over" }, "Writer A saves first but writes to Redis last, so the two stores take the writes in different orders."), id === "del" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-del" }, "Two deletes give the same result in either order, and the next read loads whatever Postgres holds."), id === "rare" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-rare" }, "This needs a read slow enough to straddle a whole write, so it's rare. Even saving first and then deleting can lose to it."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

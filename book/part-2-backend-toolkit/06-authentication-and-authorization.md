@@ -51,7 +51,7 @@ The picture plays out the row about revoking. A thief copied your token, you sig
 
 ![Signing out kills every copy of a session token, but only your own copy of a JWT](../images/ch06-session-or-jwt.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#9f6eef19-7fc6).*
+*[Click here to play with this interaction](../assets/ch06-session-or-jwt/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#9f6eef19-7fc6).*
 
 For a browser app and its own backend, use server sessions in `HttpOnly` cookies. Reach for JWTs when a token must be checked by services that can't share your session store.
 
@@ -73,7 +73,7 @@ The picture below draws all nine steps of it. Press **Next**, and watch the veri
 
 ![Three checks guard one sign-in, and Google makes one of them](../images/ch06-sign-in-with-google.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#9f6eef19-7fc6).*
+*[Click here to play with this interaction](../assets/ch06-sign-in-with-google/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#9f6eef19-7fc6).*
 
 Each check stops a specific attack:
 

@@ -1,0 +1,83 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nothing leaves the stream; the pending list is what changes · Chapter 9</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const NAMES = ["A", "B", "C", "D", "E", "F", "G", "H"];
+const readCmd = (who) => `XREADGROUP GROUP workers ${who} COUNT 1 STREAMS jobs >`;
+const start = () => ({ jobs: 3, next: 2, acked: [0], pending: [{ job: 1, who: "anna", idle: 0 }], running: [{ job: 1, who: "anna" }], dead: false, cmd: readCmd("anna"), reply: "job B", last: "start" });
+const add = (s) => ({ ...s, jobs: s.jobs + 1, cmd: `XADD jobs * id ${NAMES.at(s.jobs)}`, reply: "the new entry's id", last: "add" });
+const read = (s, who) => s.next < s.jobs ? { ...s, next: s.next + 1, pending: [...s.pending, { job: s.next, who, idle: 0 }], running: [...s.running, { job: s.next, who }], cmd: readCmd(who), reply: `job ${NAMES.at(s.next)}`, last: "read" } : { ...s, cmd: readCmd(who), reply: "(nil)", last: "nil" };
+const ack = (s, who) => {
+  const run = s.running.find((q) => q.who === who), listed = s.pending.some((q) => q.job === run.job);
+  return { ...s, pending: s.pending.filter((q) => q.job !== run.job), running: s.running.filter((q) => q !== run), acked: listed ? [...s.acked, run.job] : s.acked, cmd: `XACK jobs workers <${NAMES.at(run.job)}'s entry id>`, reply: listed ? "(integer) 1" : "(integer) 0", last: !listed ? "late" : s.pending.find((q) => q.job === run.job).who === who ? "ack" : "other" };
+};
+const crash = (s) => ({ ...s, running: s.running.filter((r) => r.who !== "anna"), dead: true, cmd: "", reply: "", last: "crash" });
+const wait = (s) => ({ ...s, pending: s.pending.map((p) => ({ ...p, idle: p.idle + 60 })), cmd: "", reply: "", last: "wait" });
+const claim = (s) => {
+  const due = s.pending.filter((p) => p.idle >= 60), on = (p, who) => s.running.some((r) => r.job === p.job && r.who === who);
+  return { ...s, running: [...s.running, ...due.filter((p) => !on(p, "bob")).map((p) => ({ job: p.job, who: "bob" }))], pending: s.pending.map((p) => p.idle >= 60 ? { ...p, who: "bob", idle: 0 } : p), cmd: "XAUTOCLAIM jobs workers bob 60000 0-0", reply: due.length > 0 ? due.map((p) => `job ${NAMES.at(p.job)}`).join(", ") : "an empty list", last: due.length === 0 ? "none" : due.some((p) => on(p, "anna")) ? "both" : "claim" };
+};
+const BookWidget = () => {
+  const [s, setS] = useState(start);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", bad = "var(--cds-chart-status-critical)", tint = "var(--cds-chart-reference-tint)";
+  const mono = { fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" };
+  const X = (i) => 24 + i * 89.6, holder = (i) => s.pending.find((p) => p.job === i), has = (who) => {
+    const held = s.running.filter((r) => r.who === who).map((r) => NAMES.at(r.job));
+    return held.length > 3 ? `${held.length} jobs` : held.join(", ");
+  };
+  const shown = s.pending.slice(0, 3);
+  const btn = (off) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: "1px solid var(--cds-chart-axis)", background: "transparent", color: ink, cursor: "pointer", opacity: off ? 0.45 : 1 });
+  const B = (label, off, next) => /* @__PURE__ */ bookElement("button", { type: "button", disabled: off, style: btn(off), onClick: () => setS(next) }, label);
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 342", role: "img", "aria-label": "Nothing leaves the stream; the pending list is what changes", fontSize: "13" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "Nothing leaves the stream; the pending list is what changes"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "One stream, one group of two workers. The pending list holds what was handed out and not acked yet."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "stream" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "stream", x: "24", y: "84", fontWeight: "600", fill: ink }, "The stream, jobs"), Array.from({ length: s.jobs }, (_, i) => {
+    const p = holder(i), done = s.acked.includes(i);
+    return /* @__PURE__ */ bookElement("g", { key: i }, /* @__PURE__ */ bookElement("rect", { x: X(i), y: "96", width: "80", height: "42", rx: "8", fill: p ? accent : done ? tint : "none", fillOpacity: p ? 0.14 : 1, stroke: p ? accent : edge, strokeWidth: p ? 2 : 1.25 }), /* @__PURE__ */ bookElement("text", { x: X(i) + 40, y: "122", textAnchor: "middle", fontSize: "15", fontWeight: "600", fill: done ? quiet : ink }, NAMES.at(i)), /* @__PURE__ */ bookElement("text", { x: X(i) + 40, y: "156", textAnchor: "middle", fontSize: "12", fill: p ? ink : quiet }, p ? `${p.who} has it` : done ? "acked" : "not read yet"));
+  }), /* @__PURE__ */ bookElement("path", { d: `M${X(s.next) - 4.8} 90V170`, fill: "none", stroke: ink, strokeWidth: "1.5", strokeDasharray: "4 4" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "marker", x: X(s.next) - 4.8, y: "186", textAnchor: s.next > 6 ? "end" : "middle", fontSize: "12", fill: ink }, "handed out up to here")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "pending-list" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "pending", x: "24", y: "220", fontWeight: "600", fill: ink }, "The pending list"), /* @__PURE__ */ bookElement("rect", { x: "24", y: "232", width: "356", height: 26 + Math.max(1, shown.length) * 25, rx: "8", fill: "none", stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("path", { d: "M24 258H380", stroke: edge, strokeWidth: "1.25", fill: "none" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "h-job", x: "40", y: "250", fontSize: "12", fill: quiet }, "job"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "h-who", x: "130", y: "250", fontSize: "12", fill: quiet }, "held by"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "h-idle", x: "250", y: "250", fontSize: "12", fill: quiet }, "last handed out"), shown.length === 0 && /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "none", x: "40", y: "276", fill: quiet }, "empty"), shown.map((p, i) => /* @__PURE__ */ bookElement("g", { key: p.job }, /* @__PURE__ */ bookElement("text", { x: "40", y: 276 + i * 25, fontWeight: "600", fill: ink }, NAMES.at(p.job)), /* @__PURE__ */ bookElement("text", { x: "130", y: 276 + i * 25, fill: ink }, p.who), /* @__PURE__ */ bookElement("text", { x: "250", y: 276 + i * 25, fill: ink }, `${p.idle} s ago`))), s.pending.length > 3 && /* @__PURE__ */ bookElement("text", { x: "396", y: "326", fontSize: "12", fill: quiet }, `and ${s.pending.length - 3} more`)), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "workers" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "workers", x: "440", y: "220", fontWeight: "600", fill: ink }, "The workers"), /* @__PURE__ */ bookElement("rect", { x: "440", y: "232", width: "140", height: "54", rx: "8", fill: s.dead ? bad : "none", fillOpacity: "0.12", stroke: s.dead ? bad : edge, strokeWidth: s.dead ? 2 : 1.25 }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "anna", x: "456", y: "254", fontWeight: "600", fill: ink }, "anna"), /* @__PURE__ */ bookElement("text", { x: "456", y: "273", fontSize: "12", fill: ink }, s.dead ? "crashed" : has("anna") ? `working on ${has("anna")}` : "free"), /* @__PURE__ */ bookElement("rect", { x: "596", y: "232", width: "140", height: "54", rx: "8", fill: "none", stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "bob", x: "612", y: "254", fontWeight: "600", fill: ink }, "bob"), /* @__PURE__ */ bookElement("text", { x: "612", y: "273", fontSize: "12", fill: ink }, has("bob") ? `working on ${has("bob")}` : "free"))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { ...mono, fontSize: 13, minHeight: 40, marginBottom: 12 } }, s.cmd && /* @__PURE__ */ bookElement("div", null, `> ${s.cmd}`), s.cmd && /* @__PURE__ */ bookElement("div", { style: { fontWeight: 600 } }, s.reply)), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, fontSize: 13 } }, B("anna reads", s.dead, read(s, "anna")), B("anna acks", s.dead || !has("anna"), !s.dead && has("anna") ? ack(s, "anna") : s), B("anna crashes", s.dead, crash(s))), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, marginTop: 8, fontSize: 13 } }, B("bob reads", false, read(s, "bob")), B("bob acks", !has("bob"), has("bob") ? ack(s, "bob") : s), B("bob claims", false, claim(s))), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, marginTop: 8, fontSize: 13 } }, B("Add a job", s.jobs === 8, s.jobs < 8 ? add(s) : s), B("Wait 60 s", s.pending.length === 0, wait(s)), B("Start again", false, start())), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, s.last === "start" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-start" }, "A is done. anna holds B. C waits for someone to ask."), s.last === "add" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-add" }, "The web server appends a job. The workers aren't told: they have to ask."), s.last === "read" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-read" }, "The next entry nobody had been given yet. It goes on the pending list under that worker's name, and stays in the stream."), s.last === "nil" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-nil" }, "Nothing new to hand out. The stream isn't empty: every entry in it was already given to someone."), s.last === "ack" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-ack" }, "Off the pending list, and still in the stream."), s.last === "other" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-other" }, "Off the pending list, and still in the stream. An XACK names no worker, so anna's counts, though the list had this job under bob's name."), s.last === "crash" && s.pending.some((p) => p.who === "anna") && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-crash" }, "Redis doesn't know. Whatever the list has under anna's name stays there."), s.last === "crash" && !s.pending.some((p) => p.who === "anna") && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-crash-none" }, "Redis doesn't know. The list has nothing under anna's name, so no job is stuck."), s.last === "wait" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-wait" }, "Nobody acked in the last minute, so everything on the list looks abandoned."), s.last === "claim" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-claim" }, "Anything last handed out 60 seconds ago or more goes to bob, and its clock starts again. That includes a job bob held already."), s.last === "both" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-both" }, "anna hadn't crashed, she was only slow. Now some work is being done twice, which is why a handler must be safe to repeat."), s.last === "late" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-late" }, "The other worker's ack came first, so this job was off the list already."), s.last === "none" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-none" }, "Nothing on the list has waited 60 seconds since it was last handed out, so there's nothing to take over."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,67 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What Postgres reads to fill one page of 20 notes · Chapter 12</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const LINKS = 378621, NOTES = 2e3;
+const TAGS = { work: 80401, astronomy: 2343 };
+const READS = { before: { work: { links: LINKS, notes: 50, ms: "97 ms" }, astronomy: { links: LINKS, notes: 1600, ms: "66 ms" } }, index: { work: { links: 80401, notes: 50, ms: "43–52 ms" }, astronomy: { links: 2343, notes: 1600, ms: "3–4 ms" } }, both: { work: { links: 0, notes: 50, ms: "0.5–0.7 ms" }, astronomy: { links: 2343, notes: NOTES, ms: "2–3 ms" } } };
+const n = (v) => v.toLocaleString("en-US");
+const BookWidget = () => {
+  const [way, setWay] = useState("before");
+  const [tag, setTag] = useState("work");
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)";
+  const r = way === "before" ? tag === "work" ? READS.before.work : READS.before.astronomy : way === "index" ? tag === "work" ? READS.index.work : READS.index.astronomy : tag === "work" ? READS.both.work : READS.both.astronomy;
+  const share = tag === "work" ? TAGS.work : TAGS.astronomy, W = 712, lw = (v) => v / LINKS * W, nw = (v) => v / NOTES * W;
+  const strip = (y, fill) => /* @__PURE__ */ bookElement("g", null, /* @__PURE__ */ bookElement("rect", { x: "24", y, width: W, height: "46", rx: "6", fill: "none", stroke: edge, strokeWidth: "1.25" }), fill > 0 && /* @__PURE__ */ bookElement("rect", { x: "24", y, width: Math.max(3, fill), height: "46", rx: fill < 8 ? 1 : 6, fill: accent, fillOpacity: "0.5" }));
+  const btn = (o) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: o ? "2px solid var(--cds-chart-categorical-1)" : "1px solid var(--cds-chart-axis)", background: o ? "color-mix(in srgb, var(--cds-chart-categorical-1) 12%, transparent)" : "transparent", color: ink, cursor: "pointer" });
+  const about = r.notes === NOTES ? "all 2,000" : `about ${n(r.notes)}`;
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 288", role: "img", "aria-label": "What Postgres reads to fill one page of 20 notes", fontSize: "13" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "What Postgres reads to fill one page of 20 notes"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "Both strips are drawn to scale, each on its own. Blue is what gets read."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "links" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "links", x: "24", y: "88", fontWeight: "600", fill: ink }, "The tag links of every user: 378,621"), strip(98, lw(r.links)), /* @__PURE__ */ bookElement("path", { d: `M24 152v6H${24 + Math.max(4, lw(share))}v-6`, fill: "none", stroke: ink, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("text", { x: Math.max(32, 32 + lw(share)), y: "164", fontSize: "12", fill: ink }, `${tag}: ${n(share)} of them`), r.links === 0 && /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "lookups", x: "40", y: "126", fill: ink }, "not scanned: one lookup for each note walked below")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "notes" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "notes", x: "24", y: "206", fontWeight: "600", fill: ink }, "This user's notes, newest first: 2,000"), strip(216, nw(r.notes)))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, `${r.links === 0 ? "About 50 lookups" : `${n(r.links)} links`} and ${about} notes, in ${r.ms}`), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": way === "before", style: btn(way === "before"), onClick: () => setWay("before") }, "Before"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": way === "index", style: btn(way === "index"), onClick: () => setWay("index") }, "With the index"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": way === "both", style: btn(way === "both"), onClick: () => setWay("both") }, "Index and rewrite"), /* @__PURE__ */ bookElement("span", { style: { marginLeft: 12 } }, "Tag"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": tag === "work", style: btn(tag === "work"), onClick: () => setTag("work") }, "work"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": tag === "astronomy", style: btn(tag === "astronomy"), onClick: () => setTag("astronomy") }, "astronomy")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 62, marginTop: 12 } }, way === "before" && tag === "work" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-bw" }, "It reads every link there is to collect the tag's, then walks the newest notes and stops when the page is full. Nearly all the work is in the top strip."), way === "before" && tag === "astronomy" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-ba" }, "The same full read, for a tag that is on 1 note in 100. The walk in the lower strip goes further too, because matches are rare."), way === "index" && tag === "work" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-iw" }, "The index jumps to the tag's own links. For a popular tag that's still 80,401 of them, collected for a page of 20."), way === "index" && tag === "astronomy" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-ia" }, "The index jumps to the tag's own links, and there are few. The rare tag is fixed."), way === "both" && tag === "work" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-rw" }, "Now Postgres can start from the notes instead. It checks each of the newest for the tag, and stops when it has enough."), way === "both" && tag === "astronomy" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-ra" }, "For a rare tag it still starts from the tag's few links, and matches them with all of this user's notes in one go."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>
