@@ -78,8 +78,9 @@ func place(top []Suggestion, s Suggestion, k int) []Suggestion {
 	return top
 }
 
-// Suggest returns up to n of the heaviest terms that start with prefix, heaviest first. n is at
-// most the k the trie was made with. The prefix is matched exactly, runes as they are.
+// Suggest returns up to n of the heaviest terms that start with prefix, heaviest first: never more
+// than the k the trie was made with, and none if n is 0 or less. The prefix is matched exactly, runes
+// as they are, so "Sea" finds nothing under "sea".
 func (t *Trie) Suggest(prefix string, n int) []Suggestion {
 	n = min(n, t.k)
 	if n <= 0 {

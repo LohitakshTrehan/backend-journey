@@ -39,7 +39,8 @@ type Hit struct {
 // Search returns the k live documents with the highest BM25 score for the query's terms, highest
 // first; equal scores are ordered by ID. A document matches if it has any of the terms. A term
 // repeated in the query counts once. The statistics (how many documents, their average length,
-// how many have each term) count live documents only, across every segment and the buffer.
+// how many have each term) count live documents only, across every segment and the buffer. k can
+// be larger than the number of matches, however large; with k of 0 or less, Search returns none.
 func (ix *Index) Search(query string, k int) []Hit {
 	ix.mu.RLock()
 	defer ix.mu.RUnlock()
@@ -72,7 +73,8 @@ func (ix *Index) Search(query string, k int) []Hit {
 
 // Phrase returns the k live documents with the highest score for the phrase: its terms next to
 // each other, in order. A document's score is the phrase's IDF (the sum of its terms' IDFs) times
-// TF of the number of times the phrase appears in it, as Lucene scores a phrase query.
+// TF of the number of times the phrase appears in it, as Lucene scores a phrase query. A phrase with
+// no words matches nothing, and k works as in Search.
 func (ix *Index) Phrase(phrase string, k int) []Hit {
 	ix.mu.RLock()
 	defer ix.mu.RUnlock()

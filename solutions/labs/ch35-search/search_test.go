@@ -38,6 +38,22 @@ func TestAddAndPostings(t *testing.T) {
 	if got := ix.Postings("cat"); got != nil {
 		t.Fatalf("Postings(\"cat\") = %v, want nil", got)
 	}
+	// Tokenize keeps combining marks, so a word written with them is one term. "é" as one character
+	// and as "e" plus an accent (U+0301) are two different terms.
+	marks := New()
+	marks.Add(Doc{ID: "nfc", Text: "my r\u00e9sum\u00e9"})
+	marks.Add(Doc{ID: "nfd", Text: "my re\u0301sume\u0301"})
+	marks.Add(Doc{ID: "hindi", Text: "हिन्दी में"})
+	for term, want := range map[string]map[string][]int{
+		"r\u00e9sum\u00e9":   {"nfc": {1}},
+		"re\u0301sume\u0301": {"nfd": {1}},
+		"हिन्दी":             {"hindi": {0}},
+		"में":                {"hindi": {1}},
+	} {
+		if got := postingsOf(marks, term); !reflect.DeepEqual(got, want) {
+			t.Fatalf("Postings(%q) = %v, want %v: index the terms Tokenize returns, unchanged", term, got, want)
+		}
+	}
 	if st := ix.Stats(); st.Docs != 3 || st.Stored != 3 || st.Buffered != 3 || st.Segments != 0 {
 		t.Fatalf("Stats() = %+v, want 3 live documents, all in the buffer, and no sealed segments yet", st)
 	}
@@ -98,9 +114,15 @@ func TestSearchRanksByBM25(t *testing.T) {
 	for _, q := range []string{"fox", "lazy", "lazy fox", "the lazy dog", "Sleep! sleep sleep", "cat", ""} {
 		checkHits(t, fmt.Sprintf("Search(%q, 10)", q), ix.Search(q, 10), m.scores(q), 10)
 	}
-	if got := ix.Search("fox", 0); len(got) != 0 {
-		t.Fatalf("Search with k = 0 returned %v", brief(got))
+	for _, k := range []int{0, -1} {
+		if got := ix.Search("fox", k); len(got) != 0 {
+			t.Fatalf("Search with k = %d returned %v", k, brief(got))
+		}
 	}
+	checkHits(t, "Search(\"fox\", math.MaxInt): k can be larger than the number of matches", ix.Search("fox", math.MaxInt), m.scores("fox"), math.MaxInt)
+	wordless := append(slices.Clone(fox), Doc{ID: "d", Text: "... !"})
+	ix.Add(wordless[3])
+	checkHits(t, "Search(\"fox\", 10) beside a document with no words, which counts in the statistics too", ix.Search("fox", 10), newModel(wordless, 1.2, 0.75).scores("fox"), 10)
 	tied := New()
 	for _, id := range []string{"z", "m", "a"} {
 		tied.Add(Doc{ID: id, Text: "same words here"})
@@ -117,7 +139,7 @@ func TestSearchTopK(t *testing.T) {
 		ix.Add(d)
 	}
 	m := newModel(docs, 1.2, 0.75)
-	for _, q := range []string{"heap", "unicode stemming", "the of search", "tombstone replica latency relevance", "bm25 bm25"} {
+	for _, q := range []string{"heap", "unicode stemming", "the of search", "tombstone replica latency relevance", "bm25 bm25", "heap trie heap"} {
 		for _, k := range []int{1, 10, 100} {
 			checkHits(t, fmt.Sprintf("Search(%q, %d)", q, k), ix.Search(q, k), m.scores(q), k)
 		}
@@ -163,8 +185,27 @@ func TestPhrase(t *testing.T) {
 	for _, q := range []string{"new york", "New York!", "york new", "la la", "la la la", "new", "new york bagel", "jersey york", "zebra"} {
 		checkHits(t, fmt.Sprintf("Phrase(%q, 10)", q), ix.Phrase(q, 10), m.phraseScores(q), 10)
 	}
-	if got := ix.Phrase("new york", 0); len(got) != 0 {
-		t.Fatalf("Phrase(\"new york\", 0) = %v, want no hits", got)
+	for _, k := range []int{0, -1} {
+		if got := ix.Phrase("new york", k); len(got) != 0 {
+			t.Fatalf("Phrase(\"new york\", %d) = %v, want no hits", k, got)
+		}
+	}
+	for _, q := range []string{"", "!!!"} {
+		if got := ix.Phrase(q, 10); len(got) != 0 {
+			t.Fatalf("Phrase(%q, 10) = %v, want no hits: a phrase with no words matches nothing", q, got)
+		}
+	}
+	long := []Doc{
+		{ID: "q1", Text: "it was the best of times"},
+		{ID: "q2", Text: "it was the very best of times, and the worst"},
+		{ID: "q3", Text: "best of times it was, the worst"},
+	}
+	custom := New(WithBM25(2.0, 0.3))
+	for _, d := range long {
+		custom.Add(d)
+	}
+	for _, q := range []string{"it was the best", "it was the best of times", "best of times it was the"} {
+		checkHits(t, fmt.Sprintf("Phrase(%q, 10) with k1 = 2 and b = 0.3", q), custom.Phrase(q, 10), newModel(long, 2.0, 0.3).phraseScores(q), 10)
 	}
 	big := corpus(3, 2000)
 	bix := New(WithFlushEvery(150))
@@ -197,6 +238,21 @@ func TestAddReplacesSameID(t *testing.T) {
 	ix.Delete("n3")
 	m := newModel([]Doc{{ID: "n2", Text: "caching notes"}, {ID: "n1", Text: "final text about search"}}, 1.2, 0.75)
 	checkHits(t, "Search after replacing and deleting documents still in the buffer", ix.Search("caching search", 10), m.scores("caching search"), 10)
+	ix.Add(Doc{ID: "n2", Text: "!!!"})
+	if got := ix.Search("caching", 10); len(got) != 0 {
+		t.Fatalf("after n2 became a text with no words, Search(\"caching\", 10) = %v: a new version replaces the old one even when it has no words", brief(got))
+	}
+	if st := ix.Stats(); st.Docs != 2 || !ix.Delete("n2") {
+		t.Fatalf("Stats().Docs = %d, want 2, and Delete must find n2: a document with no words is still a document", st.Docs)
+	}
+
+	same := New(WithFlushEvery(3))
+	for range 7 {
+		same.Add(Doc{ID: "n1", Text: "saved again"})
+	}
+	if st := same.Stats(); st.Segments != 2 || st.Buffered != 1 {
+		t.Fatalf("after one document was added 7 times with a flush every 3: Stats() = %+v, want 2 sealed segments and 1 in the buffer: tombstones fill the buffer too, or saving one note over and over would grow it forever", st)
+	}
 }
 
 func TestDeleteLeavesTombstones(t *testing.T) {
@@ -282,6 +338,20 @@ func TestMergeDropsTombstones(t *testing.T) {
 	if len(before) != len(after) {
 		t.Fatalf("Merge changed the number of hits from %d to %d", len(before), len(after))
 	}
+	// The merge forgets what it dropped: no entry for a deleted document, and no term that only
+	// deleted documents had.
+	if len(ix.where) != st.Docs {
+		t.Fatalf("after Merge, where holds %d documents, want the %d live ones: an entry left behind keeps its whole old segment in memory", len(ix.where), st.Docs)
+	}
+	zebra := New()
+	zebra.Add(Doc{ID: "z", Text: "zebra crossing"})
+	zebra.Add(Doc{ID: "y", Text: "crossing"})
+	zebra.Delete("z")
+	zebra.Flush()
+	zebra.Merge()
+	if st := zebra.Stats(); st.Terms != 1 {
+		t.Fatalf("after Merge dropped the only document that says zebra: Stats().Terms = %d, want 1: copy only the terms that a live document has", st.Terms)
+	}
 	checkHits(t, "Phrase(\"merge and heap\") after Merge", ix.Phrase("merge and heap", 100), m.phraseScores("merge and heap"), 100)
 	// The merged segment must know where each document now is: delete and replace some.
 	ix.Delete("d00002")
@@ -348,6 +418,15 @@ func TestFlushMergesWhenThereAreTooMany(t *testing.T) {
 	if st.Segments == 0 || st.Stored-st.Buffered > st.Docs+40 {
 		t.Fatalf("Stats() = %+v: merges should have dropped most tombstones", st)
 	}
+
+	byHand := New(WithMaxSegments(2))
+	for i := range 3 {
+		byHand.Add(Doc{ID: fmt.Sprint(i), Text: "flushed by hand"})
+		byHand.Flush()
+	}
+	if st := byHand.Stats(); st.Segments != 1 {
+		t.Fatalf("after 3 calls of Flush with WithMaxSegments(2): Stats() = %+v, want 1 sealed segment: Flush merges when there are too many, as the flush inside Add does", st)
+	}
 }
 
 func TestConcurrentReadsAndWrites(t *testing.T) {
@@ -384,13 +463,72 @@ func TestConcurrentReadsAndWrites(t *testing.T) {
 	}
 	m := newModel(kept, 1.2, 0.75)
 	checkHits(t, "Search after concurrent writes", ix.Search("merge heap index", 50), m.scores("merge heap index"), 50)
+
+	// While the test holds the read lock, every reader gets in beside it, and every writer waits.
+	// While it holds the write lock, every reader waits too.
+	ix.Flush()
+	ix.Add(Doc{ID: "extra", Text: "one more in the buffer"})
+	reads := map[string]func(){
+		"Search":   func() { ix.Search("merge heap", 5) },
+		"Phrase":   func() { ix.Phrase("of the", 5) },
+		"Postings": func() { ix.Postings("merge") },
+		"Stats":    func() { ix.Stats() },
+	}
+	for name, call := range reads {
+		ix.mu.RLock()
+		done := finished(call)
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Errorf("%s waited for another reader: take ix.mu.RLock, not ix.mu.Lock, so searches run side by side", name)
+		}
+		ix.mu.RUnlock()
+		<-done
+
+		ix.mu.Lock()
+		done = finished(call)
+		select {
+		case <-done:
+			t.Errorf("%s read the index while it was being changed: take ix.mu.RLock first", name)
+		case <-time.After(50 * time.Millisecond):
+		}
+		ix.mu.Unlock()
+		<-done
+	}
+	writes := map[string]func(){
+		"Add":    func() { ix.Add(Doc{ID: "new", Text: "new words"}) },
+		"Delete": func() { ix.Delete("d00001") },
+		"Flush":  func() { ix.Flush() },
+		"Merge":  func() { ix.Merge() },
+	}
+	for _, name := range []string{"Add", "Delete", "Flush", "Merge"} {
+		ix.mu.RLock()
+		done := finished(writes[name])
+		select {
+		case <-done:
+			t.Errorf("%s changed the index while a search was reading it: take ix.mu.Lock first", name)
+		case <-time.After(50 * time.Millisecond):
+		}
+		ix.mu.RUnlock()
+		<-done
+	}
+}
+
+// finished runs call in a goroutine, and closes the channel it returns once call returns.
+func finished(call func()) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		call()
+	}()
+	return done
 }
 
 // --- Step 5: autocomplete -----------------------------------------------------------------------
 
 func TestSuggest(t *testing.T) {
 	tr := NewTrie(3)
-	for _, s := range []Suggestion{{"search", 50}, {"seattle", 80}, {"sea", 50}, {"season", 10}, {"see", 70}, {"café", 5}, {"cafe", 7}, {"zoo", 1}} {
+	for _, s := range []Suggestion{{"search", 50}, {"seattle", 80}, {"sea", 50}, {"season", 10}, {"see", 70}, {"café", 5}, {"cafe", 7}, {"zoo", 1}, {"NATO", 2}} {
 		tr.Add(s.Term, s.Weight)
 	}
 	cases := []struct {
@@ -406,6 +544,9 @@ func TestSuggest(t *testing.T) {
 		{"caf", 3, []Suggestion{{"cafe", 7}, {"café", 5}}},
 		{"café", 3, []Suggestion{{"café", 5}}},
 		{"", 3, []Suggestion{{"seattle", 80}, {"see", 70}, {"sea", 50}}},
+		{"NA", 3, []Suggestion{{"NATO", 2}}},
+		{"na", 3, nil},
+		{"Sea", 3, nil},
 		{"x", 3, nil},
 		{"seattles", 3, nil},
 	}
@@ -418,8 +559,10 @@ func TestSuggest(t *testing.T) {
 			t.Errorf("Suggest(%q, %d) = %v, want %v", c.prefix, c.n, got, c.want)
 		}
 	}
-	if got := tr.Suggest("se", 0); len(got) != 0 {
-		t.Errorf("Suggest with n = 0 returned %v", got)
+	for _, n := range []int{0, -1} {
+		if got := tr.Suggest("se", n); len(got) != 0 {
+			t.Errorf("Suggest with n = %d returned %v", n, got)
+		}
 	}
 	got := tr.Suggest("se", 3)
 	if len(got) != 3 {

@@ -4,8 +4,12 @@ import { readFile } from 'node:fs/promises';
 
 const KNOWN = new Set(['note.created', 'note.updated', 'note.deleted']);
 
+// Creates the extension, the table and its indexes, if they're missing. Two copies of the service starting
+// at once would both try, and CREATE ... IF NOT EXISTS isn't safe against itself, so each takes the same
+// lock first.
 export async function migrateVectors(pool) {
-  await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'));
+  const schema = await readFile(new URL('./schema.sql', import.meta.url), 'utf8');
+  await pool.query(`BEGIN; SELECT pg_advisory_xact_lock(42042); ${schema}; COMMIT;`);
 }
 
 // A vector as pgvector's text form, '[0.1,0.2,...]', to pass as a parameter and cast with ::vector.

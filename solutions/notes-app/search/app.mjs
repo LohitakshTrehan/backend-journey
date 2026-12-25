@@ -41,6 +41,8 @@ export function createSearchApp({ pool }) {
     }
   });
   app.use((err, req, res, next) => {
+    // 54000, program_limit_exceeded: more "not" signs in a row than Postgres's query parser takes.
+    if (err.code === '54000') return res.status(400).json({ error: { code: 'bad_query', message: 'q is too complex: use words, "quoted words", -word and or' } });
     console.error(err);
     res.status(500).json({ error: { code: 'internal', message: 'internal error' } });
   });
