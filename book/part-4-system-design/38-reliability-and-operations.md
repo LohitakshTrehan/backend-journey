@@ -71,6 +71,10 @@ A database driver has timeouts of its own, and each covers a different wait. nod
 - Pros: Postgres stops the work and lets go of its locks.
 - Cons: it needs Postgres to answer. A database that hangs, or a network that drops its replies, never delivers the cancellation.
 
+Look at which side runs each timer, then imagine that no more bytes come back from Postgres.
+
+![If no answer can come back, only the app's own timers end its wait](../images/ch38-three-timers.png)
+
 For a hang, the first two are the ones that work, and Step 10 uses both. Hard problem 3 adds the third, for a query that's slow rather than unanswered. node-postgres passes two more of Postgres's own settings. `lock_timeout` cancels a wait for a lock, and Hard problem 3 weighs it against `statement_timeout`. `idle_in_transaction_session_timeout` ends a session left idle inside an open transaction, such as one whose code never sent `COMMIT`. Postgres enforces both, so neither ends the app's wait when Postgres's answers don't arrive.
 
 ## Retries, and a budget for them
@@ -96,9 +100,13 @@ Retry only what can succeed the second time and is safe to repeat: a timeout or 
 
 A breaker stops calling a dependency that's failing, so callers stop waiting on it and it gets a chance to recover. Chapter 8's Hard problem 3 sketched one for the cache; this chapter builds it fully.
 
-![A circuit breaker has three states](../images/ch38-breaker.png)
-
 It has three states. **Closed**, it lets calls through and records how they ended over the last `windowMs`. Once at least `minimumCalls` are recorded and `failureRate` of them failed, it **opens**: every call is refused at once, without touching the dependency. After `openMs` it's **half-open**: one call goes through as a probe while the rest are still refused. If the probe succeeds the breaker closes, and if it fails it opens again.
+
+Below, Redis answered five calls, then five timed out, and the breaker opened. Press **Wait 5 seconds** and **Send 5 calls**, and count how many reach Redis. Then do it again with **Redis answers**.
+
+![Open, the breaker refuses at once, and Redis gets a rest](../images/ch38-breaker.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#4ee41be3-0648).*
 
 Three ways to decide when to open:
 
@@ -136,6 +144,10 @@ Ships are split into watertight compartments, so one hole floods one compartment
 - Cons: more processes to run, and capacity that sits idle in one pool while another is full.
 
 The lab's `resilient` puts the patterns together in an order that makes each one useful. The retry loop, with its budget, is outside. A refusal from a full bulkhead or an open breaker is never retried, since retrying would only add load. Inside it, the bulkhead comes before the breaker, so waiting for a slot doesn't count as a failure of the dependency. The timeout applies to each attempt, and the caller's signal goes to the breaker too. An attempt keeps its bulkhead slot until `fn` itself settles, so a `fn` that ignores its signal still counts against the limit.
+
+Follow the red arrows, and see which one can lead back in. Errors that the work itself returns aren't drawn: one marked retryable takes the timeout's way back, and any other goes out.
+
+![A refusal goes straight out, and a timeout may be tried again](../images/ch38-nested-patterns.png)
 
 The game day measured the breaker on the notes app's cache. With Redis made 300 ms slow, every read waited out the cache's 50 ms timeout twice, once to get and once to set, and the median read went from 3 ms to 104 ms. With the breaker in front of Redis, the median stayed at 3 to 4 ms. In each 10-second report after the breaker opened, the 99th percentile was 53 to 54 ms: each copy sent one probe every 5 seconds, and each probe waited out its timeout. A run the day before, on a busier machine, gave 7 ms, 109 ms and 57 to 60 ms: the numbers move with the machine, and the shape doesn't.
 
@@ -193,6 +205,12 @@ An alert should page a person only when the SLO is at risk, and soon enough to s
 
 - Pros: pages on what matters, and stops soon after it's over.
 - Cons: still misses a slow burn that never reaches 14.4.
+
+Slide the **Outage** and watch the two grey bars: the page needs both at once. Then choose **1%**, and no **Outage** is long enough to page. That's the gap the next table fills.
+
+![The hour decides when the page starts, and the last 5 minutes when it stops](../images/ch38-page-windows.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#4ee41be3-0648).*
 
 **Several burn rates, each over two windows,** the workbook's recommendation and the lab's:
 
