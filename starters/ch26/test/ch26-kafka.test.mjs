@@ -35,6 +35,10 @@ before(async () => {
 });
 after(async () => {
   if (skip) return;
+  setTimeout(() => {
+    console.error('Ten seconds after the last test, something still holds this process open: a send that publish() did not wait for, or a timer that stop() left running.');
+    process.exit(1);
+  }, 10_000).unref();
   for (const close of open.reverse()) await close().catch(() => {});
   await pool.end();
   await historyPool.end();
@@ -51,6 +55,16 @@ async function newBus(options) {
   open.push(() => bus.close());
   await bus.setup();
   return bus;
+}
+// Runs fn with a KafkaJS admin client, to ask Kafka itself what it holds.
+async function askKafka(fn) {
+  const admin = new Kafka({ clientId: 'ch26-test', brokers: BROKERS, logLevel: logLevel.NOTHING }).admin();
+  await admin.connect();
+  try {
+    return await fn(admin);
+  } finally {
+    await admin.disconnect();
+  }
 }
 async function subscribe(bus, options) {
   const sub = await bus.subscribe(options);
@@ -71,6 +85,8 @@ test('events keyed by note keep their order within each note', { skip, timeout: 
   const notes = ['n-a', 'n-b', 'n-c', 'n-d'];
   const sent = Array.from({ length: 40 }, (_, i) => ev(i + 1, notes[i % notes.length]));
   await bus.publish(sent);
+  const used = await askKafka(async (admin) => (await admin.fetchTopicOffsets(topics.at(-1))).filter((p) => p.high !== '0').length);
+  assert.ok(used > 1, "one owner's four notes share out the partitions: the key is the note's id, not the owner's");
   const got = [];
   const sub = await subscribe(bus, { group: `g-${run}-order`, handler: async (e) => { got.push(e); } });
   try {
@@ -83,6 +99,20 @@ test('events keyed by note keep their order within each note', { skip, timeout: 
   for (const n of notes) {
     const ids = got.filter((e) => e.noteId === n).map((e) => Number(e.id));
     assert.deepEqual(ids, [...ids].sort((a, b) => a - b), `note ${n}'s events arrive in the order they were sent`);
+  }
+
+  // What a relay finds after an outage: more events than Kafka takes in one batch, all of one note. The
+  // body is Japanese, at 3 bytes a character: Kafka's limit counts bytes.
+  const long = (length) => ({ ...ev(1, 'n-a'), note: { body: 'あ'.repeat(length) } });
+  const full = await newBus();
+  try {
+    await full.publish(Array.from({ length: 100 }, () => long(5_000)));
+    const stored = await askKafka(async (admin) => (await admin.fetchTopicOffsets(topics.at(-1))).reduce((n, p) => n + Number(p.high), 0));
+    assert.equal(stored, 100, 'publish() returns once Kafka has every event');
+    await assert.rejects(full.publish([long(1_000_000)]), /larger than the max message size/,
+      'when Kafka refuses events, publish() must fail, or the relay marks them as published: await each send, and let its error through');
+  } finally {
+    await full.close();
   }
 });
 
@@ -107,6 +137,9 @@ test('a handler that fails commits nothing, and its event comes back after a res
     await bus.close();
   }
   assert.deepEqual(got, ['1', '2', '3'], 'after a restart, 2 and 3 come back, in order, and 1 does not');
+  const [{ partitions }] = await askKafka((admin) => admin.fetchOffsets({ groupId: group, topics: [topics.at(-1)] }));
+  assert.deepEqual(partitions.map((p) => p.offset).filter((offset) => offset !== '-1'), ['3'],
+    'after offsets 0, 1 and 2, the committed offset is 3, the next one to read (adding 1 to a string gives 21)');
 
   // Without a restart, the consumer goes back to the event that failed after retryMs, and again if it fails again.
   const patient = await newBus({ retryMs: 1500 });

@@ -90,8 +90,6 @@ const confirmedLsn = async () => (await pool.query('SELECT confirmed_flush_lsn::
 const currentLsn = async () => (await pool.query('SELECT pg_current_wal_lsn()::text AS lsn')).rows[0].lsn;
 const confirmedPast = async (lsn) => (await pool.query(
   'SELECT confirmed_flush_lsn >= $1::pg_lsn AS past FROM pg_replication_slots WHERE slot_name = $2', [lsn, slot])).rows[0]?.past;
-const confirmedBeyond = async (lsn) => (await pool.query(
-  'SELECT confirmed_flush_lsn > $1::pg_lsn AS beyond FROM pg_replication_slots WHERE slot_name = $2', [lsn, slot])).rows[0]?.beyond;
 // The process id of the connection reading the slot.
 const slotPid = async () => (await pool.query('SELECT active_pid FROM pg_replication_slots WHERE slot_name = $1', [slot])).rows[0]?.active_pid;
 
@@ -187,6 +185,18 @@ test('the CDC relay publishes each committed write, in commit order, without tou
     assert.equal(bus.events[0].v, 1);
     assert.ok(!Number.isNaN(Date.parse(bus.events[0].at)), 'at is a timestamp');
     assert.ok(rows.every((r) => r.published_at === null), 'the CDC relay never writes to the outbox');
+
+    // One transaction can add several rows.
+    bus.events.length = 0;
+    const { rows: three } = await pool.query(`INSERT INTO outbox (note_id, owner_id, type, payload)
+      SELECT gen_random_uuid(), $1, 'note.created', '{}' FROM generate_series(1, 3) RETURNING id`, [ADA.id]);
+    await until(() => bus.events.length >= 3, 'all three rows of one transaction (add each insert to the batch)');
+    assert.deepEqual(bus.events.map((e) => e.id), three.map((r) => String(r.id)), "a transaction's rows, in the order they were inserted");
+
+    // One relay reads a slot at a time. A second one must fail to start, not wait in silence.
+    const second = newRelay(memoryBus());
+    await assert.rejects(Promise.race([second.start(), sleep(5000)]), /is active/, 'start() fails while another relay holds the slot');
+    await second.stop();
   } finally {
     await relay.stop();
   }
@@ -218,7 +228,8 @@ test('a write that rolls back never reaches the bus', { skip, timeout: 30_000 },
 test('a transaction is acknowledged only once it is published, so a failure sends it again', { skip, timeout: 30_000 }, async () => {
   const bus = memoryBus();
   const store = createPgStore(pool, { outbox: true });
-  let relay = newRelay(bus);
+  const lines = [];
+  let relay = newRelay(bus, { log: (line) => lines.push(line) });
   await relay.start();
   // A slow failure: 1.5 s, longer than a status timer that acknowledges what has merely arrived would wait.
   bus.failNext = 1_500;
@@ -237,6 +248,7 @@ test('a transaction is acknowledged only once it is published, so a failure send
     await relay.stop();
   }
   assert.deepEqual(bus.events.map((e) => e.note.title), [], 'nothing published after the failure: the relay stops at the failed transaction');
+  assert.ok(lines.includes("cdc relay: the last heartbeat hasn't come back"), 'while the publish was stuck, no heartbeat came back, and the relay said so');
 
   // Had anything at or past the failed transaction been acknowledged, Postgres wouldn't send it again.
   relay = newRelay(bus);
@@ -252,26 +264,34 @@ test('a transaction is acknowledged only once it is published, so a failure send
   await relay.start();
   try {
     await sleep(500);
+    assert.equal(bus.events.length, 2, 'once acknowledged, they are not sent a third time');
+    // Postgres ends the relay's connection, as a restart does: the relay must say that it stopped.
+    await pool.query('SELECT pg_terminate_backend(active_pid) FROM pg_replication_slots WHERE slot_name = $1', [slot]);
+    await until(() => relay.failure() !== null, 'failure() to give the lost connection, so that relay.mjs can exit', 5_000);
   } finally {
     await relay.stop();
   }
-  assert.equal(bus.events.length, 2, 'once acknowledged, they are not sent a third time');
 });
 
-test('an idle relay still moves its slot, with heartbeats, while only other tables are written', { skip, timeout: 30_000 }, async () => {
+test('an idle relay still moves its slot while only other tables are written, and its heartbeats come back', { skip, timeout: 30_000 }, async () => {
   const bus = memoryBus();
-  const relay = newRelay(bus);
+  let relay = newRelay(bus, { heartbeatMs: 0 }); // no heartbeats: only Postgres's keepalives say how far the log has got
   await relay.start();
   try {
     const start = await currentLsn();
-    await until(() => confirmedPast(start), 'the slot to reach the end of the log, as it does when every commit is acknowledged, heartbeats too', 5_000);
+    await until(() => confirmedPast(start), 'the slot to reach the end of the log, as it does when every commit is published and acknowledged', 5_000);
     bus.events.length = 0; // anything a failed earlier test left unacknowledged
     // Notes written without the outbox: log the slot must let go of, with nothing in it to publish.
     const plain = createPgStore(pool);
     for (let i = 0; i < 20; i++) await plain.create({ title: `quiet ${i}`, body: 'x'.repeat(1000), ownerId: ADA.id });
     const written = await currentLsn();
-    await until(() => confirmedPast(written), 'the slot to move past writes to other tables, within 5 seconds', 5_000);
-    assert.ok(relay.heartbeats() > 0, 'the relay wrote heartbeats');
+    await until(() => confirmedPast(written), 'the slot to move past writes to other tables, within 5 seconds: Postgres waits for that before it shuts down', 5_000);
+    assert.deepEqual(bus.events, [], 'nothing to publish');
+    await relay.stop();
+
+    relay = newRelay(bus);
+    await relay.start();
+    await until(() => relay.heartbeats() >= 3, 'three heartbeats to come back through the slot', 5_000);
     assert.deepEqual(bus.events, [], 'a heartbeat publishes nothing');
   } finally {
     await relay.stop();
@@ -294,13 +314,12 @@ test('the relay answers keepalives in time, and only with a position it has publ
   try {
     await relay.start();
     // Once the relay acknowledges a write, Postgres has just heard from it, so it asks again a second later.
-    const start = await currentLsn();
     await store.create({ title: 'Before', body: '', ownerId: ADA.id });
-    await until(() => confirmedBeyond(start), 'the relay to acknowledge the first write');
+    const first = await currentLsn();
+    await until(() => confirmedPast(first), 'the relay to acknowledge the first write');
     bus.events.length = 0; // the first write, and anything a failed earlier test left
     // The network holds what Postgres sends: a write, then the question.
     network.hold();
-    const beforeHeld = await currentLsn();
     await store.create({ title: 'Held', body: '', ownerId: ADA.id });
     await until(() => network.heard(asksForReply), 'Postgres to ask the relay for a reply (is wal_sender_timeout lowered on its connection?)', KEEPALIVE_TIMEOUT_MS);
     // The write's commit and the question arrive in one read: the relay answers before it publishes
@@ -309,13 +328,11 @@ test('the relay answers keepalives in time, and only with a position it has publ
     await network.release();
     await until(() => relay.failure() !== null, 'the relay to stop on the failed publish');
     await relay.stop();
-    assert.equal(await confirmedBeyond(beforeHeld), false,
-      'the relay answered a keepalive with a position past a write it had not published, so Postgres will not send that write again');
 
     // Started again, the relay gets the failed write, then stays connected with nothing to acknowledge.
     relay = newRelay(bus, options);
     await relay.start();
-    await until(() => bus.events.length >= 1, 'the held write, sent again');
+    await until(() => bus.events.length >= 1, "the held write, sent again (if Postgres doesn't send it, the relay answered a keepalive with a position past a write it hadn't published)");
     assert.deepEqual(bus.events.map((e) => e.note.title), ['Held'], 'the failed write, sent again: nothing was lost');
     const pid = await slotPid();
     await sleep(KEEPALIVE_TIMEOUT_MS * 1.5);

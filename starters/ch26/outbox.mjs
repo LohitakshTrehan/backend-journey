@@ -9,6 +9,7 @@ export const EVENT_VERSION = 1; // bump only for a change old consumers can't re
 export async function recordEvent(client, type, note) {
   // TODO: insert one row into outbox, on `client` (never on the pool: the row must join the
   // store's transaction): note_id, owner_id, type, and the payload (null for 'note.deleted').
+  // Await the query and let its error through: a note whose event can't be stored must not be saved.
   throw new Error('TODO: recordEvent');
 }
 

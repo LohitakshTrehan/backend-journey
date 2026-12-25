@@ -4,6 +4,24 @@
 // consumers, and each consumer commits the offset it has handled up to.
 import { Kafka, logLevel } from 'kafkajs';
 
+// Cuts events into groups that Kafka will take, in the same order. KafkaJS sends all of one call's
+// messages for a partition as one batch, and Kafka refuses a batch over about 1 MB (its
+// message.max.bytes setting). A relay with a backlog would then send the same refused batch forever.
+export function inGroups(events, maxBytes = 900_000) {
+  const groups = [];
+  let bytes = 0;
+  for (const event of events) {
+    const size = Buffer.byteLength(JSON.stringify(event)) + 100; // 100 for the key, and Kafka's own fields
+    if (groups.length === 0 || bytes + size > maxBytes) {
+      groups.push([]);
+      bytes = 0;
+    }
+    groups.at(-1).push(event);
+    bytes += size;
+  }
+  return groups;
+}
+
 export function createKafkaBus({ brokers, topic = 'notes.events', partitions = 3, clientId = 'notes', retryMs = 10_000, log = console.log }) {
   const kafka = new Kafka({ clientId, brokers, logLevel: logLevel.NOTHING });
   const producer = kafka.producer();
@@ -24,11 +42,12 @@ export function createKafkaBus({ brokers, topic = 'notes.events', partitions = 3
   async function publish(events) {
     if (events.length === 0) return;
     if (!connected) { await producer.connect(); connected = true; }
-    // TODO: one producer.send({ topic, messages }) with a message per event: its key is the
-    // note's id, and its value the event as JSON.
+    // TODO: for each group that inGroups(events) returns, one producer.send({ topic, messages }),
+    // with a message per event: its key is the note's id, and its value the event as JSON. Await
+    // each send before the next, so the events stay in order, and let its error through: the relay
+    // marks events as published once publish() returns.
     throw new Error('TODO: publish');
   }
-
 
   // Calls handler(event) for each event, and commits its offset only after the handler resolves:
   // at-least-once. A handler that throws commits nothing and pauses its partition, so that
@@ -50,13 +69,14 @@ export function createKafkaBus({ brokers, topic = 'notes.events', partitions = 3
         // stuck.set(partition, message.offset), call pause(), and log.
         throw new Error('TODO: eachMessage');
       },
-
     });
     const retry = setInterval(() => {
       for (const [partition, offset] of stuck) {
-        stuck.delete(partition);
-        consumer.seek({ topic, partition, offset });
-        consumer.resume([{ topic, partitions: [partition] }]);
+        try {
+          consumer.seek({ topic, partition, offset });
+          consumer.resume([{ topic, partitions: [partition] }]);
+          stuck.delete(partition);
+        } catch {} // KafkaJS lost the brokers, and is starting its consumer again: the next time round tries again
       }
     }, retryMs);
     async function stop() {

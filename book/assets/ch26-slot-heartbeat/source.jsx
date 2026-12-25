@@ -19,7 +19,7 @@ return <div>
 <svg viewBox='0 0 760 288' role='img' aria-label='A relay with nothing to send can still make Postgres keep its log' fontSize='13'>
 <defs><marker id='slot-arrow' viewBox='0 0 10 10' refX='9' refY='5' markerWidth='6' markerHeight='6' orient='auto-start-reverse'><path d='M0 0L10 5L0 10z' fill={quiet}/></marker></defs>
 <text data-claude-text-id='title' x='24' y='30' fontSize='15' fontWeight='600' fill={ink}>A relay with nothing to send can still make Postgres keep its log</text>
-<text data-claude-text-id='subtitle' x='24' y='50' fill={quiet}>One log for every table, oldest first. What's right of the bookmark is kept for the relay; the faint pieces can go.</text>
+<text data-claude-text-id='subtitle' x='24' y='50' fill={quiet}>The relay confirms only the commits it's sent. The log right of the bookmark is kept for it; the faint pieces can go.</text>
 <g data-claude-anchor='log'>{s.log.map((p, i) => i < from ? null : <g key={i} opacity={i < s.mark ? 0.4 : 1}><rect x={X(i)} y='118' width='48' height='48' rx='6' fill={p === 'note' ? accent : p === 'other' ? tint : 'none'} fillOpacity={p === 'note' ? 0.16 : 1} stroke={p === 'note' ? accent : p === 'other' ? edge : ink} strokeWidth={p === 'other' ? 1.25 : 2}/><text x={X(i) + 24} y={p === 'beat' ? 139 : 146} textAnchor='middle' fontSize='12' fontWeight={p === 'note' ? 600 : 400} fill={ink}>{p === 'beat' ? 'heart' : p}</text>{p === 'beat' && <text x={X(i) + 24} y='154' textAnchor='middle' fontSize='12' fill={ink}>{p}</text>}{i < s.mark && p !== 'other' && <path d={`M${X(i) + 24} 168V206`} fill='none' stroke={quiet} strokeWidth='1.5' markerEnd='url(#slot-arrow)'/>}</g>)}</g>
 <g data-claude-anchor='bookmark'><path d={`M${at} 82V174`} fill='none' stroke={ink} strokeWidth='2.5'/><text data-claude-text-id='mark' x={near ? at + 8 : at - 8} y='92' textAnchor={near ? 'start' : 'end'} fontWeight='600' fill={ink}>bookmark</text>
 {n > 0 && <path d={`M${at + 5} 112v-8H${X(s.log.length) - 2.7}v8`} fill='none' stroke={quiet} strokeWidth='1.5'/>}{n > 0 && <text data-claude-text-id='kept' x={(at + X(s.log.length)) / 2 + 1} y='96' textAnchor='middle' fill={ink}>kept</text>}</g>
@@ -36,8 +36,8 @@ return <div>
 </div>
 <div aria-live='polite' style={{ minHeight: 42, marginTop: 12 }}>
 {filled && <span data-claude-text-id='say-full'>That's all this strip can hold. On a server, it's the disk that fills.</span>}
-{s.last === 'begin' && <span data-claude-text-id='say-begin'>Six writes to other tables came after the last note. None was sent to the relay, so it had nothing to acknowledge, and the bookmark stayed.</span>}
-{!filled && s.last === 'other' && s.on && <span data-claude-text-id='say-other'>This write isn't sent to the relay, so the relay has nothing to acknowledge, and the bookmark stays.</span>}
+{s.last === 'begin' && <span data-claude-text-id='say-begin'>Six writes to other tables came after the last note. Postgres sent the relay none of them, and this relay confirms only the commits it's sent, so the bookmark stayed.</span>}
+{!filled && s.last === 'other' && s.on && <span data-claude-text-id='say-other'>This write isn't sent to the relay, and this relay confirms only the commits it's sent, so the bookmark stays.</span>}
 {!filled && s.last === 'other' && !s.on && <span data-claude-text-id='say-other-off'>Nobody is reading, so everything since the bookmark is kept, whichever table it's about.</span>}
 {s.last === 'note' && s.on && <span data-claude-text-id='say-note'>The relay published the event and acknowledged it. The bookmark is now past it, and past everything before it.</span>}
 {!filled && s.last === 'note' && !s.on && <span data-claude-text-id='say-note-off'>The event is safe in the log, waiting for the relay to come back.</span>}

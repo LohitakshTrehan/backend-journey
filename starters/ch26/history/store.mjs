@@ -2,8 +2,11 @@
 // the history service's routes. The service never reads the notes app's database.
 import { readFile } from 'node:fs/promises';
 
+// Creates the tables, if they're missing. Two copies of the service starting at once would both
+// try, and CREATE TABLE IF NOT EXISTS isn't safe against itself, so each takes the same lock first.
 export async function migrateHistory(pool) {
-  await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'));
+  const schema = await readFile(new URL('./schema.sql', import.meta.url), 'utf8');
+  await pool.query(`BEGIN; SELECT pg_advisory_xact_lock(26027); ${schema}; COMMIT;`);
 }
 
 const KNOWN = new Set(['note.created', 'note.updated', 'note.deleted']);
@@ -24,11 +27,12 @@ export async function applyEvent(pool, event, { hook = async () => {} } = {}) {
   // 3. If its last_event_id is greater than this event's id, a newer event got here first:
   //    COMMIT (the version stays in the history) and return 'stale'.
   // 4. Otherwise, work out the tags before (none if the note was deleted) and after (none for
-  //    'note.deleted'), add 1 to tag_counts for each tag added, take 1 away for each tag removed
-  //    (delete the row when its count would reach 0), update notes_current, COMMIT, and return
-  //    'applied'. Change the tag counts in one sorted order of tag, additions and removals together,
-  //    so two events for different notes of one owner can't deadlock. Compare ids as BigInt:
-  //    event.id is a string, and last_event_id a bigint.
+  //    'note.deleted'). In tag_counts, add 1 to the owner's count for each tag added. For each tag
+  //    removed, lock the owner's count (SELECT ... FOR UPDATE), because an event for another note may
+  //    be changing it, then delete the row if the count is 1, and subtract 1 if it's more. Update
+  //    notes_current, COMMIT, and return 'applied'. Change the counts in one sorted order of tag,
+  //    additions and removals together, so two events for different notes of one owner can't
+  //    deadlock. Compare ids as BigInt: event.id is a string, and last_event_id a bigint.
   // On any error, ROLLBACK, ignoring an error from the ROLLBACK itself, and throw the first error.
   // Always release the client: with the error, client.release(err), when anything failed, so the
   // pool closes that connection instead of lending it out again.

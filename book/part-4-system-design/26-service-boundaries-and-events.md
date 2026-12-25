@@ -89,7 +89,7 @@ A relay that reads the outbox can work in two ways, and this lab builds both:
 
 Why mark each row, when the relay could remember the last id it sent? Because an id is given out when its row is inserted, not when the transaction commits. Row 7 can commit after row 8. A relay that had already moved past 8 would never look back for 7, and that event would be lost.
 
-"Change data capture in Postgres", below, explains the slot, `wal_level` and why an idle relay needs a heartbeat. In this lab's sandbox, polling every 100 ms delivered events to the history service in about 55 ms at the median and 105 ms at most, and ran 98 transactions in 10 idle seconds. Log-tailing delivered them in about 2 ms at the median, and ran 1, its heartbeat.
+"Change data capture in Postgres", below, explains the slot, `wal_level` and the heartbeat. In this lab's sandbox, polling every 100 ms delivered events to the history service in about 55 ms at the median and 105 ms at most, and ran 98 transactions in 10 idle seconds. Log-tailing delivered them in about 2 ms at the median, and ran 1, its heartbeat.
 
 ## At least once, so consumers must be idempotent
 
@@ -128,7 +128,7 @@ Both are logs: an append-only sequence of events that consumers read at their ow
 | Pros | Simple, fast, nothing new to run | Long retention and replay, high throughput, a large ecosystem, such as [Kafka Connect](https://kafka.apache.org/41/kafka-connect/overview/), which runs ready-made connectors that copy data in and out of Kafka, Debezium's among them |
 | Cons | Memory-bound; a consumer that falls too far behind loses trimmed events | Operating it is real work; a slow event blocks the rest of its partition (Ref: DDIA: chapter 11 page 449); one busy key, such as a note edited constantly, makes a hot partition (Chapter 20) |
 
-A Kafka consumer records an offset, the position in each partition it has handled up to, instead of acknowledging events one by one. That offset plays the role a log sequence number plays for a database replica, which is why a restarted consumer can resume where it left off (Ref: DDIA: chapter 11 page 449). It also means that when one event fails, the consumer can't skip it without losing its place: the lab's Kafka bus pauses that partition, and goes back to the failed event every 10 seconds until it works.
+A Kafka consumer records an offset, the position in each partition it has handled up to, instead of acknowledging events one by one. That offset plays the role a log sequence number plays for a database replica, which is why a restarted consumer can resume where it left off (Ref: DDIA: chapter 11 page 449). It also means that when one event fails, the consumer can't skip it without losing its place: the lab's Kafka bus pauses that partition, and goes back to the failed event every 10 seconds until it works. Kafka also limits what it takes at once: it refuses a batch over about 1 MB, however few events are in it. After an outage, 100 edits of one long note can pass that, so the lab's bus sends them in smaller groups. Sent as one batch, they'd be refused every time, and the relay would never get past them.
 
 Follow event 3 in the picture: in Redis it's handled before event 2, and in Kafka it can't be.
 
@@ -157,9 +157,15 @@ Postgres writes every change to its write-ahead log before it changes the tables
 
 The slot's guarantee is also its danger. A reader that stops makes Postgres keep log without limit: in this lab, 1,000 note writes held back about 2 MB, so a relay stopped for a weekend at 100 writes a second would hold back tens of gigabytes. Watch `pg_replication_slots`, alert when a slot falls behind, and drop slots you no longer use. Set `max_slot_wal_keep_size` too. Past that size, Postgres **invalidates** the slot: it deletes log the reader still needed, so the slot stops working, but the disk doesn't fill.
 
-A reader that runs can hold log too. A slot moves only when its reader acknowledges a commit, and Postgres sends this relay only the transactions that insert into the outbox; since version 15, it skips the rest. So while nobody writes notes, the relay has nothing to acknowledge, and the slot holds every byte the server writes meanwhile: other tables, other databases, the history service's own writes. On a busy server, the alert for a slot that falls behind then fires with nothing pending, and `max_slot_wal_keep_size` could even invalidate a healthy relay's slot. The fix is a heartbeat. Every 10 seconds, this lab's relay calls `pg_logical_emit_message`, which writes a tiny **logical message** to the write-ahead log: a note for the log's readers that changes no table. The slot sends it back to the relay as a transaction with nothing to publish. Acknowledging that transaction moves the slot. Debezium's `heartbeat.action.query` does the same job, usually with an insert into a small heartbeat table. Pros: the slot's confirmed position stays within about 10 seconds of the end of the log, so an alert on how far it's behind means something. Cons: the relay now writes even when nothing happens, one commit and about 120 bytes of log every 10 seconds; a longer interval writes less, but lets the slot hold more.
+A reader that runs can hold log too. A slot moves only when its reader confirms a position, and Postgres sends this relay only the transactions that insert into the outbox; since version 15, it skips the rest. So a reader that confirms only the commits it's sent has nothing to confirm while nobody writes notes. The slot then holds every byte the server writes meanwhile: other tables, other databases, the history service's own writes. On a busy server, the alert for a slot that falls behind fires with nothing pending, and `max_slot_wal_keep_size` could even invalidate a healthy relay's slot. There are two ways to fix that.
 
-In the picture, each piece is one write to the log, and the bookmark is the position the slot has confirmed. Press **Other tables write** a few times: no event waits, and the log still piles up. Then send a **Heartbeat**, which the lab's relay does by itself every 10 seconds.
+**Answer Postgres's keepalives.** While a stream is quiet, Postgres sends its reader **keepalives**: small messages that say how far the log has got, and sometimes ask for an answer. A reader that has published everything before a keepalive can confirm the keepalive's own position. Example: the last note's commit ended at position 200, and writes to other tables have taken the log to 500. The keepalive says 500, nothing is waiting, and the relay confirms 500. Pros: the slot stays at the end of the log, and nothing extra is written. It also lets Postgres shut down, because a shutdown waits until every such reader has confirmed the whole log. With a relay that confirmed only commits, stopping Postgres hung in this lab's sandbox until the relay was killed, and new connections were refused all that time. Cons: the reader must be sure that nothing is half read or still being published, because confirming too far loses an event. The lab's relay works this way.
+
+**Write a heartbeat.** Every few seconds, the reader writes something tiny that comes back through its own slot, and confirms that commit. Example: Debezium's `heartbeat.action.query`, usually an insert into a small heartbeat table. Pros: it needs nothing from the client library, which may not show you the keepalives. Cons: it writes even when nothing happens. Between two beats the slot still holds log, and a shutdown can still hang, because no beat can be written once it has begun.
+
+The lab's relay writes a heartbeat too, to test the whole path. Every 10 seconds, it calls `pg_logical_emit_message`, which writes a tiny **logical message** to the write-ahead log: a note for the log's readers that changes no table. That costs one commit and about 120 bytes of log. The message takes the path an event takes: into the log, back through the slot as a transaction, and to the relay's handler, behind any event still being published. If it hasn't come back when the next one is due, the relay logs that, because something on the way is slow or stuck.
+
+In the picture, each piece is one write to the log, and the bookmark is the position the slot has confirmed. The relay it shows confirms only the commits it's sent. Press **Other tables write** a few times: no event waits, and the log still piles up. Then send a **Heartbeat**, and the bookmark moves. The lab's relay answers keepalives as well, so its bookmark keeps up with other tables' writes by itself.
 
 ![A relay with nothing to send can still make Postgres keep its log](../images/ch26-slot-heartbeat.png)
 
@@ -173,7 +179,7 @@ Event sourcing is a related idea, one level up. With CDC, the application update
 
 ![Each service owns its database; only events cross between them](../images/ch26-split.png)
 
-The notes app keeps its routes, its database and its tests. Its store gains one optional parameter: with `{ outbox: true }`, every create, update and delete also inserts an outbox row in the same transaction. A relay publishes those rows to a bus. The history service consumes them into its own database, and answers two new routes on its own port. It never reads the notes app's database, and the notes app never waits for it. It also starts empty, because it learns only from events. A note you made before Step 4 answers 404 on the history route, and its tags aren't counted, until the note next changes. A production service would load a snapshot of the existing notes first. The history service trusts the `X-User-Id` header it's sent, so anyone who can reach its port can read anyone's history. That's fine on your own machine, as in this lab; in production it must sit behind something that sets the header from a checked session, which Hard problem 1 builds with nginx. Never publish its port.
+The notes app keeps its routes, its database and its tests. Its store gains one optional parameter: with `{ outbox: true }`, every create, update and delete also inserts an outbox row in the same transaction. A relay publishes those rows to a bus. The history service consumes them into its own database, and answers two new routes on its own port. It never reads the notes app's database, and the notes app never waits for it. It also starts empty, because it learns only from events. A note you made before Step 4 answers 404 on the history route, and its tags aren't counted, until the note next changes. A production service would load a snapshot of the existing notes first. The history service trusts the `X-User-Id` header it's sent, so anyone who can reach its port can read anyone's history. So in this lab it listens on 127.0.0.1, which only your own machine can reach, unless you set `HOST`. In production it must sit behind something that sets the header from a checked session, which Hard problem 1 builds with nginx. Never publish its port.
 
 ## Read alongside
 
@@ -233,6 +239,7 @@ Write `recordEvent` in `outbox.mjs`. It takes the transaction's client, never th
 export async function recordEvent(client, type, note) {
   // TODO: insert one row into outbox, on `client` (never on the pool: the row must join the
   // store's transaction): note_id, owner_id, type, and the payload (null for 'note.deleted').
+  // Await the query and let its error through: a note whose event can't be stored must not be saved.
   throw new Error('TODO: recordEvent');
 }
 ```
@@ -301,11 +308,12 @@ export async function applyEvent(pool, event, { hook = async () => {} } = {}) {
   // 3. If its last_event_id is greater than this event's id, a newer event got here first:
   //    COMMIT (the version stays in the history) and return 'stale'.
   // 4. Otherwise, work out the tags before (none if the note was deleted) and after (none for
-  //    'note.deleted'), add 1 to tag_counts for each tag added, take 1 away for each tag removed
-  //    (delete the row when its count would reach 0), update notes_current, COMMIT, and return
-  //    'applied'. Change the tag counts in one sorted order of tag, additions and removals together,
-  //    so two events for different notes of one owner can't deadlock. Compare ids as BigInt:
-  //    event.id is a string, and last_event_id a bigint.
+  //    'note.deleted'). In tag_counts, add 1 to the owner's count for each tag added. For each tag
+  //    removed, lock the owner's count (SELECT ... FOR UPDATE), because an event for another note may
+  //    be changing it, then delete the row if the count is 1, and subtract 1 if it's more. Update
+  //    notes_current, COMMIT, and return 'applied'. Change the counts in one sorted order of tag,
+  //    additions and removals together, so two events for different notes of one owner can't
+  //    deadlock. Compare ids as BigInt: event.id is a string, and last_event_id a bigint.
   // On any error, ROLLBACK, ignoring an error from the ROLLBACK itself, and throw the first error.
   // Always release the client: with the error, client.release(err), when anything failed, so the
   // pool closes that connection instead of lending it out again.
@@ -317,7 +325,9 @@ The two `hook` calls are for the tests. Each lines up two concurrent calls at on
 
 <details><summary>Hint 2: the tag counts</summary>
 
-Work with sets of tags. Before is the note's current tags, or none if it was deleted; after is the event's tags, or none for a delete. Add 1 for each tag in after but not in before, with an upsert (`INSERT ... ON CONFLICT (owner_id, tag) DO UPDATE SET count = tag_counts.count + 1`). For each tag in before but not in after, delete the row if its count is 1, and otherwise subtract 1, in that order: subtracting first and then deleting rows whose count is 1 would remove a tag that had 2.
+Work with sets of tags. Before is the note's current tags, or none if it was deleted; after is the event's tags, or none for a delete. Add 1 for each tag in after but not in before, with an upsert (`INSERT ... ON CONFLICT (owner_id, tag) DO UPDATE SET count = tag_counts.count + 1`). For each tag in before but not in after, read the count with `SELECT count ... FOR UPDATE`, then delete the row if the count is 1, and otherwise subtract 1.
+
+The lock matters, because an event for another note may be changing the same count. Say two notes share a tag, and two consumers delete both notes at the same moment. Without the lock, both run `DELETE ... WHERE count = 1` while the count is 2, so neither deletes the row. Then both subtract 1. The second one would make the count 0, which the table's `CHECK (count > 0)` refuses, and that event fails.
 
 </details>
 
@@ -350,14 +360,16 @@ Start one Kafka broker, in KRaft mode, from the Compose file:
 docker compose -f compose.kafka.yaml up -d --wait
 ```
 
-Write `publish` and the consuming loop in `bus-kafka.mjs`. Each event's key is its note's id, so all of one note's events go to one partition, in order:
+Write `publish` and the consuming loop in `bus-kafka.mjs`. Each event's key is its note's id, so all of one note's events go to one partition, in order. `inGroups`, at the top of the file, is complete: it cuts a long list of events into groups that Kafka will take.
 
 ```js
   async function publish(events) {
     if (events.length === 0) return;
     if (!connected) { await producer.connect(); connected = true; }
-    // TODO: one producer.send({ topic, messages }) with a message per event: its key is the
-    // note's id, and its value the event as JSON.
+    // TODO: for each group that inGroups(events) returns, one producer.send({ topic, messages }),
+    // with a message per event: its key is the note's id, and its value the event as JSON. Await
+    // each send before the next, so the events stay in order, and let its error through: the relay
+    // marks events as published once publish() returns.
     throw new Error('TODO: publish');
   }
 ```
@@ -392,10 +404,10 @@ brew services restart postgresql@16
 psql -d notes_dev -c "SHOW wal_level"
 ```
 
-Write the message handler in `relay-cdc.mjs`. Everything around it, creating the publication and the slot, starting and stopping, and the heartbeat, is complete. So is the `acknowledge` helper the handler calls, which remembers the last position it acknowledged. The library has a timer that acknowledges every position that has arrived, even before the bus has its events, so the relay turns it off. While a stream is quiet, Postgres sends its reader keepalives, small messages that can ask "are you still there, and how far have you got?". The relay answers those itself, with the last position it acknowledged. Postgres asks a reader for an answer once it hasn't heard from it for half of `wal_sender_timeout` (60 seconds by default), and drops a reader that stays silent for all of it. The last CDC test lowers it to 2 seconds. It checks that an idle relay stays connected, and that no answer confirms a write still waiting to be published. The handler you write:
+Write the message handler in `relay-cdc.mjs`. Everything around it, creating the publication and the slot, starting and stopping, and the heartbeat, is complete. So is the `acknowledge` helper the handler calls, which remembers the last position it acknowledged. The library has a timer that acknowledges every position that has arrived, even before the bus has its events, so the relay turns it off. Postgres's keepalives can ask "are you still there, and how far have you got?", and the relay answers them itself. When everything that arrived is published, it confirms the keepalive's own position. Otherwise it answers with the last position it confirmed. Postgres asks a reader for an answer once it hasn't heard from it for half of `wal_sender_timeout` (60 seconds by default), and drops a reader that stays silent for all of it. The last CDC test lowers it to 2 seconds. It checks that an idle relay stays connected, and that no answer confirms a write still waiting to be published. The handler you write:
 
 ```js
-    service.on('data', async (lsn, message) => {
+    const handle = async (message) => {
       if (failed) return;
       // TODO: message.tag is 'begin', 'relation', 'insert', 'message', 'commit' or another kind.
       // - 'begin': start an empty batch.
@@ -406,7 +418,7 @@ Write the message handler in `relay-cdc.mjs`. Everything around it, creating the
       //   set `failed` to the error, log it, and call service.stop(), so Postgres sends this
       //   transaction again on the next start. Ignore every other tag.
       throw new Error('TODO: the CDC relay');
-    });
+    };
 ```
 
 ```bash
@@ -445,7 +457,7 @@ Polling adds about half its interval on average, because an event waits for the 
 1. **Mark, then publish.** In `runOnce`, mark the rows published and `COMMIT`, then publish in a new transaction. The test `a failed publish marks nothing` fails with `nothing marked after the failure`: the bus was down, and the rows already say they were published, so those events are lost for good.
 2. **Forget `ON CONFLICT`.** Remove `ON CONFLICT DO NOTHING` from the version insert in `applyEvent`. A redelivered event now fails with `duplicate key value violates unique constraint "note_versions_pkey"`, and a consumer that retries it fails forever. The idempotency check is what turns at-least-once delivery into an effect that happens once.
 3. **Publish without a key.** In `bus-kafka.mjs`, send messages without `key`. KafkaJS then spreads one note's events across partitions, and `events keyed by note keep their order` fails with `note n-a's events arrive in the order they were sent`, in 3 runs of 3. In one run, n-a's events arrived as 5, 17, 29, 1, 13, 25, 37, 9, 21, 33.
-4. **Stop the CDC reader.** Create the slot, stop the relay, and write 1,000 notes with 500-character bodies. The query in Step 6 shows Postgres holding about 2 MB of log for the slot (1,980,728 bytes in the reference's run). Start the relay, and once it catches up, the number falls to 0. After that, it shows only what the server has written since the relay's last heartbeat, at most about 10 seconds' worth. That number is how far the reader is behind. The log Postgres actually keeps for the slot starts at its `restart_lsn`, a little further back, and the log is shared by every database on the server; `wal_status` and `safe_wal_size` in the same view warn when it's running out of room. Left stopped, it grows until the disk fills.
+4. **Stop the CDC reader.** Create the slot, stop the relay, and write 1,000 notes with 500-character bodies. The query in Step 6 shows Postgres holding about 2 MB of log for the slot (1,980,728 bytes in the reference's run). Start the relay, and once it catches up, the number falls to 0. It stays close to 0 after that, whatever other tables and databases write, because the relay answers Postgres's keepalives. That number is how far the reader is behind. The log Postgres actually keeps for the slot starts at its `restart_lsn`, a little further back, and the log is shared by every database on the server; `wal_status` and `safe_wal_size` in the same view warn when it's running out of room. Left stopped, it grows until the disk fills.
 
 ## Check
 
@@ -461,7 +473,7 @@ Because those are two writes to two systems, and nothing makes them both happen.
 
 <details><summary>Answer</summary>
 
-Event 7 failed or timed out the first time, stayed unacknowledged, and was delivered again after event 9 had been handled, or, during the switch from the polling relay to the CDC relay, both relays published it and their batches interleaved. The service keeps version 7 in the history, ordered by event id, but must not let it overwrite the current state that event 9 set. That's why it stores the id of the last event it applied to each note, and treats anything older as stale.
+Event 7 failed or timed out the first time, stayed unacknowledged, and was delivered again after event 9 had been handled. Or it happened during the switch from the polling relay to the CDC relay. Event 7 was written just before the slot existed, so only the poller could send it, at its next poll. Event 9 was written just after, and the CDC relay sent it at once. The service keeps version 7 in the history, ordered by event id, but must not let it overwrite the current state that event 9 set. That's why it stores the id of the last event it applied to each note, and treats anything older as stale.
 
 </details>
 
@@ -491,7 +503,7 @@ The replication slot keeps every bit of write-ahead log since the relay's last a
 
 ## Hard problems
 
-**1. Run the split in Compose.** Add the relay and the history service to Chapter 13's `compose.yaml`, with the history service's own database. Route `/history/` through nginx to the history service, with `auth_request` to a notes app route that checks the session cookie and returns the user's id in a header, which nginx passes on as `X-User-Id`. [`auth_request`](https://nginx.org/en/docs/http/ngx_http_auth_request_module.html) is an nginx directive: before it passes a request on, nginx asks another route about it. A 2xx answer lets the request through, and a 401 or 403 refuses it. Done when `curl` through port 8080 shows a signed-in user's history, answers 401 without a session cookie, and ignores an `X-User-Id` header sent by the client.
+**1. Run the split in Compose.** Add the relay and the history service to Chapter 13's `compose.yaml`, with the history service's own database. Route `/history/` through nginx to the history service, with `auth_request` to a notes app route that checks the session cookie and returns the user's id in a header, which nginx passes on as `X-User-Id`. [`auth_request`](https://nginx.org/en/docs/http/ngx_http_auth_request_module.html) is an nginx directive: before it passes a request on, nginx asks another route about it. A 2xx answer lets the request through, and a 401 or 403 refuses it. The history service listens on 127.0.0.1, which inside a container means that container alone, so set `HOST=0.0.0.0` in its environment, and publish no port for it. Done when `curl` through port 8080 shows a signed-in user's history, answers 401 without a session cookie, and ignores an `X-User-Id` header sent by the client.
 
 **2. Port the bus to Confluent's client.** Rewrite `bus-kafka.mjs` with `@confluentinc/kafka-javascript`, using its KafkaJS-compatible API. Done when the 3 Kafka tests pass with it, and your write-up lists every difference you hit, including what `npm audit` reports after installing it and why.
 

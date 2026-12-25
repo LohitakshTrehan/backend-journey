@@ -7,6 +7,7 @@
 // Stopped with Ctrl-C, it still drops its databases, its slot and its stream or topic.
 import pg from 'pg';
 import { migrate } from './migrate.mjs';
+import { servicePool } from './pools.mjs';
 import { createPgStore } from './store-pg.mjs';
 import { createPollingRelay } from './relay.mjs';
 import { createCdcRelay } from './relay-cdc.mjs';
@@ -74,8 +75,9 @@ try {
     await admin.query(`CREATE DATABASE ${name}`);
   }
   await migrate(urlFor('notes_compare'), { log: () => {} });
-  pool = new pg.Pool({ connectionString: urlFor('notes_compare') });
-  historyPool = new pg.Pool({ connectionString: urlFor('notes_compare_history') });
+  // servicePool, because the DROP DATABASE at the end can cut a connection that's still closing.
+  pool = servicePool(urlFor('notes_compare'), { name: 'compare', log: () => {} });
+  historyPool = servicePool(urlFor('notes_compare_history'), { name: 'compare history', log: () => {} });
   await migrateHistory(historyPool);
   ({ rows: [user] } = await pool.query("INSERT INTO users (email) VALUES ('compare@example.com') RETURNING id"));
   store = createPgStore(pool, { outbox: true });
@@ -96,7 +98,7 @@ try {
   const results = [await measure('polling, every 100 ms', polling, async () => { const before = polls; await sleep(IDLE_MS); return polls - before; })];
 
   // The CDC relay asks for nothing: Postgres pushes each commit to it. Its only transactions are its
-  // heartbeats, one every 10 seconds, which keep its slot moving while the outbox is quiet.
+  // heartbeats, one every 10 seconds, which show that events could still come through.
   cdc = createCdcRelay({ connectionString: urlFor('notes_compare'), bus, slot: 'notes_compare', log: () => {} });
   await cdc.setup();
   await cdc.start();
