@@ -33,7 +33,11 @@ Data grows, nodes fail and machines are added, so the assignment of keys to node
 
 **A ring of virtual nodes.** Picture the hash values, from 0 to 2^64 − 1, bent into a circle. Each node is placed at many points on it, by hashing names such as `n0#0`, `n0#1` and `n0#2`; each point is a virtual node. A key belongs to the first point at or after its own hash, going clockwise and wrapping past the top back to 0. When a node joins, its points land between existing points, and it takes over only the keys just before each of them. Every other key stays where it was.
 
-![A new node takes only the keys just before its points](../images/ch20-ring.png)
+The picture is the lab's own ring, and its bars count the same 100,000 keys as the table below it. Compare **1 point each** with **100 points each**, then press **Remove n4** and **Add n4** to see whose keys it takes.
+
+![One point per node gives n1 most of the ring; many points even it out](../images/ch20-ring.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#06afa76c-4f28).*
 
 Many points per node matter as much as the ring. With one point each, the gaps between points are uneven, and so is the load. The lab's `cmd/moves` placed 100,000 keys on four nodes, then added a fifth:
 
@@ -51,6 +55,12 @@ The fair share for a fifth node is 20%. With one point, the new node landed in a
 The name needs a warning. Consistent hashing was defined by Karger and others in 1997, for spreading load across web caches without central control. The word "consistent" there means nothing like the consistency of Chapters 19 and 21. The ring with many random points per node, Cassandra's scheme before version 4.0, is close to that original idea. Many other databases that say "consistent hashing" mean hash partitioning in general (Ref: DDIA: chapter 6 page 204, 212-213).
 
 **A fixed number of partitions.** Create many more partitions than nodes, once, and give each node several whole partitions. A key's partition never changes: `hash(key) % 1024`, say. When a node joins, it takes whole partitions from the others until every node holds a fair number. Only those partitions move, and the table above shows it moves the fair 20%. Redis Cluster works this way with 16,384 slots, and so do Riak, Elasticsearch and Couchbase. The catch is choosing the number: it caps how many nodes you can ever have, and each partition grows with the data, so a number fit for today's data may be wrong in five years (Ref: DDIA: chapter 6 page 210-211). Amazon's Dynamo began with random points on a ring and moved to fixed, equal partitions, its paper reports, because they balanced load better and were simpler to move and back up. While Redis Cluster moves a slot, a client that asks the old node for a key already copied gets an `ASK` redirect to the new node, for that one request.
+
+Go from **4 nodes** to **5 nodes** with **hash mod N**, then with **20 fixed slots**, and count the blue boxes. Each slot here holds one key; a real slot holds many.
+
+![A fifth node: hash mod N moves 16 of 20 keys, fixed slots move 4](../images/ch20-fixed-slots.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#06afa76c-4f28).*
 
 **Dynamic partitioning.** Key-range databases split a partition in two when it grows past a size limit, and merge small neighbors, much as a B-tree splits its pages. HBase splits a region when it outgrows a size limit, up to 10 GB by default (Ref: DDIA: chapter 6 page 212). The number of partitions then follows the data, but an empty database starts with one partition on one node, so systems let you pre-split it if you know the key distribution.
 
@@ -79,6 +89,12 @@ The lab splits notes by ID. A query by tag can't use the partitioning, because n
 | A query by tag | Asks every partition and merges the answers: scatter/gather | Asks one partition |
 | Used by | MongoDB, Cassandra, Elasticsearch | DynamoDB's global secondary indexes |
 
+Compare **Find go** and **Save note-003** under each index: the work moves from the read to the write. The notes and tags are on the shards where the lab's ring puts them.
+
+![The index decides who pays: the search or the save](../images/ch20-tag-index.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#06afa76c-4f28).*
+
 Scatter/gather is the same pattern as a `Promise.all` over many fetches: the query is as slow as its slowest partition, so one slow node slows every query. That effect is called tail latency amplification (Ref: DDIA: chapter 6 page 207). A global index answers from one partition, but a write must now update several partitions, which would need a transaction across nodes, a distributed transaction, to stay atomic; Chapter 23 explains why that's costly. So global indexes are usually updated asynchronously, and a read just after a write can miss it: DynamoDB states its global indexes update within a fraction of a second in normal circumstances (Ref: DDIA: chapter 6 page 209). The lab's `Put` updates the global index on other shards outside the note's own transaction, though while that transaction still holds the note's row lock, so two writes to one note can't interleave. A new note has no row to lock yet, so `Put` creates its row first and locks that; Chapter 21 shows why rows that don't exist yet are the hard case. A crash between the two can still leave the global index wrong until something repairs it.
 
 ## Request routing
@@ -94,6 +110,12 @@ The lab's `Cluster` is a partition-aware client: it holds the partitioner and co
 ## Partitions and order
 
 Chapter 19's cluster had one log, so every replica saw writes in the same order. Each partition has its own leader and its own log, and there is no order across partitions. Suppose a question is written to partition A and its answer, a moment later, to partition B. A reader of B's follower can see the answer while A's follower hasn't received the question yet: the consistent-prefix anomaly that Chapter 19 left for this chapter (Ref: DDIA: chapter 5 page 165-167). The usual fix is to put writes that depend on each other in the same partition, by choosing the key: partition by conversation, not by message. Redis Cluster lets you do this inside a key: only the part between braces is hashed, so `{thread42}:question` and `{thread42}:answer` share a slot. Hard problem 2 has you see the anomaly happen.
+
+The picture opens at step 3, when a reader has the answer and no question. Switch to **Key: the conversation**, then press **Back** and **Next** to watch the same four steps with one log.
+
+![Two logs share no order, so an answer can show up before its question](../images/ch20-two-logs.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#06afa76c-4f28).*
 
 ## Read alongside
 
