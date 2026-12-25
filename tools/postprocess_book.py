@@ -11,12 +11,17 @@ Usage: python3 tools/postprocess_book.py EXPORTED.md book/part-1-behind-the-api/
 - A widget whose embed caption starts with "interactive" also gets a line under its image, with
   a link to its tab in the living book, because the image can't be played with. The tab's id
   comes from AGENTS.md's list ("Ch 2 `e33dd85e-4e7b`").
-- An uploaded picture exports as "*Image: <alt text>*". None is used yet, so it isn't handled.
+- An uploaded picture exports as "*Image: <alt text>*": add the start of its alt text to PICTURES below.
 """
 import os
 import pathlib
 import re
 import sys
+
+# Uploaded pictures, by the start of their alt text (the export writes "*Image: <alt>*").
+PICTURES = {
+    'Grafana showing the trace of one GET': 'ch11-grafana-trace.png',
+}
 
 # Start of a diagram's title -> image file under book/images/.
 DIAGRAMS = {
@@ -54,6 +59,11 @@ DIAGRAMS = {
     'Looking and then inserting': 'ch10-one-insert.png',
     'An offset counts from the top': 'ch10-pages.png',
     'The name title never travels': 'ch10-bytes.png',
+    'One thread, two requests': 'ch11-context.png',
+    'A histogram knows the bucket': 'ch11-histogram.png',
+    'The query adds the copies first': 'ch11-p99-query.png',
+    'The closed test goes quiet': 'ch12-freeze.png',
+    'What Postgres reads': 'ch12-reads.png',
     'Reads try Redis first': 'ch08-cache-aside.png',
     'A job is acknowledged only after': 'ch09-job-lifecycle.png',
     'Only the request that claims the key': 'ch10-idempotency-keys.png',
@@ -158,6 +168,15 @@ def diagrams(text, dest):
         print(f'warning: no image for diagram "{title}" in {dest}', file=sys.stderr)
         return m.group(0)
 
+    def picture(m):
+        indent, alt = m.groups()
+        for prefix, image in PICTURES.items():
+            if alt.startswith(prefix):
+                return f"{indent}![{alt}]({os.path.relpath(book / 'images' / image, dest.parent)})"
+        print(f'warning: no file for image "{alt}" in {dest}', file=sys.stderr)
+        return m.group(0)
+
+    text = re.sub(r'^( *)\*Image: (.+)\*$', picture, text, flags=re.M)
     return re.sub(r'^( *)\*(?:Diagram|Chart): (.+)\*$', swap, text, flags=re.M)
 
 

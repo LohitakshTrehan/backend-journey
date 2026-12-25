@@ -14,7 +14,7 @@ In the browser, you open DevTools when something is slow. A server has no DevToo
 
 A trace id, a random number that stands for one request, joins them. Every log line written during a request carries that request's trace id, so a slow line in the logs leads straight to its trace. Metrics don't carry trace ids, because one number sums up thousands of requests. Metrics answer "how many, how fast, how often" for the whole service, and you search the logs and traces by route and time to find examples.
 
-![One request, three signals, joined by one trace id](../images/ch11-request-signals.png)
+![One request, three signals: a trace id joins the first two](../images/ch11-request-signals.png)
 
 The first 3 ms of this real request belong to no span: that's mostly the sign-in check, which this lab doesn't trace. Time without a span shows up as a gap in the waterfall, and a gap is a question to ask.
 
@@ -44,6 +44,12 @@ Inside one process, the hard part is knowing which span is current, so that a ne
 
 So OpenTelemetry keeps it in a **context**, a small object that follows each chain of async calls, using Node's `AsyncLocalStorage`. Whatever you start inside `context.with(...)` sees that context, through every `await` and callback. It works like React context, but for async calls instead of components. Call `next()` outside it, and a store call finds no current span. Its span has no parent, so it starts a trace of its own.
 
+Here are those two requests, taking turns. At step 5, ask each column on the right whose span Ada's `store.get` goes under.
+
+![One thread, two requests: a global variable forgets whose turn it is](../images/ch11-context.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#a3d4119d-a853).*
+
 Between processes, the trace travels in a header. The W3C Trace Context standard defines `traceparent`, as in `00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01`: a version, the trace id, the caller's span id, and a flag that says whether it's sampled. A busy service cannot keep every trace, so it samples: it keeps some traces and drops the rest. The decision is made once, where the trace starts, and this flag carries it, so every service keeps or drops its spans together. This lab keeps every trace, which is the SDK's default. A server that receives a `traceparent` continues the caller's trace instead of starting a new one. On a public server that caller can be anyone, so an edge you control usually sets the header itself. Cloud Run does, and it samples at most one request every 10 seconds per instance. There, most requests have a trace id in the log and no trace.
 
 This lab creates spans by hand: one for each request, from Express middleware, and one for each store call, from a wrapper like Chapter 8's cache. OpenTelemetry can also do this for Express, pg and Redis by itself, by swapping their functions for wrapped ones as Node loads them, which is called auto-instrumentation. For ES modules, that takes a loader hook, a function Node calls for every module it imports. So it's Hard problem 2, after you know what a span is.
@@ -62,6 +68,12 @@ Google's SRE book names four signals to watch for any service, the **four golden
 
 **Histograms estimate percentiles.** In Chapter 8 you kept every latency and computed an exact p99. A histogram keeps only a count per bucket, so Prometheus estimates p99 by assuming values spread evenly inside the bucket where p99 falls. Say 100 requests came in: 60 took up to 5 ms, 35 took 5 to 10 ms, and 5 took 10 to 25 ms. The histogram keeps only 60, 35 and 5. The 99th fastest request is the 4th of the 5 in the last bucket, so Prometheus answers 10 + 4/5 × 15 = 22 ms. The true p99 could be anything from 10 to 25 ms.
 
+The picture draws that guess. Drag from p95 to p99: the answer more than doubles, from 10 to 22 ms, on the word of four requests.
+
+![A histogram knows the bucket, and guesses the place inside it](../images/ch11-histogram.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#a3d4119d-a853).*
+
 The buckets decide how good that guess is. OpenTelemetry's default buckets end at 0, 5, 10, 25 and so on up to 10,000, which suits milliseconds. Record seconds with them, and every request lands in the bucket from 0 to 5. In this lab's sandbox, 300 reads that took about 2 ms each were reported with a p99 of 4.95 seconds. With OpenTelemetry's recommended HTTP buckets, starting at 5 ms, the same reads were reported at 5.0 ms: the right scale, though still a guess at the top of the first bucket, where nearly all of them fell. For an app this fast, buckets at 1 and 2.5 ms would sharpen it. A histogram can also keep **exemplars**, the trace ids of a few sample requests in each bucket, which lead from a slow bucket to a real trace. Prometheus and Grafana can show them, but the OpenTelemetry JavaScript SDK this lab uses doesn't record them.
 
 **Histograms add up; percentiles don't.** You can't average the p99 of three copies of the app into one p99. Say copy A answered 990 requests in 10 ms each, and copy B 10 requests in 1 second each. Their p99s, 10 ms and 1,000 ms, average 505 ms. Yet 990 of the 1,000 requests took 10 ms, so the real p99 is 10 ms. You can add their bucket counts, then take the percentile of the sum, which is what the queries below do (Ref: DDIA: chapter 1 page 16).
@@ -78,6 +90,12 @@ These are the queries you'll run in Grafana. Prometheus renames OpenTelemetry's 
 | Requests per second that failed with a 5xx | `sum(rate(http_server_request_duration_seconds_count{http_response_status_code=~"5.."}[5m]))` |
 | Cache hit rate | `sum(rate(notes_cache_hits_total[5m])) / (sum(rate(notes_cache_hits_total[5m])) + sum(rate(notes_cache_misses_total[5m])))` |
 | Jobs waiting in the queue | `max by (state) (notes_queue_depth)` |
+
+Read the first query from the inside out, like nested function calls. Press **Back** to its innermost layer, then follow the two copies from above through it with **Next**.
+
+![The query adds the copies first, and takes the percentile last](../images/ch11-p99-query.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#a3d4119d-a853).*
 
 The last query uses `max`, not `sum`, because every copy of the app reports the same queue. Chapter 13 runs three copies, and summing would count each waiting job three times.
 
@@ -334,6 +352,10 @@ If port 3000 is taken, for example by a frontend dev server, publish Grafana on 
 Start the app and the worker with `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318` added to their usual settings. Sign in, read a few notes, and queue an import. Then open `http://localhost:3000`. The image lets you straight in as an admin; if it ever asks, the name and the password are both `admin`.
 
 - **A trace:** open Explore, in the left menu, and choose Tempo in the list at the top. Set Service Name to `notes-app`, press the blue button at the top right to search, and click the Trace ID of a `GET /notes/:id`. A first read shows `cache.get` with `postgres.get` inside it; a second read of the same note shows `cache.get` alone. The import ran in the worker, so its trace, `job.import`, is under `notes-worker`.
+
+  A first read looks like this in Grafana 13.4 (December 2026). The time before `cache.get` starts is mostly the sign-in check.
+
+  ![Grafana showing the trace of one GET /notes/:id: cache.get inside the request, and postgres.get inside cache.get](../images/ch11-grafana-trace.png)
 - **A log line:** in your app's terminal, find the line whose `trace_id` matches that trace.
 - **Metrics:** these need steady traffic. `rate` compares exports, which come 10 seconds apart, so a short burst of reads shows as `NaN` or nothing. In the console of your signed-in tab, run `setInterval(() => fetch('/notes/<a note id>'), 500)` and wait half a minute. Then choose Prometheus in Explore, switch the query box from Builder to Code, paste a query from the table above, and press Shift+Enter. The p99 query draws one line per route, in seconds, and one with no route, for requests that no route answered, such as a 404 or a 401. The 5xx query says `No data` until a request fails, because its series doesn't exist yet.
 
