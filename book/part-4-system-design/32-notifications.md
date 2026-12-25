@@ -70,7 +70,13 @@ The timeout is the hard case. The dispatcher asked the email provider to send, a
 
 The way out is the same as Chapter 10's: an idempotency key. The lab's dispatcher sends every delivery with a key that names it, `eventId:userId:channel:generation`, the same on every attempt; the generation starts at 0, and only a redrive or a new address changes it. A provider that takes keys sends a message once per key, and answers a repeat with the first message's id: Resend's email API, for one, keeps each key for 24 hours. TCP drops duplicate packets only within one connection, so a retry over a new connection needs an id of its own that travels end to end (Ref: DDIA: chapter 12 page 517-519).
 
-Many providers don't: neither Amazon SES's `SendEmail`, nor Twilio's Messages API, nor Firebase Cloud Messaging documents one. Four answers when yours doesn't:
+The picture follows one email whose first answer was lost. Press **Start again**, then **Sends it, but the answer is lost** a few times, and watch the key and the inbox. After five failed tries the dispatcher gives up, and **Redrive** is how a person puts the row back in the queue, as a later section explains.
+
+![A retry reuses its key, so it can't send a second email; a redrive can](../images/ch32-one-delivery.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#e40bad22-d8c2).*
+
+Many providers don't take keys: neither Amazon SES's `SendEmail`, nor Twilio's Messages API, nor Firebase Cloud Messaging documents one. Four answers when yours doesn't:
 
 - **Retry anyway.** Example: a push sent twice. Pros: nothing is lost. Cons: duplicates, which for SMS cost money and annoy people.
 - **Let the device merge them.** Example: Apple's `apns-collapse-id` header, or a notification `tag` on Android and in the browser, so a second push with the same id replaces the first on the screen. Firebase's collapse key isn't enough: it drops an older message only while it waits, undelivered. Pros: duplicates become invisible. Cons: only for push, and only for messages that can replace each other.
@@ -90,6 +96,10 @@ The bus can deliver an event twice, and one event can match two of a user's watc
 
 The lab uses the first and the third together. The table's key stops a second delivery from being created; the provider's key stops one delivery from being sent twice.
 
+Follow the email in the picture: two watches ask for it, the event comes twice, and one row is made.
+
+![One event, two matching watches, two copies: still one email](../images/ch32-two-watches.png)
+
 Processing an event so its effect happens once, however often it arrives, is idempotence: you can make an operation idempotent by recording the event's id with its effect (Ref: DDIA: chapter 11 page 478).
 
 ## When sending fails for good: the dead-letter queue
@@ -107,6 +117,10 @@ A redrive in the lab sends to the address in the user's preferences now, which m
 ## Preferences, quiet hours and time zones
 
 Each user chooses their channels, addresses and quiet hours. Quiet hours depend on the user's local time, so store the user's time zone as a name such as `Asia/Kolkata` or `America/Los_Angeles`, not as an offset such as `+05:30`. A name knows when the clocks change; in Los Angeles, the offset `-07:00` is right from March to November, and an hour off all winter, so the lab's API refuses an offset where it wants a zone. The lab converts with `Intl.DateTimeFormat`, which knows every zone's rules. On the two nights a year the clocks change, a night is an hour longer or shorter, so counting minutes forward from 23:00 would end quiet hours at 06:00 or 08:00: the lab corrects its count by the local time it reaches. An end the clocks skip, such as 02:30 on the night they jump from 02:00 to 03:00, comes at the jump.
+
+The dashed line is what counting eight hours on from 23:00 gives you. The blue marks are when quiet hours really end.
+
+![On two nights a year, eight hours after 23:00 isn't 07:00](../images/ch32-quiet-nights.png)
 
 What to do with a notification that arrives at 23:00 in the user's quiet hours from 22:00 to 07:00:
 
