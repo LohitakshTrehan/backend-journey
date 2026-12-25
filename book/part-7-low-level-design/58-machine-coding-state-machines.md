@@ -120,6 +120,10 @@ record Paid(int price) implements Fare {
 }
 ```
 
+Drawn, the fare gate looks like this. Read the blue arrow aloud: in Waiting, on a coin, if it reaches the price, go to Paid. Each arrow is one branch of a method above.
+
+![A fare gate: two states, two events, five arrows](../images/ch58-fare-gate.png)
+
 **A transition table.** The rules become data: a map from each state and event to the next state. A table can be printed, checked for missing arrows, drawn, or loaded from a file:
 
 ```java
@@ -166,7 +170,19 @@ An elevator controller answers two questions, and good designs keep them apart. 
 
 LOOK is what most real elevators do, and what the lab asks for. Its rule in one sentence: keep going while you have a reason to, and turn around when you don't. A car heading up stops for people who want to go up, and passes people who want to go down unless it's about to turn anyway.
 
+The picture follows one car for a whole trip. Floors 5, 2 and 8 were pressed inside it, then someone on floor 4 pressed DOWN. A button pressed on a floor is a **call**, here a DOWN call. Each stop takes two steps, one to open the doors and one to close them. Find where **LOOK** passes floor 4 with its doors closed. Then compare **SCAN** and **First come, first served**, with **DOWN pressed on floor 4** on and off. SCAN's floors include the ride on to the end of the building, after its last stop.
+
+![LOOK goes no further than its last stop, and picks up a DOWN call on the way back](../images/ch58-one-trip.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#5bfeb1aa-2066).*
+
 Dispatch needs a cost for each car, and the lab's is in floors. An idle car costs its distance to the call, and so does a car already heading the call's way with the call at its floor or further on that way. Any other car must finish its sweep first, so it costs the floors to the end of its sweep and back. That's an estimate, not a simulation, and that's fine: an interviewer wants a reasoned rule behind an interface, so a better rule can replace it.
+
+Here are three cars and one call. Move **The call's floor**, then switch between **UP** and **DOWN**: at floor 5, the direction alone changes which car wins. A tie goes to the car with the lower number.
+
+![A car past the call, or going the other way, pays for the rest of its sweep](../images/ch58-car-costs.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#5bfeb1aa-2066).*
 
 ### Making change: greedy isn't enough
 
