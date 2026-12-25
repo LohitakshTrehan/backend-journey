@@ -1,6 +1,6 @@
 # 39 · Leading a design at Google: design docs, reviews and drills
 
-At L6 you lead designs that cross teams and stacks, and the design doc is how you lead them: it makes the problem, the options and the trade-offs visible while changing course is still cheap, and it brings the right people to argue with it. This week you'll build a kit that checks a design doc's bones, study a worked design for shared notes, review it with a rubric, and practice designing on a clock.
+At L6 you lead designs that cross teams and stacks, and the design doc is how you lead them: it makes the problem, the options and the trade-offs visible while changing course is still cheap, and it brings the right people to argue with it. This week you'll build a kit that checks a design doc's bones, study a worked design for shared notes, review it with a rubric (a table of what earns each score), and practice designing on a clock.
 
 ## You already know this
 
@@ -55,7 +55,7 @@ Google's design docs are informal and follow no fixed template. Most have the se
 | Estimates | Chapter 25's arithmetic, and which numbers change the design |
 | Design | The parts, the API, the data model, and the flows, including what happens when each part fails |
 | Alternatives considered | Other designs that could have worked, each with pros, cons and why not |
-| Cross-cutting concerns | Security and privacy, reliability with its SLO (Chapter 38), observability, cost |
+| Cross-cutting concerns | What touches every part of the design: security and privacy, reliability with its SLO (Chapter 38), observability, cost |
 | Rollout | Flags, migration, the steps to 100%, and how to roll back |
 | Open questions | What you want reviewers to decide |
 
@@ -77,13 +77,13 @@ Include doing nothing when it's a real option: what happens if this isn't built,
 
 The decisions, and the chapters behind them:
 
-- **One owner per note.** Each note's editors connect to one copy of a new collaboration service, chosen by consistent hashing of the note's id (Chapter 20), over WebSockets (Chapter 31). One process orders a note's edits, so sequence numbers need no lock.
-- **A CRDT for the text** (Chapter 31's Hard problem 1). Edits from any replica merge in any order, so offline editing needs no special case.
-- **An edit log with snapshots.** Each edit batch is committed with a sequence number before it's acknowledged, on the primary and one of two synchronous standbys (Chapter 19). The estimates show why the log can't be kept forever: 329 TB over five years.
-- **Events, as before.** Each snapshot writes Chapter 26's `note.updated` event, so search (Chapter 35), history and notifications (Chapter 32) keep working on derived data, a snapshot behind live typing (Ref: DDIA: chapter 12 page 490-494).
-- **Idempotent edits.** Each batch carries a client id and a batch id, unique per note, so a batch resent after a lost ack is stored once (Ref: DDIA: chapter 12 page 516-519).
+- **One owner per note.** Each note's editors connect over WebSockets (Chapter 31) to one copy of a new collaboration service. Consistent hashing of the note's id picks the copy, so when one dies, only its own notes move (Chapter 20). In Chapter 31's chat, any server could take a message, so numbering it meant locking the conversation's row. Here one process sees all of a note's edits, one after another, so sequence numbers need no lock.
+- **A CRDT for the text,** Chapter 31's data type whose copies merge by design (its Hard problem 1 builds one). Each editor's browser holds a replica, its own copy of the text, and edits from every replica merge into the same text in any order. So offline editing needs no special case: a device that reconnects sends what it typed, and that merges like any other edit.
+- **An edit log with snapshots.** Each edit batch is committed with a sequence number before it's acknowledged, on the primary and one of two synchronous standbys (Chapter 19), so one machine can fail without losing an acknowledged edit. The log lets a client that reconnects fetch only what it missed. The estimates show why it can't be kept forever: 329 TB over five years. So the owner also saves a snapshot, the note's whole state as of one edit, every 500 edits or 10 minutes. With snapshots to start from, the log can drop edits after 30 days, which leaves about 5.4 TB.
+- **Events, as before.** Each snapshot, not each edit, writes Chapter 26's `note.updated` event. So search (Chapter 35), history and notifications (Chapter 32) keep working, each on its own copy built from the events (Ref: DDIA: chapter 12 page 490-494). The price is that they run a snapshot behind live typing, which can be 10 minutes.
+- **Idempotent edits.** Each batch carries a client id and a batch id, unique per note, so a batch resent after a lost ack is stored once. TCP can't do that for the app: it drops a repeated packet only within one connection, and a client that reconnects opens a new one. Only the two ends, the editor that sent the batch and the database that stores it, can tell a resend from a new edit. That's called the end-to-end argument (Ref: DDIA: chapter 12 page 516-519).
 
-Its alternatives are the ones a reviewer would raise: operational transformation, a lock per note, fan-out through Redis from any copy as Chapter 31's chat does, and snapshots without a log. Each has a "Why not" that points at a requirement or a number.
+Its alternatives are the ones a reviewer would raise: operational transformation (Chapter 31's other way to merge edits), a lock per note, fan-out through Redis from any copy as Chapter 31's chat does, and snapshots without a log. Each has a "Why not" that points at a requirement or a number.
 
 It isn't perfect, on purpose: Step 6 asks you to review it and find what it misses.
 
@@ -134,7 +134,7 @@ Part IV ends when you have written ten designs, each reviewed against a referenc
 **Core, this week:**
 
 - **Malte Ubl,** [Design Docs at Google](https://www.industrialempathy.com/posts/design-docs-at-google/): the sections, when not to write one, and how long.
-- **DDIA** chapter 12, "Combining Specialized Tools by Deriving Data", page 490-494, and "The End-to-End Argument for Databases", page 516-520: the two ideas the worked design leans on.
+- **DDIA** chapter 12, "Combining Specialized Tools by Deriving Data", page 490-494, and "The End-to-End Argument for Databases", page 516-520: the two ideas the worked design leans on, copies built from one stream of events, and a request id that travels from the client to the database.
 - **AlgoMaster** System Design Interviews: [Answering Framework for System Design Interviews](https://algomaster.io/learn/system-design-interviews/answering-framework), [Expectations by Experience Level](https://algomaster.io/learn/system-design-interviews/expectations-by-level), [Must-Know Tradeoffs](https://algomaster.io/learn/system-design-interviews/tradeoffs) and [Design Google Docs](https://algomaster.io/learn/system-design-interviews/design-google-docs). Behavioral: [Leading a project](https://algomaster.io/learn/behavioral/leading-project), [Cross-team collaboration](https://algomaster.io/learn/behavioral/cross-team-collaboration) and [Choosing best solution](https://algomaster.io/learn/behavioral/choosing-best-solution).
 - **Jordan has no life** (YouTube), two design reviews of the channel's own projects: [Introducing The Data Harness](https://www.youtube.com/watch?v=tbp0-o9sUfQ) and [Concurrent Writes Are Hard](https://www.youtube.com/watch?v=66MXMbflNRI).
 
@@ -347,7 +347,7 @@ A negated goal rules out something nobody wants anyway, such as "edits shouldn't
 
 <details><summary>Answer</summary>
 
-Because the numbers should choose the design, not decorate it. In the worked design they showed that writes outnumber reads ten to one, which made the cost of small Postgres transactions the thing to watch, and that keeping every edit would take 329 TB in five years, which led to snapshots and a 30-day edit log.
+Because the numbers should choose the design, not decorate it. In the worked design they showed two things. Writes outnumber reads ten to one, and about 10,400 small edit batches arrive a second at the peak, each its own Postgres transaction that waits for a disk. That made the cost of small transactions the thing to watch. And keeping every edit would take 329 TB in five years, which led to snapshots and a 30-day edit log.
 
 </details>
 
@@ -371,23 +371,23 @@ Restate the problem and the decision you want in five minutes, then take the two
 
 <details><summary>Answer</summary>
 
-A trade-off tied to a requirement, not a preference. For example: writes are 50,000 a second, spread across keys, and nothing needs a join or a transaction across rows, so Cassandra's write path and partitioning fit; at that rate one Postgres primary is near its limit, so you'd plan to shard it (Chapter 20), after measuring. Then name what would change your mind: if transactions across a user's rows were needed, Postgres, sharded, would win. The interviewer is checking that you know the trade-off, and that you can weigh theirs.
+A trade-off tied to a requirement, not a preference. For example: writes are 50,000 a second, spread across keys, and nothing needs a join or a transaction across rows, so Cassandra fits: it spreads keys over its nodes, and a write is an append that reads nothing first (Chapter 17). At that rate one Postgres primary is near its limit, so you'd plan to shard it (Chapter 20), after measuring. Then name what would change your mind: if transactions across a user's rows were needed, Postgres, sharded, would win. The interviewer is checking that you know the trade-off, and that you can weigh theirs.
 
 </details>
 
 ## Hard problems
 
-**1. Review a public design.** Read Python's [PEP 703](https://peps.python.org/pep-0703/), which proposed making the global interpreter lock optional, as a design doc. Score it with `rubric.md`, and write three review comments: one blocking, one question, one nit, each quoting the sentence it's about. Done when your scores have a sentence of evidence each, and you can say which of its alternatives you'd have chosen, and why.
+**1. Review a public design.** Read Python's [PEP 703](https://peps.python.org/pep-0703/) as a design doc. It proposed making the global interpreter lock optional: the lock that lets only one thread run Python code at a time, however many cores the machine has. Score it with `rubric.md`, and write three review comments: one blocking, one question, one nit, each quoting the sentence it's about. Done when your scores have a sentence of evidence each, and you can say which of its alternatives you'd have chosen, and why.
 
 **2. Fix the worked design.** Revise `designs/shared-notes.md` for what your Step 6 review found: the stale cache, two owners at once, limits, and connections in the estimates. Add a "Changes since review" list under the title. Done when the checker passes, each blocking comment is answered by a change you can point to, and the doc gives the open connections, worked out with Chapter 25's `inFlight`.
 
 <details><summary>Answer</summary>
 
-Delete the note's cache key right after each snapshot commits. Give each note's owner a lease from a consensus store (Chapter 23's lock service), and put its token on every edit's insert. The insert refuses a token lower than the newest the note has seen, as Chapter 23's fencing store does, so a stale owner's write fails cleanly and its editors reconnect. Cap a batch at 64 KB and rate-limit edits per user with Chapter 27's token bucket. For connections, Chapter 25's `inFlight` gives the open sockets. A million daily users who keep a shared note open for 30 minutes a day are about 21,000 sockets at the average, and about 62,500 at a peak factor of 3. At tens of kilobytes each, that's a few gigabytes of memory across the copies.
+Delete the note's cache key right after each snapshot commits. Give each note's owner a lease from a consensus store (Chapter 23's lock service), and put its token on every edit's insert. The insert refuses a token lower than the newest the note has seen, as Chapter 23's fencing store does, so a stale owner's write fails cleanly and its editors reconnect. Cap a batch at 64 KB and rate-limit edits per user with Chapter 27's token bucket. For connections, Chapter 25's `inFlight` gives the open sockets, with a session in place of a request. A million daily users who each keep a shared note open for 30 minutes a day start about 11.6 sessions a second, and each lasts 1,800 seconds. That's about 21,000 sockets at the average, and about 62,500 at a peak factor of 3. At tens of kilobytes each, that's a few gigabytes of memory across the copies.
 
 </details>
 
-**3. A mini design doc for live cursors.** The worked design's non-goals put other people's cursors off as a fast follow. Write that follow-up as a mini design doc, 1 to 3 pages, from `template.md`: presence, cursor positions that survive concurrent edits, and how often to send them. Done when it passes the checker and has at least three alternatives, one of them sending cursors through the edit log.
+**3. A mini design doc for live cursors.** The worked design's non-goals put other people's cursors off as a fast follow, a small release soon after the first. Write that follow-up as a mini design doc, 1 to 3 pages, from `template.md`: presence, cursor positions that survive concurrent edits, and how often to send them. Done when it passes the checker and has at least three alternatives, one of them sending cursors through the edit log.
 
 <details><summary>Answer</summary>
 

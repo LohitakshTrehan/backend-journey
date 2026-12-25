@@ -45,8 +45,8 @@ The interview version is good practice for the work version, and the work versio
 
 Functional requirements are the features: a user posts a note, sees notes by tag, shares one. Non-functional requirements say how well, and each needs a number, or it can't be checked:
 
-- **Latency.** Say which percentile. The median says what a typical request gets; the 99th percentile, p99, says what the slowest 1 in 100 get, and users with the most data often land there. The time a client sees includes the time a request waits in queues, not only the time spent working on it (Ref: DDIA: chapter 1 page 14-15).
-- **Availability.** The share of time the service answers correctly, usually written in nines.
+- **Latency.** Say which percentile. The median says what a typical request gets. The 99th percentile, p99, is the time that 99 requests in 100 beat: the slowest 1 in 100 take that long or longer, and users with the most data are often among them. The time a client sees includes the time a request waits in queues, not only the time spent working on it (Ref: DDIA: chapter 1 page 14-15).
+- **Availability.** The share of time the service answers correctly, usually written in nines: 99.9% is three nines, and allows 0.1% of 30 days, or 43 minutes, of downtime.
 - **Durability.** How unlikely it is that data, once acknowledged, is lost. Example: Amazon S3 is designed to keep 99.999999999% of objects, "eleven nines", through a given year, so with 10 million objects stored, you'd expect to lose one about every 10,000 years.
 - **Consistency.** Whether every read sees the latest write, or may briefly see an older one, as Chapter 19's replicas did. Example: you always see your own writes, and others see them within 1 second.
 
@@ -59,15 +59,15 @@ Each extra nine of availability costs more and allows less downtime:
 | 99.99% | 53 minutes | 4.3 minutes |
 | 99.999% | 5.3 minutes | 26 seconds |
 
-A target like "p99 under 200 ms in 99.9% of the 5-minute windows each month" is a service level objective, SLO. When it's written into a contract with consequences, it's a service level agreement, SLA (Ref: DDIA: chapter 1 page 15). Chapter 38 writes an SLO for the notes app.
+A target like "p99 under 200 ms in 99.9% of the 5-minute windows each month" is a service level objective, SLO. This one cuts 30 days into 8,640 windows of 5 minutes, works out each window's p99, and lets 8 of them go over 200 ms. When an SLO is written into a contract with consequences, it's a service level agreement, SLA (Ref: DDIA: chapter 1 page 15). Chapter 38 writes an SLO for the notes app.
 
 ## Load parameters
 
 Load is described by a few numbers chosen for your system: requests a second, the ratio of reads to writes, the users active at once, a cache's hit rate (Ref: DDIA: chapter 1 page 11). They're called load parameters, and choosing the right ones is half the estimate.
 
-Twitter in 2012 is the classic example. It received about 4,600 new tweets a second on average and 12,000 at the peak, and 300,000 home timeline reads a second. Writing each tweet into each follower's timeline turned 4,600 tweets into about 345,000 timeline writes a second, because a tweet reached 75 followers on average (Ref: DDIA: chapter 1 page 11-12). The number that decided the design was neither tweets nor reads, but followers per tweet: the fan-out. Chapter 30 builds both versions.
+Twitter in 2012 is the classic example. It received about 4,600 new tweets a second on average and 12,000 at the peak, and 300,000 home timeline reads a second. Writing each tweet into each follower's timeline turned 4,600 tweets into about 345,000 timeline writes a second, because a tweet reached 75 followers on average (Ref: DDIA: chapter 1 page 11-12). The number that decided the design was neither tweets nor reads, but followers per tweet: the fan-out. The other way is to store each tweet once, and gather a timeline only when someone reads it, which moves the work to the 300,000 reads a second. Chapter 30 builds both versions.
 
-The same bytes a second can need very different designs. A service taking 100,000 requests a second of 1 KB each and one taking 3 requests a minute of 2 GB each move about the same data, and share almost nothing else (Ref: DDIA: chapter 1 page 18). So an estimate lists the shape of the load, not only its total.
+The same bytes a second can need very different designs. A service taking 100,000 requests a second of 1 KB each and one taking 3 requests a minute of 2 GB each both move 100 MB a second, and share almost nothing else (Ref: DDIA: chapter 1 page 18). The first has to get through a crowd of small requests, so CPU and connections run out first. The second has to keep a few long transfers alive, and resume one that breaks halfway. So an estimate lists the shape of the load, not only its total.
 
 ## Numbers worth knowing
 
@@ -89,10 +89,10 @@ A few numbers make most estimates quick.
 
 | Operation | Time | Same scale, if a memory read took 1 second |
 | --- | --- | --- |
-| Main memory reference | 100 ns | 1 second |
+| Main memory reference (read one value from RAM) | 100 ns | 1 second |
 | Read 1 MB sequentially from memory | 250 µs | 42 minutes |
 | Round trip within one data center | 500 µs | 1.4 hours |
-| Disk seek | 10 ms | 1.2 days |
+| Disk seek (move a spinning disk's head to the right place) | 10 ms | 1.2 days |
 | Read 1 MB sequentially from disk | 20 ms | 2.3 days |
 | Packet from California to the Netherlands and back | 150 ms | 17 days |
 
@@ -118,7 +118,7 @@ An estimate has two halves: the load, how much work the users create, and the su
 
 | Approach | How | Pros | Cons |
 | --- | --- | --- | --- |
-| Top-down | Users × actions per user × bytes per action, then divide by 86,400 | Works on a whiteboard, before anything exists | Every input is a guess, and the errors multiply |
+| Top-down | Users × actions per user × bytes per action, then divide by 86,400 | Works on a whiteboard, before anything exists | Every input is a guess, and the errors multiply: three guesses, each twice too high, give an answer 8 times too high |
 | Bottom-up | Load-test one server, and multiply servers until the total covers the load | Real numbers from real code | Needs running code, and a realistic mix of requests |
 
 Top-down gives the load: 7,600 requests a second at the peak, for the worked example in the lab's `estimates/notes-app.md`. It assumes 10 million daily users who each read 20 times and write twice a day, and a busiest hour three times the day's average. Its 219 TB is 5 years of those writes, at 2 KB each, with three copies of everything. Bottom-up gives the supply: about 1,000 a second per Node process, from this chapter's load test. The design needs both. A top-down supply number, such as "a server does 10,000 requests a second", is a guess about someone else's code; a bottom-up load number is impossible until the product exists.
@@ -131,9 +131,9 @@ The picture draws that estimate. It runs each process at 70% of its ceiling, whi
 
 ## From a rate to machines
 
-Two laws turn rates into machines. Both are simple, and both hold for any system that's stable, whatever its code.
+Two laws turn rates into machines. Both are simple, and both hold for any stable system, whatever its code. Stable means that it finishes requests as fast as they arrive, so its queue doesn't grow forever.
 
-**Little's law: in flight = arrival rate × time in the system.** At 2,000 requests a second, each taking 25 ms, 50 requests are in progress at any moment. That number sizes everything that holds a request: a connection pool, a thread pool, Chapter 15's in-flight limit of 64. If each of those 50 requests holds a database connection, a pool of 10 can't keep up.
+**Little's law: in flight = arrival rate × time in the system.** At 2,000 requests a second, each taking 25 ms, 50 requests are in progress at any moment, on average. To see why, follow one request: during its 25 ms, another 2,000 × 0.025 = 50 arrive, so it leaves 50 behind it. That number sizes everything that holds a request: a connection pool, a thread pool, Chapter 15's in-flight limit of 64. If each of those 50 requests holds a database connection, a pool of 10 can't keep up.
 
 Each bar in the picture is one request, from its start to its answer. Slide **Each takes** to 50 ms: nothing about the traffic changes, and twice as many requests are in progress.
 
@@ -147,9 +147,13 @@ Each bar in the picture is one request, from its start to its answer. Slide **Ea
 | --- | --- | --- | --- |
 | The Node process | 1 thread | 0.85 ms of CPU | about 1,180 a second |
 | Postgres | 4 cores | 1.2 ms of CPU | about 3,300 a second |
-| The connection pool | 10 connections | the whole request at most: under 3 ms at the median. The law needs the mean, which slow requests push up | about 3,300 a second, or fewer |
+| The connection pool | 10 connections | A request holds one connection for its whole length at most: under 3 ms at the median. The law needs the mean, which a few slow requests push above the median | about 3,300 a second, or fewer |
 
-**Why nobody runs at 100%.** A ceiling is where the queue grows without end, but latency rises well before it. When requests arrive at random, and their work varies at random too, the time a request waits grows like ρ / (1 − ρ) times its service time, where ρ is the busy share. At 50% busy, a request waits about as long as its own work takes; at 70%, 2.3 times as long; at 90%, 9 times; at 95%, 19 times. Queueing delays are why high percentiles fall apart first, and why a slow request holds up fast ones behind it (Ref: DDIA: chapter 1 page 15-16). This simple queueing model is approximate, but it's why capacity plans run servers at about 70% of their measured ceiling.
+The same law sizes the worked example's database. At its peak, 7,600 requests a second × 1.2 ms is about 9 seconds of Postgres's CPU every second: 9 cores always busy, or 13 cores run at 70%. The estimate's 12 servers leave that out. They're only the app's processes, with one busy thread each, and a machine with several cores can run several of them.
+
+**Why nobody runs at 100%.** A ceiling is where the queue grows without end, but latency rises well before it. When requests arrive at random, and their work varies at random too, the average wait is about ρ / (1 − ρ) times the average service time, which is the time the work itself takes. Here ρ, the Greek letter rho, is the busy share, so 1 − ρ is the share of time left to clear a queue. At 50% busy, 0.5 / 0.5 is 1, so requests wait about as long as their work takes, on average. At 70%, 0.7 / 0.3 is 2.3 times as long; at 90%, it's 9 times; at 95%, 19 times. Add the work itself for the whole latency: at 90% busy, 10 ms of work waits 90 ms and finishes in 100 ms, as in Chapter 12's example.
+
+Queueing is also why high percentiles fall apart first. A request's wait depends on what got there before it, so one slow request holds up the fast ones behind it (Ref: DDIA: chapter 1 page 15-16). At 70% busy, half the requests wait about as long as the average work or less, while 1 in 100 waits more than 14 times as long. This is the simplest queueing model, which textbooks call an [M/M/1 queue](https://en.wikipedia.org/wiki/M/M/1_queue). It's only approximate for a real server, but it's why capacity plans run servers at about 70% of their measured ceiling.
 
 Both servers in the picture are equally busy, and only one of them has a queue. Move **Busy** toward 95% and watch the grey, the time spent waiting. Then press **Draw again** for another 20 requests: one sample of 20 can wait far less than the formula says, or far more. **1,000 more draws** brings the average of them all close to the formula's.
 
@@ -163,9 +167,9 @@ The lab measures the notes app's demand at a low rate, predicts a ceiling, and t
 
 ![Latency climbed well before the estimated ceiling, and blew up just past it](../images/ch25-knee.png)
 
-The estimate was close, and a little high. At about 1,100 requests a second, two runs of three passed every threshold, and the third failed with p99s near 1 second. At about 1,210, all three runs failed, with p99s of 1 to 4 seconds. So the real knee sat at about 93% of the predicted ceiling: the prediction ignored that k6 and Postgres take CPU from the same 4 cores, and that queues grow before 100%. Notice where latency started to climb: at 880 a second, 75% of the ceiling, the tag pages' p99 was already nearly four times what it was at low load.
+The estimate was close, and a little high. At about 1,100 requests a second, two runs of three passed every threshold, and the third failed with p99s near 1 second. At about 1,210, all three runs failed, with p99s of 1 to 4 seconds. So the real knee, the rate where latency climbs steeply (Chapter 12), sat at about 93% of the predicted ceiling: the prediction ignored that k6 and Postgres take CPU from the same 4 cores, and that queues grow before 100%. Notice where latency started to climb: at 880 a second, 75% of the ceiling, the tag pages' p99 was already nearly four times what it was at low load.
 
-Chapter 12 measured a lower knee, failing at `RATE=800`. Two things differed there. Telemetry was on, which in this chapter's runs raised the app's CPU per request at `RATE=100` from 0.89 ms to 1.22 ms. And Grafana's container ran on the same 4 cores. With telemetry on but no Grafana, `RATE=800` passed here, so telemetry alone doesn't explain it; this chapter didn't test Grafana's share. Same code, different conditions, different ceiling: write the conditions down next to every number you measure.
+Chapter 12 measured a lower knee, failing at `RATE=800`. Two things differed there. Telemetry (Chapter 11's traces and metrics) was on, which in this chapter's runs raised the app's CPU per request at `RATE=100` from 0.89 ms to 1.22 ms. And Grafana's container ran on the same 4 cores. With telemetry on but no Grafana, `RATE=800` passed here, so telemetry alone doesn't explain it; this chapter didn't test Grafana's share. Same code, different conditions, different ceiling: write the conditions down next to every number you measure.
 
 ## How this shows up at work
 
@@ -261,7 +265,7 @@ Read `estimates/notes-app.md` in full. Its assumptions table gives a reason for 
 
 You need Chapter 12's setup: the end-of-Chapter-13 app, the seeded `notes_load` database, Redis, and k6. Start the app and the worker against `notes_load` as Chapter 12 did, but without `OTEL_EXPORTER_OTLP_ENDPOINT`, as one Node process: `node server.mjs`, not the supervisor or Compose.
 
-Run k6 at a low rate, and take two snapshots of CPU time 30 seconds apart in the middle of the run, after its 50 sign-ins have finished. From `notes-app/`:
+Run k6 at a low rate, and take two snapshots of CPU time 30 seconds apart in the middle of the run, after its 50 sign-ins have finished. Each `label=` argument names what to measure, by process id or by command name. `pgrep -f` finds the app's id from its command line, and `postgres=postgres` adds up every process named `postgres`, since Postgres runs one per connection. With `--since`, `cpu-seconds.mjs` prints the CPU seconds each label used after the first snapshot. From `notes-app/`:
 
 ```bash
 k6 run -q -e RATE=100 -e DURATION=90s load/notes.js > /tmp/k6-100.txt &
@@ -273,7 +277,7 @@ node ../labs/ch25-estimation/cpu-seconds.mjs --since /tmp/before.json app=$APP p
 wait
 ```
 
-In those 30 seconds, k6 sent 30 × (100 + 10 + 0.2) = 3,306 requests. Divide each label's CPU seconds by that. The reference's sandbox printed `{"app":2.93,"postgres":4,"k6":2.32}`: 0.89 ms of app CPU, 1.2 ms of Postgres CPU and 0.70 ms of k6's own per request. Runs at 200 and 400 gave 0.82 to 0.83 ms for the app, so the cost per request barely depends on the rate, as the utilization law assumes.
+In those 30 seconds, k6 sent 30 × (100 + 10 + 0.2) = 3,306 requests: 100 reads and 10 writes a second, and an import every 5 seconds. Divide each label's CPU seconds by that. The reference's sandbox printed `{"app":2.93,"postgres":4,"k6":2.32}`: 0.89 ms of app CPU, 1.2 ms of Postgres CPU and 0.70 ms of k6's own per request. Runs at 200 and 400 gave 0.82 to 0.83 ms for the app, so the cost per request barely depends on the rate, as the utilization law assumes.
 
 Now predict, back in `labs/ch25-estimation/`. Feed your demands to `maxThroughput`, with the app's one thread and your machine's cores for Postgres. `os.availableParallelism()` in Node tells you how many cores you have:
 
@@ -344,7 +348,7 @@ By Little's law, 3,000 × 0.040 = 120 requests in progress at any moment. That's
 
 <details><summary>Answer</summary>
 
-Because latency rises long before a resource is 100% busy. With requests arriving at random, and their work varying at random too, the time a request waits grows like ρ / (1 − ρ) times its service time. At 70% busy, it waits about 2.3 times as long as its own work takes, at 90% about 9 times, and at 100% the queue grows without end. Running at about 70% keeps p99 within a few times its low-load value, and leaves room for a bad minute, a slow dependency, or a server lost in a deploy.
+Because latency rises long before a resource is 100% busy. With requests arriving at random, and their work varying at random too, the average wait is about ρ / (1 − ρ) times the average service time. At 70% busy, that's about 2.3 times as long as the work itself, at 90% about 9 times, and at 100% the queue grows without end. Running at about 70% keeps p99 within a few times its low-load value, and leaves room for a bad minute, a slow dependency, or a server lost in a deploy.
 
 </details>
 

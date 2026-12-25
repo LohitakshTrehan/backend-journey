@@ -18,7 +18,7 @@ You've built an infinite scroll, a "new posts" pill, and a post that appears the
 
 Chapter 25 used Twitter's 2012 numbers. About 4,600 tweets arrived a second on average, 12,000 at the peak, and home timelines were read about 300,000 times a second. A tweet reached 75 followers on average, but some accounts had more than 30 million, and Twitter aimed to deliver each tweet to every follower within five seconds (Ref: DDIA: chapter 1 page 11-13).
 
-Writing 12,000 tweets a second is easy. The hard part is the fan-out: how many timelines one tweet must reach. So the number that decides the design is the distribution of followers per user, weighted by how often each user posts (Ref: DDIA: chapter 1 page 13). The average of 75 hides the accounts with millions.
+Writing 12,000 tweets a second is easy. The hard part is the fan-out: how many timelines one tweet must reach. So the number that decides the design is the distribution of followers per user, weighted by how often each user posts (Ref: DDIA: chapter 1 page 13). The weight matters because a user with a million followers who never posts costs nothing, while one who posts 20 times a day costs 20 million writes a day. The average of 75 hides the accounts with millions.
 
 ## Three ways to build a timeline
 
@@ -30,7 +30,7 @@ Writing 12,000 tweets a second is easy. The hard part is the fan-out: how many t
 
 **Fan-out on write** (push). Each user has a timeline stored ahead of time, like a mailbox. A post is written into the timeline of every follower, and a read takes the top of your own (Ref: DDIA: chapter 1 page 12).
 
-- Example: the lab writes each post's id into a Redis sorted set per follower, 1,000 followers per round trip.
+- Example: the lab writes each post's id into a Redis sorted set per follower, Chapter 9's kind of set that keeps its members in order of a score. It reaches 1,000 followers per round trip with a **pipeline**: many commands sent together, without waiting for each one's answer.
 - Pros: a read is one range read and one lookup of the posts' text, whoever you follow. Twitter switched to this, because reads were almost two orders of magnitude more frequent than posts.
 - Cons: a post costs a write per follower: 75 on average turned 4,600 tweets a second into 345,000 timeline writes a second (Ref: DDIA: chapter 1 page 12). One celebrity post means millions of writes, and in 2013 a tweet could take up to five minutes to reach 31 million followers. Every post is stored once per follower. A follow, unfollow or delete must also change stored timelines.
 
@@ -38,11 +38,11 @@ Writing 12,000 tweets a second is easy. The hard part is the fan-out: how many t
 
 - Example: authors with more than 10,000 followers are celebrities. A reader who follows three of them gets their stored feed plus one query for those three authors' newest posts.
 - Pros: writes stay bounded, because no post fans out to more than 10,000 feeds, and most reads stay cheap, because most readers follow few celebrities.
-- Cons: two code paths, a threshold to choose, and a merge that must page correctly across both. A user who crosses the threshold changes path. Going up, their old posts stay in feeds and also come back from the celebrity query, so the read must drop repeated ids; going down, their recent posts must be backfilled into their followers' feeds. Hard problem 1 builds it.
+- Cons: two code paths, a threshold to choose, and a merge that must page correctly across both. A user who crosses the threshold changes path. Going up, their old posts stay in feeds and also come back from the celebrity query, so the read must drop repeated ids; going down, their recent posts must be backfilled (copied in after the fact) into their followers' feeds. Hard problem 1 builds it.
 
 |  | A post costs | A read costs | Storage | Follow, unfollow and delete |
 | --- | --- | --- | --- | --- |
-| Fan-out on read | One insert | A merge of every followee's newest posts | Each post once | Seen on the next read |
+| Fan-out on read | One insert | A merge of the newest posts of every followee, a user the reader follows | Each post once | Seen on the next read |
 | Fan-out on write | A write per follower | One range read and one lookup | Each post id once per follower | Change stored feeds |
 | Hybrid | A write per follower, up to the threshold | One range read, one lookup, plus the celebrities' posts | Each post id once per follower, celebrities' once | Both |
 
@@ -52,14 +52,14 @@ The picture runs one small graph under each design. Press **The star posts**, th
 
 *[Click here to play with this interaction](../assets/ch30-feed-paths/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#e492f017-838e).*
 
-The stored timeline is a cache of a query, kept up to date as posts arrive. It's a read-optimized copy of the data, written in the shape a read wants: denormalized, because one post appears in many timelines (Ref: DDIA: chapter 11 page 461-462). Caches, indexes and materialized views (a query's result, stored and kept up to date) all move work from the read path, done when someone asks, to the write path, done as data arrives. Fan-out on write moves the merge to the write path, and the hybrid draws that line differently for celebrities (Ref: DDIA: chapter 12 page 509-511).
+The stored timeline is a cache of a query, kept up to date as posts arrive. It's a read-optimized copy of the data, written in the shape a read wants: denormalized (Chapter 17), because one post appears in many timelines (Ref: DDIA: chapter 11 page 461-462). Caches, indexes and materialized views (a query's result, stored and kept up to date) all move work from the read path, done when someone asks, to the write path, done as data arrives. Fan-out on write moves the merge to the write path, and the hybrid draws that line differently for celebrities (Ref: DDIA: chapter 12 page 509-511).
 
 ## Where a stored feed lives
 
 Fan-out on write needs a place for each user's timeline. Four choices:
 
-- **A Redis list per user**, Twitter's choice. Example: `LPUSH feed:42 9001`, then `LTRIM feed:42 0 799` to keep 800 entries. Twitter stored each tweet's id, its author's id and 4 bytes of flags (retweet, reply), in a Redis cluster with a couple of terabytes of RAM, and kept three copies of each, on different machines. Pros: pushing and trimming are cheap, and memory per entry is small. Cons: order is the order of pushes, not of ids, so two fan-outs that interleave can leave an older post above a newer one. Paging needs offsets or a scan, and merging a new followee's old posts in means rewriting the list.
-- **A Redis sorted set per user**, the lab's choice. Example: `ZADD feed:42 9001 9001`, with the post id as both score and member, then `ZREMRANGEBYRANK feed:42 0 -801` to keep the newest 800. Pros: always in id order, however fan-outs interleave; a page is `ZRANGE ... BYSCORE REV` below the cursor; and backfilling a followee's posts is one more `ZADD`. Adding the same post twice changes nothing, so a retried fan-out is safe. Cons: about 100 bytes per entry in the lab's measurement (an 800-entry feed took 75 to 83 KB); in a quick check, the same 800 ids took 79 KB in a sorted set and 4 KB in a list. Scores are 64-bit floats, exact only up to 2^53, so a Snowflake ID (Chapter 29) can't be a score. Use its time in milliseconds as the score and the ID as the member, and the cursor then needs both: posts made in the same millisecond share a score, and a cursor of the score alone skips them. Or give every member the score 0, store the IDs at one fixed width, and page with `ZRANGE ... BYLEX REV`, which orders members as strings.
+- **A Redis list per user**, Twitter's choice. Example: `LPUSH feed:42 9001` puts the id at the front, then `LTRIM feed:42 0 799` keeps the first 800 entries and drops the rest. Twitter stored each tweet's id, its author's id and 4 bytes of flags (retweet, reply), in a Redis cluster with a couple of terabytes of RAM, and kept three copies of each, on different machines. Pros: pushing and trimming are cheap, and memory per entry is small. Cons: order is the order of pushes, not of ids, so two fan-outs that interleave can leave an older post above a newer one. Say a celebrity's post 9001 is still going out when a friend's 9002 reaches your list: 9001 is pushed after it, and lands on top. Paging needs offsets or a scan, and merging a new followee's old posts in means rewriting the list.
+- **A Redis sorted set per user**, the lab's choice. Example: `ZADD feed:42 9001 9001`, with the post id as both score and member, then `ZREMRANGEBYRANK feed:42 0 -801` to keep the newest 800. Ranks count up from the lowest score, and negative ones count back from the highest, so 0 to -801 is everything below the top 800. Pros: always in id order, however fan-outs interleave; a page is `ZRANGE ... BYSCORE REV`, which reads scores from high to low, starting below the cursor; and backfilling a followee's posts is one more `ZADD`. Adding the same post twice changes nothing, so a retried fan-out is safe. Cons: about 100 bytes per entry in the lab's measurement (an 800-entry feed took 75 to 83 KB); in a quick check, the same 800 ids took 79 KB in a sorted set and 4 KB in a list. A list packs its entries side by side, while a sorted set this long keeps a hash table and a skip list (Chapter 16) to find and order them. Scores are 64-bit floats, exact only up to 2^53, so a Snowflake ID (Chapter 29) can't be a score. Use its time in milliseconds as the score and the ID as the member, and the cursor then needs both: posts made in the same millisecond share a score, and a cursor of the score alone skips them. Or give every member the score 0, store the IDs at one fixed width, and page with `ZRANGE ... BYLEX REV`, which orders members as strings. Without the fixed width, "9" would come above "10".
 - **A table on disk, one partition per user**, in a wide-column store such as Cassandra (Chapter 17). Example: `PRIMARY KEY (user_id, post_id)` with `post_id` sorted descending, so a page is a slice of one partition. Pros: far cheaper per byte than RAM, so every user can have a long feed, and it survives restarts. Cons: slower reads than memory, and a celebrity's fan-out is millions of disk writes.
 - **No stored feed, but each author's recent posts in a cache.** Example: Redis keeps each author's last 100 post ids, and a read merges the lists of everyone you follow. Pros: one write per post, with reads served from memory. Cons: a read still touches one list per followee, which is hundreds for heavy readers. It's fan-out on read with faster storage, and it's how the hybrid usually serves the celebrities' side.
 
@@ -67,7 +67,7 @@ Fan-out on write needs a place for each user's timeline. Four choices:
 
 A feed can hold post ids, or whole posts.
 
-- **Ids only**, as Twitter and the lab do. A read takes a page of ids, then loads the posts in one batch, which is called hydration. Pros: a feed entry is a few bytes; an edit changes one row, not millions of copies; and a deleted post is simply missing when the page loads. Cons: every read makes a second lookup, so the posts themselves must be cached too. Twitter kept the last month and a half of tweets in memory for this.
+- **Ids only**, as Twitter and the lab do. A read takes a page of ids, then loads the posts in one batch, which is called hydration (no relation to React's, which makes server-rendered HTML interactive). Pros: a feed entry is a few bytes; an edit changes one row, not millions of copies; and a deleted post is simply missing when the page loads. Cons: every read makes a second lookup, so the posts themselves must be cached too. Twitter kept the last month and a half of tweets in memory for this.
 - **Whole posts.** Pros: a read is a single lookup. Cons: every copy must change when a post is edited or deleted, and storage grows with the size of a post times its followers.
 
 Holding ids also decides where the rules live. A post deleted after its fan-out stays in a million feeds as an id; the read drops it when the lookup finds nothing, and reads further down to keep the page full. Blocks, muted words and private accounts work the same way: filter at read time, against the current rules, rather than trust what was true at fan-out time. The same holds for an unfollow that lands while a fan-out is in flight: the fan-out read the follower list before the unfollow, so the post can still arrive in the feed. Either filter followees at read time too, or accept the stray post until it's trimmed.
@@ -96,7 +96,7 @@ Either way, fan-outs of different sizes finish at different times: in 2013, cele
 
 Twitter fanned out only to active users, those who had logged in within 30 days. Everyone else had no timeline in Redis, and the first read after their return rebuilt it from disk: find who they follow, load each one's recent tweets, and write the merged result back. A Redis that restarts empty forces the same rebuild for every user.
 
-That works because the stored feed is derived data. Postgres holds the truth: users, follows and posts. Every feed can be computed again from it, so losing a feed costs time, never data. Hard problem 2 builds feeds for active users only.
+That works because the stored feed is derived data: a copy worked out from other data, as Chapter 26's derived systems hold. Postgres holds the truth: users, follows and posts. Every feed can be computed again from it, so losing a feed costs time, never data. Hard problem 2 builds feeds for active users only.
 
 ## What the lab builds
 
@@ -176,7 +176,7 @@ WHERE author_id IN (SELECT followee_id FROM follows WHERE follower_id = $1 UNION
 
 ### Step 2: fanning out a post
 
-Write `addToFeeds`, then `post`, in `fanout-write.mjs`:
+Write `addToFeeds`, then `post`, in `fanout-write.mjs`. In Chapter 9, `redis.multi()` collected commands, and `.exec()` ran them as one group with nothing in between. End the same chain with `.execAsPipeline()`, and the commands still travel together, but Redis may run other clients' commands between them. A fan-out doesn't mind that:
 
 ```js
   // Adds one post to many feeds in one round trip, and trims each feed to its newest `keep` posts.
@@ -221,7 +221,7 @@ Write `addToFeeds`, then `post`, in `fanout-write.mjs`:
 node --test --test-name-pattern 'reaches|keeps only'
 ```
 
-The first test gives an author 2,500 followers, with a `batchSize` of 700, and counts what `post` sends. It wants the followers read 700 at a time, in 4 queries, and one pipeline per page, sent with `execAsPipeline` and answered before the next page is read; no command may go on its own. (`exec()` would send each page as one MULTI/EXEC transaction, which the fan-out doesn't need. On Redis Cluster, a page's feeds sit in many slots, on several nodes. The node-redis client sends a whole pipeline to the node of its first key, so the writes must be split by node either way. `exec()` would fail outright.) It also checks that `post` doesn't return before its pipelines are answered. When a feed can't be written, `post` must fail, and the author's own feed, written with the first page, must still have the post.
+The first test gives an author 2,500 followers, with a `batchSize` of 700, and counts what `post` sends. It wants the followers read 700 at a time, in 4 queries, and one pipeline per page, sent with `execAsPipeline` and answered before the next page is read; no command may go on its own. (`exec()` would send each page as one MULTI/EXEC transaction, which the fan-out doesn't need. On Redis Cluster, a page's feeds sit in many slots, Chapter 20's fixed groups of keys, on several nodes. The node-redis client sends a whole pipeline to the node of its first key, so the writes must be split by node either way. `exec()` would fail outright: Redis Cluster refuses a transaction whose keys sit in more than one slot, with a `CROSSSLOT` error.) It also checks that `post` doesn't return before its pipelines are answered. When a feed can't be written, `post` must fail, and the author's own feed, written with the first page, must still have the post.
 
 <details><summary>Hint 1: ranks count from the bottom</summary>
 
@@ -336,7 +336,19 @@ psql feed_bench -c "EXPLAIN (ANALYZE, BUFFERS) SELECT id, author_id, body, creat
   ORDER BY id DESC LIMIT 21"
 ```
 
-In the reference's run, it read every post of all 22 authors, 1,969 rows, through `posts_by_author`, then kept the top 21 with a top-N heapsort. The celebrity's 1,620 posts were most of them. That's this query's plan, not a law of fan-out on read. A `LATERAL` join, a subquery that runs once for each row before it, can ask each followee for at most 21 posts. If Postgres walks `posts_by_author` newest first and stops at 21, it reads 130 to 260 rows for such a reader, in under a millisecond. But Postgres estimates about 8 posts per author, so on this graph it picks a bitmap scan for the subquery instead. A bitmap scan collects every matching row's place from the index, then reads them all, so the join reads every post again and is no faster. `SET enable_bitmapscan = off` shows the plan that stops at 21. Either way, the join still looks up each followee in the index, 522 times for a heavy reader, and that per-followee cost never goes away. The bench also prints the memory one 800-entry feed takes in Redis: 75 to 83 KB in the reference's runs, so 10 million active users would need roughly 800 GB of RAM for their feeds, before replicas.
+In the reference's run, it read every post of all 22 authors, 1,969 rows, through the index `posts_by_author`, then kept the top 21 with a top-N heapsort, which holds on to only the newest 21 as it goes (Chapter 4). The celebrity's 1,620 posts were most of them.
+
+That's this query's plan, not a law of fan-out on read. A `LATERAL` join runs a subquery once for each row of the table before it, so it can ask each author for at most 21 posts:
+
+```bash
+psql feed_bench -c "SET enable_bitmapscan = off" -c "EXPLAIN (ANALYZE, BUFFERS)
+  SELECT p.id, p.author_id, p.body, p.created_at
+  FROM (SELECT followee_id AS id FROM follows WHERE follower_id = 50001 UNION ALL SELECT 50001) a
+  CROSS JOIN LATERAL (SELECT * FROM posts WHERE author_id = a.id ORDER BY id DESC LIMIT 21) p
+  ORDER BY p.id DESC LIMIT 21"
+```
+
+In this plan, Postgres walks `posts_by_author` newest first and stops at 21 posts an author, so it reads 130 to 260 rows for such a reader, in about a millisecond. Now leave out the `SET`. Postgres estimates about 8 posts per author, so on this graph it picks a bitmap scan for the subquery instead. A bitmap scan collects every matching row's place from the index, then reads them all, so the join reads every post again and is no faster. Either way, the join still looks up each followee in the index, 522 times for a heavy reader, and that per-followee cost never goes away. The bench also prints the memory one 800-entry feed takes in Redis: 75 to 83 KB in the reference's runs, so 10 million active users would need roughly 800 GB of RAM for their feeds, before replicas.
 
 ## Break it
 
@@ -423,7 +435,7 @@ The restarted worker repeats the pages the dead one had already written, and `ZA
 
 <details><summary>Answer</summary>
 
-Once per user needs a record of who liked, and the count must change in the same step as that record, or a crash between the two leaves a like that's never counted. In Redis, do both in one Lua script: `SADD` the user to the post's set, and `INCR` the counter only if `SADD` returned 1; or drop the counter and count with `SCARD`. In Postgres, insert a unique (post, user) row and add to the count in one transaction. One set and one counter for a viral post are hot keys: every like goes to one Redis shard, as Chapter 20's hot spots did. Split both by user into N pairs, such as `likes:42:0` to `likes:42:15`, chosen by a hash of the user id, and sum the N counters on read, which is N times the read work. Don't put the shard number in braces: Chapter 27's braces are a hash tag, which would put every shard in one slot. A Postgres row serializes every like on one row lock, which is the slowest of the three.
+Once per user needs a record of who liked, and the count must change in the same step as that record, or a crash between the two leaves a like that's never counted. In Redis, do both in one Lua script: `SADD` the user to the post's set, which returns 1 only for a new member, and `INCR` the counter only then; or drop the counter, and count the set's members with `SCARD`. In Postgres, insert a unique (post, user) row and add to the count in one transaction. One set and one counter for a viral post are hot keys: every like goes to one Redis shard, as Chapter 20's hot spots did. Split both by user into N pairs, such as `likes:42:0` to `likes:42:15`, chosen by a hash of the user id, and sum the N counters on read, which is N times the read work. Don't put the shard number in braces: Chapter 27's braces are a hash tag, which would put every shard in one slot. A Postgres row serializes every like on one row lock, which is the slowest of the three.
 
 </details>
 
