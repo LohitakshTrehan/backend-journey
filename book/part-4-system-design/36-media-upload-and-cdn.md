@@ -72,6 +72,12 @@ A trap waits in the SDK. Since version 3.729, released in January 2025, AWS's Ja
 
 The store remembers every part it has received, until the upload is completed or aborted. So resuming is a question to the store, not to the client's memory: `uploadStatus` lists the parts, a page of 1,000 at a time, keeps those of the right size, and signs fresh URLs for the rest. `completeUpload` lists them again, refuses with the missing part numbers if any are still missing or the wrong size, and completes with the ETags the store listed. The browser never reads a response header, which matters: a page can read a cross-origin response's `ETag` only if the bucket's CORS rules expose it.
 
+Here is an upload whose connection drops after the first of its three parts. Press **Next** to follow it, and watch the thick arrows: none of them stops at the app.
+
+![The browser remembers one id; the store remembers the parts](../images/ch36-resume-upload.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#d2a24fb9-f0d1).*
+
 Completing must be safe to repeat, since the client can't tell a lost answer from a failure. The lab locks the attachment's row while it completes, returns a finished upload as it is, and treats "no such upload" as done if the object is already there with the right size: an earlier completion whose database transaction never committed. `uploadStatus` does the same, so a client that resumes such an upload is told nothing is missing, and goes on to complete it. If the store has no such upload and no object at its size, the upload is gone: a lifecycle rule aborted it, say. So is one the hourly sweep below gave up on. Then both fail with `upload_gone`, which the routes answer with 410 Gone. A 500 would tell the client to try again later, which can never work; 410 says the upload is gone for good, so the client starts a new one.
 
 Uploads that are started and never finished leave parts behind, and parts cost storage. Two cleanups, from both ends. `abortStaleUploads` aborts uploads the table says are over a day old, and completes one the store already finished; the thumbnail worker runs it every hour. It keeps an aborted upload's row, marked `expired`, rather than deleting it: a client that comes back to it days later is told it's gone (410), not that it never existed (404). The store answers "no such upload" both for one it finished and for one it dropped, so the sweep asks for the object with a HEAD. Only a HEAD that answers `NotFound` means the upload is gone; a store that fails to answer leaves the row for the next sweep. A bucket lifecycle rule, `AbortIncompleteMultipartUpload`, makes S3 drop any upload older than a set number of days, including ones the table never heard of.
@@ -149,6 +155,12 @@ A CDN is built to serve the same bytes to everyone, and a note's photo is for it
 - Cons: every image costs a request to the app, which is what the edge was meant to save.
 
 Two details make signed URLs cache well. The signature isn't part of the cache key, so every signed URL for one object shares the edge's copy. And the lab rounds each expiry up to the next whole hour: every page load in the same hour gets the same URL, so the browser's own cache, which keys on the whole URL, can reuse its copy too.
+
+Below are five requests for one thumbnail, the last two made with an old link. Start with **10:20** and pick each later time, to see what every stop holds and where the request ends. MISS and HIT are the edge's words for whether its cache had a copy.
+
+![A new signature still finds the old copy](../images/ch36-signed-urls.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#d2a24fb9-f0d1).*
 
 nginx's `secure_link` module signs with MD5, which is no longer considered safe as a hash: it's what nginx offers without an extra module. Production CDNs use stronger signatures: Google Cloud CDN signs with HMAC-SHA1, and CloudFront with an RSA or ECDSA key pair. The app and the edge also need the same secret, so rotating it means accepting the old and the new one for as long as a URL can live, up to two hours here. nginx's `secure_link_md5` checks one expression, so the second secret needs a second check.
 
