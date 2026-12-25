@@ -44,7 +44,7 @@ function checkLinks() {
       else linked.push(name);
     }
   }
-  const total = [...readdirSync(BOOK, { recursive: true })].filter((f) => f.endsWith('.md')).reduce((n, f) => n + [...readFileSync(path.join(BOOK, f), 'utf8').matchAll(/assets\/[\w-]+\/index\.html/g)].length, 0);
+  const total = [...readdirSync(BOOK, { recursive: true })].filter((f) => f.endsWith('.md')).reduce((n, f) => n + [...readFileSync(path.join(BOOK, f), 'utf8').matchAll(/\]\(\S*assets\/[\w-]+\/index\.html/g)].length, 0);
   if (total !== linked.length) problems.push(`${total} links to pages, but only ${linked.length} right under their picture`);
   for (const name of names()) if (linked.filter((l) => l === name).length !== 1) problems.push(`${name}: ${linked.filter((l) => l === name).length} links to it`);
   if (readdirSync(path.join(BOOK, 'assets'), { recursive: true }).some((f) => f.endsWith('.md'))) problems.push('a .md file under book/assets: Chapters 43 and 54 would read it as the book');
