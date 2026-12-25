@@ -47,7 +47,15 @@ The server sends a certificate: a document that binds a domain name to a public 
 
 The certificate's public key comes with a private key that only the server holds: anything the private key signs, anyone can check with the public key, but nobody else can sign. The server signs the handshake with that private key. That proves it holds the key, because anyone can copy a certificate but not its key.
 
-In TLS 1.3 the two sides agree on keys first, so even the certificate travels encrypted, and the whole handshake takes one round trip. They can do that in the open, with a method called Diffie-Hellman. Each side sends a fresh public value and keeps the secret it was made from. Each then combines its own secret with the other's value, and both get the same key. Someone who saw both values can't work it out. A returning client can sometimes send data with its very first message, the 0-RTT of Chapter 1's Check. An attacker who records that message can send it again, so it's only for requests that are safe to repeat.
+In TLS 1.3 the two sides agree on keys first, so even the certificate travels encrypted, and the whole handshake takes one round trip. They can do that in the open, with a method called Diffie-Hellman. Each side sends a fresh public value and keeps the secret it was made from. Each then combines its own secret with the other's value, and both get the same key. Someone who saw both values can't work it out.
+
+The picture does it with numbers small enough to check: paste any of its formulas into your browser's console. Drag either secret, and the two sides still end with the same key, which the wire never shows. **Next** goes on to the certificate. Real TLS uses numbers hundreds of bits long, and usually points on a curve in place of these powers.
+
+![Both sides end with the same key, and the wire never carries it](../images/ch02-key-exchange.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#e33dd85e-4e7b).*
+
+A returning client can sometimes send data with its very first message, the 0-RTT of Chapter 1's Check. An attacker who records that message can send it again, so it's only for requests that are safe to repeat.
 
 Most certificate errors you'll meet are one of those three checks failing. Others mean the two sides couldn't speak TLS at all: speak TLS to a plain-HTTP port and Node reports `ERR_SSL_WRONG_VERSION_NUMBER`.
 

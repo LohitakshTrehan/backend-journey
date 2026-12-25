@@ -2,6 +2,10 @@
 
 Part I follows one request from the browser to the database and back, then has you build each piece. It runs from week 1 to week 5. It ends when your own app is live: your UI, your API and Postgres, the database that keeps its data, all deployed publicly.
 
+Here is the part on one page. Chapters 1 and 2 have labs of their own. From Chapter 3 on, each chapter builds on the last.
+
+![Part I follows one request, then has you build each piece it meets](../images/part-1-map.png)
+
 | Chapter | Estimated hours | Week |
 | --- | --- | --- |
 | [1 · Following one request](01-following-one-request.md) | 4–5 | 1 |

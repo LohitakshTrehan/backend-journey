@@ -37,6 +37,8 @@ DIAGRAMS = {
     'The same signal at the same moment': 'ch05-sigterm.png',
     'Two versions overlap': 'ch05-rename.png',
     'What your deploy commands': 'ch05-deploy.png',
+    'Both sides end with the same key': 'ch02-key-exchange.png',
+    'Part I follows one request': 'part-1-map.png',
     'Every request passes': 'ch03-request-pipeline.png',
     'Your server trades the code': 'ch06-sign-in-with-google.png',
     'Reads try Redis first': 'ch08-cache-aside.png',
