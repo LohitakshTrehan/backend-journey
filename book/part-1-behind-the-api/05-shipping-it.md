@@ -21,6 +21,12 @@ A platform is a service that runs your code on its own machines, such as Google'
 
 In Node, a signal arrives as an event, as in `process.on('SIGTERM', handler)`. With no handler, the process ends at once, in the middle of a request. With one, it keeps running until your code calls `process.exit(0)`. That number is the **exit code**: 0 says all went well, and any other number says something failed, which is how CI and platforms can tell. Say `SIGTERM` arrives 200 ms into a request that takes 500 ms. Without a handler, that user gets a network error. With a graceful one, the user gets an answer 300 ms later, and the process exits well within its 10 seconds.
 
+The picture draws the graceful one. Pick **No handler** and watch what the signal cuts off. **Graceful, but a request hangs** shows why the server also needs a time limit of its own, 8 seconds in this chapter's deploy.
+
+![The same signal at the same moment: a handler decides who notices](../images/ch05-sigterm.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#c729c047-14d5).*
+
 Cloud Run itself sends new requests elsewhere and lets in-flight ones finish before it sends `SIGTERM`, so there the handler mostly covers the exceptions. Kubernetes, which runs services across many machines (Chapter 13), can send `SIGTERM` while requests are still arriving. So can many setups on virtual machines (VMs), whole computers imitated in software. A server that skips this drops those requests on every deploy, and users see random failures that nobody can reproduce.
 
 ## Health checks
@@ -29,15 +35,22 @@ Platforms poll health endpoints, and the two kinds of failure do different thing
 
 ## Migrations at deploy time
 
-Run migrations as their own step, before new code takes traffic. Each migration must also work with the code that's still running, because old and new versions overlap during a rollout, while new instances replace old ones. New code must read rows that old code wrote, which is backward compatibility. Old code must keep working on rows that new code wrote, for example by ignoring a column it doesn't know, which is forward compatibility (Ref: DDIA: chapter 4 page 111-112). The data also outlives every version of the code: today's code still reads rows written years ago, unless a migration rewrites them (Ref: DDIA: chapter 4 page 129-131). Rename a column in one migration, and you break the old code: from that moment, every old instance that asks for `title` gets the error `column "title" does not exist`. To rename one with no downtime, use **expand and contract**. The table first grows to hold both columns, then shrinks to the new one, with one deploy per step:
+Run migrations as their own step, before new code takes traffic. Each migration must also work with the code that's still running, because old and new versions overlap during a rollout, while new instances replace old ones. New code must read rows that old code wrote, which is backward compatibility. Old code must keep working on rows that new code wrote, for example by ignoring a column it doesn't know, which is forward compatibility (Ref: DDIA: chapter 4 page 111-112). The data also outlives every version of the code: today's code still reads rows written years ago, unless a migration rewrites them (Ref: DDIA: chapter 4 page 129-131). Rename a column in one migration, and you break the old code: from that moment, every old instance that asks for `title` gets the error `column "title" does not exist`. To rename one with no downtime, use **expand and contract**. The table first grows to hold both columns, then shrinks to the new one, one step at a time, each a deploy or a change to the database:
 
 1. Add the new column.
 2. Write to both columns.
 3. Copy the old data into the new column.
 4. Read from the new column.
-5. Stop writing the old column, then drop it.
+5. Stop writing the old column.
+6. Drop the old column, once no instance writes to it.
 
 Start the copy only when every instance writes to both columns. Otherwise, a note saved by code that knows only the old column can miss the copy, and from step 4 on its title is gone from the app.
+
+The picture stops in the middle of step 2, with two versions running. Go through the steps with **Next**, checking that both versions can work with the table as it is. Then press **Start the copy too early**, go through them again, and watch Buy milk.
+
+![Two versions overlap in a rollout, so each step must suit both](../images/ch05-rename.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#c729c047-14d5).*
 
 ## Continuous integration
 
@@ -370,6 +383,10 @@ Then open the repo's **Actions** tab and the run called `ci`. All 28 tests run o
 
 This uses two hosted services, because both have free tiers: Google's Cloud Run runs the app, and Neon runs Postgres. Check their current limits before you start. Any platform that runs Node and offers Postgres works, such as Render, Fly.io or Railway.
 
+The commands below touch six services, and the map shows which command reaches which. Come back to it when a step fails.
+
+![What your deploy commands set in motion](../images/ch05-deploy.png)
+
 1. Create a free Postgres database at [neon.tech](https://neon.tech) and copy two connection strings: the pooled one, whose host contains `-pooler`, for the app, and the direct one, with pooling turned off, for migrations. Pick a Neon region close to Cloud Run's, not to you: `us-central1` is in Iowa, and every query makes that round trip. The pooled one goes through PgBouncer, which shares a few Postgres connections among many clients and lends one to each transaction in turn. Migrations need the direct one because of `migrate.mjs`'s advisory lock, Chapter 4's lock on a number. It belongs to one connection until that connection closes. The pooler may run your next statement on another connection, so it doesn't support such locks. In both strings, change `sslmode=require` to `sslmode=verify-full`, which encrypts the connection and checks the server's certificate and name, as in Chapter 2. pg already treats the two the same, and prints a `SECURITY WARNING` for the first.
 2. From `notes-app/`, migrate with the direct connection string. `read -rs` waits while you paste the string and press Enter. It shows nothing, so the password stays off your screen and out of your shell history. The second command then prints `applied 001_init.sql`:
 
@@ -483,7 +500,7 @@ The platform sends `SIGTERM`, waits a grace period such as 10 seconds, then kill
 
 <details><summary>Answer</summary>
 
-Expand and contract, one deploy per step. Add the new column, write both, copy the old data across, read the new column, then stop writing the old one and drop it. At every step, the running code and the schema stay compatible.
+Expand and contract, one step at a time. Add the new column, write both, copy the old data across, read the new column, then stop writing the old one. Drop it once no running instance writes to it. At every step, the running code and the schema stay compatible.
 
 </details>
 
