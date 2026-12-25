@@ -31,7 +31,7 @@ Part VI's labs are in Python 3.12, because the tools of machine learning are: Nu
 | `rows.map((r) => r[2])` | `X[:, 2]`: column 2 of every row |
 | `throw new Error(...)` | `raise ValueError(...)` |
 
-Two habits matter more than any syntax. First, keep loops out of the arithmetic: NumPy runs `X @ w` in compiled code over the whole array, so one gradient step over 200,000 rows took about 6 ms in the lab's experiments, while 200,000 one-row steps from a Python loop took 1.4 to 1.6 seconds. Second, watch shapes. *Broadcasting* lets arrays of different shapes combine: a (1,000, 3) table minus a (3,) row of column means subtracts the means from every row. It's convenient, and it's the most common source of silent bugs, so print `.shape` whenever a result looks odd.
+Two habits matter more than any syntax. First, keep loops out of the arithmetic: NumPy runs `X @ w` in compiled code over the whole array, so one gradient step over 200,000 rows took about 6 ms in the lab's experiments, while 200,000 one-row steps from a Python loop took 1.4 to 1.6 seconds. Second, watch shapes. *Broadcasting* lets arrays of different shapes combine: a (1,000, 3) table minus a (3,) row of column means subtracts the means from every row. It's convenient, and it's the most common source of silent bugs, so print `.shape` whenever a result looks odd. The picture at the end of the refresher below shows such a bug.
 
 ### Python notation, a refresher
 
@@ -61,6 +61,12 @@ Part VI's code uses this notation throughout. Each row gives the nearest JavaScr
 | `raise ValueError("...")` | Throw an error | `throw new RangeError("...")` |
 | `None`, `True`, `and`, `or`, `not` | No value, true, and the logic operators | `null`, `true`, `&&`, `\|\|`, `!` |
 | `import numpy as np` | Import a module under a short name | `import * as np from 'numpy'` |
+
+Here is the silent bug that a shape can cause. Take a row's own mean off each of its numbers, and what's left has to add up to 0. Press the two **Row means** buttons: both subtract the same three numbers, and only one shape does what was meant.
+
+![The shape decides which numbers meet, not what you meant](../images/ch48-numpy-shapes.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#5cd8f4d4-8e44).*
 
 ## Derivatives, and how to check one
 
@@ -101,6 +107,12 @@ db = (2 / n) * r.sum()         # the bias's feature is always 1
 ```
 
 `X.T` is `X` transposed, turned on its side to shape (d, n), so `X.T @ r` sums each feature's values times the residuals in one product. The lab's `mse_grad` is these three lines, and its test compares them with `numeric_grad`.
+
+The picture does that sum for four rows, one weight and no bias. The line lives among the data. The U-shaped curve lives among the weights, with one point for each value of `w`. Move **w** and compare the products under the left chart. An error counts for more the larger its feature: being 1 off at x = 4 adds four times as much as at x = 1. Then **Take a step**, which moves `w` downhill.
+
+![The slope adds up every error, times its feature](../images/ch48-loss-slope.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#5cd8f4d4-8e44).*
 
 ## Least squares in one step
 
@@ -164,9 +176,17 @@ The noisy ways got within 1% after reading about 1% of the data: the rows repeat
 
 The frontend line `x += (target - x) * 0.2` is gradient descent with a learning rate of 0.2, on the loss `(x - target)**2 / 2`, whose slope is `x - target`. Each frame multiplies the distance left by `1 - 0.2 = 0.8`. At a rate of 1, it lands in one step. At 1.5 the factor is -0.5: it overshoots and wobbles in. At 2 it's -1, and it bounces forever between two points. Past 2 it grows each frame and flies off. The edge is 2 divided by the loss's *curvature*, how fast its slope changes, and that curvature is 1 here.
 
-A model with many weights has a curvature for every direction you can move them. For the mean squared error, they're the *eigenvalues* of one matrix, `H = (2 / n) * A.T @ A`. Each belongs to a special direction, its *eigenvector*, along which `H` only stretches, by that eigenvalue. Along each one, a step multiplies the remaining error by `1 - lr * eigenvalue`, as the easing did. So batch gradient descent converges only while the learning rate is below 2 divided by the largest eigenvalue, and the lab's `max_stable_lr` computes that edge. Past it, the steepest direction grows a little every step, however flat the others are.
+The picture starts three rates from the same place: one below 1, one between 1 and 2, and one past 2.
 
 ![Past a learning rate of 2, every step lands farther from the bottom](../images/ch48-learning-rate.png)
+
+A model with many weights has a curvature for every direction you can move them. For the mean squared error, they're the *eigenvalues* of one matrix, `H = (2 / n) * A.T @ A`. Each belongs to a special direction, its *eigenvector*, along which `H` only stretches, by that eigenvalue. Along each one, a step multiplies the remaining error by `1 - lr * eigenvalue`, as the easing did. So batch gradient descent converges only while the learning rate is below 2 divided by the largest eigenvalue, and the lab's `max_stable_lr` computes that edge. Past it, the steepest direction grows a little every step, however flat the others are.
+
+Two weights are enough to see it. Of the two made-up losses in the picture, the valley is 25 times as steep one way as the other, and the bowl is as steep every way. Change the **Learning rate**, and see which direction of the valley is the slow one.
+
+![One learning rate has to suit the steep direction and the flat one](../images/ch48-narrow-valley.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#5cd8f4d4-8e44).*
 
 The rates experiment ran batch descent at fractions of the edge, on 1,000 rows:
 
@@ -191,7 +211,7 @@ Features rarely share a scale: a price in thousands, a rating from 1 to 5. A col
 | Raw | 2.3e-7 | 7.7e7 | Not in 20,000 |
 | Scaled to mean 0 and spread 1 | 0.96 | 1.09 | 19 |
 
-The same data, refit after subtracting each column's mean and dividing by its standard deviation, went from hopeless to 19 epochs. Each half fixes one problem: subtracting the mean removes the near-copy of the bias, and dividing by the standard deviation evens out the steepness. Either one alone left a ratio of about 250,000 (the mean only) or 351 (the standard deviation only). Scaling changes the weights, not the predictions: the lab's `unscale` turns weights learned on scaled features back into weights for the raw ones, by multiplying out `(x - mean) / std`.
+The same data, refit after subtracting each column's mean and dividing by its standard deviation, went from hopeless to 19 epochs: a valley far narrower than the one pictured above became an almost round bowl. Each half fixes one problem: subtracting the mean removes the near-copy of the bias, and dividing by the standard deviation evens out the steepness. Either one alone left a ratio of about 250,000 (the mean only) or 351 (the standard deviation only). Scaling changes the weights, not the predictions: the lab's `unscale` turns weights learned on scaled features back into weights for the raw ones, by multiplying out `(x - mean) / std`.
 
 | Scaling | Example | Pros | Cons |
 | --- | --- | --- | --- |
@@ -233,6 +253,12 @@ dlogits = (softmax(logits) - one_hot(labels)) / n
 ```
 
 Here `one_hot(labels)` is an array of zeros with a 1 in each row's true class. Each row pushes its true class's score up by how much probability was missing, and every other score down by how much it took. A linear classifier computes `logits = X @ W + b`, and the chain rule gives `dW = X.T @ dlogits`, the same shape as the line's gradient. Step 7 trains one on three clusters of points.
+
+Here is one row, with scores of 1, 2 and 3 for the classes A, B and C. A push is the gradient with its sign flipped, because a step goes against the gradient. Change the **True class** and watch which arrow points up. Then **Take a step**, which adds each push to its score, as a learning rate of 1 would. In training, the step changes `W` and `b`, and the scores move with them.
+
+![The true class is pushed up by as much as the others are pushed down](../images/ch48-class-pushes.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#5cd8f4d4-8e44).*
 
 ## From a line to a billion weights
 
