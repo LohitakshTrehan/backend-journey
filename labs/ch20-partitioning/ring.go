@@ -7,7 +7,7 @@ import (
 
 // Ring is a consistent-hash ring. Each node sits at vnodes points on a circle of 2^64 positions, and
 // a key belongs to the first point at or after Hash(key), going round to the first point if no point
-// is after it. A Ring isn't safe for concurrent use.
+// is after it. Many goroutines may call Owner at once, as long as none calls Add or Remove meanwhile.
 type Ring struct {
 	vnodes int
 	hash   func(string) uint64

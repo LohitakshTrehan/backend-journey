@@ -6,17 +6,17 @@ Two requests that change the same data at the same moment can each be right alon
 
 You've written this bug in React. A button's handler calls `setCount(count + 1)` twice, both calls read the same `count` from the render, and the counter goes up by one instead of two. The fix is `setCount(c => c + 1)`, which hands React the change instead of the result. Databases have the same bug and the same fix, plus several bugs that React state can't have, because two servers really do run at the same time.
 
-Chapter 4 named the four promises of a transaction, ACID. Atomicity means a transaction that fails partway leaves no trace: the database rolls back everything it wrote. Consistency means the application's rules, such as "someone is always on call", hold before and after; the database helps, but the rules are the application's to keep. Durability means a committed write survives a crash (Ref: DDIA: chapter 7 page 223-228). This chapter is about the fourth, isolation: what one transaction can see and do while another runs at the same time.
+Chapter 4 named the four promises of a transaction, ACID. Atomicity means a transaction that fails partway leaves no trace: the database rolls back everything it wrote. Consistency means the application's rules, such as "someone is always on call", hold before and after; the database helps, but the rules are the application's to keep. Durability means a committed write survives a crash (Ref: DDIA: chapter 7 page 223-227). This chapter is about the fourth, isolation: what one transaction can see and do while another runs at the same time.
 
 Perfect isolation is serializability: the result of running transactions at the same time equals the result of running them one after another, in some order. It costs throughput, so databases offer weaker levels, and Postgres's default, Read Committed, is one of them (Ref: DDIA: chapter 7 page 225-226, 233, 236). Each weaker level allows some bugs, called anomalies. Bugs of this kind are hard to find by testing, because they need two requests to interleave in just the wrong way, and whether they do depends on timing; so this lab's tests force that interleaving on every run.
 
 ## Read Committed and snapshots
 
-Read Committed promises two things. A transaction never reads another's uncommitted writes, which would be a dirty read, and never overwrites another's uncommitted writes, which would be a dirty write (Ref: DDIA: chapter 7 page 234-237). Postgres prevents dirty writes with a lock on each row a transaction changes, held until it ends; a second writer waits. It prevents dirty reads without locks: it keeps the old version of the row for readers until the writer commits.
+Read Committed promises two things. A transaction never reads another's uncommitted writes, which would be a dirty read: it could act on a value that is rolled back a moment later. And it never overwrites another's uncommitted writes, which would be a dirty write. If two people each save a new title and new tags for one note, dirty writes could leave one's title with the other's tags (Ref: DDIA: chapter 7 page 234-237). Postgres prevents dirty writes with a lock on each row a transaction changes, held until it ends; a second writer waits. It prevents dirty reads without locks: it keeps the old version of the row for readers until the writer commits.
 
-Read Committed still lets a transaction see the database change between two of its own statements. A report that counts the engineers on call, then lists them, can say "2 on call" and then list 3, if someone committed in between. That's read skew, or a nonrepeatable read (Ref: DDIA: chapter 7 page 237-238). It's harmless if you just reload the page, and harmful for backups, reports and checks that compare two reads.
+Read Committed still lets a transaction see the database change between two of its own statements. A report that counts the engineers on call, then lists them, can say "2 on call" and then list 3, if someone committed in between. That's read skew, or a nonrepeatable read (Ref: DDIA: chapter 7 page 237-238). It's harmless if you just reload the page, and harmful for reports and checks that compare two reads. It's worst for a backup: one that runs for an hour could copy the notes as they were before a change, and their tags as they were after it.
 
-Snapshot isolation fixes it: each transaction reads from one consistent snapshot, as of its first statement, however long it runs (Ref: DDIA: chapter 7 page 238-239). Postgres does this with multi-version concurrency control, MVCC. An update writes a new version of the row and marks the old one with the ID of the transaction that replaced it, and each transaction reads the versions that were committed when its snapshot began. Readers never block writers, and writers never block readers (Ref: DDIA: chapter 7 page 239-241). Postgres calls snapshot isolation Repeatable Read; the SQL standard's names were written before snapshot isolation existed, so each database maps them differently (Ref: DDIA: chapter 7 page 242).
+Snapshot isolation fixes it: each transaction reads from one consistent snapshot, as of its first statement, however long it runs (Ref: DDIA: chapter 7 page 238-239). Postgres does this with multi-version concurrency control, MVCC. An update writes a new version of the row and marks the old one with the ID of the transaction that replaced it, and each transaction reads the versions that were committed when its snapshot began. Readers never block writers, and writers never block readers (Ref: DDIA: chapter 7 page 239-241). The price is the old versions, Chapter 16's dead rows. VACUUM can't remove one while an open transaction might still read it, so a snapshot held for hours lets tables grow. Postgres calls snapshot isolation Repeatable Read. The SQL standard names four levels: Read Uncommitted, Read Committed, Repeatable Read and Serializable. It did so before snapshot isolation existed, so each database maps the names differently (Ref: DDIA: chapter 7 page 242). Oracle's Serializable is snapshot isolation, and MySQL's Repeatable Read, its default, reads from a snapshot but doesn't stop a lost update. Look up what a level prevents in your database, not only its name.
 
 Here is that report, with 102 as the ID of the transaction that puts carol on call. Switch from **Read Committed** to **Repeatable Read**, and watch which of carol's two versions the last query reads. **Back** and **Next** step through it.
 
@@ -32,18 +32,29 @@ Here is that report, with 102 as the ID of the transaction that puts carol on ca
 | Lost update | Possible | Prevented: the second writer is aborted | Prevented |
 | Write skew, including a decision based on rows that don't exist yet | Possible | Possible | Prevented |
 
-Postgres accepts the level Read Uncommitted too, and runs it as Read Committed. A snapshot also hides rows inserted after it began, so a search can't find new rows the second time; Postgres's docs call that a phantom read, and its Repeatable Read prevents it, which the SQL standard doesn't require. But a decision based on rows that don't exist yet can still go wrong, as the section on write skew shows. At both Repeatable Read and Serializable, Postgres prevents a lost update by aborting the second writer, which must then retry. The rest of this chapter explains the last two rows.
+Postgres accepts Read Uncommitted too, the standard's weakest level, which allows dirty reads, but runs it as Read Committed. A snapshot also hides rows inserted after it began, so a search can't find new rows the second time; Postgres's docs call that a phantom read, and its Repeatable Read prevents it, which the SQL standard doesn't require. But a decision based on rows that don't exist yet can still go wrong, as the section on write skew shows. At both Repeatable Read and Serializable, Postgres prevents a lost update by aborting the second writer: it ends that transaction with an error and undoes what it wrote. Postgres doesn't try again by itself, so your code must. The rest of this chapter explains the last two rows.
+
+You choose the level for each transaction as it begins: `BEGIN ISOLATION LEVEL REPEATABLE READ` in SQL, or the `IsoLevel` field of pgx's `TxOptions` in Go. A transaction that doesn't ask runs at the default, Read Committed.
 
 ## Lost updates
 
-A lost update happens when two transactions each read a value, change it in the application, and write it back: the second write erases the first. Two likes at once both read 10 and both write 11. The lab's `cmd/anomalies` makes it happen with two connections: `Both read 10 and wrote 11. n1 now has 11 likes, not 12.` There are four fixes (Ref: DDIA: chapter 7 page 242-246):
+A lost update happens when two transactions each read a value, change it in the application, and write it back: the second write erases the first. That cycle is called a read-modify-write. Two likes at once both read 10 and both write 11. The lab's `cmd/anomalies` makes it happen with two connections: `Both read 10 and wrote 11. n1 now has 11 likes, not 12.` There are four fixes (Ref: DDIA: chapter 7 page 242-246):
 
 | Fix | How | When it fits |
 | --- | --- | --- |
-| An atomic update | `UPDATE notes SET likes = likes + 1`: the database reads and writes under the row's lock | The change can be written in SQL: the React fix |
+| An atomic update | `UPDATE notes SET likes = likes + 1 WHERE id = 'n1'`: the database reads and writes under the row's lock | The change can be written in SQL: the React fix |
 | An explicit lock | `SELECT ... FOR UPDATE` locks the rows it reads until the transaction ends, so a second `FOR UPDATE` or write on them waits; plain reads don't | The new value needs application code |
 | Automatic detection | At Repeatable Read, Postgres aborts the second writer: `ERROR: could not serialize access due to concurrent update (SQLSTATE 40001)` | You run at Repeatable Read and retry |
 | Compare-and-set | `UPDATE notes SET body = 'new', version = version + 1 WHERE id = 'n1' AND version = 7`: no row updated means someone else got there first | Long edits, where a user holds data for minutes and no lock should last that long |
+
+Each has its price:
+
+- **An atomic update** costs the least: a second update waits only until the first commits.
+- **An explicit lock** makes others wait for the whole transaction, and locks can deadlock. One code path that forgets `FOR UPDATE` brings the bug back.
+- **Automatic detection** throws the second writer's work away, and every caller needs a retry.
+- **Compare-and-set** works only if you check that a row was updated, then read again or ask the user, and if every write raises the version.
+
+Postgres gives every error a five-character code, its SQLSTATE, so your code can test that instead of the message. 40001 is a **serialization failure**: Postgres couldn't let this transaction go on and still keep the promise of its isolation level, so it aborted it.
 
 Pick a fix and watch what B does: wait, fail or try again. Every way but **Repeatable Read** runs at Read Committed. **Back** and **Next** go one step at a time.
 
@@ -63,20 +74,20 @@ Compare **Serializable**, which refuses Bob at the end, with **Lock the rows fir
 
 *Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#6606516c-3da8).*
 
-The pattern always has three steps: a query checks a condition, the application decides from the result, and a write changes the condition, so that the earlier query would now answer differently. Booking a room twice, two players moving to one square, two sign-ups claiming one username and spending a balance twice all fit it (Ref: DDIA: chapter 7 page 249-250). When the check looks for rows that don't exist yet, such as "no booking overlaps this one", it's a phantom: a write in one transaction changes the result of a search in another (Ref: DDIA: chapter 7 page 250-251).
+The pattern always has three steps: a query checks a condition, the application decides from the result, and a write changes the condition, so that the earlier query would now answer differently. Booking a room twice, two players moving to one square, two sign-ups claiming one username and spending a balance twice all fit it (Ref: DDIA: chapter 7 page 249-250). When the check looks for rows that don't exist yet, such as "no booking overlaps this one", it's a phantom: a write in one transaction changes the result of a search in another (Ref: DDIA: chapter 7 page 250-251). The lab's phantom is a limit on pinned notes: one on the free plan, three on the paid one. A free user with nothing pinned pins two notes at once. Each request counts zero pins, decides there's room and inserts one, so the user ends with two. Neither count was wrong: the other pin didn't exist yet.
 
 The fixes depend on whether there are rows to lock:
 
-- **The rows exist.** Lock the rows the decision depends on, with `SELECT ... FOR UPDATE`, in a fixed order: both on-call rows. The second transaction waits; then Postgres checks the rows it locked again, so it no longer counts the engineer who went off call. This works at Read Committed. At Repeatable Read, the second transaction's snapshot is older than its wait: Postgres aborts it if the rows it locked changed, and if they didn't, its snapshot can still miss rows it didn't lock, such as one inserted since it began.
-- **They don't.** With a free plan's limit of one pinned note, the user starts with none, so there is nothing to lock. Materializing the conflict means locking a row that stands for the thing you're checking: the lab locks the user's row, which holds the limit, so two pins by one user take turns. It works, but it leaks concurrency control into the data model, so treat it as a last resort (Ref: DDIA: chapter 7 page 251).
+- **The rows exist.** Lock the rows the decision depends on, with `SELECT ... FOR UPDATE`, in a fixed order: both on-call rows. The second transaction waits. When it gets the locks, Postgres reads the newest version of each row and tests the condition again, so it no longer counts the engineer who went off call. This works at Read Committed. Don't combine it with Repeatable Read, where the second transaction keeps the snapshot from before its wait. If a row it locks has changed, Postgres aborts it. If none has, it goes on with old data, and can miss a row inserted while it waited.
+- **They don't.** With a free plan's limit of one pinned note, the user starts with none, so there is nothing to lock. Materializing the conflict means locking a row that stands for the thing you're checking: the lab locks the user's row, which holds the limit, so two pins by one user take turns. It also makes other work wait: a new note for this user needs a weaker lock on the same row, because of its foreign key, and `FOR UPDATE` blocks even that. `FOR NO KEY UPDATE` lets it through, and two pins still take turns. The lab is lucky: a suitable row already exists. For room bookings there is none, so you'd add a table with a row for each room and each quarter of an hour, only to lock them. Those rows hold no facts about bookings. All code that books must remember to lock them, and nothing complains if some of it forgets. So treat it as a last resort (Ref: DDIA: chapter 7 page 251).
 
   Try **Lock the pins** with **Free: none pinned** and **Paid: two pinned** (a paid plan allows three), then **Lock the user's row**. Everything here runs at Read Committed. A lock works only on a row that exists.
 
   ![With no pins yet, locking the pins stops nobody](../images/ch21-pin-lock.png)
 
   *Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#6606516c-3da8).*
-- **A constraint can say it.** Two sign-ups claiming one username need neither: a unique index rejects the second (Ref: DDIA: chapter 7 page 250).
-- **Anything.** Run at Serializable and retry when Postgres aborts a transaction.
+- **A constraint can say it.** Two sign-ups claiming one username need neither: a unique index rejects the second (Ref: DDIA: chapter 7 page 250). Postgres can even refuse a booking that overlaps another, with an [exclusion constraint](https://www.postgresql.org/docs/16/rangetypes.html#RANGETYPES-CONSTRAINT).
+- **Anything.** Run at Serializable and retry when Postgres aborts a transaction. Every transaction that touches this data must do the same, because Postgres checks Serializable transactions only against each other. If Alice's runs at Serializable and Bob's at Read Committed, both commit, and nobody is on call. Locks have the same weakness: they stop only code that takes them too.
 
 ## Serializable, three ways
 
@@ -84,22 +95,25 @@ There are three ways to make transactions serializable (Ref: DDIA: chapter 7 pag
 
 |  | Actual serial execution | Two-phase locking, 2PL | Serializable snapshot isolation, SSI |
 | --- | --- | --- | --- |
-| How | One thread runs one transaction at a time; each is a stored procedure, a function stored in the database and run there whole, so none waits on the network midway | A reader takes a shared lock and a writer an exclusive one; all are held until commit, so a write waits for every reader and a read for every writer | Transactions run on snapshots without blocking; the database tracks what each read, and aborts one when reads and writes form a pattern no serial order can explain |
-| Cost | One CPU core per partition; one slow transaction stalls all | Waiting, and deadlocks; throughput drops sharply under contention | Aborts and retries under contention; little cost otherwise |
-| Used by | VoltDB, Redis, Datomic | MySQL InnoDB and SQL Server at Serializable | Postgres at Serializable, since version 9.1 |
+| How | One thread runs one transaction at a time. That's fast enough because each works on data in memory, and arrives whole, often as a stored procedure, a function kept in the database and run there. So none waits for a disk or the network midway | A reader takes a shared lock and a writer an exclusive one; all are held until commit, so a write waits for every reader and a read for every writer | Transactions run on snapshots without blocking; the database tracks what each read, and aborts one when reads and writes form a pattern that may have no serial order |
+| Cost | One CPU core per partition; one slow transaction stalls all | Waiting, and deadlocks; throughput drops sharply under contention, when many transactions want the same rows | Aborts and retries under contention; little cost otherwise |
+| Used by | VoltDB, a SQL database that keeps its data in memory; Redis; Datomic, a database that adds facts and never overwrites one | MySQL InnoDB and SQL Server at Serializable | Postgres at Serializable, since version 9.1 |
 
-Two-phase locking takes its name from its two phases: a transaction acquires locks as it goes, and releases them all only when it ends (Ref: DDIA: chapter 7 page 257-258). To stop phantoms, it also locks searches, not just rows: a predicate lock covers every row that matches a condition, even rows not yet written. Checking predicates is slow, so real databases lock a range of an index instead, which covers at least as much (Ref: DDIA: chapter 7 page 259-261). 2PL is pessimistic: it assumes conflicts and prevents them. SSI is optimistic: it lets transactions run, and aborts one when the conflicts that happened could break serializability (Ref: DDIA: chapter 7 page 261-262). Postgres records what each serializable transaction read, including the index pages it searched, so it notices rows that didn't exist yet, and none of this blocks anyone (Ref: DDIA: chapter 7 page 262-265). One stale read is fine, because the reader can simply be ordered first. Postgres aborts a transaction when reads and writes form a pattern no serial order explains, such as two transactions that each read what the other then wrote, and the error can come at a read, a write or the commit. The tracking is cautious: it records index pages, not keys, and after a scan of a whole table it covers the whole table, so some transactions are aborted that didn't need to be.
+Two-phase locking takes its name from its two phases: a transaction acquires locks as it goes, and releases them all only when it ends (Ref: DDIA: chapter 7 page 257-258). Many transactions can hold a shared lock on one row at once, but only one an exclusive lock, as with Chapter 15's `sync.RWMutex`. Under 2PL, Alice's and Bob's transactions would each hold shared locks on both rows, then each wait to change a row the other had read. That's a deadlock, so the database aborts one, and the rule holds. (Chapter 23's two-phase commit is something else.) To stop phantoms, it also locks searches, not just rows: a predicate lock covers every row that matches a condition, even rows not yet written. Checking every condition against every write is slow, so real databases lock a range of an index instead, which covers at least as much. A transaction that looks for bookings of room 5 at noon might lock the index's entries for all of room 5's day. A booking for that evening then waits too, though it doesn't conflict (Ref: DDIA: chapter 7 page 259-261). 2PL is pessimistic: it assumes conflicts and prevents them. SSI is optimistic: it lets transactions run, and aborts one when the conflicts that happened could break serializability (Ref: DDIA: chapter 7 page 261-262). Postgres records what each serializable transaction read, including the index pages it searched, so it notices rows that didn't exist yet, and none of this blocks anyone (Ref: DDIA: chapter 7 page 262-265). One stale read is fine, because the reader can simply be ordered first. Now take the on-call rows. Alice's transaction read Bob's row before Bob's changed it, so Alice's must come first. Bob's read Alice's row before Alice's changed it, so Bob's must come first. Both can't be first: no serial order explains what they read, so Postgres aborts one. It doesn't check for the whole circle, though. It aborts one whenever a transaction read what a second then changed, the second read what a third then changed, and the third committed first. With three different transactions an order often exists, but looking for it would cost more than the extra aborts. The error can come at a read, a write or the commit. The tracking is cautious: it records index pages, not keys, and after a scan of a whole table it covers the whole table, so some transactions are aborted that didn't need to be.
 
-The lab's `cmd/anomalies` shows the difference on the on-call rows. With `FOR UPDATE`, like 2PL, Bob's read waited until Alice committed, then saw one engineer on call, so Bob stayed. At Serializable, neither waited; both read two, and Bob's `COMMIT` failed with `ERROR: could not serialize access due to read/write dependencies among transactions (SQLSTATE 40001)`. Note where the error came: at commit, after every statement had succeeded.
+The lab's `cmd/anomalies` shows the difference on the on-call rows. With `FOR UPDATE`, like 2PL, Bob's read waited until Alice committed, then saw one engineer on call, so Bob stayed. At Serializable, neither waited; both read two, and Bob's `COMMIT` failed with `ERROR: could not serialize access due to read/write dependencies among transactions (SQLSTATE 40001)`. Note where the error came: at commit, after every statement had succeeded. So don't send a response, or act on what a Serializable transaction read, until its `COMMIT` succeeds.
+
+So which level? Read Committed is fast and simple, and enough for many apps, if you find each read-modify-write, and each check followed by a write, and fix it by hand. Use Repeatable Read when several queries must agree, as in a report or a backup; there, a transaction that only reads never needs a retry. Use Serializable when a rule depends on rows you can't easily lock. It spares you from finding every race, but every transaction on that data must use it, and be ready to run again.
 
 ## Deadlocks and retries
 
-Locks bring deadlocks. If one transaction swaps notes n1 and n2 by updating n1 first, and another swaps them by updating n2 first, each holds one row's lock and waits for the other's. Neither can go on. Postgres checks for such a cycle once a transaction has waited `deadlock_timeout`, 1 second by default, and aborts one of them with `ERROR: deadlock detected (SQLSTATE 40P01)` (Ref: DDIA: chapter 7 page 258). It's Chapter 15's deadlock, waiters waiting for each other forever, between transactions instead of goroutines. The cure for locks is the same everywhere: take them in one fixed order, such as by ID, and no cycle can form.
+Locks bring deadlocks. If one transaction swaps notes n1 and n2 by updating n1 first, and another swaps them by updating n2 first, each holds one row's lock and waits for the other's. Neither can go on. Postgres checks for such a cycle once a transaction has waited as long as its `deadlock_timeout` setting says, 1 second by default, and aborts one of them with `ERROR: deadlock detected (SQLSTATE 40P01)` (Ref: DDIA: chapter 7 page 258). It's Chapter 15's deadlock, waiters waiting for each other forever, between transactions instead of goroutines. The cure for locks is the same everywhere: take them in one fixed order, such as by ID, and no cycle can form.
 
-A transaction that Postgres aborts with 40001 or 40P01 is safe to run again from the start, and that's the point of aborting it. A retry helper must still be careful (Ref: DDIA: chapter 7 page 231-232):
+A transaction that Postgres aborts with 40001 or 40P01 is safe to run again from the start: nothing it wrote was kept, and this time it reads what the other one committed. A retry helper must still be careful (Ref: DDIA: chapter 7 page 231-232):
 
-- Retry only those errors. A bug fails the same way every time, and so do most constraint violations. Postgres's docs note one exception: a unique-key violation (23505) caused by a concurrent insert is really a serialization failure, and retrying can be right.
+- Retry only those errors. A bug fails the same way every time, and so do most constraint violations. Postgres's docs note one exception: a unique-key violation (23505), or an exclusion constraint's (23P01), when the transaction picked the value from what it had read. Say two requests both see that the last invoice is number 41, and both insert 42. The loser's retry sees 42 and inserts 43. A username that's taken stays taken, so there a retry is no use.
 - Retry the whole transaction, reading again, never just the last statement.
+- Let the helper see the error: return the database's error from the function, wrapped with `%w` if you add words. If the function hides it, the helper sees only a commit that became a rollback, and can't tell that a retry would help.
 - Keep side effects out: a transaction function that sends an email sends it once per attempt.
 - Wait a little longer before each try, with some randomness, so two transactions that just collided don't collide again: the exponential backoff with jitter of Chapter 9's worker.
 - Stop after a few attempts, because under overload retries add load.
@@ -130,7 +144,7 @@ go run ./cmd/anomalies
 go test ./...
 ```
 
-`cmd/anomalies` plays two users on two connections and runs their statements in the order that shows each bug: a lost update, read skew, write skew at Repeatable Read and at Serializable, a phantom and a deadlock. It works in a schema of its own in `notes_dev`; set `DATABASE_URL` to use another database. The tests make their own database, `notes_test_ch21`, named after `TEST_DATABASE_URL`'s, as Chapter 20's did. The folder is a Go module, `transactions`:
+`cmd/anomalies` plays two users on two connections and runs their statements in the order that shows each bug: a lost update, read skew, write skew at Repeatable Read and at Serializable, a phantom and a deadlock. It works in a schema of its own in `notes_dev`. Here the word has Postgres's second meaning: a named group of tables inside one database, like a folder, so these tables can't clash with your app's. Set `DATABASE_URL` to use another database. The tests make their own database, `notes_test_ch21`, named after `TEST_DATABASE_URL`'s, as Chapter 20's did. The folder is a Go module, `transactions`:
 
 - `db.go`, with the schema, the errors and `testHook`, complete
 - `retry.go`, `likes.go`, `edit.go`, `report.go`, `oncall.go`, `pins.go` and `swap.go`, the starters: each except `retry.go` has a working version with the bug in it
@@ -142,11 +156,11 @@ Bugs like these need two transactions to interleave just wrong, which depends on
 
 ### Step 1: a retry helper
 
-Write `InTx` in `retry.go`; `backoff`, below it, is written. The tests make `fn` return the error Postgres sends for 40001 or 40P01 twice, then succeed, and check that `InTx` ran it three times. They also check that it begins at the level it's given, doesn't retry other errors, gives up after `maxAttempts`, and stops as soon as its context ends, even in the middle of a backoff. One test makes a real serialization failure happen at `COMMIT`. Run `go test -run TestInTx ./...`.
+Write `InTx` in `retry.go`. It runs a function, `fn`, in a transaction at the isolation level you give it, and commits. When Postgres aborts the transaction with 40001 or 40P01, it waits a little and runs `fn` again in a new one. `backoff`, below it, is written, and says how long to wait. The tests make `fn` return the error Postgres sends for 40001 or 40P01 twice, then succeed, and check that `InTx` ran it three times. They also check that it begins at the level it's given, doesn't retry other errors, gives up after `maxAttempts`, and stops as soon as its context ends, even in the middle of a backoff, and that every connection goes back to the pool, whatever happened. One test makes a real serialization failure happen at `COMMIT`. Run `go test -run TestInTx ./...`.
 
 ### Step 2: lost updates
 
-Fix `LikeAtomic`, `LikeLocked` and `Edit`. `LikeAtomic` takes one statement. `LikeLocked` keeps the arithmetic in Go, so it needs a lock, in the database: while the tests like a note, they add more likes from another connection, as a second copy of the app would, and a Go mutex can't stop that copy. `Edit` takes a compare-and-set on `version`, and a loop for the edit that loses. Run `go test -run 'TestLike|TestEdit' ./...`.
+Fix `LikeAtomic`, `LikeLocked` and `Edit`. `LikeAtomic` takes one statement, and a check of how many rows it changed, because an `UPDATE` that finds no row isn't an error. `LikeLocked` keeps the arithmetic in Go, so it needs a lock, in the database: while the tests like a note, they add more likes from another connection, as a second copy of the app would, and a Go mutex can't stop that copy. `Edit` takes a compare-and-set on `version`, and a loop for the edit that loses. Run `go test -run 'TestLike|TestEdit' ./...`.
 
 ### Step 3: read skew
 
@@ -176,7 +190,7 @@ func goOffCall(ctx context.Context, db *pgxpool.Pool, shift, engineer string) er
 }
 ```
 
-Fix the first with `InTx` at Serializable, and the second by locking the shift's on-call rows. Run `go test -run TestOffCall ./...`.
+Fix the first with `InTx` at Serializable, and the second by locking the shift's on-call rows. The tests run the race twice: with two engineers on call, when exactly one may go, and with three, when both may. Run `go test -run TestOffCall ./...`.
 
 ### Step 5: a phantom
 
@@ -222,7 +236,7 @@ pgx returns Postgres's errors as `*pgconn.PgError`, often wrapped. `var pgErr *p
 
 ## Check
 
-**1. Why is `UPDATE notes SET likes = likes + 1` safe at Read Committed, when a `SELECT` followed by an `UPDATE` isn't?**
+**1. Why is `UPDATE notes SET likes = likes + 1 WHERE id = 'n1'` safe at Read Committed, when a `SELECT` followed by an `UPDATE` isn't?**
 
 <details><summary>Answer</summary>
 
@@ -264,7 +278,7 @@ The card was charged twice: the retry rolled back the database's writes, but not
 
 ## Hard problems
 
-**1. Your own Hermitage.** Write a Go program that runs each anomaly of this chapter, lost update, read skew, write skew and a phantom, at each of Postgres's levels, and prints a table of which ones happened. Count the lab's pin race as write skew, as the table does; its phantom read row means a search run twice. Done when your program prints a table like this chapter's, and your write-up explains every cell that differs and what Postgres does that the SQL standard doesn't require.
+**1. Your own Hermitage.** Hermitage, in the reading, is a set of tests that shows what each database's levels really prevent. Write a Go program that runs each anomaly of this chapter, lost update, read skew, write skew and a phantom, at each of Postgres's levels, and prints a table of which ones happened. Count the lab's pin race as write skew, as the table does; its phantom read row means a search run twice. Done when your program prints a table like this chapter's, and your write-up explains every cell that differs and what Postgres does that the SQL standard doesn't require.
 
 **2. Locks or SSI, measured.** Write `PinSerializable` and `LikeSerializable`, versions of `Pin` and `LikeLocked` that run through `InTx` at Serializable, with no explicit locks. Keep the originals, whose tests check for their locks. With 50 goroutines, run 1,000 pins spread over 100 paid users, and 10,000 likes on one note, first with locks and then with SSI. Then add 20,000 pins by 10,000 other users, whose IDs sort among your 100, and run the pins again. Count the transactions, the retries, those that gave up after `maxAttempts`, and the time. Done when your write-up has both sets of numbers and says when SSI's aborts cost more than lock waits.
 
@@ -282,11 +296,11 @@ With one goroutine running every transaction, nothing ever interleaves, so no an
 
 </details>
 
-**4. A deadlock detector.** Write an in-memory lock manager in Go with shared and exclusive locks per key, held until a transaction ends, as in 2PL. Keep a wait-for graph, a map from each waiting transaction to the ones it waits for, and when a cycle appears, abort the youngest transaction in it. Done when a test with a three-way deadlock resolves within 10 ms, and no test with a waiting chain but no cycle aborts anything.
+**4. A deadlock detector.** Write an in-memory lock manager in Go with shared and exclusive locks per key, held until a transaction ends, as in 2PL. Keep a wait-for graph, a map from each waiting transaction to the ones it waits for, and when a cycle appears, abort the youngest transaction in it. Done when a test with a three-way deadlock resolves within 10 ms, a wait that closes two cycles at once ends with both broken, and no test with a waiting chain but no cycle aborts anything.
 
 <details><summary>Answer</summary>
 
-A cycle can only form when a transaction starts waiting, so check then: walk the graph from the new waiter, and if the walk returns to it, there's a cycle. Aborting the youngest wastes the least work. Postgres runs a similar cycle check, but only after `deadlock_timeout`, because most waits end on their own and checking every wait would cost more than it saves; which transaction it aborts is hard to predict.
+A cycle can only form when a transaction starts waiting, so check then: walk the graph from the new waiter, and if the walk returns to it, there's a cycle. One wait can close several, because many transactions can share a lock, so after an abort, check again from the same waiter until the walk finds none. Aborting the youngest wastes the least work. Postgres runs a similar cycle check, but only after `deadlock_timeout`, because most waits end on their own and checking every wait would cost more than it saves; which transaction it aborts is hard to predict.
 
 </details>
 

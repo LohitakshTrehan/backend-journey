@@ -11,6 +11,8 @@ import (
 //
 // TODO: this reads the count, adds one in Go, and writes it back. Two likes at once can both read 10
 // and both write 11: a lost update. Fix it with one UPDATE that does the arithmetic in the database.
+// An UPDATE that finds no row isn't an error, so check the command tag's RowsAffected, and return
+// pgx.ErrNoRows for a missing note, as the read does now.
 func LikeAtomic(ctx context.Context, db *pgxpool.Pool, noteID string) error {
 	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
 		var likes int

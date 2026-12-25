@@ -28,7 +28,8 @@ func goOffCall(ctx context.Context, db *pgxpool.Pool, shift, engineer string) er
 // GoOffCallSerializable takes an engineer off call, keeping at least one on call.
 //
 // TODO: run goOffCall's queries at SERIALIZABLE, through InTx, so Postgres aborts one of two engineers
-// who go off call at once, and InTx runs it again.
+// who go off call at once, and InTx runs it again. Postgres tracks only SERIALIZABLE transactions
+// against each other, so beside GoOffCallLocked, both engineers could still go.
 func GoOffCallSerializable(ctx context.Context, db *pgxpool.Pool, shift, engineer string) error {
 	return goOffCall(ctx, db, shift, engineer)
 }

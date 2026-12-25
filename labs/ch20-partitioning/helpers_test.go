@@ -131,8 +131,25 @@ type shardTracer struct {
 }
 
 func (t shardTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
-	t.log.add(t.shard, data.SQL)
-	if g := pauseAt.Load(); g != nil && g.matches(data) && pauseAt.CompareAndSwap(g, nil) {
+	return t.sending(ctx, data.SQL, data.Args)
+}
+
+// A Put may send its index writes as a batch too.
+func (t shardTracer) TraceBatchStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceBatchStartData) context.Context {
+	for _, q := range data.Batch.QueuedQueries {
+		ctx = t.sending(ctx, q.SQL, q.Arguments)
+	}
+	return ctx
+}
+func (t shardTracer) TraceBatchQuery(context.Context, *pgx.Conn, pgx.TraceBatchQueryData) {}
+func (t shardTracer) TraceBatchEnd(context.Context, *pgx.Conn, pgx.TraceBatchEndData)     {}
+
+func (t shardTracer) sending(ctx context.Context, sql string, args []any) context.Context {
+	t.log.add(t.shard, sql)
+	if m := meetAt.Load(); m != nil && strings.Contains(strings.ToLower(sql), "local_tags") {
+		m.arrive(ctx)
+	}
+	if g := pauseAt.Load(); g != nil && g.matches(sql, args) && pauseAt.CompareAndSwap(g, nil) {
 		close(g.reached)
 		select {
 		case <-g.open:
@@ -142,12 +159,13 @@ func (t shardTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.
 	return ctx
 }
 
-// pauseAt, when set, holds the first statement that writes the global index for its tag until the
-// test opens it, so a test can run a second operation at exactly that moment.
+// pauseAt, when set, holds the first statement that its gate matches until the test opens the gate, so
+// a test can run a second operation at exactly that moment.
 var pauseAt atomic.Pointer[gate]
 
 type gate struct {
-	tag     string
+	tag     string        // hold a statement that writes global_tags for this tag
+	note    string        // or, if set, a SELECT of this note
 	reached chan struct{} // closed when the statement arrives
 	open    chan struct{} // closed by the test to let it go on
 }
@@ -156,13 +174,48 @@ func newGate(tag string) *gate {
 	return &gate{tag: tag, reached: make(chan struct{}), open: make(chan struct{})}
 }
 
-// matches reports whether a statement writes global_tags for the gate's tag.
-func (g *gate) matches(data pgx.TraceQueryStartData) bool {
-	sql := strings.ToLower(data.SQL)
-	if !strings.Contains(sql, "global_tags") || strings.HasPrefix(strings.TrimSpace(sql), "select") {
+// matches reports whether a statement is the one the gate waits for. A write of global_tags may name
+// its tag alone or in a list of tags.
+func (g *gate) matches(sql string, args []any) bool {
+	lower := strings.ToLower(sql)
+	isSelect := strings.HasPrefix(strings.TrimSpace(lower), "select")
+	want := g.tag
+	if g.note != "" {
+		want = g.note
+	}
+	if isSelect != (g.note != "") || !isSelect && !strings.Contains(lower, "global_tags") {
 		return false
 	}
-	return slices.ContainsFunc(data.Args, func(a any) bool { return a == any(g.tag) }) || strings.Contains(data.SQL, "'"+g.tag+"'")
+	return strings.Contains(sql, "'"+want+"'") || slices.ContainsFunc(args, func(a any) bool {
+		list, ok := a.([]string)
+		return a == any(want) || ok && slices.Contains(list, want)
+	})
+}
+
+// meetAt, when set, holds each query of local_tags until n of them have been sent, or two seconds
+// pass. Queries sent one after another never meet.
+var meetAt atomic.Pointer[meeting]
+
+type meeting struct {
+	n    int64
+	here atomic.Int64
+	all  chan struct{}
+	late atomic.Bool // set when a query waited two seconds alone
+}
+
+func (m *meeting) arrive(ctx context.Context) {
+	if m.here.Add(1) == m.n {
+		close(m.all)
+	}
+	if m.late.Load() {
+		return
+	}
+	select {
+	case <-m.all:
+	case <-time.After(2 * time.Second):
+		m.late.Store(true)
+	case <-ctx.Done():
+	}
 }
 
 func (t shardTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
@@ -227,6 +280,55 @@ func putAll(t *testing.T, ctx context.Context, c *Cluster, notes []Note) {
 	for _, n := range notes {
 		if err := c.Put(ctx, n); err != nil {
 			t.Fatalf("Put(%s): %v", n.ID, err)
+		}
+	}
+}
+
+// refuse makes one shard raise an error on an INSERT into, or a DELETE from, a table when the row's
+// column has this value. It returns the function that lifts the refusal, which also runs when the test ends.
+func refuse(t *testing.T, shard, op, table, column, value string) (lift func()) {
+	t.Helper()
+	name := "refuse_" + strings.ToLower(op) + "_" + table
+	drop := fmt.Sprintf("DROP TRIGGER IF EXISTS %[1]s ON %[2]s; DROP FUNCTION IF EXISTS %[1]s()", name, table)
+	row := map[string]string{"INSERT": "NEW", "DELETE": "OLD"}[op]
+	_, err := pools[shard].Exec(context.Background(), drop+fmt.Sprintf(`; CREATE FUNCTION %[1]s() RETURNS trigger AS $$ BEGIN
+		IF %[3]s.%[4]s = '%[5]s' THEN RAISE EXCEPTION 'the test makes %[6]s refuse this %[7]s of %%', %[3]s.%[4]s; END IF;
+		RETURN %[3]s; END $$ LANGUAGE plpgsql;
+		CREATE TRIGGER %[1]s BEFORE %[7]s ON %[2]s FOR EACH ROW EXECUTE FUNCTION %[1]s()`, name, table, row, column, value, shard, op))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lift = func() { pools[shard].Exec(context.Background(), drop) }
+	t.Cleanup(lift)
+	return lift
+}
+
+// hide renames a table's column on one shard, so that every query that reads it there fails, until the
+// function it returns, or the end of the test, brings it back.
+func hide(t *testing.T, shard, table, column string) (show func()) {
+	t.Helper()
+	rename := func(from, to string) error {
+		_, err := pools[shard].Exec(context.Background(), fmt.Sprintf("ALTER TABLE %s RENAME COLUMN %s TO %s", table, from, to))
+		return err
+	}
+	if err := rename(column, "hidden"); err != nil {
+		t.Fatal(err)
+	}
+	show = sync.OnceFunc(func() { rename("hidden", column) })
+	t.Cleanup(show)
+	return show
+}
+
+// checkNotes fails the test unless Get returns every note as it was last stored.
+func checkNotes(t *testing.T, ctx context.Context, c *Cluster, notes []Note, when string) {
+	t.Helper()
+	for _, n := range notes {
+		got, err := c.Get(ctx, n.ID)
+		if err != nil {
+			t.Fatalf("%s, Get(%s): %v", when, n.ID, err)
+		}
+		if got.Body != n.Body || !slices.Equal(got.Tags, normalizeForTest(n.Tags)) {
+			t.Fatalf("%s, Get(%s) = %+v, want body %q and tags %v", when, n.ID, got, n.Body, normalizeForTest(n.Tags))
 		}
 	}
 }

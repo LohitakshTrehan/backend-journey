@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"sync"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -50,6 +51,7 @@ func Setup(ctx context.Context, shard *pgxpool.Pool) error {
 // shard owns each note, by the note's ID, and each tag's global index entries, by tagKey(tag).
 type Cluster struct {
 	shards   map[string]*pgxpool.Pool
+	mu       sync.RWMutex // a read holds it for reading while it uses route; Rebalance locks it to change route
 	route    Partitioner
 	putSlots chan struct{} // see putSlot
 }
@@ -58,10 +60,13 @@ type Cluster struct {
 // shards than route uses yet, ready for Rebalance.
 func NewCluster(shards map[string]*pgxpool.Pool, route Partitioner) *Cluster {
 	slots := math.MaxInt
-	for _, pool := range shards {
+	for name, pool := range shards {
 		slots = min(slots, int(pool.Config().MaxConns)-1)
+		if slots < 1 {
+			panic(fmt.Sprintf("the pool of shard %s allows 1 connection, and a Put needs 2: see putSlot", name))
+		}
 	}
-	return &Cluster{shards: shards, route: route, putSlots: make(chan struct{}, max(slots, 1))}
+	return &Cluster{shards: shards, route: route, putSlots: make(chan struct{}, slots)}
 }
 
 // putSlot waits for one of the cluster's Put slots, and returns the function that gives it back.
@@ -69,7 +74,7 @@ func NewCluster(shards map[string]*pgxpool.Pool, route Partitioner) *Cluster {
 // second connection to write the global index, sometimes from the same shard's pool. If every
 // connection of two pools were held by Puts each waiting for the other pool, none could go on: the
 // pools would deadlock. With fewer Puts at once than any pool has connections, a pool always has one
-// to spare.
+// to spare. Share one Cluster: two over the same pools would each count only their own Puts.
 func (c *Cluster) putSlot(ctx context.Context) (release func(), err error) {
 	select {
 	case c.putSlots <- struct{}{}:
@@ -126,12 +131,14 @@ func normalize(tags []string) []string {
 //     Then store the note (INSERT ... ON CONFLICT (id) DO UPDATE); delete its local_tags rows and
 //     insert one per tag.
 //  3. Still inside that transaction function, so the row lock keeps two Puts of one note in turn: for
-//     each old tag it no longer has, delete its global_tags row on the shard that owns tagKey(tag);
-//     for each tag it has, insert one there (ON CONFLICT DO NOTHING).
+//     each tag it has, insert a global_tags row on the shard that owns tagKey(tag) (ON CONFLICT DO
+//     NOTHING). Then, for each old tag it no longer has, delete that tag's row on its shard. In that
+//     order, a Put that fails partway can leave an extra row, but never hides a note from a tag it has.
 //
-// Step 3 writes to other shards, outside the note's transaction: the lesson explains why that is
-// normal for a global index, and what it costs. Keep the first lines, which take a Put slot (see
-// putSlot).
+// Write the note and its local_tags rows with tx, not the pool: a second connection would wait for your
+// own row lock. Step 3 writes to other shards, outside the note's transaction: the lesson explains why
+// that is normal for a global index, and what it costs. Keep the first lines, which take a Put slot
+// (see putSlot).
 func (c *Cluster) Put(ctx context.Context, n Note) error {
 	release, err := c.putSlot(ctx)
 	if err != nil {
@@ -145,6 +152,8 @@ func (c *Cluster) Put(ctx context.Context, n Note) error {
 //
 // TODO: one query on c.shard(c.route.Owner(id)). pgx returns pgx.ErrNoRows for a missing row.
 func (c *Cluster) Get(ctx context.Context, id string) (Note, error) {
+	c.mu.RLock() // keep this lock: a Rebalance waits for the reads that use the old route
+	defer c.mu.RUnlock()
 	return Note{}, errNotWritten
 }
 
@@ -157,6 +166,8 @@ func (c *Cluster) Get(ctx context.Context, id string) (Note, error) {
 // one), each querying its shard's local_tags and keeping the IDs whose owner, c.route.Owner(id), is
 // that shard. Guard the shared result with a sync.Mutex, keep the first error, then sort the IDs.
 func (c *Cluster) ByTagLocal(ctx context.Context, tag string) ([]string, error) {
+	c.mu.RLock() // keep this lock: a Rebalance waits for the reads that use the old route
+	defer c.mu.RUnlock()
 	return nil, errNotWritten
 }
 
@@ -165,24 +176,35 @@ func (c *Cluster) ByTagLocal(ctx context.Context, tag string) ([]string, error) 
 //
 // TODO: one query on the shard that owns tagKey(tag).
 func (c *Cluster) ByTagGlobal(ctx context.Context, tag string) ([]string, error) {
+	c.mu.RLock() // keep this lock: a Rebalance waits for the reads that use the old route
+	defer c.mu.RUnlock()
 	return nil, errNotWritten
 }
 
 // Rebalance switches the cluster to next, in three steps. First it copies every note whose owner
 // differs under next to its new shard, with its local index rows, and every global index row whose
-// tag's owner differs. Then it starts routing with next. Last, it deletes the copies left on the old
-// shards. It returns how many notes moved. Until the switch, every note is still where the old route
-// looks for it, so a Rebalance that fails partway loses nothing and can simply run again. It assumes
-// nothing else writes while it runs.
+// tag's owner differs. Then it starts routing with next. Last, it deletes from each shard what next
+// doesn't give it. It returns how many notes moved.
+//
+// A Rebalance that fails partway loses nothing, and can simply run again, or go back: until the switch,
+// every note is still where the old route looks for it, and after it, where next does. But what the
+// failed one left on other shards is out of date as soon as a Put changes the note. So Rebalance copies
+// a note only from the shard that c.route says owns it, and first of all deletes the global index rows
+// on shards that don't own their tag. Reads can go on while it runs. It assumes nothing writes.
 //
 // TODO:
-//  1. For each shard in c.names(), read all its notes. Copy each one that next gives to another shard
-//     there, with its local_tags rows, in one transaction, and remember where it came from. Then read
-//     the shard's global_tags rows, and copy each one whose tag next gives to another shard. If
-//     anything fails, return the error at once: nothing has been deleted yet.
-//  2. Set c.route = next.
-//  3. Delete every note you copied from the shard it came from (ON DELETE CASCADE removes its local
-//     rows), and every global_tags row you copied. Return how many notes moved. Hint 4.
+//  1. On each shard in c.names(), delete the global_tags rows whose tag c.route gives to another shard.
+//     A Rebalance that failed partway left them, and Puts since then haven't kept them up to date.
+//  2. For each shard again, read all its notes. Copy each one that c.route gives to this shard and next
+//     gives to another, with its local_tags rows, in one transaction. A note that c.route gives to
+//     another shard is an old copy that a failed Rebalance left: don't copy it. Then read the shard's
+//     global_tags rows, and copy each one whose tag next gives to another shard. If anything fails,
+//     return the error at once: no note has been deleted yet.
+//  3. Set c.route = next, holding c.mu (Lock, not RLock). Lock waits for the reads that still use the old
+//     route, whose copies you are about to delete.
+//  4. Delete from each shard every note (ON DELETE CASCADE removes its local rows) and every global_tags
+//     row that next gives to another shard, whether you copied it or not. Return how many notes you
+//     copied. Hint 4.
 func (c *Cluster) Rebalance(ctx context.Context, next Partitioner) (int, error) {
 	return 0, errNotWritten
 }

@@ -6,6 +6,7 @@ import (
 	"math/rand/v2"
 	"slices"
 	"testing"
+	"time"
 )
 
 // ownerFunc turns a function into a Partitioner.
@@ -38,6 +39,18 @@ func TestMoved(t *testing.T) {
 }
 
 func TestRingOwner(t *testing.T) {
+	// Every process must place a key alike, today and after the next deploy: these numbers never change.
+	for _, k := range []struct {
+		key  string
+		want uint64
+	}{{"user-1", 0x41a2fca5c68401c5}, {"note-007", 0x21fcaa1adceed444}, {"", 0xefd01f60ba992926}} {
+		if got := Hash(k.key); got != k.want {
+			t.Fatalf("Hash(%q) = %#x, want %#x: Hash changed", k.key, got, k.want)
+		}
+	}
+	if got := Skew(map[string]int{"a": 4}, 4); got != 4 {
+		t.Fatalf("one node of four holds every key, but Skew = %v, want 4", got)
+	}
 	r := NewRing(10)
 	if got := r.Owner("user-1"); got != "" {
 		t.Fatalf("an empty ring's Owner = %q, want \"\"", got)
@@ -52,6 +65,24 @@ func TestRingOwner(t *testing.T) {
 	other.Add("a") // already there: changes nothing
 	if got := other.Nodes(); !slices.Equal(got, []string{"a", "b", "c"}) {
 		t.Fatalf("Nodes() = %v, want [a b c]", got)
+	}
+	if got := len(other.points); got != 30 {
+		t.Fatalf("three nodes at 10 points each, one of them added twice, made %d points, want 30", got)
+	}
+	// Two nodes whose points fall on one position: the order of joining must not decide who owns it.
+	same := func(s string) uint64 {
+		if s == "k" {
+			return 3
+		}
+		return 7
+	}
+	ab, ba := newRing(1, same), newRing(1, same)
+	ab.Add("a")
+	ab.Add("b")
+	ba.Add("b")
+	ba.Add("a")
+	if x, y := ab.Owner("k"), ba.Owner("k"); x != "a" || y != "a" {
+		t.Fatalf("a and b have their points at one position. Owner = %q when a joined first and %q when b did; want \"a\", the first by name, both times", x, y)
 	}
 	owned := map[string]int{}
 	for _, k := range keys(3000) {
@@ -159,6 +190,20 @@ func TestRingRemove(t *testing.T) {
 }
 
 func TestRingBalance(t *testing.T) {
+	// Every request asks Owner, so it must not walk the ring: on a million points, ten thousand binary
+	// searches take milliseconds, and ten thousand walks several seconds.
+	big := NewRing(1)
+	big.nodes["a"] = true
+	for i := range 1 << 20 {
+		big.points = append(big.points, point{uint64(i) << 44, "a"})
+	}
+	start := time.Now()
+	for _, k := range keys(10000) {
+		big.Owner(k)
+	}
+	if took := time.Since(start); took > time.Second {
+		t.Fatalf("10,000 Owners on a ring of a million points took %v: find the point with a binary search", took)
+	}
 	ks := keys(50000)
 	nodes := []string{"n0", "n1", "n2", "n3", "n4"}
 	skew := func(vnodes int) float64 {
@@ -215,6 +260,29 @@ func TestSlotsAdd(t *testing.T) {
 	if frac < 0.15 || frac > 0.25 {
 		t.Fatalf("adding n4 moved %.3f of the keys, want about 0.2", frac)
 	}
+	// Every process that adds this node must end with the same table, so the slots it takes are fixed.
+	for size := 10; size <= 40; size++ {
+		small := NewSlots(size, "a", "b", "c")
+		want := slices.Clone(small.owner)
+		for range size / 4 {
+			held := map[string]int{}
+			for _, n := range want {
+				held[n]++
+			}
+			from := "a"
+			for _, n := range []string{"b", "c"} {
+				if held[n] > held[from] {
+					from = n
+				}
+			}
+			want[slices.Index(want, from)] = "d"
+		}
+		small.Add("d")
+		if !slices.Equal(small.owner, want) {
+			t.Fatalf("adding d to %d slots dealt to a, b and c gave %v, want %v: take the lowest-numbered slot of the busiest node, "+
+				"the alphabetically first if several tie", size, small.owner, want)
+		}
+	}
 	again := s.Clone()
 	again.Add("n4")
 	if Moved(keys(2000), s, again) != 0 {
@@ -236,6 +304,11 @@ func TestSlotsRemove(t *testing.T) {
 		if b, a := before.SlotOwner(i), s.SlotOwner(i); b != "n2" && a != b {
 			t.Fatalf("removing n2 moved slot %d from %s to %s: only n2's slots should move", i, b, a)
 		}
+	}
+	uneven := &Slots{owner: []string{"a", "a", "a", "a", "b", "x", "x", "x"}}
+	uneven.Remove("x")
+	if counts := uneven.Counts(); counts["a"] != 4 || counts["b"] != 4 {
+		t.Fatalf("a had 4 slots, b 1 and x 3; after removing x they hold %v, want 4 each: give each slot to the node with the fewest", counts)
 	}
 	single := NewSlots(8, "a")
 	single.Remove("a")
@@ -263,6 +336,25 @@ func filledRanges() (*Ranges, []string) {
 }
 
 func TestRangesSplit(t *testing.T) {
+	five := NewRanges(5)
+	for i, k := range []string{"a", "b", "c", "d", "e"} {
+		five.Put(k)
+		if five.Len() != 1 {
+			t.Fatalf("%d keys, at most 5 to a partition, made %d partitions; split only past the limit", i+1, five.Len())
+		}
+	}
+	five.Put("f")
+	five.Put("g") // now [a b c] and [d e f g]
+	if five.Len() != 2 || five.Start(1) != "d" || !slices.Equal(five.Keys(0), []string{"a", "b", "c"}) {
+		t.Fatalf("a sixth key should split [a b c d e f] at keys[3], \"d\"; got %d partitions, the first %v", five.Len(), five.Keys(0))
+	}
+	four := NewRanges(4)
+	for _, k := range []string{"a", "b", "c", "d", "e"} {
+		four.Put(k)
+	}
+	if four.Len() != 2 || four.Start(1) != "c" {
+		t.Fatalf("a fifth key should split [a b c d e] at keys[2], \"c\"; got %d partitions, the second from %q", four.Len(), four.Start(four.Len()-1))
+	}
 	r, ks := filledRanges()
 	if r.Len() < 10 {
 		t.Fatalf("1,000 keys at most 100 to a partition need at least 10 partitions, but there are %d", r.Len())

@@ -1,18 +1,18 @@
 # Progress: second audit of Part III
 
-The session running `prompts/audit-part-3.md` ticks each item as it finishes, so a later session can resume. Nothing has started yet.
+The session running `prompts/audit-part-3.md` ticks each item as it finishes, so a later session can resume. Started on 2026-12-25. The owner chose "All of Group A", then a check of the allowance before Group B.
 
 ## Setup
 
-- [ ] DDIA PDF uploaded by the owner
-- [ ] Postgres, Docker with MongoDB 8 and Cassandra 5 through mirrors, Chapter 19's cluster as `postgres`, Maelstrom 0.2.4 with gnuplot and graphviz, Go 1.27.5 and 1.25.0, `reference-solutions` worktree
+- [x] DDIA PDF uploaded by the owner
+- [x] Postgres, Docker with MongoDB 8 and Cassandra 5 through mirrors, Chapter 19's cluster as `postgres`, Maelstrom 0.2.4 with gnuplot and graphviz, Go 1.27.5 and 1.25.0, `reference-solutions` worktree
 
 ## Group A: Chapters 20, 21, 22 and 23
 
-- [ ] Baseline: starting states and references; each lab's full check with both Go versions; Maelstrom tests one at a time
-- [ ] Reviewers started: 20 alone, 21 alone, 22 with 23
-- [ ] Chapter 20: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
-- [ ] Chapter 21: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
+- [x] Baseline: starting states and references; each lab's full check with both Go versions; Maelstrom tests one at a time (Go 1.25.0 without Maelstrom at the baseline)
+- [x] Reviewers started: 20 alone, 21 alone, 22 with 23, and two clarity reviewers (20 with 21, 22 with 23)
+- [x] Chapter 20: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
+- [x] Chapter 21: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 22: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 23: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Group A clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
@@ -40,7 +40,7 @@ The session running `prompts/audit-part-3.md` ticks each item as it finishes, so
 
 ## Across the part
 
-- [ ] DDIA page ranges of Chapters 15 to 24 rechecked against the PDF by the range rule, changes in doc and `book/`
+- [ ] DDIA page ranges of Chapters 15 to 24 rechecked against the PDF by the range rule (done 2026-12-25), changes in doc and `book/` with each chapter: 17 (30-36 to 30-35), 18 (120-122 to 120-121), 20 (209-210 to 209), 21 (223-228 to 223-227), 23 (329-330 to 329, 358-360 to 358-359, 367-368 to 368, 369-370 to 369). Every Read alongside range was right
 
 ## Wrap-up
 

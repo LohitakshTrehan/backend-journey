@@ -5,7 +5,8 @@ import "slices"
 // Slots splits the key space into a fixed number of slots, and gives each node whole slots: key k
 // lives in slot Hash(k) % len(slots), on that slot's node. Redis Cluster works this way, with 16,384
 // slots. The number of slots never changes, so a new node takes whole slots from the others and no
-// key ever changes slot. Slots isn't safe for concurrent use.
+// key ever changes slot. Many goroutines may call Owner at once, as long as none calls Add or Remove
+// meanwhile.
 type Slots struct {
 	owner []string // owner[i] is the node that holds slot i
 }
