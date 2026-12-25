@@ -47,6 +47,12 @@ A JWT (JSON Web Token) is a signed blob that carries its own claims, statements 
 | Cost per request | One lookup, easy to cache | A signature check, no lookup |
 | Best fit | A browser talking to its own backend | Service-to-service calls and short-lived access tokens, which the next section explains |
 
+The picture plays out the row about revoking. A thief copied your token, you signed out, and now the thief sends the copy. The session refuses it, and the JWT lets it in. Press **Back** to go through the events that led there.
+
+![Signing out ends a session everywhere, but only one copy of a JWT](../images/ch06-session-or-jwt.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#9f6eef19-7fc6).*
+
 For a browser app and its own backend, use server sessions in `HttpOnly` cookies. Reach for JWTs when a token must be checked by services that can't share your session store.
 
 ## Sign in with Google: OAuth 2.0 and OpenID Connect
@@ -61,7 +67,15 @@ You register your app with Google once. You get a client id, which is public, an
 
 The redirect carries a code, not the token itself, because a URL can leak through the browser's history or a log. A code works once, expires within minutes, and can't be exchanged without the client secret.
 
-Your server makes three random values and keeps them in a short-lived HttpOnly cookie. Two of them, `state` and `nonce`, go to Google with the redirect; the third stays secret. `state` comes back unchanged on the redirect, so the server knows the callback belongs to a sign-in this browser started. Google copies the `nonce`, a number used once, into the ID token, so the token belongs to this sign-in and no other. PKCE (Proof Key for Code Exchange) keeps a secret, the code verifier: the redirect carries only its SHA-256 hash, the code challenge, and the token exchange must send the verifier itself, which Google hashes and compares. Google signs each ID token with a private key that only it holds, as a server does in Chapter 2's TLS handshake. It publishes the matching public keys as a JWKS (JSON Web Key Set), a JSON list in which each key has an id. The token's header names the key that signed it (`kid`) and the algorithm, RS256: a SHA-256 hash signed with RSA, a widely used public-key algorithm. The diagram in "Sign in with Google, step by step", below, walks through the whole flow, called the authorization code flow with PKCE. Each check in it stops a specific attack:
+Your server makes three random values and keeps them in a short-lived HttpOnly cookie. Two of them, `state` and `nonce`, go to Google with the redirect; the third stays secret. `state` comes back unchanged on the redirect, so the server knows the callback belongs to a sign-in this browser started. Google copies the `nonce`, a number used once, into the ID token, so the token belongs to this sign-in and no other. PKCE (Proof Key for Code Exchange) keeps a secret, the code verifier: the redirect carries only its SHA-256 hash, the code challenge, and the token exchange must send the verifier itself, which Google hashes and compares. Google signs each ID token with a private key that only it holds, as a server does in Chapter 2's TLS handshake. It publishes the matching public keys as a JWKS (JSON Web Key Set), a JSON list in which each key has an id. The token's header names the key that signed it (`kid`) and the algorithm, RS256: a SHA-256 hash signed with RSA, a widely used public-key algorithm. This whole flow is called the authorization code flow with PKCE.
+
+The picture below draws all nine steps of it. Press **Next**, and watch the verifier: until step 5, only the browser's cookie holds it, and Google first sees it at step 6.
+
+![Three checks guard one sign-in, and Google makes one of them](../images/ch06-sign-in-with-google.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#9f6eef19-7fc6).*
+
+Each check stops a specific attack:
 
 | Check | The attack it stops |
 | --- | --- |
@@ -75,6 +89,10 @@ The ID token's claims have short, standard names. `iss` is the issuer, who made 
 
 Find users by Google's permanent id (`sub`), not by email, and link to an existing account only when Google says the email is verified. Even then, Google vouches only for addresses it hosts: `@gmail.com`, and Google Workspace domains, whose tokens carry an `hd` claim. It checked any other address once, when the Google account was made, and the address may belong to someone else by now. For those, `google.mjs` refuses to join an existing account, and the user signs in with the password. Also beware an account someone created earlier with a password and *your* email: password sign-up never proved they own it. If Google sign-in simply joined that account, whoever registered first could read the real owner's notes forever. This is called account pre-hijacking. `google.mjs` prevents it: when the real owner signs in with Google, that account's password stops working and its sessions end. A login that's still checking the old password at that moment mustn't slip through, so `startSession` adds a session only while the password it checked is still the account's.
 
+All of that is one path of questions. Follow it down to the account that already exists: joining it always costs the old password.
+
+![A Google sign-in joins an existing account only at the end of this path](../images/ch06-linking.png)
+
 ## Authorization: check every object, on the server
 
 Put the owner in the query itself: `WHERE id = $1 AND owner_id = $2`. Better still, make the store refuse any call that doesn't say whose notes it's about: `{ ownerId }`, or an explicit `{ allOwners: true }` for admin reads. Then forgetting the owner fails loudly instead of leaking data, and every deliberate opt-out is easy to spot in code review.
@@ -87,9 +105,7 @@ At Google you'll rarely write sign-in code, because identity comes from shared i
 
 ## Sign in with Google, step by step
 
-![Your server trades the code for an ID token and verifies it](../images/ch06-sign-in-with-google.png)
-
-The browser only ever carries the one-time code (step 4). Your server trades it for the ID token directly with Google (steps 6 and 7), proving it holds the PKCE verifier that matches step 2's challenge.
+Go through the picture above once more, now for what the browser never sees. It carries the one-time code (step 4), but not the ID token. Your server trades the code for the ID token directly with Google (steps 6 and 7), proving it holds the PKCE verifier that matches step 2's challenge.
 
 ## Read alongside
 
