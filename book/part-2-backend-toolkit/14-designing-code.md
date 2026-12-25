@@ -63,6 +63,12 @@ Two queues don't wait for a phase. After each callback, Node first runs every qu
 
 **Blocking.** Any callback that keeps the thread busy delays every other request. This chapter's lab includes `event-loop-demo.mjs`, which signs in 40 users 5 ms apart and measures how late the event loop runs: it asks for a timer every 1 ms, and records how long each one really took to come round. In this book's sandbox, runs with `crypto.scrypt`, which runs on the thread pool, gave an event-loop delay of about 2 ms at p99: 1.5 to 5.6 ms over 21 runs, where an idle loop reads about 1.1 ms. With `crypto.scryptSync`, which runs on the main thread, the p99 was 182 to 421 ms, and the 40 sign-ins took 1.0 to 1.7 s instead of 0.3 to 0.5 s. One hash takes only 25 to 42 ms of that. But while it runs, the timers of five or more later sign-ins come due, and the loop then runs their hashes back to back, before anything else gets a turn. Chapter 12's sign-in queue was the async version hitting the thread pool's limit; this is worse, because nothing else runs at all.
 
+Here are the first eight of those sign-ins, both ways. It's the same work on the same machine: look at how much of each main thread is free.
+
+![The same hashes: on the pool they overlap, on the main thread they line up](../images/ch14-hashes.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#8eec59cd-71a2).*
+
 **Interleaving.** At every `await`, other callbacks may run before your function resumes. So "check, then act" across an `await` is a race, even on one thread. Chapter 10's Break it 2 raced exactly this way: several requests checked for an idempotency key, found none, and all tried to insert it, so all but one failed on the primary key. Chapter 8's single flight is the fix pattern: decide and record in the same synchronous step, before anything can await.
 
 |  | Threads (Java, Go, C++) | Node's event loop |
@@ -89,6 +95,12 @@ JavaScript offers a shortcut. A `Map` keeps keys in insertion order, so deleting
 | 100,000 | 424 to 443 ms | 28 to 30 ms |
 
 The `Map` alone gets slower as it grows. A second measurement shows why: after deleting 10,000 keys from the front of a 100,000-key `Map`, one call to `keys().next()` took about 4.7 µs instead of 0.05 µs. V8, the engine in Node and Chrome, leaves a hole where each deleted entry was, until adding a key finds the table full and rebuilds it, and finding the first live key walks past the holes. The lesson for a review is broader than `Map`: when someone says "that's constant time", a measurement settles it.
+
+Press **Get the oldest entry** a few times, and watch the bottom row look for its next oldest key. This table has 12 slots, so it fills and gets rebuilt soon.
+
+![The list knows its oldest entry; the Map walks past holes to find it](../images/ch14-lru.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#8eec59cd-71a2).*
 
 ## Read alongside
 
