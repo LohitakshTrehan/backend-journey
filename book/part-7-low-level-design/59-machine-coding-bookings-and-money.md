@@ -40,9 +40,21 @@ That's **check-then-act**: the check and the act must happen as one step, or ano
 | One per seat | A lock per seat, all taken before a multi-seat hold | Only buyers of the same seats wait | Two buyers taking A1, A2 and A2, A1 deadlock, unless every buyer takes them in one order (Chapter 57's lock ordering) |
 | No lock of your own | A `ConcurrentHashMap` of seats, each claimed with `compute`, which can also replace an expired hold | No lock to write or order; `compute` briefly locks only the seat's bin | Fine for one seat; a hold of several seats needs all or none, and undoing half a hold races too |
 
+In this picture only Alice and Bob want the same seats. A buyer has a lock only while one call checks and claims the seats, for microseconds, not for the minutes a hold lasts. Try each lock, from **One lock** to **One per seat, sorted**, and count who else has to wait. **One per seat, as asked** takes the locks in the order the buyer named the seats.
+
+![Smaller locks make fewer buyers wait, but taking several can deadlock](../images/ch59-lock-sizes.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#2ee6ef4e-4bca).*
+
 The lab's reference takes one lock per show: an interviewer asking "now make it scale" gets a clear answer, and a multi-seat hold stays all or nothing without lock ordering. The other rows are fine answers too, each with its cost named.
 
 **Holds that expire.** Chapter 33 ran a sweeper that freed expired holds. In one process, a lazy rule is simpler: a hold stores when it expires, and every check compares that with the clock. No thread, no schedule, and nothing to stop at shutdown. Holds live in memory only; surviving a restart was Chapter 33's job, with Postgres.
+
+A machine's clock can also be set back, when its time is corrected, and Step 3's spec has a rule for that. Compare **Trust the clock** with **Never go back**, one step at a time with **Back** and **Next**. The two differ only once the clock is set back. To confirm a hold is to turn it into a booking.
+
+![If the clock steps back, an expired hold can come back to life](../images/ch59-clock-steps-back.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#2ee6ef4e-4bca).*
 
 **Testing it.** A test that starts 32 threads and checks that no seat was sold twice catches most locking bugs, most of the time. It can't catch a bug that only shows on another machine's memory model, or a read that happened to see the right value. So the booking tests add Chapter 57's race check: your classes are rewritten as they load so that a vector-clock tracker sees every field access, every array element, every call on a `java.util` collection or on one of its views, and every lock. A collection, array or field that one thread writes and another reads or writes, with nothing ordering them, fails the test every run, whatever this machine happened to show. The test names the field and the two methods.
 
@@ -56,6 +68,12 @@ Splitwise is a ledger, as Chapter 34's was, with one new problem: dividing. $10 
 | By percent | Each gets its exact share rounded down; the cents left go one each to the shares that lost the most in rounding | 999 cents at 70%, 20% and 10%: 699.3, 199.8 and 99.9 round down to 699, 199 and 99, and the 2 cents left go to the two that lost the most, 0.9 and 0.8, not to the first listed: 699, 200, 100 |
 
 The second rule is the **largest remainder method**, used to give seats to parties in proportional elections. Both rules make the shares add up to the total exactly, and both are deterministic: the same expense gives the same shares everywhere.
+
+Move **The total**. At 995 two shares lose the same amount, and the first listed gets the cent.
+
+![The cents left over go to the shares that lost the most](../images/ch59-last-cents.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#2ee6ef4e-4bca).*
 
 **Balances and debts.** A user's balance is what they're owed minus what they owe; every balance adds up to zero, which makes a good test. Debts are kept per pair and netted: if Ana owes Ben 500 and Ben owes Ana 150, Ana owes Ben 350, and that's the only line between them.
 
@@ -367,7 +385,7 @@ public class HoldExpiredException extends RuntimeException {
 }
 ```
 
-Run its tests with `mvn test -Dtest='booking/*'`. Get the rules right on one thread first: by minute 45, every test but the two with many threads and the four in `BookingRaceTest`. Then make it safe: `manyBuyersAtOnceNeverShareASeat` runs 32 buyers on two shows, five times over, and checks no seat was held or booked twice; `buyersAskingForTheSameSeatsInOppositeOrdersDontDeadlock` sends 40 buyers at three seats in opposite orders. `BookingRaceTest` holds on one thread and reads on another, and fails with the field and the two methods if nothing orders them. When all 13 pass, 27 of the 35 tests pass.
+Run its tests with `mvn test -Dtest='booking/*'`. Get the rules right on one thread first: by minute 45, every test but the two with many threads and the four in `BookingRaceTest`. Then make it safe: `manyBuyersAtOnceNeverShareASeat` runs 32 buyers on two shows, five times over, and checks no seat was held or booked twice; `buyersAskingForTheSameSeatsInOppositeOrdersDontDeadlock` sends four buyers at the same three seats, two in each order, 300 times over. `BookingRaceTest` holds on one thread and reads on another, and fails with the field and the two methods if nothing orders them. When all 13 pass, 27 of the 35 tests pass.
 
 `BookingRaceTest` uses `Race.java`, `RaceInstrument.java` and `Rewritten.java` beside it: Chapter 57's race check, which counts each array element, and each call on a `java.util` collection or one of its views, as a read or a write. Whether a collection orders itself goes by the object, not by the type the code declares: a `ConcurrentHashMap` in a `Map` field still counts as one. They're complete; you don't edit them.
 
