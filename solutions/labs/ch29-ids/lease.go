@@ -17,7 +17,8 @@ import (
 // other running generator holds. Acquire claims a free one with SET NX and a TTL; KeepAlive renews it
 // long before the TTL runs out. ValidAt turns false a margin before the TTL ends, or as soon as a
 // renewal finds the key gone or taken, and the generator then refuses to make IDs: after the TTL,
-// another process may hold the same worker ID.
+// another process may hold the same worker ID. Release leaves the key in place for the same margin,
+// so the next holder's clock is past this one's last ID, even if the two clocks disagree a little.
 
 var (
 	ErrNoWorkerID = errors.New("ids: every worker ID is leased")
@@ -33,10 +34,14 @@ end
 return 0
 `)
 
-// releaseScript deletes the key only if it still holds this lease's token.
+// releaseScript gives the worker ID back only if the key still holds this lease's token. It doesn't
+// delete the key: 'released' replaces the token, so no renewal can extend the key any more, and the
+// key lives on for a margin before anyone else can take the ID.
+// KEYS[1]: the worker ID's key. ARGV: the token, the margin in milliseconds. Returns 1, or 0 if lost.
 var releaseScript = redis.NewScript(`
 if redis.call('GET', KEYS[1]) == ARGV[1] then
-  return redis.call('DEL', KEYS[1])
+  redis.call('SET', KEYS[1], 'released', 'PX', ARGV[2])
+  return 1
 end
 return 0
 `)
@@ -51,6 +56,7 @@ type Lease struct {
 
 	mu         sync.Mutex
 	validUntil time.Time
+	ended      bool // lost or released, for good: a renewal's late answer must not make it valid again
 }
 
 type leaseConfig struct {
@@ -69,7 +75,9 @@ func LeaseClock(clock Clock) LeaseOption { return func(c *leaseConfig) { c.clock
 func workerKey(prefix string, id int64) string { return fmt.Sprintf("%sworker:%d", prefix, id) }
 
 // Acquire leases a free worker ID: it tries them from a random start, so processes starting
-// together don't all race for worker 0, and claims the first with SET NX and the TTL.
+// together don't all race for worker 0, and claims the first with SET NX and the TTL. When Redis's
+// answer gets lost, go-redis sends the command again, which then finds this process's own key, so the
+// search goes on: that worker ID is wasted until its TTL ends, but nobody else gets it.
 func Acquire(ctx context.Context, rdb redis.UniversalClient, prefix string, ttl time.Duration, opts ...LeaseOption) (*Lease, error) {
 	cfg := leaseConfig{workers: MaxWorker + 1, clock: SystemClock{}}
 	for _, opt := range opts {
@@ -99,27 +107,33 @@ func Acquire(ctx context.Context, rdb redis.UniversalClient, prefix string, ttl 
 	return nil, ErrNoWorkerID
 }
 
-// extend moves the deadline to `began` plus the TTL, less a fifth of it: a margin for the
-// difference between this machine's clock and Redis's, and for pauses.
+// margin is a fifth of the TTL: for pauses, and for the difference between this machine's clock,
+// Redis's and the next holder's.
+func (l *Lease) margin() time.Duration { return l.ttl / 5 }
+
+// extend moves the deadline to `began` plus the TTL, less the margin.
 func (l *Lease) extend(began time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.validUntil = began.Add(l.ttl - l.ttl/5)
+	l.validUntil = began.Add(l.ttl - l.margin())
 }
 
 func (l *Lease) end() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.validUntil = time.Time{}
+	l.ended = true
 }
 
 // ValidAt reports whether this process may still use the worker ID at t.
 func (l *Lease) ValidAt(t time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.ended {
+		return false
+	}
 	// Both of Go's readings: the monotonic one, which a change to the time of day can't fool, and the
-	// time of day, which goes on counting while the machine is suspended, when the monotonic clock
-	// may stop. A lease that went past its deadline during a suspend must not look valid.
+	// time of day, which goes on counting while the machine sleeps, when the monotonic clock may
+	// stop. A lease that went past its deadline while the machine slept must not look valid.
 	return t.Before(l.validUntil) && t.Round(0).Before(l.validUntil.Round(0))
 }
 
@@ -139,10 +153,11 @@ func (l *Lease) Renew(ctx context.Context) error {
 	return nil
 }
 
-// Release gives the worker ID back, if this lease still holds it.
+// Release gives the worker ID back, if this lease still holds it. The lease ends at once, and another
+// process can take the ID once the margin has passed.
 func (l *Lease) Release(ctx context.Context) error {
 	l.end()
-	return releaseScript.Run(ctx, l.rdb, []string{l.key}, l.token).Err()
+	return releaseScript.Run(ctx, l.rdb, []string{l.key}, l.token, l.margin().Milliseconds()).Err()
 }
 
 // KeepAlive renews the lease every `every` until ctx is done (it returns nil) or the lease can't be

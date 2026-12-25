@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -48,10 +49,10 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	failed := make(chan error, 2) // why the service must stop, when it isn't a signal
 	go func() {
 		if err := lease.KeepAlive(ctx, ttl/3); err != nil {
-			log.Printf("lost worker ID %d: %v", lease.ID, err)
-			stop() // a process without a worker ID can't make IDs: stop, and let the supervisor restart it
+			failed <- fmt.Errorf("lost worker ID %d: %w", lease.ID, err) // without one, it can't make IDs
 		}
 	}()
 
@@ -63,6 +64,7 @@ func main() {
 			http.Error(w, err.Error(), http.StatusServiceUnavailable)
 			return
 		}
+		w.Header().Set("Cache-Control", "no-store") // a cache that kept this answer would hand out one ID twice
 		writeJSON(w, id)
 	})
 	mux.HandleFunc("GET /decode/{id}", func(w http.ResponseWriter, r *http.Request) {
@@ -77,17 +79,29 @@ func main() {
 	go func() {
 		log.Printf("listening on %s", srv.Addr)
 		if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
-			log.Fatal(err)
+			failed <- err // such as a port in use
 		}
 	}()
-	<-ctx.Done() // SIGINT, SIGTERM, or a lost lease
+
+	status := 0
+	select {
+	case <-ctx.Done(): // SIGINT or SIGTERM
+	case err := <-failed:
+		log.Print(err)
+		status = 1 // so that a supervisor which restarts only failed processes restarts this one
+	}
 	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	srv.Shutdown(shutdown) // finish the requests in flight
-	if err := lease.Release(shutdown); err != nil {
-		log.Printf("release: %v", err)
+	// A deadline of its own: one connection that never sends a request can use up all of Shutdown's.
+	release, cancelRelease := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancelRelease()
+	if err := lease.Release(release); err != nil {
+		log.Printf("stopped, but couldn't give worker ID %d back: %v", lease.ID, err)
+	} else {
+		log.Printf("stopped; worker ID %d is free again in %v, unless it was already lost", lease.ID, ttl/5)
 	}
-	log.Printf("stopped; worker ID %d is free again, unless it was already lost", lease.ID)
+	os.Exit(status)
 }
 
 func writeJSON(w http.ResponseWriter, id ids.ID) {
