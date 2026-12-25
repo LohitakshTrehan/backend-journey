@@ -46,6 +46,12 @@ LEFT JOIN tags t ON t.id = nt.tag_id;
 | Plan launch | urgent |
 | Buy milk | NULL |
 
+Follow the two lines that leave Plan launch: they're why it appears twice. Then pick **JOIN**, and Buy milk goes.
+
+![A join makes one row for each matching pair, so a note can appear twice](../images/ch04-join.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#8eb90f07-c6cc).*
+
 `NULL` is SQL's word for "no value". There's one row per note-tag pair, so a note with three tags appears three times. A plain `JOIN` would drop the last row. `GROUP BY n.id` with `array_agg(t.name)` folds those rows back into one row per note, holding an array of tags. A join is the database's version of a selector that denormalizes state for a view.
 
 ## Transactions
@@ -56,13 +62,25 @@ Databases sum up a transaction's promises as ACID (Ref: DDIA: chapter 7 page 223
 
 Opening a Postgres connection costs a TCP handshake, a sign-in and a new server process, because Postgres runs one process per connection. So apps keep a pool of open connections and lend one out per query. In node-postgres, the npm package `pg` that this lab uses, `pool.query` borrows a free connection and returns it when the query ends. A transaction's statements must all run on one connection, so a transaction takes one with `pool.connect()`, runs everything from `BEGIN` to `COMMIT` on it, and gives it back with `client.release()`. If anything fails, it rolls back and gives the connection back with the error, `client.release(err)`, which tells the pool to close it instead of lending it out again. After a failure, the app can't be sure what state the connection is in. The `ROLLBACK` may have failed too, and Chapter 38 meets a statement Postgres ran after the app gave up on it. node-postgres's own `pool.query` does the same after any error. Closing costs a new connection, but only after a failure. Never forget to give one back. A pool is small, 10 connections by default in node-postgres, and when all are lent out, the next query waits for one. After ten connections that nobody returned, every request hangs.
 
+Here is a pool in that state. Press **Reset**, and get it there yourself: **Forget to release** ten times, then **Run a query**. **Let the queries end** gives back every connection that isn't forgotten.
+
+![A connection nobody gives back stays lent out, until every query waits](../images/ch04-pool.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#8eb90f07-c6cc).*
+
 ## Indexes
 
 Without an index, finding rows means reading every row, a sequential scan. An index is a sorted structure (a B-tree) that finds a value in a few steps, like binary search over a sorted array. A B-tree keeps its keys sorted in fixed-size pages. Each inner page holds hundreds of keys and points to the pages below, so a lookup reads one page per level, and three or four levels find any key among millions (Ref: DDIA: chapter 3 page 79-83). In this chapter's lab, 200,000 notes fill 8,000 pages of 8 KB, and an index on their titles is three levels deep. With it, Postgres 16 reads four pages, three of the index and one of the table, instead of all 8,000. Finding a note by title took about 17.5 ms without the index and 0.08 ms with it; yours will differ.
 
+This is that lookup, page by page, in the index this book's sandbox built (read on December 25, 2026, with Postgres's `pageinspect` extension). It has one root page, 4 inner pages with about 200 ranges each, and 767 leaf pages with about 260 titles each. Step through it, then pick **Without it** and see what those four pages saved.
+
+![An index finds one title in four page reads, instead of 8,000](../images/ch04-btree.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#8eb90f07-c6cc).*
+
 Indexes aren't free. Every insert must also update each index, and so must most updates: Postgres skips the indexes only when no indexed column changed and the row's page has room for the new version. Indexes also use disk. Index the columns you filter, join or sort on, not every column. Postgres already makes an index for each primary key and each `UNIQUE` column, so finding a note by id or a tag by name is fast from the start.
 
-SQL says what you want, not how to get it. Postgres's planner chooses the steps, such as which index to use and which table to read first, and that list of steps is the query's plan. `EXPLAIN` prints the plan. `EXPLAIN ANALYZE` also runs the query, and shows what each step really took. This is the lab's title lookup without an index:
+SQL says what you want, not how to get it. Postgres's planner chooses the steps, such as which index to use and which table to read first, and that list of steps is the query's plan. `EXPLAIN` prints the plan. `EXPLAIN ANALYZE` also runs the query, and shows what each step really took. This is the lab's title lookup without an index, in another run:
 
 ```text
 Gather  (cost=1000.00..10041.77 rows=1 width=287) (actual time=14.952..18.590 rows=1 loops=1)
@@ -74,6 +92,12 @@ Gather  (cost=1000.00..10041.77 rows=1 width=287) (actual time=14.952..18.590 ro
 Planning Time: 0.436 ms
 Execution Time: 18.640 ms
 ```
+
+One line there looks wrong. The query found its row, and the inner step says `rows=0`. The picture shows why, and goes through the other fields one at a time.
+
+![The row was found, and the plan still prints rows=0](../images/ch04-plan.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#8eb90f07-c6cc).*
 
 Read it from the inside out: the step marked `->` feeds the one above it. The first brackets hold the planner's guess: a cost, in units of its own rather than milliseconds, and the rows it expected. The second hold what happened: the milliseconds until the first and the last row, and the rows found. `loops=3` means three processes ran that step, and its numbers are averages for one of them. Each threw away about 66,666 rows, 200,000 in all, and the one row found, split three ways, rounds to `rows=0`. When the expected and the actual rows are far apart, the planner guessed wrong, and often picked a slow plan. `EXPLAIN ANALYZE` really runs the statement, so test a `DELETE` between `BEGIN` and `ROLLBACK`.
 
