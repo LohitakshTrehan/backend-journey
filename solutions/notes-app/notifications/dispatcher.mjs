@@ -103,16 +103,15 @@ export function createDispatcher({
   // Sends one leased delivery, and records the outcome: 'sent', 'retry' or 'dead'.
   async function attempt(delivery) {
     const attempts = delivery.attempts + 1;
+    let sent;
     try {
-      const { id } = await providers[delivery.channel].send({
+      sent = await providers[delivery.channel].send({
         to: delivery.recipient,
         title: delivery.title,
         body: delivery.body,
         idempotencyKey: `${delivery.eventId}:${delivery.userId}:${delivery.channel}:${delivery.generation}`,
         signal: AbortSignal.timeout(timeoutMs),
       });
-      await store.markSent(delivery, { attempts, providerId: id, at: now() });
-      return 'sent';
     } catch (err) {
       const error = err.message;
       if (err.retryable === false || attempts >= maxAttempts) {
@@ -124,6 +123,10 @@ export function createDispatcher({
       await store.scheduleRetry(delivery, { attempts, error, at: new Date(now().getTime() + wait) });
       return 'retry';
     }
+    // Outside the try: if this fails, Postgres failed, not the provider. It's no reason to call the
+    // message dead: when the lease ends it's sent again, with the same key.
+    await store.markSent(delivery, { attempts, providerId: sent.id, at: now() });
+    return 'sent';
   }
 
   // Sends every delivery due now, up to limit, at once, and counts the outcomes. Each user's
@@ -132,7 +135,8 @@ export function createDispatcher({
   // - whose channel the user has turned off, or has no address for, is cancelled, never to be sent;
   // - that comes due in quiet hours is put back until they end, without spending an attempt;
   // - whose address has changed goes to the new one, as a new generation (so a new key).
-  // Only the deliveries attempted are counted.
+  // Only the deliveries attempted are counted. If an outcome can't be recorded, runOnce still waits for
+  // every other attempt, then throws that error: nothing goes on after it, so stop() can rely on it.
   async function runOnce({ limit = 50 } = {}) {
     const due = await store.claimDue(now(), { limit, leaseMs: timeoutMs * 2 });
     const users = new Map(); // userId -> { prefs, quietEnd }
@@ -154,14 +158,17 @@ export function createDispatcher({
       } else if (quietEnd) {
         await store.postpone(delivery, quietEnd);
       } else {
-        ready.push(recipient === delivery.recipient ? delivery : await store.readdress(delivery, recipient));
+        const current = recipient === delivery.recipient ? delivery : await store.readdress(delivery, recipient);
+        if (current) ready.push(current);
       }
     }
-    const outcomes = await Promise.all(ready.map(attempt));
+    const outcomes = await Promise.allSettled(ready.map(attempt));
     const count = { sent: 0, retry: 0, dead: 0 };
-    for (const outcome of outcomes) count[outcome] += 1;
+    for (const outcome of outcomes) if (outcome.status === 'fulfilled') count[outcome.value] += 1;
     if (cancelled) log(`cancelled ${cancelled}: the channel is now off, or has no address`);
     if (ready.length) log(`dispatched ${ready.length}: ${JSON.stringify(count)}`);
+    const failed = outcomes.find((outcome) => outcome.status === 'rejected');
+    if (failed) throw failed.reason;
     return count;
   }
 

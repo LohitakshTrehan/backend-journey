@@ -126,11 +126,17 @@ export function createNotificationStore(pool) {
       return rows.map(toDelivery);
     },
 
+    // What a dispatcher records about a leased delivery counts only while the row is as it was when it was
+    // leased. A dispatcher can freeze past its lease (a paused machine, say) while another sends the same
+    // delivery: what it records when it wakes must not turn that one's 'sent' into 'dead', or a redrive
+    // would send the message twice. So each UPDATE below names the row's generation and state, and one
+    // that comes too late changes nothing. A late success still counts, unless the row is sent already:
+    // the message did go out.
     async markSent(d, { attempts, providerId, at }) {
       await pool.query(
         `UPDATE deliveries SET status = 'sent', attempts = $4, provider_id = $5, sent_at = $6, leased_until = NULL, last_error = NULL
-         WHERE event_id = $1 AND user_id = $2 AND channel = $3`,
-        [d.eventId, d.userId, d.channel, attempts, providerId, at],
+         WHERE event_id = $1 AND user_id = $2 AND channel = $3 AND generation = $7 AND status <> 'sent'`,
+        [d.eventId, d.userId, d.channel, attempts, providerId, at, d.generation],
       );
     },
 
@@ -139,37 +145,38 @@ export function createNotificationStore(pool) {
     async cancel(d, reason) {
       await pool.query(
         `UPDATE deliveries SET status = 'cancelled', last_error = $4, leased_until = NULL
-         WHERE event_id = $1 AND user_id = $2 AND channel = $3`,
-        [d.eventId, d.userId, d.channel, reason],
+         WHERE event_id = $1 AND user_id = $2 AND channel = $3 AND generation = $5 AND status = 'pending'`,
+        [d.eventId, d.userId, d.channel, reason, d.generation],
       );
     },
 
-    // Points a leased delivery at the user's new address, as a new generation, and returns it. The
+    // Points a leased delivery at the user's new address, as a new generation, and returns it, or null if
+    // another dispatcher has dealt with it since. The
     // idempotency key changes with the generation: under the old key, a provider would answer with
     // the message it sent to the old address, and send nothing to the new one.
     async readdress(d, recipient) {
       const { rows } = await pool.query(
         `UPDATE deliveries SET recipient = $4, generation = generation + 1
-         WHERE event_id = $1 AND user_id = $2 AND channel = $3 RETURNING *`,
-        [d.eventId, d.userId, d.channel, recipient],
+         WHERE event_id = $1 AND user_id = $2 AND channel = $3 AND generation = $5 AND status = 'pending' RETURNING *`,
+        [d.eventId, d.userId, d.channel, recipient, d.generation],
       );
-      return toDelivery(rows[0]);
+      return rows.length ? toDelivery(rows[0]) : null;
     },
 
     // Puts a leased delivery back, due at `at`, without spending an attempt: for quiet hours.
     async postpone(d, at) {
       await pool.query(
         `UPDATE deliveries SET next_attempt_at = $4, leased_until = NULL
-         WHERE event_id = $1 AND user_id = $2 AND channel = $3`,
-        [d.eventId, d.userId, d.channel, at],
+         WHERE event_id = $1 AND user_id = $2 AND channel = $3 AND generation = $5 AND status = 'pending'`,
+        [d.eventId, d.userId, d.channel, at, d.generation],
       );
     },
 
     async scheduleRetry(d, { attempts, error, at }) {
       await pool.query(
         `UPDATE deliveries SET attempts = $4, last_error = $5, next_attempt_at = $6, leased_until = NULL
-         WHERE event_id = $1 AND user_id = $2 AND channel = $3`,
-        [d.eventId, d.userId, d.channel, attempts, error, at],
+         WHERE event_id = $1 AND user_id = $2 AND channel = $3 AND generation = $7 AND status = 'pending' AND attempts = $4 - 1`,
+        [d.eventId, d.userId, d.channel, attempts, error, at, d.generation],
       );
     },
 
@@ -177,8 +184,8 @@ export function createNotificationStore(pool) {
     async markDead(d, { attempts, error }) {
       await pool.query(
         `UPDATE deliveries SET status = 'dead', attempts = $4, last_error = $5, leased_until = NULL
-         WHERE event_id = $1 AND user_id = $2 AND channel = $3`,
-        [d.eventId, d.userId, d.channel, attempts, error],
+         WHERE event_id = $1 AND user_id = $2 AND channel = $3 AND generation = $6 AND status = 'pending' AND attempts = $4 - 1`,
+        [d.eventId, d.userId, d.channel, attempts, error, d.generation],
       );
     },
 

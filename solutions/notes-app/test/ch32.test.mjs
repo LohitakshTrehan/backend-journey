@@ -79,6 +79,22 @@ async function releasedWithError(pool, fn) {
   return released;
 }
 
+// The test's pool, except that next(pattern) makes the next query whose SQL matches fail, once: the
+// connection it ran on is lost, on cue.
+function flakyPool() {
+  const patterns = [];
+  return {
+    next: (...more) => patterns.push(...more),
+    connect: () => pool.connect(),
+    query(text, values) {
+      const i = patterns.findIndex((pattern) => pattern.test(text));
+      if (i < 0) return pool.query(text, values);
+      patterns.splice(i, 1);
+      return Promise.reject(new Error('Connection terminated unexpectedly (on cue)'));
+    },
+  };
+}
+
 // --- Quiet hours -------------------------------------------------------------------------------
 
 test('quietUntil: inside the quiet hours it gives their end, in the user\'s own time zone', T, () => {
@@ -88,7 +104,15 @@ test('quietUntil: inside the quiet hours it gives their end, in the user\'s own 
   assert.equal(at('2027-07-01T22:00:00Z', night), '2027-07-02T07:00:00.000Z', 'the window includes its start');
   assert.equal(at('2027-07-01T23:30:15Z', night), '2027-07-02T07:00:00.000Z', 'past midnight, it ends the next morning');
   assert.equal(at('2027-07-02T06:59:30Z', night), '2027-07-02T07:00:00.000Z');
+  assert.equal(at('2027-07-02T06:59:30.250Z', night), '2027-07-02T07:00:00.000Z', 'to the millisecond');
+  assert.equal(at('2027-07-02T00:30:00Z', night), '2027-07-02T07:00:00.000Z', 'half an hour after midnight');
   assert.equal(at('2027-07-02T07:00:00Z', night), null, 'and excludes its end');
+  const early = { start: 0, end: 6 * 60, timeZone: 'UTC' };
+  assert.equal(at('2027-07-01T03:00:00Z', early), '2027-07-01T06:00:00.000Z', 'a window that starts at midnight, which is minute 0: 0 is a time, not a missing value');
+  assert.equal(at('2027-07-01T06:00:00Z', early), null);
+  const late = { start: 22 * 60, end: 0, timeZone: 'UTC' };
+  assert.equal(at('2027-07-01T23:00:00Z', late), '2027-07-02T00:00:00.000Z', 'a window that ends at midnight');
+  assert.equal(at('2027-07-02T00:30:00Z', late), null, 'and is over half an hour later');
   const lunch = { start: 13 * 60, end: 14 * 60, timeZone: 'UTC' };
   assert.equal(at('2027-07-01T13:20:00Z', lunch), '2027-07-01T14:00:00.000Z', 'a window that doesn\'t wrap');
   assert.equal(at('2027-07-01T13:00:00Z', lunch), '2027-07-01T14:00:00.000Z', 'a window that doesn\'t wrap includes its start');
@@ -120,6 +144,10 @@ test('quietUntil: on the nights the clocks change, quiet hours still end at thei
   assert.equal(lateAt('2027-03-14T07:13:00Z'), '2027-03-14T10:00:00.000Z', '23:13 PST: quiet until 02:00 PST, when the clocks jump to 03:00 PDT, past the 02:30 end');
   assert.equal(lateAt('2027-03-14T09:59:30Z'), '2027-03-14T10:00:00.000Z', '01:59:30 PST: half a minute left');
   assert.equal(lateAt('2027-03-14T10:00:00Z'), null, '03:00 PDT: no longer quiet');
+  // Lord Howe Island's clocks change by half an hour: back on 4 April 2027, forward on 3 October.
+  const lordHowe = (iso) => quietUntil(new Date(iso), { start: 22 * 60, end: 7 * 60, timeZone: 'Australia/Lord_Howe' })?.toISOString() ?? null;
+  assert.equal(lordHowe('2027-04-03T12:00:00Z'), '2027-04-03T20:30:00.000Z', '23:00, 8.5 hours before 07:00 that night');
+  assert.equal(lordHowe('2027-10-02T12:30:00Z'), '2027-10-02T20:00:00.000Z', '23:00, 7.5 hours before 07:00 that night');
 });
 
 // --- From events to deliveries ----------------------------------------------------------------
@@ -148,12 +176,15 @@ test('handleEvent skips channels the user turned off or gave no address for', T,
   await store.setPreferences(ADA.id, { email: 'ada@example.com', phone: '+15555550100', pushToken: null, channels: ['email', 'push'] });
   assert.equal(await dispatcher.handleEvent(event()), 1, 'sms is turned off, and there is no push token');
   assert.deepEqual((await rows()).map((d) => d.channel), ['email']);
+  await store.setWatch(ADA.id, 'billing', ['sms']);
+  assert.equal(await dispatcher.handleEvent(event({ tags: ['billing', 'urgent'] })), 1, 'a watch on a channel she turned off takes nothing from her other watch');
   await pool.query('DELETE FROM preferences');
   assert.equal(await dispatcher.handleEvent(event()), 0, 'no preferences: nowhere to send');
 });
 
 test('one notification per event and channel, however often the event arrives or however many tags match', T, async () => {
-  const { dispatcher, store } = setup();
+  const flaky = flakyPool();
+  const { dispatcher, store } = setup({ pool: flaky });
   await adaWatches(store, { channels: ['email'] });
   await store.setWatch(ADA.id, 'billing', ['email', 'sms']);
   const e = event({ tags: ['urgent', 'billing'] });
@@ -166,20 +197,47 @@ test('one notification per event and channel, however often the event arrives or
   assert.equal(await dispatcher.handleEvent(event({ tags: ['billing', 'urgent'] })), 2, 'billing on sms and urgent on email: each matched watch adds its own channels');
   assert.equal(await dispatcher.handleEvent(event({ tags: ['urgent'] })), 1, 'only urgent: the email, and not billing\'s sms');
   assert.deepEqual((await rows()).slice(-3).map((d) => d.channel), ['email', 'sms', 'email']);
+  const onlyBilling = event({ tags: ['billing'] });
+  await dispatcher.handleEvent(onlyBilling);
+  assert.deepEqual((await rows()).filter((d) => d.event_id === onlyBilling.id).map((d) => d.channel), ['sms'], 'setting a watch again replaces its channels');
+  // The database goes away between the email's row and the sms's. handleEvent must fail, so the bus
+  // delivers the event again, and then it must add what's missing.
+  await store.setWatch(ADA.id, 'billing', ['email', 'sms']);
+  const half = event({ tags: ['billing'] });
+  const query = flaky.query;
+  let inserts = 0;
+  flaky.query = (text, values) => {
+    if (/INSERT INTO deliveries/.test(text)) inserts += 1;
+    if (inserts === 2) flaky.next(/INSERT INTO deliveries/);
+    return query(text, values);
+  };
+  await assert.rejects(dispatcher.handleEvent(half), /on cue/, 'a failed insert must reach the bus: an event whose handler succeeds is never delivered again');
+  flaky.query = query;
+  await sleep(50); // if you add the rows side by side, the other one lands
+  const missing = 2 - (await rows()).filter((d) => d.event_id === half.id).length;
+  assert.equal(await dispatcher.handleEvent(half), missing, 'delivered again, the event adds the rows it had not added');
+  assert.deepEqual((await rows()).filter((d) => d.event_id === half.id).map((d) => d.channel), ['email', 'sms'], 'one row for each channel');
 });
 
 test('a deleted note is matched on the tags it had', T, async () => {
-  const { dispatcher, store } = setup();
+  const flaky = flakyPool();
+  const { dispatcher, store } = setup({ pool: flaky });
   await adaWatches(store, { channels: ['email'] });
   await dispatcher.handleEvent(event({ type: 'note.created', title: 'Old plan', tags: ['urgent'] }));
   const deleted = event({ type: 'note.deleted' });
-  assert.equal(await dispatcher.handleEvent(deleted), 1, 'the delete is matched on the tags remembered from note.created');
+  flaky.next(/INSERT INTO deliveries/);
+  await assert.rejects(dispatcher.handleEvent(deleted), /on cue/, 'the first time, the insert fails');
+  assert.equal(await dispatcher.handleEvent(deleted), 1, 'the delete is matched on the tags remembered from note.created, also when it is handled a second time');
   const [, row] = await rows();
   assert.equal(row.title, 'Note deleted: Old plan');
   assert.equal(await dispatcher.handleEvent(event({ type: 'note.deleted', noteId: '22222222-2222-4222-8222-222222222222' })), 0, 'a note never seen: no tags to match');
   const other = '33333333-3333-4333-8333-333333333333';
-  assert.equal(await dispatcher.handleEvent(event({ type: 'note.created', noteId: other, tags: ['urgent'] })), 1);
+  const created = event({ type: 'note.created', noteId: other, tags: ['urgent'] });
+  assert.equal(await dispatcher.handleEvent(created), 1);
+  const edited = event({ noteId: other, title: 'Edited while urgent', tags: ['urgent'] });
   assert.equal(await dispatcher.handleEvent(event({ noteId: other, tags: [] })), 0, 'its tag removed: nothing to tell');
+  assert.equal(await dispatcher.handleEvent(created), 0, 'an old event delivered again adds nothing, and must not bring the tag back');
+  assert.equal(await dispatcher.handleEvent(edited), 1, 'an older event that comes late is matched on the tags it carries');
   assert.equal(await dispatcher.handleEvent(event({ type: 'note.deleted', noteId: other })), 0, 'deleted without the tag: rememberNote must have seen the untagged update too');
   await store.removeWatch(ADA.id, 'urgent');
   const unwatched = '44444444-4444-4444-8444-444444444444';
@@ -230,10 +288,24 @@ test('runOnce sends what is due, once, with the delivery as the idempotency key'
   assert.equal(sent[0].sent_at.toISOString(), clock.now().toISOString(), 'sent_at comes from the dispatcher\'s clock');
   assert.deepEqual(await dispatcher.runOnce(), { sent: 0, retry: 0, dead: 0 }, 'nothing left to send');
   assert.equal(providers.email.attempts.length, 1);
+  // Two users in one run. While a send is under way, its row is leased for twice the timeout.
+  await store.setWatch(BOB.id, 'urgent', ['email']);
+  await store.setPreferences(BOB.id, { email: BOB.email });
+  await dispatcher.handleEvent(event());
+  await dispatcher.handleEvent(event({ ownerId: BOB.id, noteId: '22222222-2222-4222-8222-222222222222' }));
+  const send = providers.email.send;
+  const leases = [];
+  providers.email.send = async (m) => {
+    leases.push(...(await rows()).filter((d) => d.status === 'pending' && d.channel === 'email').map((d) => d.leased_until - clock.now()));
+    return send(m);
+  };
+  await dispatcher.runOnce();
+  assert.deepEqual(providers.email.attempts.slice(1).map((a) => a.to).sort(), ['ada@example.com', BOB.email], 'each user\'s message goes to their own address');
+  assert.ok(leases.length > 0 && leases.every((ms) => ms === 400), `leased for ${leases[0]} ms: a send may take the whole 200 ms timeout, so its lease is twice that`);
 });
 
 test('a failed send is tried again after a backoff that grows', T, async () => {
-  const { dispatcher, store, providers, clock } = setup({ backoff: { baseMs: 1000, capMs: 60_000 } });
+  const { dispatcher, store, providers, clock } = setup({ backoff: { baseMs: 1000, capMs: 60_000 }, timeoutMs: 5000 }); // leases last 10 s, longer than the waits
   await adaWatches(store, { channels: ['email'] });
   await dispatcher.handleEvent(event());
   providers.email.next('fail', 'fail');
@@ -303,6 +375,28 @@ test('a send that times out is tried again with the same key, and delivered once
   assert.equal(providers.push.attempts.length, 2, 'two attempts');
   assert.equal(new Set(providers.push.attempts.map((a) => a.idempotencyKey)).size, 1, 'with one idempotency key');
   assert.equal(providers.push.delivered.size, 1, 'so the provider delivered it once, though the first answer was lost');
+
+  // The provider takes the message, and then the database is lost before markSent. It's the last attempt,
+  // but the send didn't fail, so this is no dead letter: once the lease ends, the same key goes out again.
+  const flaky = flakyPool();
+  const last = setup({ pool: flaky, maxAttempts: 1 });
+  const { email } = last.providers;
+  const slowly = email.send;
+  email.send = async (m) => {
+    await sleep(100);
+    return slowly(m);
+  };
+  await pool.query('TRUNCATE deliveries');
+  await adaWatches(store, { channels: ['email', 'push'] });
+  await last.dispatcher.handleEvent(event());
+  flaky.next(/SET status = 'sent'/); // the push's: the email is still on its way
+  await assert.rejects(last.dispatcher.runOnce(), /on cue/, 'runOnce passes on an outcome that could not be recorded');
+  const [mail, push] = await rows();
+  assert.equal(push.status, 'pending', 'the provider took the message, so a failed markSent must not make it a dead letter: only the send belongs in the try');
+  assert.equal(mail.status, 'sent', 'and runOnce waits for its other sends before it throws');
+  last.clock.advance(400);
+  assert.deepEqual(await last.dispatcher.runOnce(), { sent: 1, retry: 0, dead: 0 });
+  assert.equal(last.providers.push.delivered.size, 1, 'sent again with its key, and delivered once');
 });
 
 test('what can\'t be sent goes to the dead-letter queue, and can be sent again from there', T, async () => {
@@ -324,7 +418,10 @@ test('what can\'t be sent goes to the dead-letter queue, and can be sent again f
   clock.advance(600_000);
   assert.deepEqual(await dispatcher.runOnce(), { sent: 0, retry: 0, dead: 0 }, 'nothing tries a dead letter again by itself');
   assert.deepEqual(await store.redrive(ADA.id, e.id, 'email', clock.now()), { redriven: true });
-  assert.deepEqual(await dispatcher.runOnce(), { sent: 1, retry: 0, dead: 0 }, 'redriven, it goes out');
+  providers.email.next('fail');
+  assert.deepEqual(await dispatcher.runOnce(), { sent: 0, retry: 1, dead: 0 }, 'redriven, it has all its attempts again');
+  clock.advance(60_000);
+  assert.deepEqual(await dispatcher.runOnce(), { sent: 1, retry: 0, dead: 0 }, 'and goes out');
 });
 
 test('a redrive sends to the address the user has now, with a new key, or stays dead if there is none', T, async () => {
@@ -355,6 +452,9 @@ test('a redrive sends to the address the user has now, with a new key, or stays 
   assert.deepEqual(dead.map((d) => [d.channel, d.lastError]), [['email', email.reason], ['push', push.reason]], 'both stay dead, with the reason');
   assert.deepEqual(await dispatcher.runOnce(), { sent: 0, retry: 0, dead: 0 });
   assert.deepEqual(await store.redrive(ADA.id, e.id, 'sms', clock.now()), { redriven: false, reason: 'no such dead letter' }, 'the sms is sent: not a dead letter');
+  await store.setPreferences(ADA.id, { email: 'ada@example.com' });
+  const clicks = await Promise.all(Array.from({ length: 5 }, () => store.redrive(ADA.id, e.id, 'email', clock.now())));
+  assert.equal(clicks.filter((c) => c.redriven).length, 1, 'five clicks on redrive at once make one new generation');
 });
 
 test('a retry that comes due in quiet hours waits until they end, without spending an attempt', T, async () => {
@@ -379,10 +479,15 @@ test('two dispatchers at once never send one delivery twice', T, async () => {
   const two = createDispatcher({ pool, providers: one.providers, now: one.clock.now, random: () => 0.5, timeoutMs: 1000 });
   await adaWatches(one.store, { channels: ['email', 'sms', 'push'] });
   for (let i = 0; i < 10; i += 1) await one.dispatcher.handleEvent(event({ noteId: `11111111-1111-4111-8111-${String(i).padStart(12, '0')}` }));
+  let open = 0; // sends under way, and the most at once
+  let most = 0;
   const slow = (provider) => {
     const send = provider.send;
     provider.send = async (m) => {
+      open += 1;
+      most = Math.max(most, open);
       await sleep(20);
+      open -= 1;
       return send(m);
     };
   };
@@ -391,6 +496,7 @@ test('two dispatchers at once never send one delivery twice', T, async () => {
   assert.equal(a.sent + b.sent, 30, `30 deliveries, sent ${a.sent} + ${b.sent}`);
   const attempts = Object.values(one.providers).reduce((n, p) => n + p.attempts.length, 0);
   assert.equal(attempts, 30, 'each attempted once');
+  assert.ok(most > 2, `at most ${most} sends at once: one after another, a run of slow sends outlasts its leases`);
 });
 
 test('a leased delivery waits for its lease to end, and a locked one is skipped, not waited for', T, async () => {
@@ -414,6 +520,101 @@ test('a leased delivery waits for its lease to end, and a locked one is skipped,
   }
   assert.deepEqual(await dispatcher.runOnce(), { sent: 1, retry: 0, dead: 0 }, 'once unlocked, and its lease over, the first goes too');
   assert.equal(providers.email.attempts.length, 2);
+  const oldest = event();
+  await dispatcher.handleEvent(oldest);
+  clock.advance(1000);
+  await dispatcher.handleEvent(event());
+  assert.deepEqual(await dispatcher.runOnce({ limit: 1 }), { sent: 1, retry: 0, dead: 0 }, 'one at a time, when asked');
+  assert.equal((await rows()).find((d) => d.event_id === oldest.id).status, 'sent', 'the one that has waited longest goes first');
+
+  // A dispatcher freezes in the middle of a send, as when its machine is paused, and wakes after its lease
+  // has ended and another has dealt with the delivery. What it records then must change nothing.
+  async function frozen(outcome, meanwhile, maxAttempts = 1) {
+    await pool.query('TRUNCATE deliveries');
+    const e = event();
+    await dispatcher.handleEvent(e);
+    let began;
+    let wake;
+    const sending = new Promise((resolve) => { began = resolve; });
+    const woken = new Promise((resolve) => { wake = resolve; });
+    const send = async () => {
+      began();
+      await woken;
+      if (outcome instanceof Error) throw outcome;
+      return outcome;
+    };
+    const sleeper = createDispatcher({ pool, providers: { email: { send } }, now: clock.now, random: () => 0.5, timeoutMs: 200, maxAttempts });
+    const run = sleeper.runOnce();
+    await sending;
+    clock.advance(400);
+    await meanwhile(e);
+    wake();
+    await run;
+    return (await rows())[0];
+  }
+  const sentMeanwhile = async () => assert.deepEqual(await dispatcher.runOnce(), { sent: 1, retry: 0, dead: 0 });
+  const lost = new Error('socket hang up');
+  for (const maxAttempts of [1, 3]) {
+    const late = await frozen(lost, sentMeanwhile, maxAttempts);
+    assert.deepEqual([late.status, late.last_error], ['sent', null], 'a failure that comes after another dispatcher\'s success must not make a dead letter, or a retry: a redrive would send the message twice');
+    const failed = await frozen(lost, async () => {
+      providers.email.next('fail');
+      await dispatcher.runOnce();
+    }, maxAttempts);
+    assert.deepEqual([failed.status, failed.attempts], ['pending', 1], 'the other dispatcher\'s failure was attempt 1: the late one is not another, nor the last');
+    assert.match(failed.last_error, /503/);
+  }
+  const rejected = async () => {
+    providers.email.next('reject');
+    await dispatcher.runOnce();
+  };
+  const sentAfterAll = await frozen({ id: 'late' }, rejected);
+  assert.equal(sentAfterAll.status, 'sent', 'a late success is still a success: the message went out, so it is no dead letter');
+  for (const outcome of [{ id: 'too-late' }, lost]) {
+    const redriven = await frozen(outcome, async (e) => {
+      await rejected();
+      await store.redrive(ADA.id, e.id, 'email', clock.now());
+    });
+    assert.deepEqual([redriven.status, redriven.generation], ['pending', 1], 'what happened to generation 0 says nothing about the redriven generation 1, which has yet to be sent');
+  }
+
+  // Or it freezes before the send, with a cancel, a postponement or a new address to record.
+  await pool.query('TRUNCATE deliveries');
+  await dispatcher.handleEvent(event());
+  const [leased] = await store.claimDue(clock.now(), { leaseMs: 400 });
+  clock.advance(400);
+  await sentMeanwhile();
+  const [before] = await rows();
+  await store.cancel(leased, 'too late');
+  await store.postpone(leased, new Date(clock.now().getTime() + 60_000));
+  assert.deepEqual(await rows(), [before], 'cancelled or postponed too late: the delivery stays as the other dispatcher left it');
+  // The same with a new address, which either dispatcher may be the first to see.
+  const moved = () => store.setPreferences(ADA.id, { email: 'ada@new.example.com' });
+  for (const [pattern, meanwhile] of [
+    [/SET recipient/, sentMeanwhile], // both see the new address, and the other is quicker
+    [/FROM preferences/, async () => { await sentMeanwhile(); await moved(); }], // the other sends to the old one, and then she changes it
+  ]) {
+    await pool.query('TRUNCATE deliveries');
+    await store.setPreferences(ADA.id, { email: 'ada@example.com' });
+    await dispatcher.handleEvent(event());
+    if (pattern.test('SET recipient')) await moved();
+    const already = providers.email.delivered.size;
+    let asleep = true;
+    const slowPool = {
+      connect: () => pool.connect(),
+      async query(text, values) {
+        if (asleep && pattern.test(text)) {
+          asleep = false;
+          clock.advance(400);
+          await meanwhile();
+        }
+        return pool.query(text, values);
+      },
+    };
+    const sleeper = createDispatcher({ pool: slowPool, providers, now: clock.now, random: () => 0.5, timeoutMs: 200 });
+    assert.deepEqual(await sleeper.runOnce(), { sent: 0, retry: 0, dead: 0 }, 'the other dispatcher has sent it');
+    assert.equal(providers.email.delivered.size - already, 1, 'one message, not one from each dispatcher');
+  }
 });
 
 // --- The whole service ------------------------------------------------------------------------
@@ -422,18 +623,58 @@ test('end to end: a note written with the outbox reaches the user\'s inbox throu
   const notes = createPgStore(notesPool, { outbox: true });
   const bus = createMemoryBus({ log: () => {} });
   const relay = createPollingRelay({ pool: notesPool, bus, log: () => {} });
-  const { dispatcher, store, providers } = setup();
+  // First the bus itself: an event whose handler fails comes again, first of all, to the group's next consumer.
+  await bus.publish([{ id: 'a' }, { id: 'b' }]);
+  const handled = [];
+  const failing = await bus.subscribe({ group: 'check', handler: async (e) => { if (e.id === 'a') throw new Error('on cue'); handled.push(e.id); } });
+  while (handled.length < 1) await sleep(5);
+  await failing.stop();
+  const again = await bus.subscribe({ group: 'check', handler: async (e) => { handled.push(e.id); } });
+  while (!bus.drained('check')) await sleep(5);
+  await again.stop();
+  assert.deepEqual(handled, ['b', 'a']);
+  await bus.destroy();
+  const flaky = flakyPool();
+  const { dispatcher, store, providers } = setup({ pool: flaky, timeoutMs: 5000 });
   await adaWatches(store, { channels: ['email'] });
-  const subscription = await consume(bus, dispatcher);
+  flaky.next(/INTO known_notes/);
+  let subscription = await consume(bus, dispatcher); // it fails on the first event, and goes on
   try {
     const note = await notes.create({ title: 'Launch checklist', body: 'x', tags: ['urgent'], ownerId: ADA.id });
     await notes.update(note.id, { title: 'Launch checklist v2' }, { ownerId: ADA.id });
     await notes.create({ title: 'Groceries', body: 'y', tags: ['home'], ownerId: ADA.id });
     await relay.runOnce();
     const until = Date.now() + 5000;
+    while ((await rows()).length < 1 && Date.now() < until) await sleep(5);
+    await subscription.stop();
+    assert.equal(bus.drained('notifications'), false, 'the event that failed stays pending: consume must pass on what handleEvent throws');
+    subscription = await consume(bus, dispatcher);
     while (!bus.drained('notifications') && Date.now() < until) await sleep(20);
     assert.ok(bus.drained('notifications'), 'the consumer handled every event');
-    assert.deepEqual(await dispatcher.runOnce(), { sent: 2, retry: 0, dead: 0 });
+    // The dispatcher's own loop, as the service runs it: its first look at the database fails, each send
+    // takes 100 ms, and it's told to stop in the middle of them.
+    let sending = 0;
+    const send = providers.email.send;
+    providers.email.send = async (m) => {
+      sending += 1;
+      await sleep(100);
+      return send(m);
+    };
+    let looks = 0;
+    const query = flaky.query;
+    flaky.query = (text, values) => {
+      if (/SKIP LOCKED/.test(text)) looks += 1;
+      return query(text, values);
+    };
+    flaky.next(/SKIP LOCKED/);
+    dispatcher.start({ intervalMs: 10 });
+    while (sending < 2 && Date.now() < until) await sleep(5);
+    await sleep(50);
+    const looked = looks;
+    await dispatcher.stop();
+    assert.equal(sending, 2, 'the loop goes on after a look that failed, and sends both');
+    assert.equal(looked, 2, 'it never starts a run while one is under way');
+    assert.deepEqual((await rows()).map((d) => d.status), ['sent', 'sent'], 'stop waits for the sends under way, and for their outcomes');
     assert.deepEqual([...providers.email.delivered.values()].map((m) => m.title).sort(), ['Note created: Launch checklist', 'Note updated: Launch checklist v2'], 'the two writes to the watched note, and not the groceries');
   } finally {
     await subscription.stop();
@@ -442,12 +683,12 @@ test('end to end: a note written with the outbox reaches the user\'s inbox throu
 });
 
 test('the API sets watches and preferences, shows the dead letters, and redrives one', T, async () => {
-  const { dispatcher, providers, clock } = setup();
+  const { dispatcher, store, providers, clock } = setup();
   const server = createNotificationsApp({ dispatcher, now: clock.now }).listen(0);
   const base = `http://127.0.0.1:${server.address().port}`;
-  const call = (method, path, body, user = ADA.id) => fetch(`${base}${path}`, {
+  const call = (method, path, body, user = ADA.id, type = 'application/json') => fetch(`${base}${path}`, {
     method,
-    headers: { 'content-type': 'application/json', ...(user ? { 'x-user-id': user } : {}) },
+    headers: { 'content-type': type, ...(user ? { 'x-user-id': user } : {}) },
     body: body && JSON.stringify(body),
   });
   try {
@@ -459,7 +700,39 @@ test('the API sets watches and preferences, shows the dead letters, and redrives
     const prefs = await call('PUT', '/preferences', { phone: '+15555550100', quietHours: { start: '22:00', end: '07:00', timeZone: 'Europe/Berlin' } });
     assert.deepEqual((await prefs.json()).quietHours, { start: '22:00', end: '07:00', timeZone: 'Europe/Berlin' });
     assert.equal((await call('PUT', '/preferences', { quietHours: { start: '25:00', end: '07:00' } })).status, 400);
-    assert.equal((await call('PUT', '/preferences', { phone: '+15555550100', quietHours: { start: '22:00', end: '07:00', timeZone: '-07:00' } })).status, 400, 'an offset is not a time zone');
+    const night = { start: '22:00', end: '07:00' };
+    for (const timeZone of ['-07:00', 'Etc/GMT+8', 'EST', 'MST', 'HST', 'Mars/Olympus', '', 5, null]) {
+      assert.equal((await call('PUT', '/preferences', { quietHours: { ...night, timeZone } })).status, 400, `${JSON.stringify(timeZone)} is not a time zone name: an offset, even under a name, is wrong for part of the year`);
+    }
+    // PUT replaces every preference, so a body it can't read in full must change nothing: a 400 that names the field.
+    const refused = {
+      '"email" and no JSON header': [{ email: 'ada@example.com' }, 'body', 'application/x-www-form-urlencoded'],
+      'a list': [[], 'body'],
+      'a misspelled field': [{ quiet_hours: night }, 'quiet_hours'],
+      'an email that is an object': [{ email: { a: 1 } }, 'email'],
+      'a phone that is a number': [{ phone: 15555550100 }, 'phone'],
+      'a token with a NUL': [{ pushToken: 'a\0b' }, 'pushToken'],
+      'channels that are no list': [{ channels: 'email' }, 'channels'],
+      'quiet hours that are a string': [{ quietHours: '22:00' }, 'quietHours'],
+      'quiet hours with a misspelled zone': [{ quietHours: { ...night, timezone: 'Asia/Kolkata' } }, 'quietHours'],
+      'a start that is a list': [{ quietHours: { start: ['22:00'], end: '07:00' } }, 'quietHours'],
+    };
+    for (const [what, [body, field, type]] of Object.entries(refused)) {
+      const answer = await call('PUT', '/preferences', body, ADA.id, type);
+      const { error } = await answer.json();
+      assert.deepEqual([answer.status, error.split(':')[0]], [400, field], `${what}: ${error}`);
+    }
+    assert.equal((await store.preferencesOf(ADA.id)).phone, '+15555550100', 'and her preferences are as they were');
+    const midnight = await call('PUT', '/preferences', { phone: '+15555550100', email: null, quietHours: { start: '00:00', end: '06:00', timeZone: 'UTC' } });
+    assert.equal(midnight.status, 200, 'null means none');
+    assert.deepEqual((await store.preferencesOf(ADA.id)).quiet, { start: 0, end: 360, timeZone: 'UTC' }, 'quiet hours that start at midnight, minute 0, are stored as such');
+    // Text Postgres can't store, and a status no delivery has, on every other route.
+    for (const [method, path, body] of [['PUT', '/watches/a%00b', { channels: ['sms'] }], ['DELETE', '/watches/a%00b'], ['PUT', `/watches/${encodeURIComponent('\u0130'.repeat(16))}`, { channels: ['sms'] }], ['GET', '/deliveries?status=%00'], ['GET', '/deliveries?status=dead&status=sent'], ['GET', '/deliveries?status=gone']]) {
+      assert.equal((await call(method, path, body)).status, 400, `${method} ${path}: a 400, not a 500 or an empty answer`);
+    }
+    const cut = await fetch(`${base}/preferences`, { method: 'PUT', headers: { 'content-type': 'application/json', 'x-user-id': ADA.id }, body: '{' });
+    assert.deepEqual([cut.status, cut.headers.get('content-type').split(';')[0]], [400, 'application/json'], 'JSON that breaks off: an error as JSON, not a page');
+    assert.equal((await call('GET', '/watches', undefined, 'ada')).status, 401, 'a user id that is no uuid');
     assert.deepEqual((await (await call('GET', '/watches')).json()).watches, [{ tag: 'urgent', channels: ['sms'] }]);
     const e = event();
     await dispatcher.handleEvent(e); // 12:00 UTC is 14:00 in Berlin: not quiet
@@ -467,6 +740,8 @@ test('the API sets watches and preferences, shows the dead letters, and redrives
     await dispatcher.runOnce();
     const dead = (await (await call('GET', '/dead-letters')).json()).deliveries;
     assert.deepEqual(dead.map((d) => [d.eventId, d.channel, d.status]), [[e.id, 'sms', 'dead']]);
+    assert.equal((await (await call('GET', '/deliveries?status=dead')).json()).deliveries.length, 1);
+    assert.equal((await (await call('GET', '/deliveries?status=sent')).json()).deliveries.length, 0);
     assert.equal((await call('GET', '/dead-letters', undefined, BOB.id).then((r) => r.json())).deliveries.length, 0, 'Bob sees only his own');
     assert.equal((await call('POST', `/dead-letters/${e.id}/sms/redrive`, undefined, BOB.id)).status, 404, 'nor can he redrive Ada\'s');
     assert.equal((await call('POST', `/dead-letters/${e.id}/sms/redrive`)).status, 202);

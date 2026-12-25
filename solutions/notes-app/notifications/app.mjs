@@ -11,17 +11,27 @@ const minutes = (hhmm) => {
   return Number(h) * 60 + Number(m);
 };
 const hhmm = (mins) => `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
+const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
+// Text Postgres can store: a NUL, the character \0, would fail as an internal error.
+const isText = (value) => typeof value === 'string' && !value.includes('\0');
+const isTime = (value) => typeof value === 'string' && HHMM.test(value);
+const STATUSES = ['pending', 'sent', 'dead', 'cancelled'];
+const PREFERENCES = ['email', 'phone', 'pushToken', 'channels', 'quietHours'];
+const QUIET_HOURS = ['start', 'end', 'timeZone'];
 const validChannels = (channels) => Array.isArray(channels) && channels.every((c) => CHANNELS.includes(c));
-// A tag as the notes app stores it, trimmed and lowercased, or null if it isn't 1 to 30 characters:
+// A tag as the notes app stores it, trimmed and lowercased, or null if that isn't 1 to 30 characters:
 // its events carry tags that way, so a watch stored as 'Urgent' would never match one.
 const toTag = (tag) => {
-  const trimmed = tag.trim();
-  return trimmed.length >= 1 && trimmed.length <= 30 ? trimmed.toLowerCase() : null;
+  const stored = tag.trim().toLowerCase();
+  return isText(stored) && stored.length >= 1 && stored.length <= 30 ? stored : null;
 };
-// A time zone name such as Asia/Kolkata. Intl also accepts offsets such as -07:00, and Etc/GMT+8 is
-// an offset under a name: both are refused, because an offset is wrong for part of the year.
+const badTag = { error: 'tag: 1 to 30 characters, as the notes app allows' };
+// A time zone name: an area and a place, such as Asia/Kolkata, or UTC. Intl also accepts offsets such as
+// -07:00, and offsets under a name, such as EST (New York only in winter) and Etc/GMT+8. All are
+// refused, because an offset is wrong for part of the year in every place that changes its clocks.
 const validZone = (zone) => {
-  if (typeof zone !== 'string' || /^[+-]/.test(zone) || /^Etc\/GMT[+-]/i.test(zone)) return false;
+  if (typeof zone !== 'string') return false;
+  if (zone !== 'UTC' && (!zone.includes('/') || /^Etc\/GMT/i.test(zone))) return false;
   try {
     new Intl.DateTimeFormat('en-US', { timeZone: zone });
     return true;
@@ -46,7 +56,7 @@ export function createNotificationsApp({ dispatcher, now = () => new Date() }) {
   // { "channels": ["email", "push"] }: tell me on these channels when a note with this tag changes.
   app.put('/watches/:tag', wrap(async (req, res) => {
     const tag = toTag(req.params.tag);
-    if (!tag) return res.status(400).json({ error: 'tag: 1 to 30 characters, as the notes app allows' });
+    if (!tag) return res.status(400).json(badTag);
     const { channels } = req.body ?? {};
     if (!validChannels(channels) || channels.length === 0) return res.status(400).json({ error: `channels: one or more of ${CHANNELS.join(', ')}` });
     await store.setWatch(req.userId, tag, [...new Set(channels)]);
@@ -54,18 +64,29 @@ export function createNotificationsApp({ dispatcher, now = () => new Date() }) {
   }));
   app.delete('/watches/:tag', wrap(async (req, res) => {
     const tag = toTag(req.params.tag);
-    res.status(tag && (await store.removeWatch(req.userId, tag)) ? 204 : 404).end();
+    if (!tag) return res.status(400).json(badTag);
+    res.status((await store.removeWatch(req.userId, tag)) ? 204 : 404).end();
   }));
   app.get('/watches', wrap(async (req, res) => res.json({ watches: await store.watchesOf(req.userId) })));
 
   // { "email", "phone", "pushToken", "channels", "quietHours": { "start": "22:00", "end": "07:00", "timeZone": "Asia/Kolkata" } }
+  // This replaces all of them: a field that's missing or null means none. So a body it doesn't
+  // understand in full is refused: a request without the JSON header would erase every address, and a
+  // misspelled field would lose its value, both with a 200.
   app.put('/preferences', wrap(async (req, res) => {
-    const { email = null, phone = null, pushToken = null, channels = CHANNELS, quietHours = null } = req.body ?? {};
+    if (!isObject(req.body)) return res.status(400).json({ error: 'body: a JSON object, sent with the header content-type: application/json' });
+    const unknown = Object.keys(req.body).find((field) => !PREFERENCES.includes(field));
+    if (unknown !== undefined) return res.status(400).json({ error: `${unknown}: not a preference; send any of ${PREFERENCES.join(', ')}` });
+    const { email = null, phone = null, pushToken = null, channels = CHANNELS, quietHours = null } = req.body;
+    for (const [field, value] of Object.entries({ email, phone, pushToken })) {
+      if (value !== null && !isText(value)) return res.status(400).json({ error: `${field}: a string with no NUL character, or null for none` });
+    }
     if (!validChannels(channels)) return res.status(400).json({ error: `channels: any of ${CHANNELS.join(', ')}` });
     let quiet = null;
-    if (quietHours) {
+    if (quietHours !== null) {
       const { start, end, timeZone = 'UTC' } = quietHours;
-      if (!HHMM.test(start ?? '') || !HHMM.test(end ?? '') || !validZone(timeZone)) {
+      const known = isObject(quietHours) && Object.keys(quietHours).every((field) => QUIET_HOURS.includes(field));
+      if (!known || !isTime(start) || !isTime(end) || !validZone(timeZone)) {
         return res.status(400).json({ error: 'quietHours: { start: "HH:MM", end: "HH:MM", timeZone: a time zone name, such as Asia/Kolkata, not an offset }' });
       }
       quiet = { start: minutes(start), end: minutes(end), timeZone };
@@ -74,7 +95,12 @@ export function createNotificationsApp({ dispatcher, now = () => new Date() }) {
     res.json({ email, phone, pushToken, channels, quietHours: quiet && { start: hhmm(quiet.start), end: hhmm(quiet.end), timeZone: quiet.timeZone } });
   }));
 
-  app.get('/deliveries', wrap(async (req, res) => res.json({ deliveries: await store.deliveriesOf(req.userId, { status: req.query.status }) })));
+  // ?status=pending, sent, dead or cancelled; without it, all of them.
+  app.get('/deliveries', wrap(async (req, res) => {
+    const { status } = req.query;
+    if (status !== undefined && !STATUSES.includes(status)) return res.status(400).json({ error: `status: one of ${STATUSES.join(', ')}` });
+    res.json({ deliveries: await store.deliveriesOf(req.userId, { status }) });
+  }));
 
   // The dead-letter queue: deliveries that ran out of attempts or were refused for good.
   app.get('/dead-letters', wrap(async (req, res) => res.json({ deliveries: await store.deliveriesOf(req.userId, { status: 'dead' }) })));
