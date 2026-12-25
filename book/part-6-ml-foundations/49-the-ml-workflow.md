@@ -25,11 +25,15 @@ Every *supervised* model, one that learns from examples labeled with the answer,
 3. **Split it** into training, validation and test sets, so each later choice is checked on data it didn't see.
 4. **Turn it into features**, numbers a model can use, learned from the training rows only.
 5. **Train** a model, and tune its settings on the training and validation rows.
-6. **Choose a threshold** on validation, from the cost of each kind of mistake.
+6. **Choose a threshold** on validation, from the cost of each kind of mistake: the score from which a message is called spam.
 7. **Measure once on test**, and report that number.
 8. **Ship carefully**, watching online metrics, and keep monitoring, because the world the model learned from keeps changing.
 
-![Each set decides one thing, and the test set is read once](../images/ch49-workflow.png)
+The lab follows these steps with three sets of messages, and nothing in the test set may reach the steps before it. In many projects, validation also chooses the model's settings. This lab chooses them inside the training rows, with a method explained under "Cross-validation and the penalty", and keeps validation for the threshold. For now, read the picture with **No leak** chosen. The other buttons are three ways to break that rule, and "Three leaks", near the end of the lesson, comes back to them.
+
+![The test set only receives: an arrow out of it is a leak](../images/ch49-workflow.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#f4f5ec20-6b15).*
 
 ## The data
 
@@ -46,7 +50,7 @@ Two things matter before any model. First, the classes are imbalanced: a filter 
 
 The *training* set fits the model. The *validation* set chooses among models and settings. The *test* set is measured once, at the end, and is the number you report. Each later choice uses data the earlier ones didn't, so the final number estimates how the model will do on messages it has never seen.
 
-If a message has copies, they must all land on one side. Otherwise the test set holds messages the model trained on, and its score measures memory, not judgment. The lab splits by the message's normalized text, and decides the side with a hash rather than a shuffle:
+If a message has copies, they must all land on one side. Otherwise the test set holds messages the model trained on, and its score can measure memory, not judgment. The lab splits by the message's normalized text, and decides the side with a hash rather than a shuffle:
 
 | Way to split | Example | Pros | Cons |
 | --- | --- | --- | --- |
@@ -90,6 +94,12 @@ dw = X.T @ (p - y) / n + 2 * lam * w
 db = mean(p - y)                      # the bias isn't penalized
 ```
 
+Follow one message through it. Each word's value is its TF-IDF, and each weight is what the lab's model learned. Press **now**, and a friend's message crosses the line to spam. That line, 0.4909, is a threshold the lab chooses later in this chapter.
+
+![Each word votes, and the sigmoid turns the total into a probability](../images/ch49-word-votes.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#f4f5ec20-6b15).*
+
 scikit-learn's `LogisticRegression` minimizes the same loss, written differently. Since version 1.10 its strength is `alpha`, the new name for `1 / C`, and it documents its loss as the mean log loss plus `alpha * sum(w ** 2) / (2 * n)`, for n rows; the lab's `sklearn_alpha` converts, `alpha = 2 * lam * n`. On our features, both find the same weights. The table's last row is a separate run, on scikit-learn's own tokenizer, so its features differ a little. Fit times are from the sandbox's 4-core CPU, the range over three runs:
 
 | Model | Fit seconds | Test precision | Test recall | Test F1 |
@@ -127,6 +137,12 @@ AUC has a plain meaning: the probability that a random spam scores higher than a
 
 A model gives scores; a product needs a yes or no. The default cutoff, 0.5, means nothing in particular. Choose the threshold from what mistakes cost: here, the lowest threshold whose precision on the validation set reaches 98%, which catches the most spam the precision allows. The lab's `threshold_for_precision` tries each validation score as a threshold. Recall can only fall as the threshold rises, so the lowest threshold that reaches the target wins.
 
+The picture shows the scores of the lab's model, one dot for each message that scores 0.1 or more. Most ham scores lower. Move the **Threshold** and watch precision and recall pull against each other. Then set it back to 0.49 and press **Test**: 98% becomes 97%.
+
+![A higher threshold hides fewer messages from friends, and misses more spam](../images/ch49-threshold.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#f4f5ec20-6b15).*
+
 | Way | Example | Pros | Cons |
 | --- | --- | --- | --- |
 | 0.5 | `p >= 0.5` | No decision needed | Ignores costs; a penalized model's scores sit near the base rate |
@@ -154,9 +170,13 @@ The lambda experiment ran 5 folds for each penalty, with scikit-learn's solver: 
 
 The loss falls as the penalty shrinks, then rises again below 3e-6: the classic U of bias against variance. Folds cut by row report a lower loss at every setting, because copies sit on both sides of a fold. At 1e-3, the F1 at 0.5 collapses to 0.195: the heavy penalty shrinks every score toward the base rate of 13%, so almost nothing reaches 0.5, though a lower threshold would still find spam. Refitted with the chosen `lam` of 3e-6, the model reached 91.8% F1 on test at its validated threshold, with 97.9% precision and 86.4% recall, against 88.2% for the lab's default of 1e-4.
 
+The table, like `experiments.py lambda`, has only the loss on the rows held out. On the rows each model trained on, the same folds by text, run again on 2026-12-25, gave a loss of 0.0039 at 1e-7, 0.0056 at 1e-6, 0.0102 at 3e-6, 0.0202 at 1e-5, 0.0403 at 3e-5, 0.0815 at 1e-4 and 0.2333 at 1e-3. The picture draws both. Choose `lam` by the upper line, the loss on the rows held out. The gap down to the lower one shows how much the model memorized: at 1e-7, it's nearly perfect on what it trained on, and worse than at 3e-6 on what it didn't. At 1e-3 the gap almost closes, because the model is bad at both.
+
+![Too light a penalty memorizes; too heavy a one can't learn](../images/ch49-penalty-loss.png)
+
 ## Three leaks
 
-The starter's `pipeline.py` is complete, and runs, and leaks the test set into the model three ways. Step 5 finds and fixes them; here's what each one does.
+The starter's `pipeline.py` is complete, and runs, and leaks the test set into the model three ways. Step 5 finds and fixes them; here's what each one does. The picture of the three sets, near the start of this chapter, has a button for each one, and in all three, something leaves the test set.
 
 **Copies on both sides.** The starter splits by row, so 110 of its 1,115 test rows have a copy in training: 108 byte for byte, and 2 more once case and spacing are evened out. With almost no penalty, the model got every one of those right, at a log loss of 0.008, against 98.4% and 0.073 on the test rows it had never seen. With the penalty of 1e-4, the copies were barely easier, 98.2% right against 97.1%, though at a higher log loss than the new rows (0.121 against 0.100): the penalty stopped it from memorizing. A leak doesn't always inflate a score, but nothing tells you when it does.
 
