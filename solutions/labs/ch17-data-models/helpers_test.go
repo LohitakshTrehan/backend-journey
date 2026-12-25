@@ -36,7 +36,62 @@ type callLog struct {
 	stmts    []string
 	written  int
 	read     int
+	bytes    int // MongoDB's replies and Cassandra's results, in bytes
 	commands []bson.Raw
+	failAt   int  // counts down to the call that must fail; 0 when none must
+	failing  bool // that call is running now
+}
+
+// failCall makes the store's nth call from now fail before it reaches the database, and only that call.
+// Pass the context it returns to the store.
+func (c *callLog) failCall(ctx context.Context, n int) context.Context {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.failAt, c.failing = n, false
+	return flakyContext{ctx, c}
+}
+
+// before runs just before each call is sent, and reports whether this call must fail.
+func (c *callLog) before() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.failAt > 0 {
+		c.failAt--
+		c.failing = c.failAt == 0
+	}
+	return c.failing
+}
+
+// after runs once a call has ended.
+func (c *callLog) after() {
+	c.mu.Lock()
+	c.failing = false
+	c.mu.Unlock()
+}
+
+// failed reports whether the call failCall chose has run, and stops waiting for it if not.
+func (c *callLog) failed() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	done := c.failAt == 0
+	c.failAt = 0
+	return done
+}
+
+// flakyContext reads as canceled only while the call that must fail is running. MongoDB's driver checks
+// its context after it reports a command and before it sends it, so that one command fails.
+type flakyContext struct {
+	context.Context
+	calls *callLog
+}
+
+func (f flakyContext) Err() error {
+	f.calls.mu.Lock()
+	defer f.calls.mu.Unlock()
+	if f.calls.failing {
+		return context.Canceled
+	}
+	return f.Context.Err()
 }
 
 func (c *callLog) command(cmd bson.Raw) {
@@ -75,6 +130,18 @@ func (c *callLog) reads() int {
 	return c.read
 }
 
+func (c *callLog) received(n int) {
+	c.mu.Lock()
+	c.bytes += n
+	c.mu.Unlock()
+}
+
+func (c *callLog) bytesReceived() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.bytes
+}
+
 func (c *callLog) add(stmt string) {
 	c.mu.Lock()
 	c.stmts = append(c.stmts, stmt)
@@ -86,6 +153,7 @@ func (c *callLog) reset() {
 	c.stmts = nil
 	c.written = 0
 	c.read = 0
+	c.bytes = 0
 	c.mu.Unlock()
 }
 
@@ -98,6 +166,8 @@ func (c *callLog) snapshot() []string {
 var (
 	subjects []subject
 	mongoDB  *mongo.Database
+	// cassandraAdmin is the tests' own session, which no log records.
+	cassandraAdmin *gocql.Session
 	// allCQL holds every statement the Cassandra store sent since TestMain started, Setup's included,
 	// and allMongo every command the MongoDB store sent.
 	allCQL   = &callLog{}
@@ -108,6 +178,12 @@ var (
 // each named after TEST_DATABASE_URL's database, such as notes_test_ch17, and runs each store's Setup.
 func TestMain(m *testing.M) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	for _, name := range strings.Split(os.Getenv("STORES"), ",") {
+		if name != "" && !slices.Contains([]string{"postgres", "mongodb", "cassandra"}, name) {
+			fmt.Fprintf(os.Stderr, "STORES names %q, which isn't a store. Use postgres, mongodb and cassandra, with commas and no spaces.\n", name)
+			os.Exit(1)
+		}
+	}
 	base := envOr("TEST_DATABASE_URL", "postgres://localhost/notes_test")
 	u, err := url.Parse(base)
 	if err != nil {
@@ -170,9 +246,15 @@ type pgTracer struct{ calls *callLog }
 
 func (p pgTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
 	p.calls.add(d.SQL)
+	if p.calls.before() {
+		canceled, cancel := context.WithCancel(ctx)
+		cancel()
+		return canceled
+	}
 	return ctx
 }
 func (p pgTracer) TraceQueryEnd(_ context.Context, _ *pgx.Conn, d pgx.TraceQueryEndData) {
+	p.calls.after()
 	if d.CommandTag.Insert() || d.CommandTag.Update() || d.CommandTag.Delete() {
 		p.calls.wrote(int(d.CommandTag.RowsAffected()))
 	}
@@ -223,9 +305,12 @@ func setupMongo(ctx context.Context, name string) (subject, error) {
 		SetMonitor(&event.CommandMonitor{
 			Started: func(_ context.Context, e *event.CommandStartedEvent) {
 				calls.add(e.CommandName)
+				calls.before()
 				allMongo.command(append(bson.Raw(nil), e.Command...))
 			},
+			Failed: func(context.Context, *event.CommandFailedEvent) { calls.after() },
 			Succeeded: func(_ context.Context, e *event.CommandSucceededEvent) {
+				calls.received(len(e.Reply))
 				switch e.CommandName {
 				case "insert":
 					calls.wrote(int(e.Reply.Lookup("n").AsInt64()))
@@ -262,6 +347,7 @@ func (o cqlObserver) ObserveQuery(_ context.Context, q gocql.ObservedQuery) {
 		o.calls.wrote(1)
 	}
 	o.calls.readBack(q.Rows)
+	o.calls.received(int(q.BytesRx))
 }
 
 func (o cqlObserver) ObserveBatch(_ context.Context, b gocql.ObservedBatch) {
@@ -273,6 +359,23 @@ func (o cqlObserver) ObserveBatch(_ context.Context, b gocql.ObservedBatch) {
 		}
 	}
 }
+
+// cqlInterceptor sees each query and batch before it's sent. It notes the type of every batch, which the
+// observer doesn't report, and can stop a call.
+type cqlInterceptor struct{ calls *callLog }
+
+func (i cqlInterceptor) InterceptPreAttempt(ctx context.Context, a gocql.RequestAttempt) (gocql.InterceptResult, error) {
+	if a.Batch != nil && a.Batch.Type == gocql.UnloggedBatch {
+		allCQL.add("BEGIN UNLOGGED BATCH")
+	}
+	if i.calls.before() {
+		i.calls.after()
+		return gocql.InterceptResult{}, context.Canceled
+	}
+	return gocql.InterceptResult{}, nil
+}
+
+func (cqlInterceptor) InterceptPostAttempt(gocql.InterceptResult, error) {}
 
 // isWrite reports whether a CQL statement writes a row: each INSERT, UPDATE or DELETE names one.
 func isWrite(stmt string) bool {
@@ -286,7 +389,7 @@ func setupCassandra(ctx context.Context, name string) (subject, error) {
 	if err != nil {
 		return subject{}, err
 	}
-	defer admin.Close()
+	cassandraAdmin = admin
 	if err := admin.Query("DROP KEYSPACE IF EXISTS " + name).ExecContext(ctx); err != nil {
 		return subject{}, err
 	}
@@ -296,6 +399,7 @@ func setupCassandra(ctx context.Context, name string) (subject, error) {
 	}
 	calls := &callLog{}
 	cluster := cassandraCluster(host)
+	cluster.RequestInterceptor = cqlInterceptor{calls}
 	cluster.Keyspace = name
 	cluster.QueryObserver = cqlObserver{calls}
 	cluster.BatchObserver = cqlObserver{calls}

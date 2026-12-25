@@ -93,6 +93,8 @@ func (s *CassandraStore) CreateNote(ctx context.Context, n Note) error {
 	if err != nil {
 		return err
 	}
+	// The batch holds the note's body, at most 10,000 characters or about 30 KB, so it stays under the 50 KiB
+	// that Cassandra allows. Longer bodies would need a write of their own, before this batch.
 	b := s.s.Batch(gocql.LoggedBatch)
 	b.Query(`INSERT INTO note_pages (note_id, author_id, author_name, title, body, tags, created) VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		n.ID, n.AuthorID, name, n.Title, n.Body, n.Tags, n.Created)
@@ -172,7 +174,8 @@ func (s *CassandraStore) NotesByTag(ctx context.Context, tag string, limit int) 
 }
 
 // renameBatch is how many statements RenameAuthor sends in one batch. By default Cassandra warns
-// about a batch over 5 KiB and refuses one over 50 KiB, and 100 of these statements made 6.6 KiB.
+// about a batch of several partitions over 5 KiB and refuses one over 50 KiB, and 100 of these
+// statements made 6.6 KiB.
 const renameBatch = 50
 
 // RenameAuthor finds every row that copied the name, through the two lookup tables, and rewrites

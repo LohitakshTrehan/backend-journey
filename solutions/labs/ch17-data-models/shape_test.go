@@ -3,6 +3,7 @@ package datamodels
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -37,7 +38,7 @@ func TestNotesByTagReadsOnce(t *testing.T) {
 	forEachStore(t, func(t *testing.T, ctx context.Context, s subject, p ids) {
 		must(t, "CreateAuthor", s.store.CreateAuthor(ctx, Author{ID: p.id("ada"), Name: "Ada"}))
 		for i := range 12 {
-			must(t, "CreateNote", s.store.CreateNote(ctx, Note{ID: p.id(fmt.Sprint("n", i)), AuthorID: p.id("ada"), Title: "T", Tags: []string{p.id("x")}, Created: at(i)}))
+			must(t, "CreateNote", s.store.CreateNote(ctx, Note{ID: p.id(fmt.Sprint("n", i)), AuthorID: p.id("ada"), Title: "T", Body: strings.Repeat("b", 10_000), Tags: []string{p.id("x")}, Created: at(i)}))
 		}
 		s.calls.reset()
 		sent := calls(t, s, "NotesByTag", func() error { _, err := s.store.NotesByTag(ctx, p.id("x"), 10); return err })
@@ -48,6 +49,9 @@ func TestNotesByTagReadsOnce(t *testing.T) {
 		if n := s.calls.reads(); n > 10 {
 			t.Errorf("NotesByTag(limit 10) read %d rows or documents for a tag with 12 notes: send the limit, and the order, to the database", n)
 		}
+		if n := s.calls.bytesReceived(); n > 10_000 {
+			t.Errorf("NotesByTag(limit 10) brought back %d bytes for 10 short titles: ask only for the fields a list shows, not for each note's body and comments", n)
+		}
 	})
 }
 
@@ -55,10 +59,32 @@ func TestCassandraQueriesNameAPartition(t *testing.T) {
 	cs := subjectNamed(t, "cassandra")
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	workload(t, ctx, cs, newIDs())
+	sent, _ := workload(t, ctx, cs, newIDs())
+	wantOneCall(t, sent, "TagCounts")
+	// A note goes to several tables, and a comment to two: one logged batch each, so a failure can't leave
+	// half of one. A note's counters are a second batch.
+	for op, want := range map[string]int{"CreateNote, 3 tags": 2, "AddComment": 1, "RenameAuthor, 3 notes and 11 comments": 2} {
+		if got := sent[op+", writes"]; got > want {
+			t.Errorf("%s sent %d calls that write, want at most %d: put its writes in one logged batch", op, got, want)
+		}
+	}
+	for _, f := range []func() error{
+		func() error { _, err := cs.store.NotePage(ctx, "nobody's"); return err },
+		func() error { _, err := cs.store.NotesByTag(ctx, "no tag", 1); return err },
+	} {
+		cs.calls.reset()
+		f()
+		for _, stmt := range cs.calls.snapshot() {
+			if n, table := partitionsRead(t, ctx, stmt); n < 2 {
+				t.Errorf("all of %s is one partition, so one machine serves every read of it: make what this query knows its partition key:\n%s", table, stmt)
+			}
+		}
+	}
 	for _, stmt := range allCQL.snapshot() {
 		cql := strings.Join(strings.Fields(strings.ToLower(stmt)), " ")
 		switch {
+		case strings.HasPrefix(cql, "begin unlogged batch"):
+			t.Error("an unlogged batch that fails half way leaves some of its writes out for good: use gocql.LoggedBatch")
 		case strings.Contains(cql, "allow filtering"):
 			t.Errorf("ALLOW FILTERING can read every partition to find a few rows. Design a table whose partition key this query names:\n%s", stmt)
 		case strings.Contains(cql, "create index") || strings.Contains(cql, "create custom index") || strings.Contains(cql, "materialized view"):
@@ -71,14 +97,47 @@ func TestCassandraQueriesNameAPartition(t *testing.T) {
 	}
 }
 
+// partitionsRead returns how many partitions the table that a SELECT reads has.
+func partitionsRead(t *testing.T, ctx context.Context, stmt string) (int, string) {
+	t.Helper()
+	words := strings.Fields(strings.ToLower(stmt))
+	from := slices.Index(words, "from")
+	if from < 0 || from+1 == len(words) {
+		t.Fatalf("no table in %s", stmt)
+	}
+	table := words[from+1]
+	u, _ := url.Parse(envOr("TEST_DATABASE_URL", "postgres://localhost/notes_test"))
+	keyspace := strings.TrimPrefix(u.Path, "/") + "_ch17"
+	var keys []string
+	iter := cassandraAdmin.Query(`SELECT column_name, kind FROM system_schema.columns WHERE keyspace_name = ? AND table_name = ?`, keyspace, table).IterContext(ctx)
+	var column, kind string
+	for iter.Scan(&column, &kind) {
+		if kind == "partition_key" {
+			keys = append(keys, column)
+		}
+	}
+	must(t, "reading the schema", iter.Close())
+	all := cassandraAdmin.Query("SELECT DISTINCT " + strings.Join(keys, ", ") + " FROM " + keyspace + "." + table).IterContext(ctx)
+	n := all.NumRows()
+	must(t, "counting partitions", all.Close())
+	return n, table
+}
+
 func TestMongoQueriesUseIndexes(t *testing.T) {
 	ms := subjectNamed(t, "mongodb")
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	before := len(allMongo.mongoCommands())
-	workload(t, ctx, ms, newIDs())
+	sent, _ := workload(t, ctx, ms, newIDs())
+	wantOneCall(t, sent, "TagCounts")
+	if n := sent["RenameAuthor, 3 notes and 11 comments"]; n > 4 {
+		t.Errorf("RenameAuthor of an author with 3 notes sent %d calls, want at most 4: UpdateMany changes every matching document in one", n)
+	}
 	for _, cmd := range allMongo.mongoCommands()[before:] {
 		kind := cmd.Index(0).Key()
+		if strings.Contains(cmd.String(), `"$lookup"`) {
+			t.Errorf("this pipeline joins collections with $lookup: in this lab, a note's document holds its comments and its author's name:\n%s", cmd)
+		}
 		switch kind {
 		case "find", "update", "delete", "count":
 		case "aggregate":
@@ -86,7 +145,12 @@ func TestMongoQueriesUseIndexes(t *testing.T) {
 				continue // a pipeline that filters nothing first, such as TagCounts's, reads every note on purpose
 			}
 		default:
-			continue // inserts find nothing
+			continue // an insert finds nothing
+		}
+		if sort, err := cmd.LookupErr("sort"); err == nil && sort.Type == bson.TypeEmbeddedDocument {
+			if _, err := sort.Document().LookupErr("_id"); err != nil {
+				t.Errorf("this %s sorts by %s, which doesn't say which of two notes made at the same moment comes first: add _id", kind, sort)
+			}
 		}
 		// Ask MongoDB's query planner how it would run the very command the store sent.
 		query := bson.D{}
@@ -116,6 +180,13 @@ func TestMongoQueriesUseIndexes(t *testing.T) {
 			t.Errorf("an index finds the notes, but MongoDB sorts them in memory (SORT in %v). Make one index give them in order too: the tag, then the newest first:\n%s",
 				stages, bson.Raw(shown))
 		}
+	}
+}
+
+func wantOneCall(t *testing.T, sent map[string]int, op string) {
+	t.Helper()
+	if sent[op] != 1 {
+		t.Errorf("%s sent %d calls, want 1", op, sent[op])
 	}
 }
 
@@ -207,6 +278,11 @@ func workload(t *testing.T, ctx context.Context, s subject, p ids) (sent, writte
 	measure := func(op string, f func() error) {
 		calls, rows := callsAndWrites(t, s, s.name+": "+op, f)
 		sent[op], written[op] = len(calls), rows
+		for _, c := range calls {
+			if strings.HasPrefix(c, "BATCH") || isWrite(c) {
+				sent[op+", writes"]++
+			}
+		}
 	}
 	must(t, "CreateAuthor", s.store.CreateAuthor(ctx, Author{ID: p.id("ada"), Name: "Ada"}))
 	must(t, "CreateAuthor", s.store.CreateAuthor(ctx, Author{ID: p.id("grace"), Name: "Grace"}))

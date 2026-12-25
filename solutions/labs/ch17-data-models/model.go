@@ -21,7 +21,7 @@ type Note struct {
 	ID       string
 	AuthorID string
 	Title    string
-	Body     string
+	Body     string   // at most 10,000 characters, as in the notes app
 	Tags     []string // sorted, without duplicates
 	Created  time.Time
 }
@@ -59,7 +59,8 @@ type NoteSummary struct {
 }
 
 // Store is what the app needs from its database. Times have millisecond precision, the finest that
-// MongoDB and Cassandra keep.
+// MongoDB and Cassandra keep. IDs are compared byte by byte, and each is new: what a repeated one does
+// differs from store to store.
 type Store interface {
 	// Setup creates the tables, collections and indexes the store needs. Running it again is harmless.
 	Setup(ctx context.Context) error
@@ -72,7 +73,7 @@ type Store interface {
 	// NotePage returns everything a note's page shows. It returns ErrNotFound if the note doesn't exist.
 	NotePage(ctx context.Context, noteID string) (NotePage, error)
 	// NotesByTag returns up to limit notes that carry tag, from every author, newest first. Notes
-	// made at the same time are ordered by ID.
+	// made at the same time are ordered by ID. The limit is at least 1.
 	NotesByTag(ctx context.Context, tag string, limit int) ([]NoteSummary, error)
 	// RenameAuthor changes an author's name everywhere it shows: on their notes, on their comments,
 	// and in lists. It returns ErrNotFound if the author doesn't exist.
