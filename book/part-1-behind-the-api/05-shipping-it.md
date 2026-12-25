@@ -37,11 +37,11 @@ Platforms poll health endpoints, and the two kinds of failure do different thing
 
 Run migrations as their own step, before new code takes traffic. Each migration must also work with the code that's still running, because old and new versions overlap during a rollout, while new instances replace old ones. New code must read rows that old code wrote, which is backward compatibility. Old code must keep working on rows that new code wrote, for example by ignoring a column it doesn't know, which is forward compatibility (Ref: DDIA: chapter 4 page 111-112). The data also outlives every version of the code: today's code still reads rows written years ago, unless a migration rewrites them (Ref: DDIA: chapter 4 page 129-131). Rename a column in one migration, and you break the old code: from that moment, every old instance that asks for `title` gets the error `column "title" does not exist`. To rename one with no downtime, use **expand and contract**. The table first grows to hold both columns, then shrinks to the new one, one step at a time, each a deploy or a change to the database:
 
-1. Add the new column.
+1. Add the new column, which may be empty for now.
 2. Write to both columns.
 3. Copy the old data into the new column.
 4. Read from the new column.
-5. Stop writing the old column.
+5. Let the old column be empty (drop its `NOT NULL`), then stop writing it.
 6. Drop the old column, once no instance writes to it.
 
 Start the copy only when every instance writes to both columns. Otherwise, a note saved by code that knows only the old column can miss the copy, and from step 4 on its title is gone from the app.
@@ -383,7 +383,7 @@ Then open the repo's **Actions** tab and the run called `ci`. All 28 tests run o
 
 This uses two hosted services, because both have free tiers: Google's Cloud Run runs the app, and Neon runs Postgres. Check their current limits before you start. Any platform that runs Node and offers Postgres works, such as Render, Fly.io or Railway.
 
-The commands below touch six services, and the map shows which command reaches which. Come back to it when a step fails.
+The commands below touch six services, and the map shows which command reaches which. The items below introduce each one. Come back to it when a step fails.
 
 ![What your deploy commands set in motion](../images/ch05-deploy.png)
 

@@ -39,7 +39,7 @@ So designs that remove or shorten round trips usually win: reused connections, C
 
 One request's time also says little on its own, because the same request takes a different time on every run. So teams sort a minute's response times and quote percentiles: the p50, or median, is the time within which half the requests finish, and the p99 the time within which 99% do (Ref: DDIA: chapter 1 page 13-16). Say 980 of 1,000 requests take 50 ms, and 20 take 2 seconds. The average is 89 ms, which no request took. The p50 is 50 ms, and the p99, 2 seconds, shows the problem.
 
-Here are those 1,000 requests, sorted. Drag the slider down to 10, then up to 11, and watch which number moves.
+Here are those 1,000 requests, sorted. Drag the slider down to 10, then up to 11, and watch which number jumps.
 
 ![A percentile picks a real request; the average can be a time no request took](../images/ch01-percentiles.png)
 

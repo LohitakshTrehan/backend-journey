@@ -72,7 +72,7 @@ Here is a pool in that state. Press **Reset**, and get it there yourself: **Forg
 
 Without an index, finding rows means reading every row, a sequential scan. An index is a sorted structure (a B-tree) that finds a value in a few steps, like binary search over a sorted array. A B-tree keeps its keys sorted in fixed-size pages. Each inner page holds hundreds of keys and points to the pages below, so a lookup reads one page per level, and three or four levels find any key among millions (Ref: DDIA: chapter 3 page 79-83). In this chapter's lab, 200,000 notes fill 8,000 pages of 8 KB, and an index on their titles is three levels deep. With it, Postgres 16 reads four pages, three of the index and one of the table, instead of all 8,000. Finding a note by title took about 17.5 ms without the index and 0.08 ms with it; yours will differ.
 
-This is that lookup, page by page, in the index this book's sandbox built (read on December 25, 2026, with Postgres's `pageinspect` extension). It has one root page, 4 inner pages with about 200 ranges each, and 767 leaf pages with about 260 titles each. Step through it, then pick **Without it** and see what those four pages saved.
+This is that lookup, page by page, in the index this book's sandbox built (read on December 25, 2026, with Postgres's `pageinspect` extension). It has one root page, 4 inner pages with about 200 ranges each, and 767 leaf pages with about 260 titles each. Press **Back** to rewind it and **Next** to run it again, then pick **Without it** and see what those four pages saved.
 
 ![An index finds one title in four page reads, instead of 8,000](../images/ch04-btree.png)
 
@@ -99,7 +99,7 @@ One line there looks wrong. The query found its row, and the inner step says `ro
 
 *Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#8eb90f07-c6cc).*
 
-Read it from the inside out: the step marked `->` feeds the one above it. The first brackets hold the planner's guess: a cost, in units of its own rather than milliseconds, and the rows it expected. The second hold what happened: the milliseconds until the first and the last row, and the rows found. `loops=3` means three processes ran that step, and its numbers are averages for one of them. Each threw away about 66,666 rows, 200,000 in all, and the one row found, split three ways, rounds to `rows=0`. When the expected and the actual rows are far apart, the planner guessed wrong, and often picked a slow plan. `EXPLAIN ANALYZE` really runs the statement, so test a `DELETE` between `BEGIN` and `ROLLBACK`.
+Read it from the inside out: the step marked `->` feeds the one above it. The first brackets hold the planner's guess: a cost, in units of its own rather than milliseconds, and the rows it expected. The second hold what happened: the milliseconds until the first and the last row, and the rows found. `loops=3` means three processes ran that step, and its numbers are averages for one of them. On average, each threw away 66,666 rows, almost 200,000 in all, and the one row found, split three ways, rounds to `rows=0`. When the expected and the actual rows are far apart, the planner guessed wrong, and often picked a slow plan. `EXPLAIN ANALYZE` really runs the statement, so test a `DELETE` between `BEGIN` and `ROLLBACK`.
 
 ## Parameters, never string building
 

@@ -17,14 +17,14 @@ Every part is in scope, all seven, in reading order. Each part waits for its own
   - [x] Every state rendered in light and dark, and at phone width, with `tools/widget_shots.mjs`; first states screenshotted in the doc
   - [x] Fresh review: 14 findings, three of them high (arrows that showed the wrong cause of the wait, a slider that often did nothing, a lost packet that didn't say whose it was). Fixed, except: the phone's small labels (the 760 frame causes them; reported to the owner), "roughly 14 KB" in the text beside 14.6 KB in the picture, and a "Replay" label
   - [x] Exported, `DIAGRAMS`, ERRATA, AGENTS.md, committed
-- [ ] Pilot approved by the owner; house style in AGENTS.md's Decisions
+- [x] Pilot approved by the owner (2026-12-25: "Build the rest"); house style in AGENTS.md's Decisions
 
 ## Part I: Chapters 1 to 5
 
-- [ ] Visuals built and checked (simulations against the reference, every state screenshotted). Chapter 2: four of five, in the pilot; 2.3 is left
-- [ ] Fresh review done, findings fixed
-- [ ] Exported, images and `DIAGRAMS` added, quotes and style checked
-- [ ] AGENTS.md widget ids, ERRATA row, committed per chapter and pushed
+- [x] Visuals built and checked: 18, with the pilot's four; every simulation against an independent model or the real program, every state in light and dark
+- [x] Fresh review done: 11 findings (four high) and 8 smaller ones, all fixed
+- [x] Exported, images and `DIAGRAMS` added, quotes and style checked
+- [x] AGENTS.md widget ids, ERRATA row, committed per chapter and pushed
 
 ## Part II: Chapters 6 to 14
 

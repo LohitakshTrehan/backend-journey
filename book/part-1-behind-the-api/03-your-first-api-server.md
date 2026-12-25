@@ -4,9 +4,11 @@ Your notes app gets a backend: a JSON API in Node with Express, with the routes,
 
 ## The request pipeline
 
-![Every request passes through the same pipeline, and errors have one exit](../images/ch03-request-pipeline.png)
+![Every request takes the same path, and whatever throws has one exit](../images/ch03-request-pipeline.png)
 
-A request flows left to right. In this app, it leaves early only through the 404 handler, when no route matches, or through the error handler, when anything throws. Pick **POST, broken JSON** under the picture, and count the functions that never run. This chapter explains each box.
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#a7096bcd-61cb).*
+
+A request flows left to right. A handler can refuse it with an answer of its own. Otherwise, in this app, it leaves early only through the 404 handler, when no route matches, or through the error handler, when anything throws. Pick **POST, broken JSON** under the picture, and count the functions that never run. This chapter explains each box.
 
 ## What a framework does for you
 
