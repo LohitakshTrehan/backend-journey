@@ -21,7 +21,8 @@ import (
 //  1. add: read the key (an error whose maelstrom.ErrorCode is KeyDoesNotExist means 0), then
 //     CompareAndSwap it from what you read to that plus delta, with createIfNotExists true. If
 //     another node changed the total in between, the swap fails with PreconditionFailed: read again
-//     and retry.
+//     and retry. Return any other error, such as a timeout: the swap may have counted, and a retry
+//     could add twice.
 //  2. read: return the key's value. seq-kv is only sequentially consistent, and the lesson shows what
 //     that lets a read return. If the last reads still differ, see the Lab section's Hint 1.
 type Counter struct {

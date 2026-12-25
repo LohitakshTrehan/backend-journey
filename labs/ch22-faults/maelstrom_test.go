@@ -68,6 +68,9 @@ func checkEfficiency(t *testing.T, r results, msgsPerOp float64, median, worst t
 	p50 := time.Duration(r.num(":workload", ":stable-latencies", "0.5")) * time.Millisecond
 	p100 := time.Duration(r.num(":workload", ":stable-latencies", "1")) * time.Millisecond
 	t.Logf("messages between nodes per operation: %.1f; stable latency: median %v, max %v", got, p50, p100)
+	if p50 < 0 || p100 < 0 {
+		t.Fatalf("results.edn has no stable latencies: did any broadcast succeed? %s", r.where())
+	}
 	var problems []string
 	if got < 0 || got >= msgsPerOp {
 		problems = append(problems, fmt.Sprintf("%.1f messages between nodes per operation, want under %v", got, msgsPerOp))

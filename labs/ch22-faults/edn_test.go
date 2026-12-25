@@ -117,6 +117,9 @@ func (p *ednParser) value() (any, error) {
 		if tok == "" {
 			return nil, fmt.Errorf("edn: unexpected %q at offset %d", c, start)
 		}
+		if strings.HasPrefix(tok, "##") { // ##NaN or ##Inf, which are values
+			return tok, nil
+		}
 		if strings.HasPrefix(tok, "#") { // a tag: the value that follows is what it tags
 			return p.value()
 		}

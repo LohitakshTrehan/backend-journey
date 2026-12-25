@@ -112,9 +112,35 @@ func runMaelstrom(t *testing.T, name, bin string, timeLimit time.Duration, args 
 	}
 	r.tree, _ = tree.(map[string]any)
 	if ex, _ := r.get(":exceptions", ":exceptions").([]any); len(ex) > 0 {
-		t.Fatalf("Maelstrom met %d exceptions, such as a reply it couldn't read; see :exceptions in results.edn. %s", len(ex), r.where())
+		t.Fatalf("Maelstrom counts %s. A handler should retry or handle it, not return it to the client; see :exceptions in results.edn. %s", describeExceptions(ex), r.where())
 	}
 	return r
+}
+
+// watchdog ends the run if t takes longer than d, saying why. Without it, a call that never returns,
+// such as a lock taken twice or a retry that never stops, hangs until go test's own 10 minutes.
+func watchdog(t *testing.T, d time.Duration) {
+	timer := time.AfterFunc(d, func() {
+		panic(fmt.Sprintf("%s is still running after %v: a call into your code never returned. Look for a mutex locked twice or never unlocked, or a loop that retries forever", t.Name(), d))
+	})
+	t.Cleanup(func() { timer.Stop() })
+}
+
+// describeExceptions sums up the :exceptions Maelstrom's client met: how many operations each one ended,
+// and the start of its message, such as the error your node answered with.
+func describeExceptions(ex []any) string {
+	var parts []string
+	for _, e := range ex {
+		r := results{tree: map[string]any{":e": e}}
+		msg := "no message"
+		if via, _ := r.get(":e", ":example", ":exception", ":via").([]any); len(via) > 0 {
+			if m, ok := (results{tree: map[string]any{":v": via[0]}}).get(":v", ":message").(string); ok {
+				msg = m[:min(len(m), 220)]
+			}
+		}
+		parts = append(parts, fmt.Sprintf("%v operations that ended in an error it didn't expect, such as: %s", r.num(":e", ":count"), msg))
+	}
+	return strings.Join(parts, "; ")
 }
 
 // tail returns the last n lines of a file.

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/hashicorp/go-hclog"
@@ -30,7 +31,42 @@ type Cluster struct {
 	clock Clock
 	mu    sync.Mutex
 	down  map[*Node]bool // stopped or isolated: no route to or from it
+
+	hideCommits atomic.Bool // see HideCommits
+	holdEntries atomic.Bool // see HoldEntries
 }
+
+// network is one node's side of the in-memory network, with two faults a test can switch on.
+type network struct {
+	*raft.InmemTransport
+	c *Cluster
+}
+
+// AppendEntries carries a leader's log entries, or a heartbeat, to a follower.
+func (t network) AppendEntries(id raft.ServerID, target raft.ServerAddress, args *raft.AppendEntriesRequest, resp *raft.AppendEntriesResponse) error {
+	if len(args.Entries) > 0 && t.c.holdEntries.Load() {
+		return errors.New("the test is holding log entries back")
+	}
+	if t.c.hideCommits.Load() {
+		hidden := *args
+		hidden.LeaderCommitIndex = 0
+		args = &hidden
+	}
+	return t.InmemTransport.AppendEntries(id, target, args, resp)
+}
+
+// AppendEntriesPipeline refuses, so every entry goes through AppendEntries.
+func (t network) AppendEntriesPipeline(raft.ServerID, raft.ServerAddress) (raft.AppendPipeline, error) {
+	return nil, raft.ErrPipelineReplicationNotSupported
+}
+
+// HideCommits stops followers from learning which entries are committed, or lets them again. They
+// still store every entry, so a majority still commits it on the leader.
+func (c *Cluster) HideCommits(on bool) { c.hideCommits.Store(on) }
+
+// HoldEntries stops leaders from sending log entries, or lets them again. Heartbeats and votes still
+// pass, so a leader keeps its leadership, but nothing it appends can commit.
+func (c *Cluster) HoldEntries(on bool) { c.holdEntries.Store(on) }
 
 // RaftConfig returns the Raft settings a Cluster node starts with. Set RAFT_LOG=debug (or info) to
 // see what Raft does.
@@ -85,7 +121,7 @@ func (c *Cluster) start(i int, tweak func(i int, c *raft.Config)) (*Node, error)
 	}
 	fsm := NewFSM()
 	store := raft.NewInmemStore()
-	r, err := raft.NewRaft(conf, fsm, store, store, raft.NewInmemSnapshotStore(), trans)
+	r, err := raft.NewRaft(conf, fsm, store, store, raft.NewInmemSnapshotStore(), network{trans, c})
 	if err != nil {
 		return nil, err
 	}

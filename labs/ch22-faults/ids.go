@@ -11,10 +11,11 @@ import (
 // UniqueIDs makes n answer generate requests with an ID that no node, n or another, ever gives out
 // again. It must answer even when n can't reach any other node, so it can't ask them.
 //
-// TODO: reply {"type": "generate_ok", "id": <a string or a number>} to each generate request. Maelstrom
-// gives every node a unique name, n.ID(), such as "n2". Several handlers run at once, in goroutines,
-// so whatever state you keep needs a mutex or an atomic. The lesson explains why a timestamp alone
-// isn't enough.
+// TODO: reply {"type": "generate_ok", "id": <a string>} to each generate request. Maelstrom gives every
+// node a unique name, n.ID(), such as "n2". Several handlers run at once, in goroutines, so whatever
+// state you keep needs a mutex or an atomic. The lesson explains why a timestamp alone isn't enough.
+// (A number is allowed too, but Maelstrom's Go library sends numbers as float64, JavaScript's number,
+// so one above 2^53 loses its last digits.)
 func UniqueIDs(n *maelstrom.Node) {
 	n.Handle("generate", func(msg maelstrom.Message) error {
 		return maelstrom.NewRPCError(maelstrom.NotSupported, "generate is not written yet")

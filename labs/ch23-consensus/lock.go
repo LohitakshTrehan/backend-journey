@@ -79,7 +79,8 @@ func NewFSM() *FSM {
 //     c.Owner's own lease is live, renew it: same token, Expires c.Now plus c.TTL. Otherwise grant a
 //     new lease whose token is l.Index, the entry's place in the log.
 //   - release: if the lease doesn't exist, or its owner or token differ from the command's, return
-//     ErrNotHolder. Otherwise delete it, and return it.
+//     ErrNotHolder. Otherwise delete it, and return it, even if it has expired.
+//   - any other Op: return an error. Apply must never panic, or the entry would crash every replica.
 func (f *FSM) Apply(l *raft.Log) any {
 	return Result{Err: errNotWritten}
 }
