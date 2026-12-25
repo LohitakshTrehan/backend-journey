@@ -46,7 +46,11 @@ Writing 12,000 tweets a second is easy. The hard part is the fan-out: how many t
 | Fan-out on write | A write per follower | One range read and one lookup | Each post id once per follower | Change stored feeds |
 | Hybrid | A write per follower, up to the threshold | One range read, one lookup, plus the celebrities' posts | Each post id once per follower, celebrities' once | Both |
 
-![Fan-out on write merges once per post; fan-out on read merges on every read](../images/ch30-feed-paths.png)
+The picture runs one small graph under each design. Press **The star posts**, then **You read**, and switch between **On read**, **On write** and **Hybrid** to compare the copies made with the lists opened. A list is one stored feed, or one author's newest posts.
+
+![Ordinary posts are copied ahead; the star's are fetched when you read](../images/ch30-feed-paths.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#e492f017-838e).*
 
 The stored timeline is a cache of a query, kept up to date as posts arrive. It's a read-optimized copy of the data, written in the shape a read wants: denormalized, because one post appears in many timelines (Ref: DDIA: chapter 11 page 461-462). Caches, indexes and materialized views (a query's result, stored and kept up to date) all move work from the read path, done when someone asks, to the write path, done as data arrives. Fan-out on write moves the merge to the write path, and the hybrid draws that line differently for celebrities (Ref: DDIA: chapter 12 page 509-511).
 
@@ -319,6 +323,10 @@ It creates the database if it's missing and keeps it for the next run, but delet
 | Heavy | 520 | 5.1 ms | 0.21 to 0.43 ms | 7.3 to 7.4 ms | 0.9 to 1.2 ms |
 
 Sixteen readers at a time got about 1,650 reads a second from fan-out on read, and 8,600 to 10,400 from fan-out on write. Your numbers will differ; their ratios are the point. Under fan-out on write, a celebrity's post takes 160 to 290 times as long as a typical one's; under fan-out on read, they cost the same. Under fan-out on read, a typical reader's median read takes 3 to 7 times as long, a heavy reader's 12 to 24 times, and the database serves about 5 to 6 times fewer reads a second. At Twitter's 300,000 reads and 4,600 posts a second, the reads decide.
+
+The chart draws the medians from both tables. In each panel, one design stays nearly flat and the other climbs, so the question is which panel your traffic lives in.
+
+![Fan-out on write pays when you post, fan-out on read when you read](../images/ch30-two-costs.png)
 
 To see where fan-out on read spends its time, ask Postgres for the plan of one typical reader's page:
 
