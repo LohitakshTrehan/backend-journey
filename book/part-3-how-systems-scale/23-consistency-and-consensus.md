@@ -13,6 +13,12 @@ Linearizability fixes every case at once. The system behaves as if there were a 
 
 The classic failure: Alice reloads a sports site and sees the final score, then tells Bob, who reloads and sees the game still running. Bob's request started after Alice's finished, so his older answer breaks linearizability (Ref: DDIA: chapter 9 page 324-325). It's a promise about recency, across every client, in real time.
 
+Each bar below is one operation. Change what **Bob got** and when **Bob asks**, and predict the verdict before you look. When the answers are allowed, numbers show an order that explains them.
+
+![Once Alice has the final score, nobody who asks later may be told the old one](../images/ch23-linearizable.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#1f54da93-5635).*
+
 It isn't serializability, from Chapter 21, though the names sound alike:
 
 |  | Serializability (Chapter 21) | Linearizability |
@@ -52,7 +58,13 @@ Between eventual and linearizable sit other models. The lab uses two of Maelstro
 | Sequential | All operations happen in one order that every client agrees on, and each client sees its own operations in order. But a client may act on an old state | Maelstrom's `seq-kv`: the counter |
 | Linearizable | One order, which matches real time: an operation sees every operation that finished before it began | Maelstrom's `lin-kv`: the Kafka-style log. Raft: the lock |
 
-Sequential consistency lets a read be stale in a precise way. Maelstrom's `seq-kv` lets an operation that changes nothing, such as a read or a failed compare-and-set, run on any of the last 32 states that this node hasn't already moved past. An operation that changes the store runs on the newest state, and moves the node there; a write of the value a key already holds changes nothing, so it doesn't count. In two runs here, a counter that read `seq-kv` directly ended with its three nodes' last reads at 1330, 1325 and 1329 when 1330 had been added, and at 1290, 1291 and 1290 for 1291. The lab shows how to make those reads current.
+Sequential consistency lets a read be stale in a precise way. Maelstrom's `seq-kv` lets an operation that changes nothing, such as a read or a failed compare-and-set, run on any of the last 32 states that this node hasn't already moved past. An operation that changes the store runs on the newest state, and moves the node there; a write of the value a key already holds changes nothing, so it doesn't count. In v0.2.4, a bug in that buffer can even show an older state again to a node more than 31 states behind, which a busy node rarely is. In two runs here, a counter that read `seq-kv` directly ended with its three nodes' last reads at 1330, 1325 and 1329 when 1330 had been added, and at 1290, 1291 and 1290 for 1291. The lab shows how to make those reads current.
+
+The strip below is such a window of 32 states, with every add a 1. n2 is the node that stopped at 1325. Press **n2 reads** a few times: it can stand still or jump ahead, never go back. Then press **5 adds by others**, or switch to **lin-kv**.
+
+![seq-kv may give a node an old total, but never one older than its last](../images/ch23-stale-read.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#1f54da93-5635).*
 
 Both stores offer compare-and-set, or CAS: change a key only if it still holds the value you read. If another node changed it in between, the CAS fails, and you read again and retry. It's Chapter 21's optimistic `Edit`, on a key-value store.
 
@@ -90,6 +102,12 @@ Two-phase commit, or 2PC, adds a coordinator (Ref: DDIA: chapter 9 page 355-358)
 
 The weak spot is the coordinator. If it crashes after the participants voted yes, they're in doubt: they can't commit, in case someone voted no, and can't abort, in case the coordinator already committed. They wait for it to recover, holding their row locks the whole time, so other transactions on those rows wait too. 2PC is a blocking protocol. Three-phase commit avoids blocking only with a perfect failure detector, one that always tells a crashed node from a slow one, which real networks can't provide (Ref: DDIA: chapter 9 page 358-360).
 
+Below, two shards take part in one transaction. Compare Shard A's side of the two panels, then choose **It doesn't** to see the message it was missing.
+
+![After its yes, Shard A can't tell these two worlds apart on its own](../images/ch23-in-doubt.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#1f54da93-5635).*
+
 In practice it's slow, too: the extra disk syncs and round trips made distributed transactions in MySQL more than ten times slower than single-node ones, by one report. When the coordinator's log is lost, in-doubt transactions can sit forever, holding locks, until an administrator decides them by hand, a heuristic decision that can break atomicity (Ref: DDIA: chapter 9 page 360-364). That's why Chapter 20's global index is updated outside the note's transaction: inside it, every note write would wait for 2PC across shards. Postgres can take part in 2PC, with `PREPARE TRANSACTION`, which Hard problem 3 uses.
 
 ## Consensus
@@ -112,9 +130,13 @@ Raft, the algorithm in the lab, in a few steps:
 3. The leader appends each command to its log and sends it to the followers. Once a majority has stored an entry from the leader's own term, it's committed, with every entry before it, and every node applies them to its state machine, in log order.
 4. A leader cut off from the majority can still append entries, but can never commit them. When it hears from a higher term, it steps down, and the new leader's log replaces its uncommitted entries.
 
-The lab's lock runs on hashicorp/raft, the Go library that HashiCorp's Consul uses. Like every Raft, it starts each term with an empty entry, a no-op, so that an entry from the new leader's own term commits soon and takes every earlier one with it:
+The lab's lock runs on hashicorp/raft, the Go library that HashiCorp's Consul uses. Like every Raft, it starts each term with an empty entry, a no-op, so that an entry from the new leader's own term commits soon and takes every earlier one with it.
+
+Below, clients a, b and c all ask for the same lock, named job. Go **Back** to see how n1 came to hold an entry nobody will apply, and **Next** to see it replaced.
 
 ![Only an entry a majority stores becomes a grant](../images/ch23-raft-lock.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#1f54da93-5635).*
 
 Consensus has limits (Ref: DDIA: chapter 9 page 369-370). Every decision waits for a majority to answer, as synchronous replication does. A majority means three nodes survive one failure, and five survive two; during a partition, the minority side stops. Most algorithms assume a fixed set of nodes, and changing it is harder. And elections are triggered by timeouts, so a slow network can cause one election after another, during which nothing is decided. Cassandra's `IF NOT EXISTS`, from Chapter 17, runs a round of Paxos among the key's replicas before writing, which is why it costs extra round trips.
 
