@@ -118,7 +118,7 @@ DevTools shows those two only on a request that opened a new connection. If they
 
 Frameworks hide the fact that HTTP/1.1 is just text sent over TCP. Build a server using only `node:net`, without the `http` module. `net.createServer` calls your function once for each new connection, and gives it that connection's socket. The socket emits `data` when bytes arrive, as a `Buffer`, Node's type for raw bytes. Its `write()` sends bytes back, and its `end()` says you've sent everything.
 
-This is all that travels. Every line ends with two characters you normally never see, and the first line that holds nothing else is where the headers stop.
+This is all that travels. Every line before the body ends with two characters you normally never see, and the first line that holds nothing else is where the headers stop.
 
 ![HTTP/1.1 is plain text, and a blank line ends the headers](../images/ch01-bytes.png)
 

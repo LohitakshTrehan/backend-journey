@@ -1,10 +1,10 @@
 # Part I · Behind the API
 
-Part I follows one request from the browser to the database and back, then has you build each piece. It runs from week 1 to week 5. It ends when your own app is live: your UI, your API and Postgres, the database that keeps its data, all deployed publicly.
+Part I follows one request from the browser to the database and back, then has you build the server that answers it. It runs from week 1 to week 5. It ends when your own app is live: your UI, your API and Postgres, the database that keeps its data, all deployed publicly.
 
-Here is the part on one page. Chapters 1 and 2 have labs of their own. From Chapter 3 on, each chapter builds on the last.
+Here is the part on one page. The edge is the server that faces the internet and passes each request on to the app. Chapter 1 explains every box on the top row. Chapters 1 and 2 have labs of their own. From Chapter 3 on, each chapter builds on the last.
 
-![Part I follows one request, then has you build each piece it meets](../images/part-1-map.png)
+![Part I follows one request, then has you build the server that answers it](../images/part-1-map.png)
 
 | Chapter | Estimated hours | Week |
 | --- | --- | --- |

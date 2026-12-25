@@ -33,7 +33,7 @@ Data crosses the network in packets, pieces of up to about 1,500 bytes that each
 
 Try slow start yourself. The handshakes come first, and aren't counted here. Drag **Response** to 50 KB, and a third round trip appears. Then pick **Warm connection**, whose earlier responses have already raised the limit, and one round trip is enough.
 
-![Slow start: the limit doubles each round trip, so a new connection needs more of them](../images/ch02-slow-start.png)
+![Slow start: the limit doubles each round trip, so a new connection can need more of them](../images/ch02-slow-start.png)
 
 *Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#e33dd85e-4e7b).*
 

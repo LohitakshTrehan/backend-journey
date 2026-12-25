@@ -46,7 +46,7 @@ DIAGRAMS = {
     'Part I follows one request': 'part-1-map.png',
     'A Google sign-in joins': 'ch06-linking.png',
     'Signing out kills every copy': 'ch06-session-or-jwt.png',
-    'Every request takes': 'ch03-request-pipeline.png',
+    'Every request starts': 'ch03-request-pipeline.png',
     'Three checks guard one sign-in': 'ch06-sign-in-with-google.png',
     'The browser says who is asking': 'ch07-csrf.png',
     "The attacker can't get in": 'ch07-ssrf.png',

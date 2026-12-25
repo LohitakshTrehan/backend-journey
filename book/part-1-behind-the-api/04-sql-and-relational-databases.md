@@ -64,7 +64,7 @@ Opening a Postgres connection costs a TCP handshake, a sign-in and a new server 
 
 Here is a pool in that state. Press **Reset**, and get it there yourself: **Forget to release** ten times, then **Run a query**. **Let the queries end** gives back every connection that isn't forgotten.
 
-![A connection nobody gives back stays lent out, until every query waits](../images/ch04-pool.png)
+![A connection nobody gives back stays lent out; ten of them, and every query waits](../images/ch04-pool.png)
 
 *Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#8eb90f07-c6cc).*
 

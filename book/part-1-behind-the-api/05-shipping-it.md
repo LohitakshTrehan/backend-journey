@@ -46,7 +46,7 @@ Run migrations as their own step, before new code takes traffic. Each migration 
 
 Start the copy only when every instance writes to both columns. Otherwise, a note saved by code that knows only the old column can miss the copy, and from step 4 on its title is gone from the app.
 
-The picture stops in the middle of step 2, with two versions running. Go through the steps with **Next**, checking that both versions can work with the table as it is. Then press **Start the copy too early**, go through them again, and watch Buy milk.
+The picture stops in the middle of step 2, with two versions running. Go through the steps with **Next**, checking that both versions can work with the table as it is. Then press **Back** until step 2, press **Start the copy too early**, and go through the steps again, watching Buy milk.
 
 ![Two versions overlap in a rollout, so each step must suit both](../images/ch05-rename.png)
 

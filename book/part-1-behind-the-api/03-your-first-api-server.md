@@ -4,7 +4,7 @@ Your notes app gets a backend: a JSON API in Node with Express, with the routes,
 
 ## The request pipeline
 
-![Every request takes the same path, and whatever throws has one exit](../images/ch03-request-pipeline.png)
+![Every request starts down the same path, and whatever throws has one exit](../images/ch03-request-pipeline.png)
 
 *Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#a7096bcd-61cb).*
 
