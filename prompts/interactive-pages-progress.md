@@ -17,3 +17,6 @@ Each part: read its widgets, save, build, check, look at every sheet, write the 
 - [x] Part VI and its page (20)
 - [x] Part VII and its page (16)
 
+All 160 are done (2026-12-25). Each page matched the same widget built a second way at every step, about 13,400 steps in all, and its first state matched its picture. An export of one chapter in each part came out the same as `book/`.
+
+Not checked: a Mac, Safari or Firefox; the dark colors against the doc's own (its screenshots are light only); and the pages against the doc by clicking through both.

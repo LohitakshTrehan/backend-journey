@@ -13,7 +13,7 @@
 //     in 409 of 437 states (2026-12-25). So also look at the sheet it writes: OUT/<name>.png has the
 //     picture, the page, the page in dark, and the page on a phone in light and dark.
 // And for the whole book: every link to a page, and every picture, points to a file; every page has
-// one link; and no interactive picture is without a page (listed, not an error, while some are).
+// one link, right under its picture; and every interactive picture has a page.
 //
 // Usage: WIDGET_LIBS=<scratch>/node_modules node tools/check_pages.mjs OUT_DIR [NAME...]
 import { existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
@@ -48,8 +48,9 @@ function checkLinks() {
   if (total !== linked.length) problems.push(`${total} links to pages, but only ${linked.length} right under their picture`);
   for (const name of names()) if (linked.filter((l) => l === name).length !== 1) problems.push(`${name}: ${linked.filter((l) => l === name).length} links to it`);
   if (readdirSync(path.join(BOOK, 'assets'), { recursive: true }).some((f) => f.endsWith('.md'))) problems.push('a .md file under book/assets: Chapters 43 and 54 would read it as the book');
+  for (const name of without) problems.push(`${name}: interactive, but its line has no link to a page`);
   report('links', problems);
-  console.log(`${linked.length} pictures link to their page, ${without.length} interactive ones have none yet`);
+  console.log(`${linked.length} pictures link to their page`);
 }
 
 // The widget as widget_shots.mjs draws it: another build, with React's development version.
