@@ -8,7 +8,7 @@ Every part is in scope, all seven, in reading order. Each part waits for its own
 
 - [x] Guides read: `topic.index`, `topic.diagram`, `topic.charts`, `topic.uploads`
 - [x] Scratch doc: an interactive widget, an animated widget, a chart, a PNG and a GIF built, screenshotted and exported; `postprocess_book.py`'s handling checked; findings in AGENTS.md. Whether the GIF moves in the doc needs the owner's eyes
-- [ ] Scratch doc deleted (with the owner's confirmation): "Scratch: widget tests", https://claude.ai/artifact/2UV7FmSHVmS27UxPZgDXNZ
+- [x] Scratch doc "Scratch: widget tests" deleted (2026-12-25, the owner: "Delete scratch doc")
 - [x] Stock list, Parts I and II: ten pictures, eight with a small fix to make (in `visuals-plan.md`)
 - [x] Hard passages found for Parts I and II: `visuals-report-part-1.md` (24 candidates) and `visuals-report-part-2.md` (29)
 - [x] `prompts/visuals-plan.md` written: 44 visuals (18 in Part I, 26 in Part II), totals shown to the owner on 2026-12-25
