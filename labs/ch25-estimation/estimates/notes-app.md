@@ -62,4 +62,5 @@ What would the notes app need if 10 million people used it every day? Check the 
 - **Storage decides the shape.** 219 TB won't fit on one database machine, so the notes are split across machines by owner, as in Chapter 20. Writes alone wouldn't force that: 690 a second is easy for one Postgres primary.
 - **The cache is a cluster.** 320 GB of memory is more than one Redis node should hold, so the cache is split across several nodes by key, with Redis Cluster's slots (Chapter 20).
 - **Twelve app processes.** Chapter 13's three copies, four times over, behind the load balancer.
+- **Postgres needs its own machines.** The 12 servers are only the app's processes. Chapter 25's lab measured 1.2 ms of Postgres's CPU per request, so 7,600 requests a second at the peak keep about 9 cores busy, or 13 cores run at 70%. Split by owner, the databases share that work too.
 - **Bandwidth is fine for now.** 450 Mbit/s fits one data center's network easily. A CDN (Chapter 36) would take most of it if the notes were public.

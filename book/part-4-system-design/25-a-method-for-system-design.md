@@ -149,7 +149,7 @@ Each bar in the picture is one request, from its start to its answer. Slide **Ea
 | Postgres | 4 cores | 1.2 ms of CPU | about 3,300 a second |
 | The connection pool | 10 connections | A request holds one connection for its whole length at most: under 3 ms at the median. The law needs the mean, which a few slow requests push above the median | about 3,300 a second, or fewer |
 
-The same law sizes the worked example's database. At its peak, 7,600 requests a second × 1.2 ms is about 9 seconds of Postgres's CPU every second: 9 cores always busy, or 13 cores run at 70%. The estimate's 12 servers leave that out. They're only the app's processes, with one busy thread each, and a machine with several cores can run several of them.
+The same law sizes the worked example's database. At its peak, 7,600 requests a second × 1.2 ms is about 9 seconds of Postgres's CPU every second: 9 cores always busy, or 13 cores run at 70%. The estimate's 12 servers leave that out, as its last section says. They're only the app's processes, with one busy thread each, and a machine with several cores can run several of them.
 
 **Why nobody runs at 100%.** A ceiling is where the queue grows without end, but latency rises well before it. When requests arrive at random, and their work varies at random too, the average wait is about ρ / (1 − ρ) times the average service time, which is the time the work itself takes. Here ρ, the Greek letter rho, is the busy share, so 1 − ρ is the share of time left to clear a queue. At 50% busy, 0.5 / 0.5 is 1, so requests wait about as long as their work takes, on average. At 70%, 0.7 / 0.3 is 2.3 times as long; at 90%, it's 9 times; at 95%, 19 times. Add the work itself for the whole latency: at 90% busy, 10 ms of work waits 90 ms and finishes in 100 ms, as in Chapter 12's example.
 
@@ -205,7 +205,7 @@ From the repo root, `cd labs/ch25-estimation` and run `node --test`. All 16 test
 
 ### Step 1: the estimator
 
-Each function in `estimate.mjs` is one line or a short loop. Watch for one trap in `serversNeeded`: 0.7 has no exact binary form, so `245 / (350 * 0.7)` comes out 1.0000000000000002, and rounding that up asks for 2 servers where 1 is enough. Its comment says how to trim that noise first. The comments say what each returns:
+Each function in `estimate.mjs` is one line or a short loop. Watch for one trap in `serversNeeded`: 0.7 has no exact binary form, so `245 / (350 * 0.7)` comes out 1.0000000000000002, and rounding that up asks for 2 servers where 1 is enough. Its comment says how to trim that noise first. It must also refuse a `targetUtilization` outside 0 to 1, because 70 in place of 0.7 would ask for 2 servers instead of 12. The comments say what each returns:
 
 ```js
 // The utilization law: a resource with `units` workers (cores, connections) that each request uses for
@@ -227,7 +227,7 @@ Then write `model`, which composes them into one estimate for a product. Its com
 
 <details><summary>Hint 1: parseQuantity</summary>
 
-One regular expression does it: a number that may have commas and a decimal point, optional spaces, an optional prefix from `SCALE`'s keys, an optional `B`, and an optional `/s`. Use the `i` flag, so `kB` and `KB` both work, and look the prefix up lowercased. The `i` flag lets a lowercase `b` match too, so capture it, and throw when it's lowercase: `Mb` means megabits, an eighth of `MB`. Remove the commas before `Number(...)`.
+One regular expression does it: a number that may have a decimal point, and commas only between groups of three digits, then optional spaces, an optional prefix from `SCALE`'s keys, an optional `B`, and an optional `/s`. Use the `i` flag, so `kB` and `KB` both work, and look the prefix up lowercased. The `i` flag lets a lowercase `b` match too, so capture it, and throw when it's lowercase: `Mb` means megabits, an eighth of `MB`. Remove every comma before `Number(...)`. A text such as `1,5 TB` must not match: in much of Europe it means 1.5 TB, and without its comma it would be 15.
 
 </details>
 
@@ -245,8 +245,13 @@ An estimate is a document people read, with its arithmetic in it. `check.mjs` re
 // One row per claim: { name, claimed, computed, ok }, plus a `problem` when the claim can't be checked.
 // A claim is either a number or a string for parseQuantity. It's ok when it's within TOLERANCE of the
 // model's number: |claimed / computed - 1| <= TOLERANCE, or, when the model's number is 0, when it's 0
-// too. A claim whose name isn't one of model()'s own results (Object.hasOwn) gets ok: false, computed:
-// null and problem: `no such estimate: <name>`.
+// too. Trim the difference to 12 significant digits first, as serversNeeded does: 11 / 10 - 1 comes out
+// 0.10000000000000009, and 11 is exactly 10% over 10. Two kinds of claim can't be compared, and must
+// not stop the others from being checked:
+// - A name that isn't one of model()'s own results (Object.hasOwn): ok: false, computed: null and
+//   problem: `no such estimate: <name>`.
+// - A string that parseQuantity can't read: ok: false, the model's number as computed, and its error's
+//   message as problem.
 export function check(markdown) {
   throw new Error('TODO: check');
 }
@@ -258,6 +263,8 @@ Then check the worked example, which should pass, and the one in `testdata/`, wh
 node check.mjs estimates/notes-app.md
 node check.mjs testdata/forgot-the-peak.md
 ```
+
+The command also names every result you haven't claimed, and fails when there are no claims at all. Check the count of servers by hand: 11 is within 10% of 12, so an estimate that forgets the spare still passes.
 
 Read `estimates/notes-app.md` in full. Its assumptions table gives a reason for every input, and its last section says what the numbers change in the design. That last section is the reason to estimate at all.
 
@@ -317,7 +324,7 @@ Copy the template, and pick a product you know, or a feature you work on:
 cp estimates/template.md estimates/my-product.md
 ```
 
-Fill in the assumptions table first, with a reason for every input. Then work out each claim by hand, on paper, before you add it to the JSON block: the checker is there to catch slips, not to do the arithmetic for you. Run `node check.mjs estimates/my-product.md` until every line says `ok`, then write the last section: which numbers change the design, and which input, if it were wrong, would change it most.
+Fill in the assumptions table first, with a reason for every input. Then work out each claim by hand, on paper, before you add it to the JSON block: the checker is there to catch slips, not to do the arithmetic for you. Run `node check.mjs estimates/my-product.md` until every line says `ok` and no result is left without a claim, then write the last section: which numbers change the design, and which input, if it were wrong, would change it most.
 
 ## Break it
 

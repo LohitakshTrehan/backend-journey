@@ -39,7 +39,7 @@ Order of work (2026-12-25): the clarity reviews of all three groups ran first, b
 - [x] Chapter 30: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [x] Chapter 37: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 38: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
-- [ ] Chapter 25: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
+- [x] Chapter 25: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 39: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [x] Group C clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
 - [ ] Group C rerun: every count as AGENTS.md lists, every Break it reproduced

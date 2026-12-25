@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { check } from './check.mjs';
@@ -32,6 +32,11 @@ test('a claim within 10% passes, one further off fails', () => {
   const rows = check(doc({ readsPerSecond: 106, peakReadsPerSecond: 115.7 }));
   assert.deepEqual(rows.map((r) => [r.name, r.ok]), [['readsPerSecond', true], ['peakReadsPerSecond', false]]);
   assert.ok(Math.abs(rows[1].computed - 231.48) < 0.01, `computed ${rows[1].computed}`);
+  // 1.8 million users make 458.3 requests a second at the peak, on servers that do 50 each: 9.2, so 10.
+  for (const servers of [9, 11]) {
+    const [row] = check(doc({ servers }, { dailyActiveUsers: 1_800_000, perServerPerSecond: 100, spares: 0 }));
+    assert.deepEqual([row.computed, row.ok], [10, true], `a claim of ${servers} is exactly 10% off 10, so it passes: 11 / 10 - 1 is 0.10000000000000009 until you trim it`);
+  }
 });
 
 test('claims with units are read, and binary units count as different numbers', () => {
@@ -40,6 +45,14 @@ test('claims with units are read, and binary units count as different numbers', 
   assert.deepEqual(rows.map((r) => r.ok), [true, true]);
   const binary = check(doc({ storageBytes: '1.1 TiB' }));
   assert.equal(binary[0].ok, false, '1.1 TiB is 1.21 TB, more than 10% over');
+  // One claim nobody can read, in bits here, is reported in its own row, and the others are still checked.
+  const [bits, next] = check(doc({ peakEgressBytesPerSecond: '9.3 Mb/s', servers: 3 }));
+  assert.equal(bits.ok, false, 'a claim that parseQuantity can\'t read is wrong');
+  assert.match(bits.problem ?? '', /9\.3 Mb\/s/, 'its row should have parseQuantity\'s message as the problem');
+  assert.equal(next.ok, true, 'the claims after it should still be checked');
+  // An API's example response before the estimate, and Windows line ends.
+  const long = `\`\`\`json\n{ "id": 7 }\n\`\`\`\n\n${doc({ servers: 3 })}`.replaceAll('\n', '\r\n');
+  assert.deepEqual(check(long).map((r) => r.ok), [true], 'the estimate is the first json block with "inputs"');
 });
 
 test('a claim that names no estimate is reported, not ignored', () => {
@@ -62,9 +75,21 @@ test('the command prints each claim and fails when one is wrong', { timeout: 20_
   assert.equal(bad.code, 1, bad.stderr);
   assert.match(bad.stdout, /^WRONG peakReadsPerSecond: you wrote 2315, the model says 6,944$/m);
 
-  // Run through a symbolic link, as anything under /tmp is on a Mac: it must still check the file.
   const dir = mkdtempSync(join(tmpdir(), 'ch25-'));
   try {
+    // An estimate that claims nothing hasn't been checked, so it must not pass. One that leaves some
+    // results out passes, and names them.
+    writeFileSync(join(dir, 'empty.md'), doc({}));
+    const empty = await run(join(dir, 'empty.md'));
+    assert.equal(empty.code, 1, 'an estimate with no claims should fail');
+    assert.match(empty.stdout, /^no claim for readsPerSecond, .*, servers: /m);
+    writeFileSync(join(dir, 'some.md'), doc({ servers: 3, cacheBytes: '10 GB' }));
+    const some = await run(join(dir, 'some.md'));
+    assert.equal(some.code, 0, some.stderr);
+    assert.match(some.stdout, /^no claim for .*storageBytes/m);
+    assert.doesNotMatch(some.stdout, /no claim for .*(servers|cacheBytes)/);
+
+    // Run through a symbolic link, as anything under /tmp is on a Mac: it must still check the file.
     symlinkSync(import.meta.dirname, join(dir, 'lab'), 'dir');
     const linked = await run('testdata/forgot-the-peak.md', join(dir, 'lab', 'check.mjs'));
     assert.equal(linked.code, 1, `run through a symbolic link, the command printed ${JSON.stringify(linked.stdout)}`);

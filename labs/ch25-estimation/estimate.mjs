@@ -30,7 +30,8 @@ export function cacheBytes({ readsPerDay, bytesPerRead, hotFraction = 0.2 }) {
   throw new Error('TODO: cacheBytes');
 }
 
-// Little's law: requests in progress at once = arrival rate × time each one takes.
+// Little's law: requests in progress at once = arrival rate × time each one takes. It's an average, so
+// don't round it.
 export function inFlight(requestsPerSecond, latencySeconds) {
   throw new Error('TODO: inFlight');
 }
@@ -46,6 +47,8 @@ export function maxThroughput(resources) {
 // Servers for the peak, each run at targetUtilization of what it can do, plus spares for failures and deploys.
 // Round up: 10.2 servers' worth of work needs 11. But first round to 12 significant digits, with
 // Number(x.toPrecision(12)): 0.7 has no exact binary form, so 245 / (350 * 0.7) is 1.0000000000000002.
+// Throw a RangeError unless targetUtilization is above 0 and at most 1: someone who writes 70 for 70%
+// would get 2 servers instead of 12.
 export function serversNeeded({ peakPerSecond, perServerPerSecond, targetUtilization = 0.7, spares = 1 }) {
   throw new Error('TODO: serversNeeded');
 }
@@ -54,6 +57,7 @@ export function serversNeeded({ peakPerSecond, perServerPerSecond, targetUtiliza
 const SCALE = { '': 1, k: 1e3, m: 1e6, g: 1e9, t: 1e12, p: 1e15, ki: 2 ** 10, mi: 2 ** 20, gi: 2 ** 30, ti: 2 ** 40, pi: 2 ** 50 };
 
 // "219 TB" -> 219e12, "320 GiB" -> 320 * 2^30, "1.2K/s" -> 1200, "7,638" -> 7638.
+// Commas stand only between groups of three digits: "1,5 TB" is an error, because it may mean 1.5 TB.
 // Throw an Error that quotes the text when it isn't a number with an optional unit, or when its unit
 // ends in a lowercase b, which means bits: 10 Mb/s is 1.25 MB/s, not 10.
 export function parseQuantity(text) {

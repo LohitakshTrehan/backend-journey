@@ -4,6 +4,7 @@ import {
   bandwidth, cacheBytes, formatBytes, inFlight, maxThroughput, model, parseQuantity, peakPerSecond, perSecond,
   serversNeeded, storageBytes,
 } from './estimate.mjs';
+import { snapshot, used } from './cpu-seconds.mjs';
 
 const close = (actual, expected, what) => assert.ok(Math.abs(actual - expected) <= Math.abs(expected) * 1e-9, `${what}: got ${actual}, want ${expected}`);
 
@@ -26,6 +27,7 @@ test('bandwidth and inFlight (Little\'s law)', () => {
   close(bandwidth(6944, 8000), 55_552_000, 'bandwidth');
   close(inFlight(2000, 0.025), 50, '2,000 a second at 25 ms');
   close(inFlight(100, 2), 200, '100 a second at 2 s');
+  close(inFlight(250, 0.0102), 2.55, '250 a second at 10.2 ms: an average isn\'t a whole number, so don\'t round it');
 });
 
 test('cacheBytes keeps the hot fraction of a day\'s reads, a fifth by default', () => {
@@ -46,6 +48,11 @@ test('maxThroughput names the resource that runs out first', () => {
   assert.throws(() => maxThroughput([]), RangeError);
   assert.throws(() => maxThroughput([{ name: 'app', units: 0, demandSeconds: 0.001 }]), RangeError, 'no workers at all');
   assert.throws(() => maxThroughput([app, { name: 'pool', units: 0, demandSeconds: 0.001 }]), RangeError, 'every resource is checked, not only the first');
+  assert.throws(() => maxThroughput([{ name: 'app', unit: 1, demandSeconds: 0.001 }]), RangeError, 'a resource with no units (here the key is misspelled) should be refused, not get a ceiling of NaN');
+  // cpu-seconds.mjs, which measures the demands: a process that starts between two snapshots counts in full.
+  const rows = [{ pid: '1', name: 'postgres', seconds: 5 }, { pid: '2', name: 'postgres', seconds: 1 }];
+  const before = snapshot(['db=postgres'], rows.slice(0, 1));
+  assert.deepEqual(used(before, snapshot(['db=postgres'], [{ ...rows[0], seconds: 7 }, rows[1]])), { db: 3 }, 'process 1 used 2 seconds more, and the new process 2 used 1');
 });
 
 test('serversNeeded runs each server at the target utilization, plus spares', () => {
@@ -54,6 +61,10 @@ test('serversNeeded runs each server at the target utilization, plus spares', ()
   assert.equal(serversNeeded({ peakPerSecond: 1401, perServerPerSecond: 1000, targetUtilization: 0.7, spares: 2 }), 5);
   // 350 * 0.7 is 244.99999999999997 in floating point, so rounding up 245 / (350 * 0.7) as it is gives 2.
   assert.equal(serversNeeded({ peakPerSecond: 245, perServerPerSecond: 350, targetUtilization: 0.7, spares: 0 }), 1, "exactly one server's worth of work needs one server");
+  assert.equal(serversNeeded({ peakPerSecond: 2000, perServerPerSecond: 1000, targetUtilization: 1, spares: 0 }), 2, 'a target of 1, all of a server, is allowed');
+  for (const targetUtilization of [70, 0]) {
+    assert.throws(() => serversNeeded({ peakPerSecond: 7639, perServerPerSecond: 1000, targetUtilization }), RangeError, `a targetUtilization of ${targetUtilization} should be a RangeError: it's a share, above 0 and at most 1`);
+  }
 });
 
 test('parseQuantity reads the numbers people write', () => {
@@ -64,10 +75,20 @@ test('parseQuantity reads the numbers people write', () => {
   assert.equal(parseQuantity('56 MB/s'), 56e6);
   assert.equal(parseQuantity('7,638'), 7638);
   assert.equal(parseQuantity('12'), 12);
+  assert.equal(parseQuantity('7,638/s'), 7638, 'a rate with no prefix');
+  assert.equal(parseQuantity('200,000,000'), 2e8, 'remove every comma, not only the first');
+  assert.equal(parseQuantity('1,234.5 MB'), 1.2345e9, 'commas and a decimal point together');
+  for (const [i, prefix] of ['K', 'M', 'G', 'T', 'P'].entries()) {
+    assert.equal(parseQuantity(`5 ${prefix}B`), 5 * 1000 ** (i + 1), `5 ${prefix}B is in powers of 1,000`);
+    assert.equal(parseQuantity(`5 ${prefix}iB`), 5 * 1024 ** (i + 1), `5 ${prefix}iB is in powers of 1,024`);
+  }
   assert.throws(() => parseQuantity('lots'), /lots/);
   assert.throws(() => parseQuantity('2.5e6'), /2\.5e6/, 'the whole text must be a quantity, not just its start');
   assert.throws(() => parseQuantity('10 Mbit/s'), /Mbit/, 'bits are not bytes: 10 Mbit/s is 1.25 MB/s');
   assert.throws(() => parseQuantity('10 Mb/s'), /10 Mb\/s/, 'a lowercase b is bits too, not bytes');
+  assert.throws(() => parseQuantity('5 b'), /5 b/, 'bits with no prefix');
+  assert.throws(() => parseQuantity('1.5.2'), /1\.5\.2/, 'two decimal points are not a number: throw, rather than return NaN');
+  assert.throws(() => parseQuantity('1,5 TB'), /1,5 TB/, 'a comma that isn\'t between groups of three digits: 1,5 may mean 1.5, and must not be read as 15');
 });
 
 test('formatBytes uses powers of 1,000 and three significant digits', () => {
@@ -102,6 +123,9 @@ test('model puts the pieces together for a product', () => {
   const other = model({ ...NOTES_APP, hotFraction: 0.5, spares: 3 });
   close(other.cacheBytes, 800e9, 'cacheBytes with hotFraction 0.5: the model passes hotFraction on');
   assert.equal(other.servers, 14, 'servers with 3 spares: 11 + 3, so the model passes spares on');
+  const bare = model({ ...NOTES_APP, replication: 1, spares: 0 });
+  close(bare.storageBytes, 73e12, 'storageBytes with replication 1: the model passes replication on');
+  assert.equal(bare.servers, 11, 'servers with 0 spares: 0 is a number, not a missing input');
 });
 
 test('model names the first input that is missing', () => {
