@@ -164,10 +164,59 @@ func refuseBuyer(t *testing.T, ctx context.Context) {
 	}
 }
 
-// isRefusal reports whether an error is the refuse_buyer trigger's.
+// isRefusal reports whether an error comes from refuseBuyer's trigger, or refuseSeats's.
 func isRefusal(err error) bool {
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) && pgErr.Code == "P0001"
+}
+
+// refuseSeats adds a trigger that refuses every change to a seat: a stand-in for a database that
+// fails while a seat changes, or, deferred, when the transaction commits.
+func refuseSeats(t *testing.T, ctx context.Context, deferred bool) {
+	t.Helper()
+	trigger := `CREATE TRIGGER refuse_seats BEFORE UPDATE ON seats FOR EACH ROW EXECUTE FUNCTION refuse_seats()`
+	if deferred {
+		trigger = `CREATE CONSTRAINT TRIGGER refuse_seats AFTER UPDATE ON seats DEFERRABLE INITIALLY DEFERRED
+			FOR EACH ROW EXECUTE FUNCTION refuse_seats()`
+	}
+	mustExec(t, ctx, `
+		CREATE OR REPLACE FUNCTION refuse_seats() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN RAISE EXCEPTION 'the test refuses changes to seats'; END $$`)
+	mustExec(t, ctx, trigger)
+}
+
+// mustExec runs a statement of the test's own.
+func mustExec(t *testing.T, ctx context.Context, query string, args ...any) {
+	t.Helper()
+	if _, err := db.Exec(ctx, query, args...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// smallPool returns a pool of one connection to the test database.
+func smallPool(t *testing.T, ctx context.Context) *pgxpool.Pool {
+	t.Helper()
+	cfg := db.Config()
+	cfg.MaxConns = 1
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	return pool
+}
+
+// databaseDown returns a pool that can't reach Postgres: it's closed.
+func databaseDown(t *testing.T, ctx context.Context) *pgxpool.Pool {
+	pool := smallPool(t, ctx)
+	pool.Close()
+	return pool
+}
+
+// realError reports whether err is a failure passed on as it is, and not nil or one of this
+// package's own answers.
+func realError(err error) bool {
+	return err != nil && !errors.Is(err, ErrSoldOut) && !errors.Is(err, ErrSeatTaken) && !errors.Is(err, ErrHoldExpired)
 }
 
 // canceled returns a context that is already canceled.
@@ -356,6 +405,18 @@ func seatsOf(tickets []Ticket) []int {
 	return seats
 }
 
+// checkEveryoneGetsASeat sends as many buyers at once as there are seats, so nobody should hear
+// "sold out".
+func checkEveryoneGetsASeat(t *testing.T, ctx context.Context, name string, buy func(ctx context.Context, db *pgxpool.Pool, showID, buyer int64) (Ticket, error)) {
+	t.Helper()
+	show := newShow(t, ctx, seats)
+	for _, o := range rush(ctx, seats, func(ctx context.Context, buyer int64) (Ticket, error) { return buy(ctx, db, show.ID, buyer) }) {
+		if o.err != nil {
+			t.Fatalf("%d buyers at once for %d seats, and %s told buyer %d: %v. Everyone should get one: a buyer who meets another's lock waits for it.", seats, seats, name, o.buyer, o.err)
+		}
+	}
+}
+
 // lockedElsewhere reports whether another connection holds a lock on the rows a query locks.
 func lockedElsewhere(t *testing.T, ctx context.Context, query string, args ...any) bool {
 	t.Helper()
@@ -421,9 +482,57 @@ func (h *betweenCommands) ProcessPipelineHook(next redis.ProcessPipelineHook) re
 	}
 }
 
-// testRedis connects to TEST_REDIS_URL (default redis://localhost:6379) and returns a gate whose
-// keys use a random prefix, deleted when the test ends.
-func testRedis(t *testing.T, ctx context.Context) (*redis.Client, *Gate) {
+// beforeCommand is a Redis client hook that calls first before the client's first command. If lose
+// is "answer", that command runs, but its answer is lost; if "command", it never reaches Redis.
+type beforeCommand struct {
+	once  sync.Once
+	first func()
+	lose  string
+}
+
+var errLost = errors.New("the test lost the connection to Redis")
+
+func (h *beforeCommand) DialHook(next redis.DialHook) redis.DialHook { return next }
+
+func (h *beforeCommand) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error {
+		lose := h.start()
+		if lose != "command" {
+			if err := next(ctx, cmd); err != nil || lose == "" {
+				return err
+			}
+		}
+		cmd.SetErr(errLost)
+		return errLost
+	}
+}
+
+func (h *beforeCommand) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return func(ctx context.Context, cmds []redis.Cmder) error {
+		lose := h.start()
+		if lose != "command" {
+			if err := next(ctx, cmds); err != nil || lose == "" {
+				return err
+			}
+		}
+		return errLost
+	}
+}
+
+// start returns what to lose of this command: nothing, but for the first.
+func (h *beforeCommand) start() (lose string) {
+	h.once.Do(func() {
+		if h.first != nil {
+			h.first()
+		}
+		lose = h.lose
+	})
+	return lose
+}
+
+// redisClient connects to TEST_REDIS_URL (default redis://localhost:6379). It never sends a command
+// again by itself: see NewGate.
+func redisClient(t *testing.T) *redis.Client {
 	t.Helper()
 	addr := os.Getenv("TEST_REDIS_URL")
 	if addr == "" {
@@ -433,10 +542,18 @@ func testRedis(t *testing.T, ctx context.Context) (*redis.Client, *Gate) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	opts.MaxRetries = -1
 	rdb := redis.NewClient(opts)
+	t.Cleanup(func() { rdb.Close() })
+	return rdb
+}
+
+// testRedis returns a client and a gate whose keys use a random prefix, deleted when the test ends.
+func testRedis(t *testing.T, ctx context.Context) (*redis.Client, *Gate) {
+	t.Helper()
+	rdb := redisClient(t)
 	if err := rdb.Ping(ctx).Err(); err != nil {
-		rdb.Close()
-		t.Fatalf("Redis at %s: %v. Is Redis running?", addr, err)
+		t.Fatalf("Redis at %s: %v. Is Redis running?", rdb.Options().Addr, err)
 	}
 	b := make([]byte, 6)
 	rand.Read(b)
@@ -448,7 +565,17 @@ func testRedis(t *testing.T, ctx context.Context) (*redis.Client, *Gate) {
 		for iter.Next(ctx) {
 			rdb.Del(ctx, iter.Val())
 		}
-		rdb.Close()
 	})
 	return rdb, NewGate(rdb, prefix)
+}
+
+// ownGate returns a gate with the same keys on a Redis client of its own, which the test may close or
+// add a hook to. The client is already connected.
+func ownGate(t *testing.T, ctx context.Context, gate *Gate) (*redis.Client, *Gate) {
+	t.Helper()
+	own := redisClient(t)
+	if err := own.Ping(ctx).Err(); err != nil {
+		t.Fatal(err)
+	}
+	return own, NewGate(own, gate.prefix)
 }

@@ -24,11 +24,12 @@ func HoldSeat(ctx context.Context, db *pgxpool.Pool, showID int64, seatNo int, b
 	return Hold{}, errNotWritten
 }
 
-// Confirm sells a held seat to its buyer, if the hold is still good at now. Confirming a hold
-// again returns the same ticket, so a payment that reports success twice sells one seat.
+// Confirm sells a held seat to the buyer who holds it, whatever h.BuyerID says, if the hold is still
+// good at now. Confirming a hold again returns the ticket as it was sold, so a payment that reports
+// success twice sells one seat.
 //
-// TODO (Step 4): mark the seat sold and write the ticket (with its hold_id) in one transaction.
-// Return ErrHoldExpired if the hold is gone and has no ticket.
+// TODO (Step 4): mark the seat sold and write the ticket (with its hold_id) in one transaction. The
+// ticket's buyer is the seat's held_by. Return ErrHoldExpired if the hold is gone and has no ticket.
 func Confirm(ctx context.Context, db *pgxpool.Pool, h Hold, now time.Time) (Ticket, error) {
 	return Ticket{}, errNotWritten
 }
@@ -37,7 +38,7 @@ func Confirm(ctx context.Context, db *pgxpool.Pool, h Hold, now time.Time) (Tick
 // and the next Sweep frees the seat, whose token ReturnExpired then gives back to the gate. It
 // changes nothing if the hold is no longer the seat's, or was confirmed.
 //
-// TODO (Step 4): one UPDATE that sets the hold's end in the past.
+// TODO (Step 4): one UPDATE that sets the hold's end to '-infinity', which is past on every clock.
 func Release(ctx context.Context, db *pgxpool.Pool, h Hold) error {
 	return errNotWritten
 }

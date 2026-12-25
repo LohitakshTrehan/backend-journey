@@ -17,7 +17,9 @@ type Gate struct {
 	prefix string
 }
 
-// NewGate returns a gate whose keys start with prefix.
+// NewGate returns a gate whose keys start with prefix. Give it a client that doesn't send a command
+// again by itself (MaxRetries: -1): when only an answer is lost, the command has already run, and
+// taking or giving back a token a second time makes the count wrong.
 func NewGate(rdb *redis.Client, prefix string) *Gate {
 	return &Gate{rdb: rdb, prefix: prefix}
 }
@@ -63,7 +65,9 @@ func BuyThroughGate(ctx context.Context, g *Gate, showID int64, buy func(context
 }
 
 // ReturnExpired sweeps the holds that have ended by now, and gives their tokens back to the gate.
-// It returns how many it gave back.
+// Once Sweep has freed the seats, no later sweep will find them, so it tries every show's tokens now,
+// even if ctx ends meanwhile or one show's GiveBack fails. It returns how many it gave back, and
+// every error.
 //
 // TODO (Step 5).
 func ReturnExpired(ctx context.Context, db *pgxpool.Pool, g *Gate, now time.Time) (int, error) {

@@ -103,6 +103,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	opts.MaxRetries = -1 // go-redis sends a command up to 3 times more by default: see NewGate
 	rdb := redis.NewClient(opts)
 	defer rdb.Close()
 	if err := rdb.Ping(ctx).Err(); err != nil {

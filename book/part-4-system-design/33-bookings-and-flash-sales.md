@@ -135,7 +135,9 @@ In the picture, two seats are on sale behind a gate that starts with two tokens,
 - Pros: fast, and expiry comes free.
 - Cons: two stores must agree. If Redis loses the key early, in a failover, two buyers can pay for one seat, so Postgres's constraint must still have the final word.
 
-In the lab, the sweep is the only way a hold ends. `Release` sets the hold's end in the past, so it can't be confirmed, and the next sweep frees the seat. `Sweep` frees every hold that has ended, and `ReturnExpired` gives their tokens back to the gate.
+In the lab, the sweep is the only way a hold ends. `Release` sets the hold's end in the past, so it can't be confirmed, and the next sweep frees the seat. `Sweep` frees every hold that has ended, and `ReturnExpired` gives their tokens back to the gate. No later sweep will find a seat that is already free. So `ReturnExpired` finishes giving tokens back even if a deploy tells the sweeper to stop, or one show's Redis command fails.
+
+Sell one show in one way. `BuyUnique` looks only for tickets, so it would sell seat 17 while Ada holds it, and `BuyConditional` hands out the counter's next number, whoever holds that seat.
 
 `Confirm` is also safe to call twice. A payment provider can report one success twice (Chapter 34), and the second call must return the same ticket, not sell the seat again or fail. Each hold has its own id, and the ticket records it.
 
@@ -153,7 +155,7 @@ In a flash sale, 10,000 buyers or more arrive in a second for 100 seats. Every w
 
 - Example: the "Redis gate" row below: the same 10,000 buyers sent 100 statements to Postgres instead of 10,000, and the p99 was 96 to 117 ms instead of 174 to 183 ms.
 - Pros: a Redis script is one step in memory, far cheaper than a Postgres transaction, and no other command runs during it, so two buyers can't take one token. Postgres stays the judge; the gate only filters.
-- Cons: the gate is a second copy of the count. If the app crashes between taking a buyer's token and selling the seat, the token is gone, and the gate says "sold out" with a seat still free. That lasts until a resync: counting the seats left in Postgres, and writing that number to Redis. Every hold that ends must give its token back, which `ReturnExpired` does after each sweep.
+- Cons: the gate is a second copy of the count. If the app crashes between taking a buyer's token and selling the seat, the token is gone, and the gate says "sold out" with a seat still free. That lasts until a resync: counting the seats left in Postgres, and writing that number to Redis. Every hold that ends must give its token back, which `ReturnExpired` does after each sweep. A lost answer costs a token too: Redis took it, but the app hears only an error. A client that sends the command again by itself takes another token each time. go-redis does so up to 3 times by default, so the lab turns that off (`MaxRetries: -1`).
 
 Redis's [`DECR`](https://redis.io/docs/latest/commands/decr/) takes one from a number and returns what's left. A plain `DECR` looks simpler than a script, but it doesn't stop at zero, so it takes a token even from buyers it turns away. After 500 refusals the counter reads -500, and a token given back makes it -499, still refusing everyone (Break it 4).
 
@@ -276,7 +278,9 @@ func BuyLocked(ctx context.Context, db *pgxpool.Pool, showID, buyerID int64) (Ti
 go test -run TestLocked ./...
 ```
 
-`TestLockedTwoBuyersForTheLastSeat` sends two buyers for one seat and pauses the first at `testHook("chose")`. While it's paused, the test checks from another connection that the show's row is locked. The second buyer should wait for the lock, then find the show sold out without reaching the hook.
+`TestLockedTwoBuyersForTheLastSeat` sends two buyers for one seat and pauses the first at `testHook("chose")`. While it's paused, the test checks from another connection that the show's row is locked, and that another show's isn't. The second buyer should wait for the lock, then find the show sold out without reaching the hook.
+
+`TestLockedThousandBuyers` also sends 100 buyers at once for 100 seats, and each must get one: a buyer who meets a lock waits. Then it makes buys fail, and expects each failure back as it is. `ErrSoldOut` means only that no seats are left, or that the counter is already past the capacity, as after an oversell.
 
 ### Step 2: one statement
 
@@ -297,7 +301,7 @@ func BuyConditional(ctx context.Context, db *pgxpool.Pool, showID, buyerID int64
 go test -run TestConditional ./...
 ```
 
-`TestConditionalOneStatement` counts the statements each buy sends, and expects one. It counts with a pgx tracer, a function of the test's that pgx calls before every query.
+`TestConditionalOneStatement` counts the statements each buy sends, and expects one. It counts with a pgx tracer, a function of the test's that pgx calls before every query. `TestConditionalThousandBuyers` makes the same checks as Step 1's.
 
 <details><summary>Hint 1: one statement that does two things</summary>
 
@@ -319,11 +323,12 @@ RETURNING id, seat_no
 Write `AddSeatConstraint` and `BuyUnique`:
 
 ```go
-// AddSeatConstraint makes Postgres refuse a second ticket for any seat. It's safe to run again,
-// and it rebuilds the index if a failed CREATE INDEX CONCURRENTLY left it invalid. It fails if a
+// AddSeatConstraint makes Postgres refuse a second ticket for any seat. Running it again changes
+// nothing, except to replace an index a failed CREATE INDEX CONCURRENTLY left invalid. It fails if a
 // seat already has two tickets.
 //
-// TODO (Step 3).
+// TODO (Step 3): one transaction that takes an advisory lock first, as Migrate does. Every copy of
+// the app runs this when it starts, and without the lock, one of two that start at once would fail.
 func AddSeatConstraint(ctx context.Context, db *pgxpool.Pool) error {
 	return errNotWritten
 }
@@ -332,7 +337,7 @@ func AddSeatConstraint(ctx context.Context, db *pgxpool.Pool) error {
 ```go
 // BuyUnique sells the lowest free seat with no lock and no counter: it chooses a seat with no
 // ticket, and writes a ticket for it. If another buyer wrote one first, the constraint refuses this
-// one, and the buyer chooses again.
+// one, and the buyer chooses again, as often as it takes.
 //
 // TODO (Step 3): call testHook("chose") after each choice, before the INSERT.
 func BuyUnique(ctx context.Context, db *pgxpool.Pool, showID, buyerID int64) (Ticket, error) {
@@ -344,9 +349,11 @@ func BuyUnique(ctx context.Context, db *pgxpool.Pool, showID, buyerID int64) (Ti
 go test -run 'TestSeatConstraint|TestUnique' ./...
 ```
 
-`TestUniqueTwoBuyersForOneSeat` pauses two buyers after both chose seat 2. One gets it; the other must choose again and get seat 3. `TestUniqueThousandBuyers` takes a few seconds, because every buyer still in the race goes for the lowest free seat, as the lesson measured. `TestSeatConstraint` expects `AddSeatConstraint` to return Postgres's error when a seat already has two tickets. It then sets a trap. On a live table you'd build the index with `CREATE UNIQUE INDEX CONCURRENTLY` (Chapter 4), which lets writes go on meanwhile. When that build finds a seat already sold twice, it fails, but leaves behind an index marked invalid, which refuses nothing here. `CREATE UNIQUE INDEX IF NOT EXISTS` then skips it, because the name is taken.
+`TestUniqueTwoBuyersForOneSeat` pauses two buyers after both chose seat 2. One gets it; the other must choose again and get seat 3. Another buyer loses 200 seats in a row, and must still get the 201st. `TestUniqueThousandBuyers` takes a few seconds, because every buyer still in the race goes for the lowest free seat, as the lesson measured. `TestSeatConstraint` expects `AddSeatConstraint` to return Postgres's error when a seat already has two tickets. It then sets a trap. On a live table you'd build the index with `CREATE UNIQUE INDEX CONCURRENTLY` (Chapter 4), which lets writes go on meanwhile. When that build finds a seat already sold twice, it fails, but leaves behind an index marked invalid, which refuses nothing here. `CREATE UNIQUE INDEX IF NOT EXISTS` then skips it, because the name is taken.
 
-The test expects `AddSeatConstraint` to replace that index. Name yours `tickets_one_per_seat`, as the test names its own. Postgres describes every index in the table `pg_index`, where `indisvalid` is false for an invalid one, and `to_regclass` finds an index by its name. So run `SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass('tickets_one_per_seat')`, and drop the index if that says false.
+The test expects `AddSeatConstraint` to replace that index. Name yours `tickets_one_per_seat`, as the test names its own. Postgres describes every index in the table `pg_index`, where `indisvalid` is false for an invalid one, and `to_regclass` finds an index by its name. So run `SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass('tickets_one_per_seat')`, and drop the index if that says false. Leave a valid one alone: running `AddSeatConstraint` again shouldn't build it again.
+
+Every copy of the app runs `AddSeatConstraint` when it starts. If two start at once, both find no index, both create it, and the second fails. So do it all in one transaction that first takes an advisory lock, as `Migrate` does with `pg_advisory_xact_lock(33033)`. That's a lock on a number the app picks, held until the transaction ends, so the second copy waits and then finds the index. The test starts two at once.
 
 <details><summary>Hint 1: the lowest free seat</summary>
 
@@ -384,11 +391,12 @@ func HoldSeat(ctx context.Context, db *pgxpool.Pool, showID int64, seatNo int, b
 ```
 
 ```go
-// Confirm sells a held seat to its buyer, if the hold is still good at now. Confirming a hold
-// again returns the same ticket, so a payment that reports success twice sells one seat.
+// Confirm sells a held seat to the buyer who holds it, whatever h.BuyerID says, if the hold is still
+// good at now. Confirming a hold again returns the ticket as it was sold, so a payment that reports
+// success twice sells one seat.
 //
-// TODO (Step 4): mark the seat sold and write the ticket (with its hold_id) in one transaction.
-// Return ErrHoldExpired if the hold is gone and has no ticket.
+// TODO (Step 4): mark the seat sold and write the ticket (with its hold_id) in one transaction. The
+// ticket's buyer is the seat's held_by. Return ErrHoldExpired if the hold is gone and has no ticket.
 func Confirm(ctx context.Context, db *pgxpool.Pool, h Hold, now time.Time) (Ticket, error) {
 	return Ticket{}, errNotWritten
 }
@@ -399,7 +407,7 @@ func Confirm(ctx context.Context, db *pgxpool.Pool, h Hold, now time.Time) (Tick
 // and the next Sweep frees the seat, whose token ReturnExpired then gives back to the gate. It
 // changes nothing if the hold is no longer the seat's, or was confirmed.
 //
-// TODO (Step 4): one UPDATE that sets the hold's end in the past.
+// TODO (Step 4): one UPDATE that sets the hold's end to '-infinity', which is past on every clock.
 func Release(ctx context.Context, db *pgxpool.Pool, h Hold) error {
 	return errNotWritten
 }
@@ -419,7 +427,9 @@ func Sweep(ctx context.Context, db *pgxpool.Pool, now time.Time) (map[int64]int,
 go test -run 'TestHold|TestConfirm|TestSweep' ./...
 ```
 
-`hold_ids` is a Postgres sequence, a counter kept by the database: `nextval('hold_ids')` gives each caller a different number, even when many ask at once. `HoldSeat` takes only a free seat, even when the buyer asking already holds it or bought it: a hold that has run out keeps its seat until `Sweep` frees it. A hold is good up to, but not at, its end, so `Confirm` needs the end to be after `now`. Match a hold by its id, not by its seat or buyer: a buyer may hold the seat again after a sweep, and the first hold's late payment must not confirm the second. `Release` is one `UPDATE` that sets `held_until` to `'-infinity'`, a time Postgres counts as earlier than any other, where the seat is still held by this hold. `Sweep` frees and counts in one statement: a `WITH` that runs the `UPDATE ... RETURNING show_id`, and a `SELECT` that groups what it returned. `TestHoldOneBuyerAtATime`, `TestConfirmTwiceAndRelease` and `TestSweep` hold a seat's row lock until two calls have both read it, so a check made in one statement and a write made in the next always collide.
+`hold_ids` is a Postgres sequence, a counter kept by the database: `nextval('hold_ids')` gives each caller a different number, even when many ask at once. `HoldSeat` takes only a free seat, even when the buyer asking already holds it or bought it: a hold that has run out keeps its seat until `Sweep` frees it. A hold is good up to, but not at, its end, so `Confirm` needs the end to be after `now`. Match a hold by its id, not by its seat or buyer: a buyer may hold the seat again after a sweep, and the first hold's late payment must not confirm the second. The `Hold` comes from the caller, who could name any buyer. So the ticket goes to the seat's `held_by`, and a repeat returns the ticket's own row. `Release` is one `UPDATE` that sets `held_until` to `'-infinity'`, a time Postgres counts as earlier than any other, where the seat is still held by this hold. That ends the hold on every server, even one whose clock is slow. `Sweep` frees and counts in one statement: a `WITH` that runs the `UPDATE ... RETURNING show_id`, and a `SELECT` that groups what it returned. `TestHoldOneBuyerAtATime`, `TestConfirmTwiceAndRelease` and `TestSweep` hold a seat's row lock until two calls have both read it, so a check made in one statement and a write made in the next always collide.
+
+The tests also make each function fail, and expect the failure back as it is: `ErrHoldExpired` for a lost connection would refund a buyer who has paid. `TestConfirmTwiceAndRelease` runs `Confirm` on a pool of one connection, so send every statement through the transaction.
 
 <details><summary>Hint 1: the hold is one UPDATE</summary>
 
@@ -447,7 +457,7 @@ Write `Enter`, `BuyThroughGate` and `ReturnExpired` in `gate.go`. The tests need
 TEST_REDIS_URL=redis://localhost:6379 go test -run 'TestGate|TestBuyThroughGate|TestReturnExpired' ./...
 ```
 
-`TestGateEnter` gives a token back in the middle of a refused `Enter`, just after its first Redis command, and expects the next buyer to get it. `TestBuyThroughGate` rushes 2,000 buyers at a gate with 100 tokens, and expects exactly 100 statements to reach Postgres. `TestGateGivesBack` checks when a token goes back: after a failed buy, even one whose request was canceled, but not after a sale or a "sold out" from Postgres. A sold-out answer means the token stood for a seat that doesn't exist. So `BuyThroughGate` doesn't give that token back, and the gate's count comes down to the truth. The test also checks that the gate refuses everyone when Redis is down, and that a `GiveBack` that fails is reported. `TestGateKeepsEveryToken` follows one seat through a hold that runs out, a buyer turned away before the sweep, the sweep, and a release. `TestReturnExpired` also runs two of them at once, and each token must come back once.
+`TestGateEnter` gives a token back in the middle of a refused `Enter`, just after its first Redis command, and expects the next buyer to get it. `TestBuyThroughGate` rushes 2,000 buyers at a gate with 100 tokens, and expects exactly 100 statements to reach Postgres. `TestGateGivesBack` checks when a token goes back: after a failed buy, even one whose request was canceled, but not after a sale or a "sold out" from Postgres. A sold-out answer means the token stood for a seat that doesn't exist. So `BuyThroughGate` doesn't give that token back, and the gate's count comes down to the truth. The test also checks that the gate refuses everyone when Redis is down, and that a `GiveBack` that fails is reported. When only an `Enter`'s answer is lost, the buyer gets Redis's error, and neither asks again nor gives a token back. `TestGateKeepsEveryToken` follows one seat through a hold that runs out, a buyer turned away before the sweep, the sweep, and a release. `TestReturnExpired` also runs two of them at once, and each token must come back once. Then it stops a sweeper just after its sweep, and breaks one show's key in Redis. Every other token must still come back, and the caller must hear about the one that didn't.
 
 <details><summary>Hint 1: a token only if there is one</summary>
 
@@ -466,7 +476,7 @@ Load it once with `redis.NewScript`, and call `Run`. Redis runs a script as one 
 
 <details><summary>Hint 2: giving back after a canceled request</summary>
 
-If the buyer's context is canceled, a `GiveBack` with that context fails at once, and the token is lost. `context.WithoutCancel(ctx)` keeps its values but not its cancellation.
+If the buyer's context is canceled, a `GiveBack` with that context fails at once, and the token is lost. `context.WithoutCancel(ctx)` keeps its values but not its cancellation. `ReturnExpired` needs the same once `Sweep` has returned. `errors.Join` makes one error of several shows' errors.
 
 </details>
 
@@ -532,7 +542,7 @@ Every buyer chooses the lowest free seat, so all of those still buying fight for
 
 <details><summary>Answer</summary>
 
-A buyer took a token and never gave it back: the process crashed between `Enter` and the buy, or the buy failed and so did the `GiveBack`, or a sweep freed a hold and crashed before giving its token back. The gate then refuses buyers for a seat that's free. The lab's design closes two other leaks: no buyer takes over a hold that has run out, and `Release` leaves the seat for the sweep, so every hold's token comes back through `ReturnExpired`. Repair it from Postgres, which is the truth: the right count is the capacity, minus tickets, minus seats still held. Set the gate to that when no buyer is between `Enter` and the database, such as during a short pause. Or run it often and accept a brief error: a buyer in between has a token but no ticket yet, so the count comes out too high. The extra buyers it lets in reach Postgres, which tells them "sold out", so no seat is sold twice.
+A token was taken and never came back, in one of four ways. The process crashed between `Enter` and the buy. Or Redis took the token but its answer was lost, and a client that sends commands again by itself then takes several. Or the buy failed, and so did the `GiveBack`. Or a sweep freed a hold, and the sweeper was killed, or gave up when a deploy told it to stop, before the token went back. The gate then refuses buyers for a seat that's free. A Redis that restarts without its data is worse: a missing key means no tokens, so the gate says "sold out" with every seat free. The lab's design closes two other leaks: no buyer takes over a hold that has run out, and `Release` leaves the seat for the sweep, so every hold's token comes back through `ReturnExpired`. Repair it from Postgres, which is the truth: the right count is the capacity, minus tickets, minus seats still held. Set the gate to that when no buyer is between `Enter` and the database, such as during a short pause. Or run it often and accept a brief error: a buyer in between has a token but no ticket yet, so the count comes out too high. The extra buyers it lets in reach Postgres, which tells them "sold out", so no seat is sold twice. A token that comes back twice is harmless for the same reason, such as when a hold went through but its answer was lost. So when a buy may have failed, give the token back.
 
 </details>
 

@@ -27,18 +27,19 @@ func BuyConditional(ctx context.Context, db *pgxpool.Pool, showID, buyerID int64
 	return Ticket{}, errNotWritten
 }
 
-// AddSeatConstraint makes Postgres refuse a second ticket for any seat. It's safe to run again,
-// and it rebuilds the index if a failed CREATE INDEX CONCURRENTLY left it invalid. It fails if a
+// AddSeatConstraint makes Postgres refuse a second ticket for any seat. Running it again changes
+// nothing, except to replace an index a failed CREATE INDEX CONCURRENTLY left invalid. It fails if a
 // seat already has two tickets.
 //
-// TODO (Step 3).
+// TODO (Step 3): one transaction that takes an advisory lock first, as Migrate does. Every copy of
+// the app runs this when it starts, and without the lock, one of two that start at once would fail.
 func AddSeatConstraint(ctx context.Context, db *pgxpool.Pool) error {
 	return errNotWritten
 }
 
 // BuyUnique sells the lowest free seat with no lock and no counter: it chooses a seat with no
 // ticket, and writes a ticket for it. If another buyer wrote one first, the constraint refuses this
-// one, and the buyer chooses again.
+// one, and the buyer chooses again, as often as it takes.
 //
 // TODO (Step 3): call testHook("chose") after each choice, before the INSERT.
 func BuyUnique(ctx context.Context, db *pgxpool.Pool, showID, buyerID int64) (Ticket, error) {
