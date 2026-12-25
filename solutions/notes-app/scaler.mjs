@@ -11,9 +11,15 @@
 // the last scale-up, or the last time the load needed every copy, before any copy is removed.
 export function createScaler({ min, max, perCopy, schedule = [], cooldownMs = 10 * 60_000, stepDownEveryMs = 2 * 60_000, stepDown = 1 }) {
   if (!(min >= 1 && max >= min)) throw new RangeError('need 1 <= min <= max');
-  let lastNeeded = -Infinity; // the last scale-up, or the last time the load needed every copy we run
+  // A date nobody could read is NaN, and no time is after NaN: the match would come, and nothing would scale.
+  for (const { name, start, end, copies, leadMs = 0, graceMs = 0 } of schedule) {
+    if (!(end > start)) throw new RangeError(`${name}: needs a start and an end that are dates, the end after the start`);
+    if (!(Number.isInteger(copies) && copies >= 1)) throw new RangeError(`${name}: copies must be a whole number, 1 or more`);
+    if (!(leadMs >= 0 && graceMs >= 0)) throw new RangeError(`${name}: the lead and the grace must be numbers, 0 or more`);
+  }
+  let lastNeeded = null; // the last scale-up, or the last time the load needed every copy we run
   let lastStep = -Infinity; // the last time we removed copies
-  let surge = null; // { copies, until }
+  let surges = []; // the warnings so far: { copies, until }
 
   // The fewest copies to run at `now`, and why.
   function floorAt(now) {
@@ -27,9 +33,11 @@ export function createScaler({ min, max, perCopy, schedule = [], cooldownMs = 10
         why = `scheduled: ${event.name}`;
       }
     }
-    if (surge && now < surge.until && surge.copies > floor) {
-      floor = surge.copies;
-      why = 'warning';
+    for (const surge of surges) {
+      if (now < surge.until && surge.copies > floor) {
+        floor = surge.copies;
+        why = 'warning';
+      }
     }
     return { floor, why };
   }
@@ -41,7 +49,7 @@ export function createScaler({ min, max, perCopy, schedule = [], cooldownMs = 10
     const { floor, why } = floorAt(now);
     const want = Math.min(max, Math.max(floor, forLoad));
     const reason = forLoad > floor ? 'load' : why;
-    if (forLoad >= current) lastNeeded = now;
+    if (lastNeeded === null || forLoad >= current) lastNeeded = now;
     if (want > current) {
       lastNeeded = now;
       return { copies: want, reason };
@@ -53,9 +61,11 @@ export function createScaler({ min, max, perCopy, schedule = [], cooldownMs = 10
     return { copies: Math.max(want, current - stepDown), reason: 'stepping down' };
   }
 
-  // A warning with seconds to spare: run at least `copies` for the next `forMs`.
+  // A warning with seconds to spare: run at least `copies` for the next `forMs`. An earlier warning
+  // still holds, so of two at once, the bigger one counts.
   function warn({ now, copies, forMs }) {
-    surge = { copies: Math.min(max, copies), until: now + forMs };
+    surges = surges.filter((surge) => now < surge.until);
+    surges.push({ copies: Math.min(max, copies), until: now + forMs });
   }
 
   return { decide, warn };

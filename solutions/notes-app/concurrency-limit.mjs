@@ -16,9 +16,11 @@ export class Overloaded extends Error {
   }
 }
 
-// queueLimits says how many requests of each priority may wait. Low is 0 by default: a low-priority
-// request either runs now or is shed now, because it's the first thing to give up under load.
-export function createConcurrencyLimit({ limit, reserved = 0, maxWaitMs = 100, queueLimits = { critical: 100, normal: 50, low: 0 } }) {
+// queueLimits says how many requests of each priority may wait: one you leave out keeps its default.
+// Low is 0 by default: a low-priority request either runs now or is shed now, because it's the first
+// thing to give up under load.
+export function createConcurrencyLimit({ limit, reserved = 0, maxWaitMs = 100, queueLimits = {} }) {
+  queueLimits = { critical: 100, normal: 50, low: 0, ...queueLimits };
   if (!Number.isInteger(limit) || limit < 1) throw new RangeError('limit must be a whole number, 1 or more');
   if (!Number.isInteger(reserved) || reserved < 0 || reserved >= limit) throw new RangeError('reserved must be a whole number from 0 to limit - 1');
   let inFlight = 0;
@@ -106,12 +108,17 @@ export function createConcurrencyLimit({ limit, reserved = 0, maxWaitMs = 100, q
 // Which priority a request of the notes app gets. Signing in and writing are critical: someone is
 // waiting to get in or to save their work, and a CORS preflight (OPTIONS) goes with the write it asks
 // about. Reading one note, or who you're signed in as, is normal. Lists, searches by tag, job status,
-// imports (Chapter 7's and Chapter 9's) and static files are low: they can be retried, or wait.
+// imports (Chapter 7's and Chapter 9's) and static files are low: they can be retried, or wait. A route
+// you add later is low if it only reads, and critical otherwise: give a slow one, such as a call to
+// another service, a line of its own here, or a few of its requests can hold the reserved slots.
 export function defaultPriority(req) {
-  if (req.path.startsWith('/auth/')) return req.method === 'GET' || req.method === 'HEAD' ? 'normal' : 'critical';
-  if (req.path.startsWith('/imports') || req.path.startsWith('/jobs') || req.path === '/notes/import') return 'low';
+  // Read the path as Express matches it, ignoring case and one slash at the end. Otherwise an import sent
+  // to /notes/import/ would count as a write, and take the slots kept for those.
+  const path = req.path.toLowerCase().replace(/(.)\/$/, '$1');
+  if (path.startsWith('/auth/')) return req.method === 'GET' || req.method === 'HEAD' ? 'normal' : 'critical';
+  if (path.startsWith('/imports') || path.startsWith('/jobs') || path === '/notes/import') return 'low';
   if (req.method !== 'GET' && req.method !== 'HEAD') return 'critical';
-  if (/^\/notes\/[^/]+$/.test(req.path)) return 'normal';
+  if (/^\/notes\/[^/]+$/.test(path)) return 'normal';
   return 'low';
 }
 

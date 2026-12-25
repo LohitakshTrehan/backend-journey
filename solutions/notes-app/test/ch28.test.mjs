@@ -2,11 +2,12 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import express from 'express';
+import { Readable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createApp } from '../app.mjs';
 import { createMemoryStore } from '../store-memory.mjs';
 import { createConcurrencyLimit, concurrencyLimit, defaultPriority, Overloaded } from '../concurrency-limit.mjs';
-import { backoffDelay, retryAfterMs, fetchWithRetry } from '../backoff.mjs';
+import { backoffDelay, retryAfterMs, fetchWithRetry, pause } from '../backoff.mjs';
 import { createScaler } from '../scaler.mjs';
 import { fakeAuth } from './helpers.mjs';
 
@@ -67,6 +68,12 @@ test('at most `limit` requests run at once; the next waits for a free slot', { t
   await sleep(350); // past the third request's maxWaitMs: its wait ended when it got its slot
   assert.deepEqual(limiter.stats().shed, { critical: 0, normal: 0, low: 0 }, 'a request that got a slot is never counted as shed');
   assert.deepEqual(limiter.stats().admitted, { critical: 0, normal: 3, low: 0 });
+  const patient = createConcurrencyLimit({ limit: 1, maxWaitMs: 2_000 });
+  const busy = await patient.acquire('normal');
+  const later = patient.acquire('normal').catch((err) => err);
+  await sleep(150);
+  busy();
+  assert.equal(typeof (await later), 'function', 'with a maxWaitMs of 2,000, a slot that comes free after 150 ms is in time');
 });
 
 test('a freed slot goes to the highest priority first, and in arrival order within a priority', { timeout: 5_000 }, async () => {
@@ -88,6 +95,13 @@ test('a freed slot goes to the highest priority first, and in arrival order with
     release = releases[order.at(-1)];
   }
   assert.deepEqual(order, ['critical 1', 'normal 1', 'normal 2', 'low 1']);
+  // The slot is the waiter's as soon as it's released: a request that arrives next finds it taken.
+  const handed = createConcurrencyLimit({ limit: 1, maxWaitMs: 1_000 });
+  const first = await handed.acquire('low');
+  const save = handed.acquire('critical');
+  first();
+  await assert.rejects(handed.acquire('low'), Overloaded, 'a list that arrives just after the release must not take the slot from the save that waited');
+  (await save)();
 });
 
 test('reserved slots are kept for critical requests', { timeout: 5_000 }, async () => {
@@ -126,7 +140,14 @@ test('a low-priority request is shed at once when there is no free slot', { time
   const queued = tooMany.acquire('normal');
   await assert.rejects(tooMany.acquire('normal'), (err) => err.reason === 'queue full', 'a full queue sheds the next one');
   assert.equal(tooMany.stats().waiting.normal, 1);
+  assert.deepEqual(tooMany.stats().shed, { critical: 0, normal: 1, low: 0 }, 'a request shed for a full queue is counted');
+  const save = tooMany.acquire('critical');
+  assert.deepEqual(tooMany.stats().waiting, { critical: 1, normal: 1, low: 0 }, "each priority has a queue of its own: a waiting read doesn't take a save's place");
   queued.catch(() => {});
+  save.catch(() => {});
+  const partly = createConcurrencyLimit({ limit: 1, queueLimits: { critical: 5 } });
+  await partly.acquire('critical');
+  await assert.rejects(partly.acquire('low'), (err) => err.reason === 'queue full', 'a queue limit left out keeps its default: 0 for low');
 });
 
 test('a waiter whose client goes away leaves the queue, and every slot comes back', { timeout: 5_000 }, async () => {
@@ -152,7 +173,9 @@ test('the notes app sheds low-priority requests first, and still serves writes a
   const limiter = createConcurrencyLimit({ limit: 2, reserved: 1, maxWaitMs: 50 });
   // An auth router with a sign-in route of its own, to check that the limiter runs before it.
   const auth = { ...fakeAuth(), router: express.Router().post('/auth/login', (req, res) => res.json({ ok: true })) };
-  const base = await listen(createApp({ store, auth, log: () => {}, concurrency: concurrencyLimit({ limiter }) }));
+  let attempts = 0; // what Chapter 27's sign-in limit would count
+  const rateLimit = { login: (req, res, next) => { attempts++; next(); } };
+  const base = await listen(createApp({ store, auth, rateLimit, log: () => {}, concurrency: concurrencyLimit({ limiter }) }));
   const list = fetch(`${base}/notes`); // low: takes the one unreserved slot, and waits at the gate
   await until(() => limiter.stats().inFlight === 1, 'the list took a slot');
   const shedList = await within(1_000, fetch(`${base}/notes?tag=work`), 'a second list, with every slot for it taken');
@@ -172,11 +195,16 @@ test('the notes app sheds low-priority requests first, and still serves writes a
   assert.equal(read.status, 503, 'a normal read waited 50 ms for a slot, then was shed');
   const login = await within(1_000, fetch(`${base}/auth/login`, { method: 'POST' }), 'a sign-in, with every slot taken');
   assert.equal(login.status, 503, 'sign-in waits for a slot too: the limiter runs before the auth routes');
+  assert.equal(attempts, 0, "and before Chapter 27's sign-in limit: a sign-in that was shed must not use up one of the user's tries");
   assert.equal((await fetch(`${base}/health`)).status, 200, 'the health check is never limited');
   open();
   assert.equal((await list).status, 200);
   assert.equal((await write).status, 201);
   await until(() => limiter.stats().inFlight === 0, 'every slot came back');
+  const taken = createConcurrencyLimit({ limit: 1 });
+  await taken.acquire('critical');
+  const slow = await listen(createApp({ store: createMemoryStore(), auth: fakeAuth(), log: () => {}, concurrency: concurrencyLimit({ limiter: taken, retryAfterSeconds: () => 7 }) }));
+  assert.equal((await within(1_000, fetch(`${slow}/notes`), 'a shed list')).headers.get('retry-after'), '7', 'the retryAfterSeconds option decides Retry-After');
   // Any other error from the limiter is a bug, not load: it reaches the error handler as a 500.
   const errors = [];
   const unknown = concurrencyLimit({ limiter: createConcurrencyLimit({ limit: 1 }), priorityOf: () => 'urgent' });
@@ -251,6 +279,11 @@ test('defaultPriority: sign-in and writes are critical, one note is normal, the 
   assert.equal(defaultPriority(req('HEAD', '/auth/me')), 'normal', 'a HEAD reads, like the GET it mirrors');
   assert.equal(defaultPriority(req('HEAD', '/notes/abc')), 'normal');
   assert.equal(defaultPriority(req('OPTIONS', '/notes')), 'critical', 'a preflight goes with its write');
+  for (const path of ['/', '/index.html']) assert.equal(defaultPriority(req('GET', path)), 'low', `${path} is a static file`);
+  // Express ignores case and one slash at the end, so these reach the same routes and need the same priority.
+  for (const path of ['/notes/import/', '/Notes/Import', '/IMPORTS/']) assert.equal(defaultPriority(req('POST', path)), 'low', `POST ${path} is an import, and must not take the slots kept for saves`);
+  for (const path of ['/notes/abc/', '/NOTES/abc', '/auth/me/']) assert.equal(defaultPriority(req('GET', path)), 'normal', `GET ${path}`);
+  assert.equal(defaultPriority(req('GET', '/notes/')), 'low', 'a slash at the end of a list is not one note');
 });
 
 test('backoffDelay is full jitter: random below an exponential ceiling, capped', () => {
@@ -304,6 +337,7 @@ test('fetchWithRetry waits at least Retry-After, plus jitter, and gives up after
   answers.push(503, 503, 503, 503, 503);
   const last = await fetchWithRetry('http://x/notes', {}, { ...options, retries: 2 });
   assert.equal(last.status, 503, 'after 2 retries, the last answer comes back');
+  assert.equal(await last.text(), '{}', 'with its body unread, so the caller can see why it failed');
   assert.equal(waits.length, 2);
   waits.length = 0;
   calls.length = 0;
@@ -322,6 +356,11 @@ test('fetchWithRetry waits at least Retry-After, plus jitter, and gives up after
   const silent = async () => new Response('{}', { status: answers.shift() });
   await fetchWithRetry('http://x/notes', {}, { ...options, fetch: silent });
   assert.deepEqual(waits, [50, 100], 'without Retry-After, full jitter: half of 100 ms, then half of 200 ms');
+  waits.length = 0;
+  answers.push(503, 200);
+  const dated = async () => new Response('{}', { status: answers.shift(), headers: { 'retry-after': 'Sun, 01 Aug 2027 12:00:05 GMT' } });
+  await fetchWithRetry('http://x/notes', {}, { ...options, fetch: dated, now: () => Date.parse('2027-08-01T12:00:00Z') });
+  assert.deepEqual(waits, [7_500], 'a date 5 s after now(), plus half of 5 s');
   // Against a real server: the 503's body is never read, so it's canceled, which frees its connection.
   let first = null;
   let closed = false;
@@ -365,7 +404,7 @@ test('fetchWithRetry retries a POST only when it carries an Idempotency-Key', { 
   calls = 0;
   await assert.rejects(fetchWithRetry('http://x/notes', { method: 'POST' }, { ...options, fetch: failing }), /fetch failed/);
   assert.equal(calls, 1, 'a POST with no answer may have run: it is not sent again');
-  for (const [method, status] of [['GET', 404], ['GET', 500], ['PATCH', 503]]) {
+  for (const [method, status] of [['GET', 404], ['GET', 408], ['GET', 500], ['PATCH', 503]]) {
     calls = 0;
     const answer = async () => {
       calls++;
@@ -374,6 +413,28 @@ test('fetchWithRetry retries a POST only when it carries an Idempotency-Key', { 
     assert.equal((await fetchWithRetry('http://x/notes', { method }, { ...options, fetch: answer })).status, status);
     assert.equal(calls, 1, `${method} answered ${status}: not retried`);
   }
+  for (const [method, status] of [['HEAD', 429], ['OPTIONS', 502], ['PUT', 503], ['DELETE', 504]]) {
+    const sent = [];
+    const answer = async (url, init) => {
+      sent.push(init);
+      return new Response(null, { status });
+    };
+    await fetchWithRetry('http://x/notes', { method, body: method === 'PUT' ? '{"title":"New"}' : undefined }, { ...options, fetch: answer });
+    assert.equal(sent.length, 4, `${method} answered ${status}: retried`);
+    if (method === 'PUT') assert.deepEqual(sent.map((init) => init.body), Array(4).fill('{"title":"New"}'), 'every attempt carries the body');
+  }
+  // A stream can be read only once, so a request that sends one is never retried: its first answer comes back.
+  for (const body of [new Blob(['x']).stream(), Readable.from(['x'])]) {
+    calls = 0;
+    const res = await fetchWithRetry('http://x/notes', { method: 'PUT', body, duplex: 'half' }, options);
+    assert.equal(res.status, 503);
+    assert.equal(calls, 1, 'the first attempt used the stream up: it cannot be sent again');
+  }
+  // An answer whose body has already failed can't be canceled. The retry goes on.
+  calls = 0;
+  const broken = () => new ReadableStream({ start: (controller) => controller.error(new TypeError('terminated')) });
+  const cutOff = async () => new Response(calls++ === 0 ? broken() : '{}', { status: calls === 1 ? 503 : 200 });
+  assert.equal((await fetchWithRetry('http://x/notes', {}, { ...options, fetch: cutOff })).status, 200, 'an error from cancel() must not end the retries');
   calls = 0;
   const controller = new AbortController();
   controller.abort();
@@ -395,6 +456,7 @@ test('fetchWithRetry retries a POST only when it carries an Idempotency-Key', { 
   };
   await within(500, assert.rejects(fetchWithRetry('http://x/notes', { signal: caller.signal }, { fetch: busy }), { name: 'AbortError' }), 'an abort during the wait');
   assert.equal(calls, 1, 'and nothing was sent after the abort');
+  await within(500, assert.rejects(pause(2_000, AbortSignal.abort()), { name: 'AbortError' }), 'a wait that begins after the abort');
 });
 
 // The scaler on simulated time: one decision every 15 seconds, and the copies change at once.
@@ -419,6 +481,12 @@ test('the scaler scales up before a scheduled match, whatever the load', () => {
   assert.deepEqual(pick(run.atTime(at(13, 30))), { copies: 12, reason: 'scheduled: final' }, '30 minutes ahead');
   const small = createScaler({ min: 3, max: 10, perCopy: 100, schedule: [final] });
   assert.deepEqual(small.decide({ now: at(14, 0), current: 3, rps: 50 }), { copies: 10, reason: 'scheduled: final' }, 'never more than max, even for a match');
+  const both = createScaler({ min: 3, max: 30, perCopy: 100, schedule: [final, { ...final, name: 'preview', copies: 8 }] });
+  assert.deepEqual(both.decide({ now: at(14, 0), current: 3, rps: 50 }), { copies: 12, reason: 'scheduled: final' }, 'of two events at once, the bigger floor counts');
+  // A schedule with a mistake is refused when the scaler starts, not ignored until the match.
+  for (const mistake of [{ start: Date.parse('24/10/2027 14:00') }, { end: final.start }, { copies: 4.5 }, { leadMs: NaN }]) {
+    assert.throws(() => createScaler({ min: 3, max: 30, perCopy: 100, schedule: [{ ...final, ...mistake }] }), { name: 'RangeError', message: /^final: / }, JSON.stringify(mistake));
+  }
 });
 
 test('the scaler follows the load up at once, up to max', () => {
@@ -450,6 +518,14 @@ test('after a sudden drop, it holds, then steps down slowly, never below the mat
   assert.equal(run.atTime(at(17, 46)).copies, 11, 'then the steps go on');
   assert.equal(run.copies, 3, 'by 18:30 it is back to the minimum');
   assert.ok(run.log.every((d, i) => i === 0 || d.copies >= run.log[i - 1].copies - 1), 'never more than one copy at a time');
+  // After the drop, the load may still need more than the minimum: the scaler steps down to what it needs.
+  const busier = simulate(createScaler({ min: 3, max: 30, perCopy: 100 }), { from: at(15, 0), to: at(18, 0), load: (now) => (now < at(16, 0) ? 2_000 : 500) });
+  assert.equal(busier.copies, 5, 'two hours after the drop, 500 requests a second need 5 copies: only a load that needs every copy restarts the cooldown');
+  // A scaler that has just started, after a crash say, doesn't know when the load last needed these copies.
+  const restarted = simulate(createScaler({ min: 3, max: 30, perCopy: 100 }), { from: at(15, 0), to: at(15, 11), copies: 20, load: () => 200 });
+  assert.deepEqual(pick(restarted.log[0]), { copies: 20, reason: 'cooldown' }, 'the first decision starts the cooldown');
+  assert.equal(restarted.atTime(at(15, 9)).copies, 20, 'so no copy goes for 10 minutes');
+  assert.equal(restarted.atTime(at(15, 10)).copies, 19);
 });
 
 test('a surge during the step-down gets every copy back at once', () => {
@@ -478,10 +554,18 @@ test('a warning with seconds to spare scales up at once, and lasts as long as it
   assert.equal(run.copies, 3);
   // A warning shorter than the cooldown: the cooldown counts from the scale-up, so the copies stay a while.
   const brief = createScaler({ min: 3, max: 30, perCopy: 100, cooldownMs: 5 * MIN, stepDownEveryMs: 15_000 });
+  brief.decide({ now: at(15, 0), current: 5, rps: 300 }); // an hour before, so the cooldown from its start is long over
   brief.warn({ now: at(16, 0), copies: 18, forMs: 2 * MIN });
   assert.deepEqual(brief.decide({ now: at(16, 0), current: 5, rps: 300 }), { copies: 18, reason: 'warning' });
   assert.deepEqual(brief.decide({ now: at(16, 3), current: 18, rps: 300 }), { copies: 18, reason: 'cooldown' }, 'the warning is over, but the scale-up was 3 minutes ago');
   assert.deepEqual(brief.decide({ now: at(16, 5), current: 18, rps: 300 }), { copies: 17, reason: 'stepping down' });
+  // Two warnings, and a warning during a match: the bigger floor counts, whichever came last.
+  const two = createScaler({ min: 3, max: 30, perCopy: 100, schedule: [final] });
+  two.warn({ now: at(12, 0), copies: 18, forMs: 30 * MIN });
+  two.warn({ now: at(12, 1), copies: 6, forMs: MIN });
+  assert.deepEqual(two.decide({ now: at(12, 3), current: 3, rps: 300 }), { copies: 18, reason: 'warning' }, 'a second, smaller warning does not cancel the first');
+  two.warn({ now: at(14, 0), copies: 6, forMs: MIN });
+  assert.deepEqual(two.decide({ now: at(14, 0), current: 3, rps: 300 }), { copies: 12, reason: 'scheduled: final' });
 });
 
 test('a brief dip in load does not make the scaler flap', () => {

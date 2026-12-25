@@ -41,15 +41,19 @@ const RETRY_STATUSES = new Set([429, 502, 503, 504]);
 // Methods that RFC 9110 defines as idempotent: sending one twice has the effect of sending it once.
 // TRACE is one too, but fetch refuses to send it.
 const IDEMPOTENT = new Set(['GET', 'HEAD', 'OPTIONS', 'PUT', 'DELETE']);
+// A body that can be read only once, a browser's stream or Node's: the first attempt uses it up.
+const isStream = (body) => body instanceof ReadableStream || typeof body?.[Symbol.asyncIterator] === 'function';
 
 // fetch, retried up to `retries` times on 429, 502, 503, 504 or a network error: the default of 2 makes
 // three attempts in all. Only an idempotent request is retried, or one with an Idempotency-Key header
 // (Chapter 10), because a POST that failed with no answer may already have run. Each wait is the
 // server's Retry-After, if it sent one, up to capMs, plus jitter spread over at least as long again. A
 // request the caller aborts stops at once. Returns the last response, or throws the last network error.
+// It takes a URL and fetch's options, not a Request object, whose method it wouldn't see.
 export async function fetchWithRetry(url, init = {}, { retries = 2, baseMs = 200, capMs = 20_000, random = Math.random, now = Date.now, sleep = pause, fetch: send = fetch } = {}) {
   const method = (init.method ?? 'GET').toUpperCase();
-  const retryable = IDEMPOTENT.has(method) || new Headers(init.headers).has('idempotency-key');
+  const safe = IDEMPOTENT.has(method) || new Headers(init.headers).has('idempotency-key');
+  const retryable = safe && !isStream(init.body);
   for (let attempt = 0; ; attempt++) {
     let res = null;
     let error = null;
@@ -65,7 +69,7 @@ export async function fetchWithRetry(url, init = {}, { retries = 2, baseMs = 200
       return res;
     }
     const asked = Math.min((res && retryAfterMs(res.headers.get('retry-after'), now())) ?? 0, capMs);
-    await res?.body?.cancel(); // free the connection: this answer won't be read
+    await res?.body?.cancel().catch(() => {}); // free the connection: this answer won't be read
     await sleep(asked + backoffDelay(attempt, { baseMs, capMs, random, atLeastMs: asked }), init.signal);
   }
 }
