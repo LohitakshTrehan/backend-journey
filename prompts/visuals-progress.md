@@ -39,14 +39,14 @@ Every part is in scope, all seven, in reading order. Each part waits for its own
 - [x] Hard passages found by six reading reviewers: `visuals-report-part-3.md`, `-4a.md` (25 to 32), `-4b.md` (33 to 39), `-5.md`, `-6.md`, `-7.md`
 - [x] Stock list: 47 older pictures, each with a verdict and a fix, in the plan
 - [x] `visuals-plan-parts-3-7.md`: 151 visuals, 66 of rank 3 and 85 of rank 2; six text errors, each confirmed against the code, Maelstrom's source or the book's own tables
-- [ ] Plan approved by the owner
+- [x] Plan approved by the owner (2026-12-25: "Build all 151", without waiting for the second audits; the audit prompts now check the pictures too)
 
 ## Part III: Chapters 15 to 24
 
-- [ ] Visuals built and checked
-- [ ] Fresh review done, findings fixed
-- [ ] Exported and checked
-- [ ] Recorded, committed, pushed
+- [x] Visuals built and checked: 33 (31 interactive, 2 static), and every older picture upgraded or fixed; two chapters a builder, each simulation against the lab's reference, a real program or a second model
+- [x] Fresh review done, four reviewers: 39 findings (one high), all fixed, the checks rerun
+- [x] Exported, images and `DIAGRAMS` added, quotes, gold phrases and style checked
+- [x] AGENTS.md widget ids, ERRATA row, committed per chapter and pushed
 
 ## Part IV: Chapters 25 to 39
 
