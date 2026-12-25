@@ -53,6 +53,9 @@ func main() {
 	srv := &http.Server{
 		Handler:           newServer(db, Options{MaxInFlight: maxInFlight, MaxWait: 100 * time.Millisecond, Logger: log}),
 		ReadHeaderTimeout: 5 * time.Second, // a client that sends headers slowly can't hold a connection forever
+		IdleTimeout:       2 * time.Minute, // nor can one that asks for nothing more
+		// What net/http itself logs, such as a handler's panic and its stack, as JSON lines too.
+		ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelError),
 	}
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(ln) }()
@@ -71,7 +74,9 @@ func main() {
 	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutdown); err != nil {
+		// Exit now, as Chapter 5's does: db.Close, which main defers, would wait for the stuck requests.
 		log.Error("shutdown timed out", "error", err.Error())
+		os.Exit(1)
 	}
 	log.Info("shutdown complete")
 }
