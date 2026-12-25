@@ -69,6 +69,8 @@ Steps 2 and 3 are Chapter 26's dual write: a server can die after it stores a me
 
 The servers hold state: their sockets. WhatsApp reported more than 2 million TCP connections on one server in 2012, so a server can hold many, but a deploy or a crash drops them all at once. Every client then reconnects at once, so reconnections need Chapter 28's backoff with jitter, over a window that fits the crowd. Two million clients whose first tries are spread over one second still arrive at 2 million a second; spread over 100 seconds, they arrive at 20,000 a second. The lab's client spreads its first try over one second, enough for a lab; a server with a million clients needs a wider window, or deploys that close its sockets a few at a time.
 
+The server also holds what a connection can't take yet. `ws.send` never waits: when a phone reads slowly, the bytes stay in the server's memory, and 10,000 phones that each fall 1 MB behind cost it 10 GB. A client can also send faster than Postgres stores, and then its frames pile up. The answer to both is **back-pressure**: the slower side makes the other one wait. So the lab's server reads a long history 25 messages at a time, and waits for each page to leave. It stops reading a client's socket while 100 of its frames wait to be handled, and TCP makes that client wait. Live messages can't wait, so a socket with over 1 MB unsent is cut off. Its client loses nothing: it reconnects and syncs. Without these limits, one client that asked 40 times for a history of 20,000 messages, and read nothing, ended a server with a 300 MB heap in 7 seconds.
+
 ## Getting a message to the right server
 
 A message sent through server A must reach members connected to servers B to Z. Four ways:
@@ -98,7 +100,7 @@ Networks lose messages and acks. A sender whose ack never came doesn't know whet
 
 - **At most once.** Example: send once, never again. Pros: simple, never a duplicate. Cons: a lost message is gone. Redis pub/sub works this way.
 - **At least once.** Example: send until acked. Pros: nothing is lost while the sender lives. Cons: a lost ack makes a duplicate.
-- **At least once, then drop repeats**, the lab's choice: the effect of exactly once. Example: each message carries a `clientMsgId`, made once by the sender's client. The server stores one message per conversation, sender and id, as Chapter 10's idempotency keys did, and acks a retry with the seq it gave the first time. Each receiver drops any seq it has already seen. The sender's client sends a message again after any error but a refusal (not a member, or a bad message), because the server may have stored it before the error. Pros: no loss and no visible duplicate. Cons: state on both ends, the server's unique key and the client's last seq.
+- **At least once, then drop repeats**, the lab's choice: the effect of exactly once. Example: each message carries a `clientMsgId`, made once by the sender's client. The server stores one message per conversation, sender and id, as Chapter 10's idempotency keys did, and acks a retry with the seq it gave the first time. The id alone makes it a retry: with another text, it still gets the first message's seq, and the new text is dropped. Chapter 10 answers `422` to that. The lab doesn't compare the texts, because the client makes each id once, for one message. Each receiver drops any seq it has already seen. The sender's client sends a message again after any error but a refusal (not a member, or a bad message), because the server may have stored it before the error. So the server must refuse what it can never store. A NUL, the character with code 0, can't go into a Postgres text, so that insert would fail on every try, and the client would send the message forever. Pros: no loss and no visible duplicate. Cons: state on both ends, the server's unique key and the client's last seq.
 
 Three things together make the lab's choice work: the copy Ann's client keeps, the id the server stores, and the last seq Bo's client has. Choose when server A dies. The later it dies, the more of the three are needed to get the message through once. Blue marks the one that each choice adds.
 
@@ -152,9 +154,11 @@ Hard problem 1 builds a text CRDT and runs it over the lab's chat.
 
 ## What the lab builds
 
-`store.mjs` keeps conversations, members and messages in Postgres; you write `append`, which hands out each conversation's next seq and stores a retry once. `server.mjs` is a chat server on the `ws` library; you write `onSend`, `deliver`, `onHeartbeat` and `isOnline`. The connection handling, frame parsing, `onSync` and the silent-socket sweep are complete. `client.mjs` is the client; you write `receive`, which keeps order and drops repeats, and `onOpen`, which resends and catches up after a reconnect. Reconnecting with Chapter 28's backoff, heartbeats and `requestSync` are complete. `cli.mjs` is a terminal client for trying it by hand.
+`store.mjs` keeps conversations, members and messages in Postgres; you write `append`, which hands out each conversation's next seq and stores a retry once. `server.mjs` is a chat server on the `ws` library; you write `onSend`, `deliver`, `onHeartbeat` and `isOnline`. The connection handling, frame parsing, `onSync` and the silent-socket sweep are complete. `client.mjs` is the client; you write `receive`, which keeps order and drops repeats, and `onOpen`, which resends and catches up after a reconnect. Reconnecting with Chapter 28's backoff, heartbeats and `requestSync` are complete. `rules.mjs` says what a message may be, and `cli.mjs` is a terminal client for trying it by hand; both are complete.
 
 Client and server speak in frames, each a JSON object with a `type`. A client sends four kinds: `send` (a message), `sync` (everything after a seq), `heartbeat`, and `presence` (who's online?). A server sends five: `ack` (stored, with its seq), `message`, `synced` (a sync's answer is complete), `presence` (the answer) and `error`, which names the request that failed.
+
+A message's text is 1 to 4,000 characters, and its `clientMsgId` 1 to 100, with no NUL in either. Both sides check, with the same `rules.mjs`. The server refuses anything else with the code `bad_message`. The client refuses such a text before it sends it, which matters most for a long one. The server closes a connection that sends a frame over 64 KB. So a pasted log, sent again on each new connection, would close them all, and nothing behind it would ever be stored.
 
 The lab's server believes the name in `?user=`. That stands in for a sign-in, and it's fine only on your own machine: anyone could read anyone's messages. A page can't add an `Authorization` header to a WebSocket, because the [constructor](https://developer.mozilla.org/en-US/docs/Web/API/WebSocket/WebSocket) takes only an address and protocol names. So a real chat checks the session cookie that arrives with the upgrade request, together with `Origin`. Or the client fetches a short-lived token over HTTP, and sends it in its first frame.
 
@@ -191,8 +195,8 @@ The starter has these files:
 - `store.mjs`: `append`, which you write; the schema migration, `createConversation`, `members`, `isMember` and `since`, complete
 - `server.mjs`: `onSend`, `deliver`, `onHeartbeat` and `isOnline`, which you write; everything else, complete
 - `client.mjs`: `receive` and `onOpen`, which you write; everything else, complete
-- `schema.sql`, `backoff.mjs` (Chapter 28's `backoffDelay`) and `cli.mjs`, complete
-- `helpers.mjs`: the tests' database and key prefix, a raw socket that records frames, and a fake server for testing the client alone
+- `schema.sql`, `rules.mjs`, `backoff.mjs` (Chapter 28's `backoffDelay`) and `cli.mjs`, complete
+- `helpers.mjs`: the tests' database and key prefix, a Redis they can cut off, a raw socket that records frames, and a fake server for testing the client alone
 - `chat.test.mjs`: 17 tests: 3 for the store, 6 for the servers, 1 for presence, 5 for the client and 2 end to end
 
 At the start, all 17 fail. Each test has a 30-second timeout, so a message that never arrives fails with a message instead of hanging.
@@ -260,6 +264,7 @@ Write `onSend` and `deliver` in `server.mjs`:
   function deliver(event) {
     // TODO (Chapter 31): for each userId in event.to, send { type: 'message', ...event.message } to
     // every socket in local.get(userId), if there are any: a user can have several tabs and devices.
+    // Send with sendFrame, not ws.send: it cuts off a client that reads too slowly.
   }
 ```
 
@@ -279,7 +284,9 @@ Every server subscribes once, when it starts, to every conversation's channel, a
 node --test --test-name-pattern '^servers'
 ```
 
-The tests connect raw sockets to two servers. A member on the other server must get the message, once, and so must each of the sender's own tabs and devices, while someone outside the conversation must get nothing. The stranger's test also sends frames that the complete code refuses: JSON that isn't an object, such as `null`, and a conversation named instead of numbered. Each must get an error, and the server must go on. The order test sends 30 messages back to back on one socket. The server handles one connection's frames one at a time (`ws.queue` in the complete code), so they're stored in the order sent. A third server's hook checks that the message has reached the other server before the ack goes out. A fourth server signs in to Redis as a user that may not `PUBLISH`, so its send must get an error instead of an ack. A fifth server's database fails once on cue, to check that each error frame names the request it answers, and that sending again then works.
+The tests connect raw sockets to two servers. A member on the other server must get the message, once, and so must each of the sender's own tabs and devices, while someone outside the conversation must get nothing. The stranger's test also sends frames that the complete code refuses: text that isn't JSON, JSON that isn't an object, such as `null`, messages that break the rules, and a conversation named instead of numbered. Each must get an error, and the server must go on. The order test sends 30 messages back to back on one socket. The server handles one connection's frames one at a time (`ws.queue` in the complete code), so they're stored in the order sent. Only syncs have a line of their own, because one can wait a long time for a slow phone. A third server's hook checks that the message has reached the other server before the ack goes out. A fourth server signs in to Redis as a user that may not `PUBLISH`, so its send must get an error instead of an ack. A fifth server's database fails once on cue, to check that each error frame names the request it answers, and that sending again then works. Then that server loses Redis: a send must get an error at once, and go through once Redis is back.
+
+Three checks are about back-pressure. A slow client asks for a 14 MB history while live messages arrive, and must keep its connection. A client that reads nothing must be cut off: `sendFrame` does that, so `deliver` must send with it. And a client that sends 24 MB while its first message waits for a lock must be made to wait.
 
 <details><summary>Hint 1: who gets the message</summary>
 
@@ -295,7 +302,8 @@ Write `onHeartbeat` and `isOnline`:
   // A heartbeat keeps the user's presence key alive for presenceTtlMs more.
   async function onHeartbeat(userId) {
     // TODO (Chapter 31): set presenceKey(userId) to serverId, expiring after presenceTtlMs
-    // milliseconds: pub.set(key, value, { expiration: { type: 'PX', value: presenceTtlMs } }).
+    // milliseconds: pub.set(key, value, { expiration: { type: 'PX', value: presenceTtlMs } }). Await
+    // it: when Redis is down it fails, and an error nobody awaits ends the whole server.
   }
 ```
 
@@ -313,7 +321,7 @@ Write `onHeartbeat` and `isOnline`:
 node --test --test-name-pattern '^presence'
 ```
 
-The test's TTL is 400 ms. While heartbeats arrive every 130 ms, the user must be online every time the test looks, for three TTLs. After the last heartbeat, the user must go offline between 250 and 700 ms later, and the server must drop the silent socket. Asking about an empty list must answer `{}`.
+The test's TTL is 400 ms. While heartbeats arrive every 130 ms, the user must be online every time the test looks, for three TTLs. After the last heartbeat, the user must go offline between 250 and 700 ms later, and the server must drop the silent socket. Asking about an empty list must answer `{}`, and asking about two users must give each their own answer. A second tab that opens and closes must not end the user's presence. One more server signs in to Redis as a user that may not write. Its heartbeats fail, and it must log each failure and go on, so await `pub.set`.
 
 ### Step 4: a client that survives a lost connection
 
@@ -361,7 +369,7 @@ node --test --test-name-pattern '^client'
 node --test
 ```
 
-The client tests use a fake server, so they decide exactly what arrives: repeats, a gap, a gap during a sync, a connection that dies before its acks, a reconnect with two conversations joined, and errors, some to retry and some refusals. They also check that a gap seen during a reconnect's sync waits for that sync, and that a client closed while it waits to reconnect stays closed. The last test starts two real server processes, kills one with `SIGKILL` while Ann's 20 messages are in flight, and checks that Bo gets each of them once, in order.
+The client tests use a fake server, so they decide exactly what arrives: repeats, a gap, a gap during a sync, a connection that dies before its acks, a reconnect with two conversations joined, and errors, some to retry and some refusals. They also check that a gap seen during a reconnect's sync waits for that sync, and that a client closed while it waits to reconnect stays closed. The rest is complete code: `join` never moves a position back, `send` refuses what the server would, and the waits keep growing against a server that closes every connection it accepts. The last test starts two real server processes, kills one with `SIGKILL` while Ann's 20 messages are in flight, and checks that Bo gets each of them once, in order. Then it stops the other with `SIGTERM`.
 
 <details><summary>Hint 1: drop the message after a gap</summary>
 
