@@ -108,6 +108,12 @@ TF(tf, len) = tf * (k1 + 1) / (tf + k1 * (1 - b + b * len / avgLen))
 
 `tf` is how many times the term appears in the document, `len` the document's length in terms, and `avgLen` the average length. With the usual `k1 = 1.2` and `b = 0.75`, in a document of average length, one use scores 1.000, two 1.375, three 1.571, ten 1.964, and a hundred 2.174: the score approaches `k1 + 1`, 2.2, and never reaches it. `k1` sets how fast repeats stop counting, and `b` how much length matters, from 0 (not at all) to 1 (fully).
 
+Here is that curve for a document of average length, and for one twice as long. Move **k1**, and watch how soon repeats stop paying. Move **b**, and only the long document changes.
+
+![The tenth use of a word adds far less than the second](../images/ch35-bm25-curve.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#9544508a-d865).*
+
 A document's score is the sum of IDF times TF over the query's terms. In the three documents, with an average length of 8 terms:
 
 - "fox": b scores 0.604 and a 0.447. b says "fox" twice; its TF is 1.285, where one use in a document of average length gives 1.000: the second use adds less than the first.
@@ -137,6 +143,12 @@ Autocomplete answers on every keystroke, so it has a budget of a few millisecond
 **A prefix query on the index.** Example: `SELECT word FROM words WHERE word LIKE 'sher%' ORDER BY docs DESC LIMIT 5`, with a B-tree on `word text_pattern_ops`, or `to_tsquery('sher:*')` against a GIN index. Pros: nothing new to build or keep. Cons: ranking by popularity reads every match: a one-letter prefix matches thousands of words. In the lab's comparison it took 0.2 to 2 ms in Postgres, against 1 to 27 µs for the trie.
 
 **A trie that keeps the top completions at each node,** the lab's choice. Each node stands for a prefix, and holds the `k` heaviest terms below it, so a suggestion is a walk down the prefix, then a copy of that node's list. Example: the node for "sher" holds `sherlock (96), sherburn (12), sherry (11)`. Pros: O(prefix length), whatever the number of terms. Cons: every node keeps a list, so memory grows with k; and adding weight to a term updates every node on its path. Lowering a weight is harder: a term that drops out of a node's list must be replaced by the next heaviest below that node, which a list of only k can't know (Hard problem 5 needs it).
+
+Here is a small trie of five words, weighted by how often people searched for them. Press **Type a letter** and **Delete a letter**, and follow the one list that's read. Then press **65 people search "season"**, and count the lists that change.
+
+![Each letter leads to a list that's already sorted](../images/ch35-trie-lists.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#9544508a-d865).*
 
 **A table of prefixes, built offline.** Example: every night, a batch job reads the day's query log and writes each prefix's top ten into a key-value store or a Redis sorted set. Pros: the fastest reads, and the answers for short prefixes can be cached by a CDN (Chapter 36), since they're the same for everyone. Cons: suggestions lag by a day, and every prefix of every query is a row.
 
@@ -202,9 +214,15 @@ The hard part of the swap is the writes during the build. A new index is a snaps
 2. Then take a snapshot of the notes database, in a `REPEATABLE READ` transaction, and write every note into the new generation, each with its version: the id of its newest note event in that snapshot.
 3. Swap: in one transaction, the live generation becomes *retired* and the new one *live*.
 
+![A reindex builds the next generation beside the live one, then swaps](../images/ch35-reindex.png)
+
 Why nothing is lost: an event the consumer applied before the mark was for a write that had committed before the mark, so it's in the snapshot. An event applied after the mark reaches the new generation directly. A write the snapshot predates arrives as an event with a higher version, and wins whichever comes first; a write the snapshot includes arrives with the same version, and changes nothing. Take the snapshot before the mark, and a write that commits in between, and is applied before the mark, is in neither: the new index silently lacks it.
 
-![A reindex builds the next generation beside the live one, then swaps](../images/ch35-reindex.png)
+The next picture puts one write through both orders. Slide **When the write commits** along: a dot on the grey means the snapshot has the write, or its event reaches the new index. In the lab's order, there's no place to lose it.
+
+![Snapshot first, and a write can fall between the two](../images/ch35-mark-first.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#9544508a-d865).*
 
 The version comes from a fact Chapter 26 built in: a note and its outbox row commit in the same transaction, and two writes to one note take its row lock in turn. So in any snapshot, a note's state is exactly what its newest visible note event says, and that event's id is its version. Only note events count: Chapter 36's attachment events name a note without taking its row lock, so one can take a newer id while an update to the note is still open. The usual recipe records one position in the change log for the whole snapshot (Ref: DDIA: chapter 11 page 455); per-note versions do the same job here, because the events carry ids that order the writes to each note.
 
