@@ -24,18 +24,23 @@ type Charger interface {
 
 // StartTopUp records a top-up under our key, then asks the provider to charge the card, with the
 // same key. Calling it again with the key, after a timeout or a crash, charges the card once. The
-// money moves only when the provider's webhook says the charge succeeded.
+// money moves only when the provider's webhook says the charge succeeded. A top-up with no key, or of
+// a wallet that isn't in the provider account's currency, is refused before the card is charged.
 //
-// TODO (Step 3).
+// TODO (Step 3): send the key as the charge's reference too. Hold no transaction open while the
+// provider works.
 func StartTopUp(ctx context.Context, db *pgxpool.Pool, provider Charger, wallet string, amount int64, key string) (Payment, error) {
 	return Payment{}, errNotWritten
 }
 
 // HandleWebhook applies one event from the provider, once, in one transaction. Events can come
 // late, twice, or out of order: a repeat changes nothing, and an event that's older than the
-// payment's state is ignored. A refund that arrives before the success applies both.
+// payment's state is ignored. A refund that arrives before the success applies both. An event for
+// another charge than the payment's, or for another amount, returns ErrEventMismatch and records
+// nothing, so the provider sends it again, and a person can look into it.
 //
-// TODO (Step 4).
+// TODO (Step 4): compare ev.ChargeID with the payment's charge id, if it has one, and ev.Amount with
+// its amount. An event of any other type changes nothing, and is no error.
 func HandleWebhook(ctx context.Context, db *pgxpool.Pool, ev Event) error {
 	return errNotWritten
 }

@@ -168,8 +168,8 @@ func main() {
 	report, err := ledger.Reconcile(ctx, db, s)
 	must(err)
 	fmt.Printf("settlement %s: %d lines, payout %s\n", s.Batch, len(s.Lines), cents(s.Payout()))
-	fmt.Printf("reconcile: %d matched, %d recovered, %d mismatched, %d unknown, %d unsettled\n",
-		report.Matched, len(report.Recovered), len(report.Mismatched), len(report.Unknown), len(report.Unsettled))
+	fmt.Printf("reconcile: %d matched, %d recovered, %d mismatched, %d unknown, %d blocked, %d unsettled\n",
+		report.Matched, len(report.Recovered), len(report.Mismatched), len(report.Unknown), len(report.Blocked), len(report.Unsettled))
 
 	var pending int
 	must(db.QueryRow(ctx, `SELECT count(*) FROM payments WHERE status IN ('created', 'pending')`).Scan(&pending))

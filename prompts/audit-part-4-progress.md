@@ -16,7 +16,7 @@ Order of work (2026-12-25): the clarity reviews of all three groups ran first, b
 - [ ] Chapter 31: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 32: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [x] Chapter 33: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
-- [ ] Chapter 34: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
+- [x] Chapter 34: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [x] Group A clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
 - [ ] Group A rerun: every count as AGENTS.md lists, every Break it reproduced
 

@@ -16,7 +16,9 @@ var errNotWritten = errors.New("not written yet")
 //
 // TODO (Step 1): check the postings, insert the transfer with its key and requestHash, change
 // each account's balance in account id order (calling testHook("updated") after each), and
-// insert the postings. Turn a violation of the no_overdraft constraint into ErrInsufficientFunds.
+// insert the postings as they were sent. Turn a violation of the no_overdraft constraint into
+// ErrInsufficientFunds. Go's integers wrap around, so amounts too big to add up in an int64 could
+// seem to sum to zero: refuse them.
 //
 // TODO (Step 2): when the key is already there, return the first transfer, or ErrKeyReused.
 func Post(ctx context.Context, db Beginner, key string, postings []Posting) (Transfer, error) {

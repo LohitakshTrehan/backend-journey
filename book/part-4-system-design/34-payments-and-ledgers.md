@@ -115,6 +115,8 @@ A client sends a transfer, the connection drops, and it doesn't know whether the
 - If the first attempt failed, such as for insufficient funds, its transaction rolled back, key and all, so a retry can succeed later. Stripe's v1 API differs here: once a request has started running, it saves the first answer, even an error, and returns it to every retry with that key. Its v2 API instead finishes the failed work on a retry, when it can.
 - Twenty copies at once: the first inserts the key, and the unique index makes the other nineteen wait until it commits, then find it.
 
+Give each client keys of its own. Two clients can both choose the key `1`, and the second would get an error, or the first one's transfer back. A client could even send `payment:7:topup`, the ledger's own key for crediting payment 7, and that top-up could then never be credited. So the server puts the sender in front, such as `user:7:<key>`, before it calls `Post`.
+
 How long to keep keys is a choice. Stripe's v1 API removes them once they're at least 24 hours old. The lab keeps them forever, because they're also the transfer's name in its history.
 
 ## Two transfers, one deadlock
@@ -145,8 +147,11 @@ Webhooks are messages over the internet, with all of Chapter 26's troubles. Stri
 | A success arrives before we recorded the charge id | Find the payment by our key, which the event carries as its reference, and record the event's charge id on it |
 | A success and a refund arrive at the same moment | Lock the payment's row while deciding, so one waits for the other |
 | An event names a payment we don't know | Fail, so the provider sends it again later, and don't record the event as handled |
+| An event names our payment, but another charge, or another amount | Fail with `ErrEventMismatch`, and record nothing, so it comes again until a person looks into it |
 
 The payment's states only move forward: `created`, `pending`, then `succeeded` or `failed`, and from `succeeded` to `refunded`. An event that would move a payment backwards is old news, and so is a refund of a charge that failed: it moved no money, so there's nothing to give back.
+
+The last row is about what our key doesn't prove. It names the payment, not the charge. If the provider once made a second charge under the same key, and then refunds that one, its refund must not take Alice's $20. The amount matters too. Stripe's `charge.refunded` also reports a refund of part of a charge, such as $5 of the $20, and taking back all $20 would be wrong. The lab refunds a payment whole or not at all. To post partial refunds, keep how much of each payment has been refunded so far, and debit only what each event adds to it. The payment is `refunded` once that reaches its amount.
 
 In the picture, the refund has just arrived, before the success. Try to break it: press **Deliver: succeeded** now, press either button twice, or press **Start over** and try another order. Two records protect the payment: the event ids seen, and its state.
 
@@ -187,7 +192,13 @@ In the picture, payment 1 is a top-up of Alice's and payment 2 is one of Bob's. 
 
 A refund the wallet can't cover fails only its own `Post`, which pgx runs in a savepoint: a mark inside the reconciliation's transaction. When that `Post` fails, Postgres rolls back to the mark, undoing only that transfer, and the reconciliation goes on. Without the savepoint, one failed statement would abort the whole transaction. The line is reported as blocked and stays recorded as settled in this batch, because the provider did take that money back, and the rest of the file still posts.
 
+`settlement_lines` also remembers that the line was blocked. Run the same file again, and the line is blocked again, even if the wallet has the money by now. Otherwise the second run would take the refund from the wallet, and its payout would differ from the one already posted. The refund's webhook may still get through later, once the wallet can cover it. The wallet has then paid, but this file already moved the refund to suspense. So `provider:fake` and `suspense:settlement` are each wrong by the refund, in opposite directions, until a person posts a transfer between them.
+
 Then it posts the payout as one transfer, under the key `settlement:` and the batch, so running it twice changes nothing. Two runs at once are safe too: the second waits for the first's locks on the payments, then finds the work done. The bank gets the payout's full amount, because that's what arrived. Money it can't explain goes to `suspense:settlement`, never into a wallet and never out of sight, until a person looks. It also lists, oldest first, our succeeded and refunded charges that no file has paid yet, which usually means tomorrow's file, and after a few days means a problem.
+
+All of this is one transaction, and it holds its locks until it commits. `provider:fake` is one of them, so every top-up's webhook waits for the whole file. When every line matches, that's short: a file of 10,000 lines took about a second on the 4-core sandbox, which other work shared. Lost webhooks cost far more, because each one adds a transfer. A file of 1,000 lost successes took 2.6 to 2.8 seconds, and one of 2,000 took 8.3 to 10.
+
+The cause is one row changed many times in one transaction. Until the transaction ends, Postgres keeps every version of `provider:fake`'s row, and each new transfer reads its way past them all. In SQL alone, a loop that read one account, changed it and added a posting, 4,000 times, took 32 seconds in one transaction. With a commit after each, it took less than a second. So a real job first recovers the lost webhooks, one transaction each, as a webhook would. Then it matches the file and posts the payout.
 
 The provider's file can recover a lost success, but not a lost failure: a failed charge is never settled. A payment stuck in `pending` for an hour needs a question to the provider's API. The lab's simulation prints how many are stuck.
 
@@ -244,7 +255,9 @@ Write `Post` in `post.go`, without the replay for now:
 //
 // TODO (Step 1): check the postings, insert the transfer with its key and requestHash, change
 // each account's balance in account id order (calling testHook("updated") after each), and
-// insert the postings. Turn a violation of the no_overdraft constraint into ErrInsufficientFunds.
+// insert the postings as they were sent. Turn a violation of the no_overdraft constraint into
+// ErrInsufficientFunds. Go's integers wrap around, so amounts too big to add up in an int64 could
+// seem to sum to zero: refuse them.
 //
 // TODO (Step 2): when the key is already there, return the first transfer, or ErrKeyReused.
 func Post(ctx context.Context, db Beginner, key string, postings []Posting) (Transfer, error) {
@@ -258,11 +271,11 @@ go test -run 'TestPost(MovesMoney|RejectsBadTransfers|InsufficientFunds|NoDeadlo
 
 `Post`'s `db` is a `Beginner`: anything that can begin a transaction, so a pool here, and in Step 4 a transaction you already have.
 
-`TestPostNoDeadlock` pauses two transfers in opposite directions after each changes its first balance. In the wrong order, they deadlock every time. It also checks that `testHook("updated")` runs after each change, and gives the 300 transfers that follow 10 seconds. `TestPostInsufficientFunds` sends 60 payments of 30 at once from a wallet holding 1,000: 33 go through, and every other one must come back as `ErrInsufficientFunds`. A check in Go that reads the balance without locking its row lets two transfers both see enough money. Either let the constraint decide, as the lab does, or lock the rows with `FOR UPDATE`, in id order, before you read them, as Chapter 33's `BuyLocked` locks the show's row.
+`TestPostNoDeadlock` pauses two transfers in opposite directions after each changes its first balance. In the wrong order, they deadlock every time. It also checks that `testHook("updated")` runs after each change, and gives the 300 transfers that follow 10 seconds. `TestPostRejectsBadTransfers` sends amounts too big to add up in an `int64`. Go's integers wrap around, so such a sum can come out as zero, and the transfer must still be refused. `TestPostInsufficientFunds` sends 60 payments of 30 at once from a wallet holding 1,000: 33 go through, and every other one must come back as `ErrInsufficientFunds`. A check in Go that reads the balance without locking its row lets two transfers both see enough money. Either let the constraint decide, as the lab does, or lock the rows with `FOR UPDATE`, in id order, before you read them, as Chapter 33's `BuyLocked` locks the show's row.
 
 <details><summary>Hint 1: the order of the work</summary>
 
-Check the postings in Go first: a key, at least two postings, none zero, and a sum of zero. Then, in one transaction (`pgx.BeginFunc`): insert the transfer with `requestHash(postings)`; check that every account exists and that they share one currency; add each account's net change to its balance, in sorted id order; and insert the postings.
+Check the postings in Go first: a key, at least two postings, none zero, and a sum of zero. Add up the debits and the credits apart: a sum of positive numbers that gets too big for an `int64` comes out negative, so you can see it. Then, in one transaction (`pgx.BeginFunc`): insert the transfer with `requestHash(postings)`; check that every account exists and that they share one currency; add each account's net change to its balance, in sorted id order; and insert the postings.
 
 </details>
 
@@ -283,7 +296,7 @@ Returning an error from the function you pass to `pgx.BeginFunc` rolls the whole
 
 ### Step 2: safe to retry
 
-Give `Post` its replay: when the key is already in `transfers`, return that transfer, or `ErrKeyReused`.
+Give `Post` its replay: when the key is already in `transfers`, return that transfer, with its postings as they were first sent, or `ErrKeyReused`.
 
 ```bash
 go test -run 'TestPost(Replay|KeyReused|SameKeyAtOnce)' ./...
@@ -302,9 +315,11 @@ Write `StartTopUp` in `payments.go`:
 ```go
 // StartTopUp records a top-up under our key, then asks the provider to charge the card, with the
 // same key. Calling it again with the key, after a timeout or a crash, charges the card once. The
-// money moves only when the provider's webhook says the charge succeeded.
+// money moves only when the provider's webhook says the charge succeeded. A top-up with no key, or of
+// a wallet that isn't in the provider account's currency, is refused before the card is charged.
 //
-// TODO (Step 3).
+// TODO (Step 3): send the key as the charge's reference too. Hold no transaction open while the
+// provider works.
 func StartTopUp(ctx context.Context, db *pgxpool.Pool, provider Charger, wallet string, amount int64, key string) (Payment, error) {
 	return Payment{}, errNotWritten
 }
@@ -316,9 +331,11 @@ go test -run TestStartTopUpOnce ./...
 
 The test loses the provider's answer once: the provider made the charge, and the retry must find it, not make a second. It also sends ten copies of a new top-up at once, as a double-click would, and expects one payment and one charge. A call for a payment that already has a charge id must not ask the provider again: a real provider forgets keys after a while (Stripe's v1 API after 24 hours), and then a late retry would charge the card twice. Pass the key as `Charge`'s `reference` as well: Step 4's webhooks find the payment by it.
 
+Before you charge the card, check that there's a key, that the wallet exists, and that it's in the same currency as `provider:fake`. The ledger can't credit dollars to a wallet in euros, so its webhook would fail every time, with the card already charged. And hold no transaction open during the call to the provider. The test counts the database connections in use meanwhile: a provider that takes ten seconds would keep one from everyone else for ten seconds.
+
 <details><summary>Hint 1: the order of the work</summary>
 
-Insert the payment with `ON CONFLICT (key) DO NOTHING`, and read it back with `paymentByKey`. A different wallet or amount means `ErrKeyReused`. If it has a charge id, return it. Otherwise call `provider.Charge` with the same key, and on success record the charge id. Set the status to `pending` only if it's still `created`: a webhook may already have moved it on.
+Check the key and the wallet's currency. Insert the payment with `ON CONFLICT (key) DO NOTHING`, and read it back with `paymentByKey`. A different wallet or amount means `ErrKeyReused`. If it has a charge id, return it. Otherwise call `provider.Charge` with the same key, and on success record the charge id. Set the status to `pending` only if it's still `created`: a webhook may already have moved it on.
 
 </details>
 
@@ -329,9 +346,12 @@ Write `HandleWebhook`, `creditTopUp` and `debitRefund`:
 ```go
 // HandleWebhook applies one event from the provider, once, in one transaction. Events can come
 // late, twice, or out of order: a repeat changes nothing, and an event that's older than the
-// payment's state is ignored. A refund that arrives before the success applies both.
+// payment's state is ignored. A refund that arrives before the success applies both. An event for
+// another charge than the payment's, or for another amount, returns ErrEventMismatch and records
+// nothing, so the provider sends it again, and a person can look into it.
 //
-// TODO (Step 4).
+// TODO (Step 4): compare ev.ChargeID with the payment's charge id, if it has one, and ev.Amount with
+// its amount. An event of any other type changes nothing, and is no error.
 func HandleWebhook(ctx context.Context, db *pgxpool.Pool, ev Event) error {
 	return errNotWritten
 }
@@ -343,15 +363,17 @@ go test -run 'TestWebhook' ./...
 
 `creditTopUp` and `debitRefund` are one `Post` each, with the postings from the lesson's table, under the keys `payment:<id>:topup` and `payment:<id>:refund`. Pass the transaction you're in as `Post`'s `db` argument: pgx makes it a savepoint inside yours.
 
+The tests also deliver a failure after a success, a refund of another charge, one of another amount, and an event of a type you don't handle. The last changes nothing and returns nil, because an error would make the provider send it again for days.
+
 <details><summary>Hint 1: one transaction, in this order</summary>
 
-Insert the event's id into `webhook_events` with `ON CONFLICT DO NOTHING`; if that inserted nothing, return. Read the payment by `ev.Reference` with `FOR UPDATE`. Then decide from its state and the event's type, post what's needed, and save the new state, with the event's charge id if the payment has none yet. An error anywhere rolls back the event's row too, so a retry tries again.
+Insert the event's id into `webhook_events` with `ON CONFLICT DO NOTHING`; if that inserted nothing, return. Read the payment by `ev.Reference` with `FOR UPDATE`. If it has a charge id and the event's is another, or the amounts differ, return `ErrEventMismatch`. Then decide from its state and the event's type, post what's needed, and save the new state, with the event's charge id if the payment has none yet. An error anywhere rolls back the event's row too, so a retry tries again.
 
 </details>
 
 ### Step 5: reconcile
 
-Write `Reconcile` in `reconcile.go`, as the lesson's table describes. `TestReconcileBesideWebhooks` runs `Reconcile` at the same time as three other operations, one after another: a webhook for a payment in the file, a transfer from Alice to Bob that already holds Alice's wallet, and a webhook for another of Bob's top-ups that already holds `provider:fake`. With the locks taken in the wrong order, one of the two fails with `deadlock detected` within about two seconds. `TestReconcileMatches` also runs one file twice at once.
+Write `Reconcile` in `reconcile.go`, as the lesson's table describes. `TestReconcileBesideWebhooks` runs `Reconcile` at the same time as three other operations, one after another: a webhook for a payment in the file, a transfer from Alice to Bob that already holds Alice's wallet, and a webhook for another of Bob's top-ups that already holds `provider:fake`. With the locks taken in the wrong order, one of the two fails with `deadlock detected` within about two seconds. Then a transfer pays Carol, whom the file doesn't name, and it mustn't wait for the file. Last, the test sorts account ids as English does, with `wallet:adam` before `wallet:Zed`, the other way around from Go. `TestReconcileMatches` also runs one file twice at once, two different files at once, and a file with no lines, which still reports what's unsettled.
 
 ```bash
 go test -run 'TestReconcile|TestEverythingTogether' ./...
@@ -359,7 +381,7 @@ go test -run 'TestReconcile|TestEverythingTogether' ./...
 
 <details><summary>Hint 1: one line at a time</summary>
 
-First lock every payment the file names, in id order, with `FOR UPDATE`: by charge id, or by key for a payment with no charge id yet. Then lock every account the file may change, the four house accounts and those payments' wallets, in the order `Post` uses: `ORDER BY id COLLATE "C"` compares bytes, as Go's `slices.Sort` does, whatever the database's language settings. Find the payment by charge id, or else by the line's reference, and record the charge id on it. No payment: unknown. A gross that isn't the amount (minus it, for a refund), a payment that failed, or a line already seen in this file: mismatched. Otherwise insert the line into `settlement_lines`; if the charge and type are already there for another batch, mismatched. Then apply a missed success or refund with `creditTopUp` and `debitRefund`. If that fails with `ErrInsufficientFunds`, the line is blocked: `Post`'s savepoint has undone only its transfer, and the line stays recorded, so a later file that takes the same refund again is mismatched. Return any other error: it means something is broken. Add each line's net and fee to the totals, and its gross to the provider's or to suspense.
+First lock every payment the file names, in id order, with `FOR UPDATE`: by charge id, or by key for a payment with no charge id yet. Then lock every account the file may change, the four house accounts and those payments' wallets, in the order `Post` uses: `ORDER BY id COLLATE "C"` compares bytes, as Go's `slices.Sort` does, whatever the database's language settings. `FOR NO KEY UPDATE`, the lock an `UPDATE` takes, is enough there, and lets new top-ups of those wallets go on. Find the payment by charge id, or else by the line's reference. No payment: unknown. A gross that isn't the amount (minus it, for a refund), a payment that failed, or a line already seen in this file: mismatched. Otherwise the line is this payment's: record the charge id if the payment had none, and insert the line into `settlement_lines`; if the charge and type are already there for another batch, mismatched. Then apply a missed success or refund with `creditTopUp` and `debitRefund`. If that fails with `ErrInsufficientFunds`, the line is blocked: `Post`'s savepoint has undone only its transfer, and the line stays recorded, so a later file that takes the same refund again is mismatched. Set `blocked` on it, and when you find a line of this batch with `blocked` set, block it again without trying. Return any other error: it means something is broken. Add each line's net and fee to the totals, and its gross to the provider's or to suspense.
 
 </details>
 

@@ -69,7 +69,9 @@ CREATE TABLE IF NOT EXISTS webhook_events (
   handled_at timestamptz NOT NULL DEFAULT now()
 );
 
--- Every settlement line reconciled: at most one charge line and one refund line per charge.
+-- Every settlement line reconciled: at most one charge line and one refund line per charge. blocked
+-- marks a refund the wallet couldn't cover when its file was reconciled. Its money went to suspense
+-- then, so it stays blocked whenever that file is reconciled again.
 CREATE TABLE IF NOT EXISTS settlement_lines (
   batch text NOT NULL,
   charge_id text NOT NULL,
@@ -77,5 +79,6 @@ CREATE TABLE IF NOT EXISTS settlement_lines (
   gross bigint NOT NULL,
   fee bigint NOT NULL,
   net bigint NOT NULL,
+  blocked boolean NOT NULL DEFAULT false,
   PRIMARY KEY (charge_id, type)
 );
