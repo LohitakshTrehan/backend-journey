@@ -12,9 +12,10 @@ type Rule string
 const (
 	// DeletedMessage: a message the old schema had is gone, or was renamed.
 	DeletedMessage Rule = "deleted message"
-	// DeletedField: a field is gone and its number isn't reserved, so a later field may reuse it.
+	// DeletedField: a field's number is gone and isn't reserved, so a later field may reuse it; or the
+	// field moved to another number, where nothing finds the values already stored under the old one.
 	DeletedField Rule = "deleted field"
-	// ChangedType: the field's number now has a type that reads the old bytes differently.
+	// ChangedType: the field's number now has a type that reads old values differently, in binary or in JSON.
 	ChangedType Rule = "changed type"
 	// ChangedCardinality: a singular field became repeated, or a repeated one singular.
 	ChangedCardinality Rule = "changed cardinality"
@@ -58,7 +59,8 @@ func Check(old, new protoreflect.FileDescriptor) []Problem {
 			nf := nm.Fields().ByNumber(of.Number())
 			switch {
 			case nf == nil:
-				if !nm.ReservedRanges().Has(of.Number()) {
+				moved := nm.Fields().ByJSONName(of.JSONName()) != nil
+				if moved || !nm.ReservedRanges().Has(of.Number()) {
 					p.Rule = DeletedField
 				}
 			case wireGroup(of) != wireGroup(nf):
@@ -95,8 +97,10 @@ func wireGroup(f protoreflect.FieldDescriptor) string {
 		return "fixed64"
 	case protoreflect.EnumKind:
 		return "enum " + string(f.Enum().FullName()) // JSON sends an enum's value by name
-	case protoreflect.MessageKind, protoreflect.GroupKind:
+	case protoreflect.MessageKind:
 		return "message " + string(f.Message().FullName())
+	case protoreflect.GroupKind: // proto3 has none; editions can still write a message this way
+		return "group " + string(f.Message().FullName())
 	}
 	// bool (JSON sends true and false, not numbers), string, bytes (JSON sends Base64), float and
 	// double: each only with itself.

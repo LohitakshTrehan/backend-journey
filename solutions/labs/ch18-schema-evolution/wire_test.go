@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"runtime"
 	"testing"
 
 	"google.golang.org/protobuf/encoding/protowire"
@@ -16,6 +17,9 @@ func TestDecodeDocsExamples(t *testing.T) {
 	wantFields(t, []byte{0x08, 0x96, 0x01}, []Field{{Number: 1, Type: Varint, Value: 150}})
 	wantFields(t, []byte{0x12, 0x07, 't', 'e', 's', 't', 'i', 'n', 'g'}, []Field{{Number: 2, Type: Len, Bytes: []byte("testing")}})
 	wantFields(t, nil, nil)
+	// A varint may be longer than it has to be. Go's encoder never writes one, but its decoder reads them.
+	wantFields(t, []byte{0x08, 0x81, 0x00}, []Field{{Number: 1, Type: Varint, Value: 1}})
+	wantFields(t, append(append([]byte{0x08}, bytes.Repeat([]byte{0x80}, 9)...), 0x00), []Field{{Number: 1, Type: Varint, Value: 0}})
 }
 
 func TestDecodeEveryWireType(t *testing.T) {
@@ -32,6 +36,8 @@ func TestDecodeEveryWireType(t *testing.T) {
 	b = protowire.AppendVarint(b, ^uint64(0)) // an int32 of -1 is sent as these same 10 bytes
 	b = protowire.AppendTag(b, 300, protowire.BytesType)
 	b = protowire.AppendBytes(b, []byte{0xff, 0x00})
+	b = protowire.AppendTag(b, 19_000, protowire.VarintType) // reserved in a schema, not on the wire
+	b = protowire.AppendVarint(b, 2)
 	b = protowire.AppendTag(b, protowire.MaxValidNumber, protowire.VarintType)
 	b = protowire.AppendVarint(b, 1)
 	wantFields(t, b, []Field{
@@ -41,6 +47,7 @@ func TestDecodeEveryWireType(t *testing.T) {
 		{Number: 4, Type: Len, Bytes: []byte{}},
 		{Number: 5, Type: Varint, Value: 1<<64 - 1},
 		{Number: 300, Type: Len, Bytes: []byte{0xff, 0x00}},
+		{Number: 19_000, Type: Varint, Value: 2},
 		{Number: int32(protowire.MaxValidNumber), Type: Varint, Value: 1},
 	})
 }
@@ -79,6 +86,8 @@ func TestDecodeRejectsBadInput(t *testing.T) {
 	tooBig := append(append([]byte{0x08}, bytes.Repeat([]byte{0xff}, 9)...), 0x02)
 	cutInTenth := append([]byte{0x08}, bytes.Repeat([]byte{0xff}, 9)...)
 	lengthMax := append(append([]byte{0x0a}, bytes.Repeat([]byte{0xff}, 9)...), 0x01) // 2^64-1
+	moreInTenth := append(append([]byte{0x08}, bytes.Repeat([]byte{0xff}, 9)...), 0x81)
+	lengthTooBig := append(append([]byte{0x0a}, bytes.Repeat([]byte{0xff}, 9)...), 0x02)
 	tagTooBig := append(append([]byte{0x88}, bytes.Repeat([]byte{0x80}, 8)...), 0x02, 0x01)
 	for _, c := range []struct {
 		name  string
@@ -95,8 +104,12 @@ func TestDecodeRejectsBadInput(t *testing.T) {
 		{"a fixed32 cut short", []byte{0x0d, 1}, ErrTruncated},
 		{"field number 0", []byte{0x00, 0x01}, ErrInvalid},
 		{"wire type 3, a group", []byte{0x0b}, ErrInvalid},
+		{"wire type 4, a group's end", []byte{0x0c}, ErrInvalid},
+		{"wire type 6", []byte{0x0e, 0x01}, ErrInvalid},
 		{"wire type 7", []byte{0x0f, 0x01}, ErrInvalid},
-		{"a varint of 11 bytes", tooLong, ErrInvalid},
+		{"a varint whose 10 bytes all say more is to come", tooLong, ErrInvalid},
+		{"a varint whose 10th byte is 1, but says more is to come", moreInTenth, ErrInvalid},
+		{"a length above 64 bits", lengthTooBig, ErrInvalid},
 		{"a varint above 64 bits", tooBig, ErrInvalid},
 		{"a field number above 2^29-1", protowire.AppendVarint(nil, uint64(protowire.MaxValidNumber+1)<<3), ErrInvalid},
 		{"a field number of 2^32+1, which is 1 as an int32", append(protowire.AppendVarint(nil, (1<<32+1)<<3), 0x01), ErrInvalid},
@@ -108,6 +121,16 @@ func TestDecodeRejectsBadInput(t *testing.T) {
 			t.Errorf("Decode(% x), %s: got %v, %v; want an error matching %v", c.input, c.name, fields, err, c.want)
 		}
 	}
+
+	// A length is only a claim. Making room for it before checking it lets six bytes take 256 MB.
+	claim := []byte{0x0a, 0xff, 0xff, 0xff, 0x7f, 'a'}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, err := Decode(claim)
+	runtime.ReadMemStats(&after)
+	if took := after.TotalAlloc - before.TotalAlloc; !errors.Is(err, ErrTruncated) || took > 1<<20 {
+		t.Errorf("Decode(% x), a length of 268,435,455 with one byte left: got error %v, and took %d bytes of memory; want ErrTruncated before making room", claim, err, took)
+	}
 }
 
 // TestDecodeMatchesProtowire compares Decode with Go's own protowire package on random messages,
@@ -117,7 +140,7 @@ func TestDecodeMatchesProtowire(t *testing.T) {
 	r := rand.New(rand.NewPCG(1, 2))
 	var inputs [][]byte
 	for range 200 {
-		b, err := proto.Marshal(randomNote(t, md, r).Interface())
+		b, err := proto.MarshalOptions{Deterministic: true}.Marshal(randomNote(t, md, r).Interface())
 		must(t, "Marshal", err)
 		for n := 0; n <= len(b); n++ {
 			inputs = append(inputs, b[:n])
