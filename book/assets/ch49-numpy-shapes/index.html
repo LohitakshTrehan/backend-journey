@@ -1,0 +1,78 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The shape decides which numbers meet, not what you meant · Chapter 49</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const X = [[1, 2, 6], [0, 5, 1], [5, 5, 8]];
+const total = (list) => list.reduce((a, b) => a + b, 0);
+const mean = (list) => total(list) / list.length;
+const turned = (t) => [0, 1, 2].map((j) => t.map((r) => r.at(j)));
+const WAYS = [
+  { id: "cols", button: "Column means, (3,)", name: "Column means", code: "X.mean(axis=0)", nums: turned(X).map(mean), stands: false, note: "no axis for rows, so it holds one number per column", end: "Right: each column loses its own mean, and adds up to 0" },
+  { id: "rows", button: "Row means, (3,)", name: "Row means", code: "X.mean(axis=-1)", nums: X.map(mean), stands: false, note: "no axis for rows, so NumPy reads one number per column", end: "Wrong, and no error: the result's rows add up to −2, −5 and 7, not 0" },
+  { id: "kept", button: "Row means, (3, 1)", name: "Row means", code: "X.mean(axis=-1, keepdims=True)", nums: X.map(mean), stands: true, note: "one number per row, and the 1 stretches over the columns", end: "Right: each row loses its own mean, and adds up to 0" }
+];
+const spread = (way) => X.map((r, i) => r.map((_, j) => way.nums.at(way.stands ? i : j)));
+const result = (way) => {
+  const s = spread(way);
+  return X.map((r, i) => r.map((v, j) => v - s.at(i).at(j)));
+};
+const num = (n) => n < 0 ? `−${-n}` : `${n}`;
+const BookWidget = () => {
+  const [id, setId] = useState("rows");
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", bad = "var(--cds-chart-status-critical)";
+  const way = WAYS.find((w) => w.id === id), out = result(way), byCol = id === "cols", wrong = id === "rows";
+  const real = (i, j) => way.stands ? j === 0 : i === 0;
+  const cell = (x, i, j, v, kind) => /* @__PURE__ */ bookElement("g", { key: `${i}${j}` }, /* @__PURE__ */ bookElement("rect", { x: x + j * 52 + 2, y: 96 + i * 38 + 2, width: "48", height: "34", rx: "6", fill: kind === "real" ? accent : "none", fillOpacity: "0.14", stroke: kind === "real" ? accent : edge, strokeWidth: kind === "real" ? 2 : 1.25, strokeDasharray: kind === "copy" ? "4 3" : void 0 }), /* @__PURE__ */ bookElement("text", { x: x + j * 52 + 26, y: 96 + i * 38 + 24, textAnchor: "middle", fontWeight: kind === "real" ? 600 : 400, fill: kind === "copy" ? quiet : ink }, num(v)));
+  const grid = (x, t, kind) => t.map((r, i) => r.map((v, j) => cell(x, i, j, v, kind(i, j))));
+  const box = (x, y, v) => /* @__PURE__ */ bookElement("g", null, /* @__PURE__ */ bookElement("rect", { x, y, width: "44", height: "26", rx: "6", fill: "none", stroke: edge, strokeWidth: "1.25", strokeDasharray: v === null ? "4 3" : void 0 }), /* @__PURE__ */ bookElement("text", { x: x + 22, y: y + 18, textAnchor: "middle", fill: ink }, v === null ? "" : v));
+  const btn = (on) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: on ? "2px solid var(--cds-chart-categorical-1)" : "1px solid var(--cds-chart-axis)", background: on ? "color-mix(in srgb, var(--cds-chart-categorical-1) 12%, transparent)" : "transparent", color: ink, cursor: "pointer" });
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 350", role: "img", "aria-label": "The shape decides which numbers meet, not what you meant", fontSize: "13" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "The shape decides which numbers meet, not what you meant"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "Dashed cells are repeats: NumPy fills out the smaller shape to match. The table is made up."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "table" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "table", x: "26", y: "86", fontWeight: "600", fill: ink }, "X, the table"), grid(24, X, () => "plain")), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "minus", x: "204", y: "158", textAnchor: "middle", fontSize: "15", fontWeight: "600", fill: ink }, "−"), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "means" }, /* @__PURE__ */ bookElement("text", { x: "230", y: "86", fontWeight: "600", fill: ink }, way.name), grid(228, spread(way), (i, j) => real(i, j) ? "real" : "copy"), /* @__PURE__ */ bookElement("text", { x: "230", y: "232", fontSize: "12", fill: quiet }, way.code)), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "equals", x: "408", y: "158", textAnchor: "middle", fontSize: "15", fontWeight: "600", fill: ink }, "="), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "result" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "result", x: "434", y: "86", fontWeight: "600", fill: ink }, "The result"), grid(432, out, () => "plain"), byCol && turned(out).map((c, j) => /* @__PURE__ */ bookElement("text", { key: j, x: 458 + j * 52, y: "232", textAnchor: "middle", fill: ink }, num(total(c)))), byCol && /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "sums-col", x: "600", y: "232", fill: quiet }, "each column, added up"), !byCol && out.map((r, i) => /* @__PURE__ */ bookElement("text", { key: i, x: "600", y: 120 + i * 38, fontWeight: wrong ? 600 : 400, fill: wrong ? bad : ink }, `adds up to ${num(total(r))}`))), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "shapes" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "shapes", x: "26", y: "270", fontWeight: "600", fill: ink }, "The shapes"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "axis-rows", x: "162", y: "270", textAnchor: "middle", fontSize: "12", fill: quiet }, "rows"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "axis-cols", x: "222", y: "270", textAnchor: "middle", fontSize: "12", fill: quiet }, "columns"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "shape-x", x: "26", y: "297", fill: ink }, "X"), box(140, 279, 3), box(200, 279, 3), /* @__PURE__ */ bookElement("text", { x: "26", y: "329", fill: ink }, way.name), box(140, 311, way.stands ? 3 : null), box(200, 311, way.stands ? 1 : 3), /* @__PURE__ */ bookElement("text", { x: "262", y: "329", fill: ink }, way.note))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, way.end), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, fontSize: 13 } }, WAYS.map((w) => /* @__PURE__ */ bookElement("button", { key: w.id, type: "button", "aria-pressed": w.id === id, style: btn(w.id === id), onClick: () => setId(w.id) }, w.button))), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, id === "cols" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-cols" }, "Shapes line up from the right, so the one axis of (3,) meets the columns. One number per column is just what a column mean is."), id === "rows" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-rows" }, "These three belong to rows, but the shape (3,) can't say so. A square table hides it: with 1,000 rows and 3 columns, the same line would raise an error."), id === "kept" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-kept" }, "The same three numbers, standing up. keepdims=True leaves an axis of length 1 where the columns were, so each number stays with its row."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

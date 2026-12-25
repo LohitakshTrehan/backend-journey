@@ -1,0 +1,71 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>In training mode, an image's number depends on its neighbors · Chapter 53</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const OURS = 2, KEPT = { mean: 2, variance: 1 }, MOMENTUM = 0.1, DARK = [0, 1, 1], BRIGHT = [3, 4, 3];
+const stats = (xs) => {
+  const mean = xs.reduce((a, b) => a + b, 0) / xs.length, squares = xs.reduce((a, x) => a + (x - mean) ** 2, 0);
+  return { mean, variance: squares / xs.length, unbiased: squares / (xs.length - 1) };
+};
+const norm = (training, neighbors) => {
+  const batch = stats([OURS, ...neighbors]), use = training ? batch : KEPT, move = (old, seen) => training ? (1 - MOMENTUM) * old + MOMENTUM * seen : old;
+  return { mean: use.mean, sd: Math.sqrt(use.variance), after: (OURS - use.mean) / Math.sqrt(use.variance), kept: { mean: move(KEPT.mean, batch.mean), variance: move(KEPT.variance, batch.unbiased) } };
+};
+const signed = (v) => Math.abs(v) < 5e-3 ? "0" : `${v > 0 ? "+" : ""}${v.toFixed(2)}`;
+const stack = (xs) => xs.map((x, i) => ({ x, up: xs.slice(0, i).filter((y) => y === x).length }));
+const BookWidget = () => {
+  const [training, setTraining] = useState(true), [bright, setBright] = useState(false);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", tint = "var(--cds-chart-reference-tint)", page = "var(--cds-surface-1)";
+  const dark = norm(training, DARK), light = norm(training, BRIGHT), now = bright ? light : dark, other = bright ? dark : light;
+  const X = (v) => 208 + v * 120, Z = (v) => 448 + v * 120, same = Math.abs(now.after - other.after) < 5e-3;
+  const btn = (on) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: `1px solid ${on ? accent : edge}`, background: on ? `color-mix(in srgb, ${accent} 14%, transparent)` : "transparent", color: ink, cursor: "pointer" });
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 392", role: "img", "aria-label": "In training mode, the answer for an image depends on its neighbors", fontSize: "13" }, /* @__PURE__ */ bookElement("defs", null, /* @__PURE__ */ bookElement("marker", { id: "bn-arrow", viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "6", markerHeight: "6", orient: "auto-start-reverse" }, /* @__PURE__ */ bookElement("path", { d: "M0 0L10 5L0 10z", fill: accent }))), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "In training mode, an image's number depends on its neighbors"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "One channel, one made-up number for each image of a batch of four. The learned scale and shift are left out."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "before" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "before", x: "24", y: "146", fontWeight: "600", fill: ink }, "Before"), /* @__PURE__ */ bookElement("path", { d: `M${X(-0.2)} 150H${X(4.2)}`, stroke: edge, strokeWidth: "1.25" }), [0, 1, 2, 3, 4].map((v) => /* @__PURE__ */ bookElement("text", { key: v, x: X(v), y: "170", textAnchor: "middle", fontSize: "12", fill: quiet }, v)), /* @__PURE__ */ bookElement("path", { d: `M${X(now.mean)} 96V150`, stroke: ink, strokeWidth: "1.5", strokeDasharray: "4 4" }), /* @__PURE__ */ bookElement("text", { x: X(now.mean), y: "88", textAnchor: "middle", fill: ink }, training ? `the batch's mean, ${now.mean}` : `the running mean, ${now.mean.toFixed(1)}`), stack(bright ? BRIGHT : DARK).map((d, i) => /* @__PURE__ */ bookElement("g", { key: i }, /* @__PURE__ */ bookElement("circle", { cx: X(d.x), cy: 138 - d.up * 20, r: "8", fill: page }), /* @__PURE__ */ bookElement("circle", { cx: X(d.x), cy: 138 - d.up * 20, r: "8", fill: tint, stroke: quiet, strokeWidth: "1.25" }))), /* @__PURE__ */ bookElement("circle", { cx: X(OURS), cy: "138", r: "9", fill: accent }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "ours", x: X(OURS) + 16, y: "142", fontWeight: "600", fill: ink }, "our image")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "rule" }, /* @__PURE__ */ bookElement("text", { x: "24", y: "210", fill: ink }, `minus the mean, ${now.mean}`), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "rule-2", x: "24", y: "228", fill: ink }, "divided by the standard"), /* @__PURE__ */ bookElement("text", { x: "24", y: "246", fill: ink }, `deviation, ${now.sd.toFixed(2)}`)), !same && /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "other-batch" }, /* @__PURE__ */ bookElement("path", { d: `M${X(OURS)} 178L${Z(other.after)} 288`, fill: "none", stroke: accent, strokeWidth: "1.5", strokeDasharray: "4 4", opacity: "0.6" }), /* @__PURE__ */ bookElement("circle", { cx: Z(other.after), cy: "300", r: "8", fill: page, stroke: accent, strokeWidth: "1.5", strokeDasharray: "3 3" }), /* @__PURE__ */ bookElement("text", { x: Z(other.after), y: "278", dx: other.after < 0 ? -16 : 16, textAnchor: other.after < 0 ? "end" : "start", fontSize: "12", fill: quiet }, `beside ${bright ? "dark" : "bright"} ones`)), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "after" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "after", x: "24", y: "308", fontWeight: "600", fill: ink }, "After"), /* @__PURE__ */ bookElement("path", { d: `M${Z(-2.2)} 312H${Z(2.2)}`, stroke: edge, strokeWidth: "1.25" }), [-2, -1, 0, 1, 2].map((v) => /* @__PURE__ */ bookElement("text", { key: v, x: Z(v), y: "332", textAnchor: "middle", fontSize: "12", fill: quiet }, v)), /* @__PURE__ */ bookElement("path", { d: `M${X(OURS)} 178L${Z(now.after)} 288`, fill: "none", stroke: accent, strokeWidth: "2", markerEnd: "url(#bn-arrow)" }), /* @__PURE__ */ bookElement("circle", { cx: Z(now.after), cy: "300", r: "9", fill: accent }), /* @__PURE__ */ bookElement("text", { x: Z(now.after) + (now.after < 0 ? -16 : 16), y: "304", textAnchor: now.after < 0 ? "end" : "start", fontWeight: "600", fill: ink }, signed(now.after))), /* @__PURE__ */ bookElement("text", { x: "24", y: "372", fill: ink }, training ? `Running mean, kept for evaluation mode: ${KEPT.mean.toFixed(1)} → ${now.kept.mean.toFixed(1)}, moved by this batch` : `Running mean, kept from training: ${now.kept.mean.toFixed(1)}. This batch doesn't move it`)), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, `The same image: ${signed(dark.after)} beside dark neighbors, ${signed(light.after)} beside bright ones`), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": !bright, style: btn(!bright), onClick: () => setBright(false) }, "Dark neighbors"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": bright, style: { ...btn(bright), marginRight: 16 }, onClick: () => setBright(true) }, "Bright neighbors"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": training, style: btn(training), onClick: () => setTraining(true) }, "Training mode"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": !training, style: btn(!training), onClick: () => setTraining(false) }, "Evaluation mode")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, training && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-train" }, "These four images set the mean and the standard deviation, so the other three change ours. The batch also pulls the running averages a tenth of the way to its own."), !training && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-eval" }, "This is the model as training left it, before any batch here. Its running averages set the mean and the standard deviation, so the other three images don't matter."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

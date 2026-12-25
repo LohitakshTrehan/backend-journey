@@ -88,7 +88,7 @@ In this batch of four, each user's own movie is right and the other three are wr
 
 ![A popular movie is a wrong answer more often, so each time it counts less](../images/ch55-in-batch.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#5bd79fb9-cf09).*
+*[Click here to play with this interaction](../assets/ch55-in-batch/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#5bd79fb9-cf09).*
 
 The towers experiment trained the towers on MovieLens without the correction, then with it:
 
@@ -219,7 +219,7 @@ Here is that example of two bins. Drag **Served in the first bin** to 100% to se
 
 ![A bin that grew and a bin that shrank both add to the PSI](../images/ch55-psi-bins.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#5bd79fb9-cf09).*
+*[Click here to play with this interaction](../assets/ch55-psi-bins/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#5bd79fb9-cf09).*
 
 The drift experiment sent the serve experiment's 2,001 requests, each at its rating's time, to a service with a frozen store, then only those from users under 25, each sent twice, and read `GET /drift`:
 

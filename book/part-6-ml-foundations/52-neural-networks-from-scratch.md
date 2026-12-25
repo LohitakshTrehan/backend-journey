@@ -23,7 +23,7 @@ The picture shows it on the smallest case: one input, one *hidden layer* (a laye
 
 ![Each ReLU adds one bend; without them, any number of neurons draws a straight line](../images/ch52-relu-bends.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#7d2028f2-fc36).*
+*[Click here to play with this interaction](../assets/ch52-relu-bends/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#7d2028f2-fc36).*
 
 | Activation | Formula | Pros | Cons |
 | --- | --- | --- | --- |
@@ -40,7 +40,7 @@ The picture writes the gradient of L with respect to x as ∂L/∂x: how fast L 
 
 ![Forward computes values; backward sends each gradient back by the chain rule](../images/ch52-graph.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#7d2028f2-fc36).*
+*[Click here to play with this interaction](../assets/ch52-graph/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#7d2028f2-fc36).*
 
 Two rules make it correct. First, order: a value may pass its gradient on only after every value made from it has added its share, so the walk goes in reverse *topological order*, the order a bundler uses for modules, reversed. Second, accumulation: a value used twice, such as `a` in `a * a`, gets gradient from both uses, so each operation adds to its inputs' gradients with `+=`, never `=`. The lab's `Value` does this for single numbers, in about 100 lines; it's the idea behind Andrej Karpathy's micrograd, written from scratch.
 
@@ -48,7 +48,7 @@ In the picture, c is used twice: L multiplies it by d, and d was made from it. *
 
 ![A value used twice adds both gradients, then passes them on](../images/ch52-used-twice.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#7d2028f2-fc36).*
+*[Click here to play with this interaction](../assets/ch52-used-twice/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#7d2028f2-fc36).*
 
 Walking backward from the output like this is *reverse mode*: one backward pass gives the gradient of one output with respect to every input. *Forward mode* carries derivatives along with values, and needs a pass per input. A network has one loss and millions of weights, so reverse mode wins by a factor of millions. Backpropagation is reverse-mode automatic differentiation applied to a network.
 

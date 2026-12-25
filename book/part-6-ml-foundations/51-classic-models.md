@@ -48,7 +48,7 @@ Here is that search on one feature and eight neighborhoods. Slide the **Threshol
 
 ![The best threshold is the one that leaves the smallest errors](../images/ch51-best-threshold.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#7a0239c9-3e1d).*
+*[Click here to play with this interaction](../assets/ch51-best-threshold/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#7a0239c9-3e1d).*
 
 Sort the rows by a feature once, and running sums give every threshold's gain in one pass. Then split, and repeat on each side. For classes, the same search lowers *Gini impurity* instead: 1 minus the sum of each class's share squared, 0 for a node of one class. A tree needs no scaling, since a threshold doesn't care about units, and it finds interactions on its own: a split on income, then on location, is "rich and coastal".
 
@@ -98,7 +98,7 @@ The picture runs that loop on the eight neighborhoods from the threshold picture
 
 ![Each new tree is fitted to the errors, not to the values](../images/ch51-boosting.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#7a0239c9-3e1d).*
+*[Click here to play with this interaction](../assets/ch51-boosting/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#7a0239c9-3e1d).*
 
 The models experiment ran each on the same random 80/20 split; fit seconds are the range over three runs on the sandbox's 4-core CPU:
 
@@ -157,7 +157,7 @@ The picture opens where **Start B** stopped, at a local minimum: neither assigni
 
 ![k-means always stops, but not always at the best groups](../images/ch51-k-means.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#7a0239c9-3e1d).*
+*[Click here to play with this interaction](../assets/ch51-k-means/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#7a0239c9-3e1d).*
 
 The clusters experiment ran it on each block group's latitude and longitude:
 

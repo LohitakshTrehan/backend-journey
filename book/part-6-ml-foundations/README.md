@@ -8,7 +8,7 @@ That recommender takes something from every chapter before it, so skip none of t
 
 ![Chapter 55's recommender is built from the chapters before it](../images/part-6-map.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#7b116e8b-e0c0).*
+*[Click here to play with this interaction](../assets/part-6-map/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#7b116e8b-e0c0).*
 
 | Chapter | Estimated hours | Weeks |
 | --- | --- | --- |

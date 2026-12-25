@@ -1,0 +1,74 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The slope adds up every error, times its feature · Chapter 49</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const ROWS = [{ x: 1, y: 3 }, { x: 2, y: 3 }, { x: 3, y: 7 }, { x: 4, y: 7.5 }];
+const errors = (w) => ROWS.map((r) => ({ ...r, guess: w * r.x, error: w * r.x - r.y, part: r.x * (w * r.x - r.y) }));
+const sumOf = (w) => errors(w).reduce((a, r) => a + r.part, 0);
+const slopeOf = (w) => 2 / ROWS.length * sumOf(w);
+const lossOf = (w) => errors(w).reduce((a, r) => a + r.error * r.error, 0) / ROWS.length;
+const stepFrom = (w) => w - 0.05 * slopeOf(w);
+const flat = (w) => Math.abs(slopeOf(w)) < 5e-3;
+const settle = (w) => flat(w) ? 2 : w;
+const num = (n) => {
+  const r = Math.round(Math.abs(n) * 100) / 100;
+  return `${n < 0 && r > 0 ? "−" : ""}${r}`;
+};
+const BookWidget = () => {
+  const [path, setPath] = useState([1]);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)";
+  const w = settle(path.at(-1)), rows = errors(w), sum = sumOf(w), slope = slopeOf(w), done = flat(w);
+  const X = (x) => 40 + x * 84, Y = (y) => 288 - y * 13.2, W = (v) => 474 + v * 71, L = (l) => 288 - l * 6;
+  const tilt = -slope * 6 / 71, reach = 38 / Math.hypot(1, tilt);
+  const curve = Array.from({ length: 71 }, (_, i) => i * 0.05).map((v, i) => `${i ? "L" : "M"}${W(v).toFixed(1)} ${L(lossOf(v)).toFixed(1)}`).join("");
+  const btn = (off) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: "1px solid var(--cds-chart-axis)", background: "transparent", color: ink, cursor: "pointer", opacity: off ? 0.45 : 1 });
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 372", role: "img", "aria-label": "The slope adds up every error, times its feature", fontSize: "13" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "The slope adds up every error, times its feature"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "Left: four made-up rows and the line y = w × x. Right: the loss for every w."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "data" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "data", x: "24", y: "82", fontWeight: "600", fill: ink }, "The data"), /* @__PURE__ */ bookElement("path", { d: `M${X(0)} 98V288H${X(4.4)}`, fill: "none", stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("path", { d: `M${X(0)} ${Y(0)}L${X(4.2)} ${Y(4.2 * w)}`, stroke: accent, strokeWidth: "2" }), /* @__PURE__ */ bookElement("text", { x: X(0) + 12, y: "112", fill: ink }, `y = ${num(w)} × x`), rows.map((r) => /* @__PURE__ */ bookElement("g", { key: r.x }, /* @__PURE__ */ bookElement("path", { d: `M${X(r.x)} ${Y(r.y)}V${Y(r.guess)}`, stroke: quiet, strokeWidth: "1.5", strokeDasharray: "3 3" }), /* @__PURE__ */ bookElement("circle", { cx: X(r.x), cy: Y(r.y), r: "4.5", fill: ink }), /* @__PURE__ */ bookElement("text", { x: X(r.x), y: "310", textAnchor: "middle", fontSize: "12", fill: ink }, `${r.x} × ${num(r.error)}`), /* @__PURE__ */ bookElement("text", { x: X(r.x), y: "328", textAnchor: "middle", fontSize: "12", fontWeight: "600", fill: ink }, `= ${num(r.part)}`))), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "feature", x: "24", y: "310", fontSize: "12", fill: quiet }, "feature"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "error", x: "24", y: "328", fontSize: "12", fill: quiet }, "× error"), /* @__PURE__ */ bookElement("text", { x: "24", y: "354", fill: ink }, `Added up: ${num(sum)}. Times 2/n, with n = 4 rows: ${num(slope)}, the slope.`)), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "loss" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "loss", x: W(0), y: "82", fontWeight: "600", fill: ink }, "The loss"), /* @__PURE__ */ bookElement("path", { d: `M${W(0)} 98V288H${W(3.6)}`, fill: "none", stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("path", { d: curve, fill: "none", stroke: quiet, strokeWidth: "1.5" }), [0, 1, 2, 3].map((v) => /* @__PURE__ */ bookElement("text", { key: v, x: W(v), y: "306", textAnchor: "middle", fontSize: "12", fill: quiet }, v)), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "w", x: W(3.6), y: "306", textAnchor: "end", fontWeight: "600", fill: ink }, "w"), path.slice(0, -1).map((v, i) => /* @__PURE__ */ bookElement("circle", { key: i, cx: W(v), cy: L(lossOf(v)), r: "4", fill: "var(--cds-surface-1)", stroke: accent, strokeWidth: "1.5" })), /* @__PURE__ */ bookElement("path", { d: `M${W(w) - reach} ${L(lossOf(w)) - reach * tilt}L${W(w) + reach} ${L(lossOf(w)) + reach * tilt}`, stroke: accent, strokeWidth: "2" }), /* @__PURE__ */ bookElement("circle", { cx: W(w), cy: L(lossOf(w)), r: "6", fill: accent }), /* @__PURE__ */ bookElement("text", { x: W(2), y: "140", textAnchor: "middle", fontWeight: "600", fill: ink }, `slope at the dot: ${num(slope)}`))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, `Loss ${num(lossOf(w))}, slope ${num(slope)}: ${done ? "the bottom, for these four rows" : `downhill is a ${slope < 0 ? "bigger" : "smaller"} w`}`), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("label", { style: { display: "flex", alignItems: "center", gap: 12, marginRight: 16, whiteSpace: "nowrap" } }, /* @__PURE__ */ bookElement("span", { style: { minWidth: 58 } }, `w: ${num(w)}`), /* @__PURE__ */ bookElement("input", { type: "range", min: "0", max: "3.5", step: "0.05", value: w, onChange: (e) => setPath([Number(e.target.value)]), style: { width: 220 } })), /* @__PURE__ */ bookElement("button", { type: "button", disabled: done, style: btn(done), onClick: () => setPath([...path, stepFrom(w)]) }, "Take a step"), /* @__PURE__ */ bookElement("button", { type: "button", disabled: path.length === 1 && w === 1, style: btn(path.length === 1 && w === 1), onClick: () => setPath([1]) }, "Start again, at 1")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, done ? /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-flat" }, "The products cancel, so the slope is 0. The errors are still there: no line y = w × x goes through all four points.") : /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-step" }, "A step takes 0.05 times the slope off w. The steeper the slope, the longer the step, so the steps shrink near the bottom."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

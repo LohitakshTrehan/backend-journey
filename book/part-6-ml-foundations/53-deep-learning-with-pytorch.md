@@ -57,7 +57,7 @@ In the picture, one 3-by-3 kernel slides over a 6-by-6 input, with no bias. Pres
 
 ![One small kernel, slid over the picture, finds the edge](../images/ch53-sliding-kernel.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#54b242ee-7a55).*
+*[Click here to play with this interaction](../assets/ch53-sliding-kernel/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#54b242ee-7a55).*
 
 | Choice | Example | Pros | Cons |
 | --- | --- | --- | --- |
@@ -124,7 +124,7 @@ The picture puts one image in two batches of four. In **Training mode**, switch 
 
 ![In training mode, an image's number depends on its neighbors](../images/ch53-batch-norm.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#54b242ee-7a55).*
+*[Click here to play with this interaction](../assets/ch53-batch-norm/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#54b242ee-7a55).*
 
 The evalmode experiment scored the trained CNN on the test set:
 

@@ -1,0 +1,75 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Each new tree is fitted to the errors, not to the values · Chapter 51</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const ROWS = [{ x: 1.5, y: 1 }, { x: 2, y: 1.4 }, { x: 2.5, y: 1.2 }, { x: 3.5, y: 1.8 }, { x: 4.5, y: 2 }, { x: 5.5, y: 3.4 }, { x: 6.5, y: 3 }, { x: 8, y: 4.2 }];
+const RATE = 0.5, MOST = 6;
+const mean = (list) => list.reduce((s, r) => s + r.y, 0) / list.length;
+const gain = (left, right) => mean(left) ** 2 * left.length + mean(right) ** 2 * right.length;
+const stump = (rows) => rows.slice(1).map((r, i) => {
+  const t = rows.at(i).x / 2 + r.x / 2, left = rows.filter((q) => q.x <= t), right = rows.filter((q) => q.x > t);
+  return { t, low: mean(left), high: mean(right), gain: gain(left, right) };
+}).reduce((a, b) => b.gain > a.gain + 1e-12 ? b : a);
+const answer = (tree, x) => x <= tree.t ? tree.low : tree.high;
+const model = (trees, x) => trees.reduce((s, tree) => s + RATE * answer(tree, x), mean(ROWS));
+const errors = (trees) => ROWS.map((r) => ({ x: r.x, y: r.y - model(trees, r.x) }));
+const mse = (trees) => errors(trees).reduce((s, r) => s + r.y ** 2, 0) / ROWS.length;
+const TREES = Array.from({ length: MOST + 1 }).reduce((trees) => [...trees, stump(errors(trees))], []);
+const two = (v) => (Math.round(Math.abs(v) * 100 + 1e-6) / 100).toFixed(2);
+const signed = (v) => `${v < 0 ? "-" : "+"}${two(v)}`;
+const BookWidget = () => {
+  const [k, setK] = useState(1);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)";
+  const trees = TREES.slice(0, k), next = TREES.at(k), left = errors(trees), X = (v) => 64 + (v - 0.5) * 78, Y = (v) => 236 - v * 36, E = (v) => 362 - v * 36;
+  const steps = (cuts, value, place) => [...cuts.map((q) => q.t).sort((a, b) => a - b), 9.1].map((end, i) => `${i === 0 ? `M${X(0.5)} ` : "V"}${place(value(end)).toFixed(1)}H${X(end).toFixed(1)}`).join(""), stepsCopy2_ = (cuts, value, place) => [...cuts.map((q) => q.t).sort((a, b) => a - b), 9.1].map((end, i) => `${i === 0 ? `M${X(0.5)} ` : "V"}${place(value(end)).toFixed(1)}H${X(end).toFixed(1)}`).join("");
+  const btn = (off) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: "1px solid var(--cds-chart-axis)", background: "transparent", color: ink, cursor: "pointer", opacity: off ? 0.45 : 1 });
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 430", role: "img", "aria-label": "Each new tree is fitted to the errors, not to the values", fontSize: "13" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "Each new tree is fitted to the errors, not to the values"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "The same eight points. One-question trees, learning rate 0.5; the lab uses depth 3 and 0.1."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "model" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "model", x: "24", y: "78", fontWeight: "600", fill: ink }, "The model so far:"), /* @__PURE__ */ bookElement("text", { x: "140", y: "78", fill: ink }, k === 0 ? `the mean, ${two(mean(ROWS))}, for every row` : k === 1 ? "the mean, plus half of tree 1" : `the mean, plus half of each of ${k} trees`), [1, 2, 3, 4].map((v) => /* @__PURE__ */ bookElement("g", { key: v }, /* @__PURE__ */ bookElement("path", { d: `M58 ${Y(v)}h6`, stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("text", { x: "52", y: Y(v) + 4, textAnchor: "end", fontSize: "12", fill: quiet }, v))), /* @__PURE__ */ bookElement("path", { d: "M64 92V236H736", fill: "none", stroke: edge, strokeWidth: "1.25" }), ROWS.map((r) => /* @__PURE__ */ bookElement("path", { key: r.x, d: `M${X(r.x)} ${Y(r.y)}V${Y(model(trees, r.x))}`, stroke: quiet, strokeWidth: "1.5" })), /* @__PURE__ */ bookElement("path", { d: steps(trees, (x) => model(trees, x), Y), fill: "none", stroke: ink, strokeWidth: "2" }), ROWS.map((r) => /* @__PURE__ */ bookElement("circle", { key: r.x, cx: X(r.x), cy: Y(r.y), r: "4.5", fill: ink }))), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "errors" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "errors", x: "24", y: "270", fontWeight: "600", fill: ink }, "The errors still left, and the next tree, in blue"), /* @__PURE__ */ bookElement("path", { d: "M64 286V416", stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("path", { d: `M58 ${E(0)}H736`, stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "zero", x: "52", y: "366", textAnchor: "end", fontSize: "12", fill: quiet }, "0"), left.map((r) => /* @__PURE__ */ bookElement("path", { key: r.x, d: `M${X(r.x)} ${E(r.y)}V${E(0)}`, stroke: quiet, strokeWidth: "1.5" })), /* @__PURE__ */ bookElement("path", { d: stepsCopy2_([next], (x) => answer(next, x), E), fill: "none", stroke: accent, strokeWidth: "2.5" }), left.map((r) => /* @__PURE__ */ bookElement("circle", { key: r.x, cx: X(r.x), cy: E(r.y), r: "4.5", fill: ink })), /* @__PURE__ */ bookElement("text", { x: "70", y: E(next.low) + (next.low < 0 ? 18 : -8), fill: ink }, signed(next.low)), /* @__PURE__ */ bookElement("text", { x: "736", y: E(next.high) + (next.high < 0 ? 18 : -8), textAnchor: "end", fill: ink }, signed(next.high)))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, k === 0 ? `No trees yet: mean squared error ${two(mse([]))}` : `${k === 1 ? "1 tree" : `${k} trees`}: mean squared error ${two(mse([]))}, now ${two(mse(trees))}`), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", disabled: k === MOST, style: btn(k === MOST), onClick: () => setK((n) => Math.min(MOST, n + 1)) }, "Add a tree"), /* @__PURE__ */ bookElement("button", { type: "button", disabled: k === 0, style: btn(k === 0), onClick: () => setK((n) => Math.max(0, n - 1)) }, "Remove the last")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, `Tree ${k + 1} asks "is income at most ${next.t}?", and answers ${signed(next.low)} or ${signed(next.high)}: the mean error on each side. `, k < MOST && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-half" }, "Add it, and half of each blue step moves into the line above."), k === MOST && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-little" }, "There's little left for it to fix."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

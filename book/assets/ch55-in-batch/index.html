@@ -1,0 +1,81 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A popular movie is a wrong answer more often, so each time it counts less · Chapter 55</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const NAMES = ["A", "B", "C", "D"];
+const DOTS = [0.6, 0.1, 0, 0.5];
+const OWN = 3, REST = 1e-4;
+const shares = (times) => NAMES.map((_, i) => i === 0 ? REST * times : REST);
+const softmax = (z) => {
+  const m = Math.max(...z), e = z.map((v) => Math.exp(v - m)), all = e.reduce((a, b) => a + b, 0);
+  return e.map((v) => v / all);
+};
+const cooled = () => DOTS.map((d) => d / 0.1);
+const corrected = (times) => cooled().map((z, i) => z - Math.log(shares(times).at(i)));
+const pct = (v) => `${(v * 100).toFixed(1)}%`;
+const share = (q) => `${Number((q * 100).toFixed(2))}%`;
+const BookWidget = () => {
+  const [times, setTimes] = useState(100);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", tint = "var(--cds-chart-reference-tint)";
+  const q = shares(times), before = softmax(cooled()), after = softmax(corrected(times));
+  const X = (i) => 176 + i * 140;
+  const cell = (row, i, y, h) => {
+    const own = row === i;
+    return /* @__PURE__ */ bookElement("rect", { key: i, x: X(i), y, width: "132", height: h, rx: "6", fill: own ? accent : tint, fillOpacity: own ? 0.14 : 1, stroke: own ? accent : "none", strokeWidth: own ? 2 : 0 });
+  };
+  const bars = (p, sums, base) => /* @__PURE__ */ bookElement("g", null, /* @__PURE__ */ bookElement("path", { d: `M176 ${base}H728`, stroke: edge, strokeWidth: "1.25" }), p.map((v, i) => {
+    const h = Math.max(1.5, v * 60);
+    return /* @__PURE__ */ bookElement("g", { key: i }, /* @__PURE__ */ bookElement("rect", { x: X(i) + 42, y: base - h, width: "48", height: h, fill: i === OWN ? accent : tint, fillOpacity: i === OWN ? 0.16 : 1, stroke: i === OWN ? accent : edge, strokeWidth: i === OWN ? 2 : 1.25 }), /* @__PURE__ */ bookElement("text", { x: X(i) + 66, y: base - h - 7, textAnchor: "middle", fontWeight: "600", fill: ink }, pct(v)), /* @__PURE__ */ bookElement("text", { x: X(i) + 66, y: base + 18, textAnchor: "middle", fontSize: "12", fill: quiet }, sums.at(i)));
+  }));
+  const btn = (on) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: on ? "2px solid var(--cds-chart-categorical-1)" : "1px solid var(--cds-chart-axis)", background: on ? "color-mix(in srgb, var(--cds-chart-categorical-1) 12%, transparent)" : "transparent", color: ink, cursor: "pointer" });
+  const tidy = (v) => Number(v.toFixed(1)).toString();
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 440", role: "img", "aria-label": "A popular movie is a wrong answer more often, so each time it counts less", fontSize: "13" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "A popular movie is a wrong answer more often, so each time it counts less"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "A batch of four, numbers made up. Blue is the movie the user rated: the right answer in that row."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "movies" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "movies", x: "24", y: "84", fill: ink }, "Movie, and its Q"), NAMES.map((n, i) => /* @__PURE__ */ bookElement("text", { key: n, x: X(i) + 66, y: "84", textAnchor: "middle", fontWeight: "600", fill: ink }, `${n}: ${share(q.at(i))}`))), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "batch" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "user-1", x: "24", y: "110", fill: quiet }, "User 1"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "user-2", x: "24", y: "134", fill: quiet }, "User 2"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "user-3", x: "24", y: "158", fill: quiet }, "User 3"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "user-4", x: "24", y: "190", fontWeight: "600", fill: ink }, "User 4: dot products"), NAMES.map((_, i) => cell(0, i, 96, 20)), NAMES.map((_, i) => cell(1, i, 120, 20)), NAMES.map((_, i) => cell(2, i, 144, 20)), NAMES.map((_, i) => cell(3, i, 170, 30)), DOTS.map((d, i) => /* @__PURE__ */ bookElement("text", { key: i, x: X(i) + 66, y: "190", textAnchor: "middle", fontWeight: "600", fill: ink }, d))), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "without" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "without", x: "24", y: "262", fontWeight: "600", fill: ink }, "Divided by 0.1,"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "without-2", x: "24", y: "280", fill: ink }, "then softmax"), bars(before, DOTS.map((d) => `${d} ÷ 0.1 = ${tidy(d / 0.1)}`), 288)), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "with" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "with", x: "24", y: "374", fontWeight: "600", fill: ink }, "Minus log Q too,"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "with-2", x: "24", y: "392", fill: ink }, "then softmax"), bars(after, corrected(times).map((z, i) => `${tidy(DOTS.at(i) / 0.1)} + ${(-Math.log(q.at(i))).toFixed(1)} = ${z.toFixed(1)}`), 400))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, times === 1 ? `User 4's push down on A's score is ${before.at(0).toFixed(2)}, with or without the correction` : `User 4's push down on A's score is ${before.at(0).toFixed(2)} without the correction and ${after.at(0).toFixed(2)} with it`), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "rated" }, "A is rated:"), [1, 10, 100].map((n) => /* @__PURE__ */ bookElement("button", { key: n, type: "button", "aria-pressed": times === n, style: btn(times === n), onClick: () => setTimes(n) }, n === 1 ? "As often as the others" : `${n} times as often`))), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 82, marginTop: 12 } }, times === 1 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-1" }, "With equal shares, subtracting log Q adds the same 9.2 to every score. Softmax only sees the differences between scores, so nothing changes."), times === 10 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-10" }, "A turns up as a wrong answer 10 times as often as B or C, so beside theirs its weight, e to the score, is cut to a tenth. Its push falls by less, because softmax rescales the four to add up to 100%. This is for training only: at serving time the plain dot products are compared, and A's 0.6 is still above D's 0.5."), times === 100 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-100" }, "A turns up as a wrong answer 100 times as often as B or C, so beside theirs its weight, e to the score, is cut to a hundredth. Its push falls by less, because softmax rescales the four to add up to 100%. This is for training only: at serving time the plain dot products are compared, and A's 0.6 is still above D's 0.5."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

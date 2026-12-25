@@ -38,7 +38,7 @@ The picture follows one word through the three steps. Press another word to make
 
 ![Each position blends the values whose keys match its query](../images/ch54-one-query.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#18721a51-4d25).*
+*[Click here to play with this interaction](../assets/ch54-one-query/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#18721a51-4d25).*
 
 The division by sqrt(d) keeps the scores in a usable range: if the entries of q and k have variance 1, their dot product over d numbers has variance d, and large scores make the softmax nearly one-hot, where its gradient is nearly 0. A *causal mask* sets the score of every later position to minus infinity before the softmax, so its weight is exactly 0. Position i may look at positions 0 to i, never ahead. That's what lets training predict at every position at once without any position reading its answer.
 
@@ -167,7 +167,7 @@ The picture generates from a prompt of three tokens, with a window of six instea
 
 ![After the prompt, the cache computes one token a step, until the window slides](../images/ch54-kv-cache.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#18721a51-4d25).*
+*[Click here to play with this interaction](../assets/ch54-kv-cache/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#18721a51-4d25).*
 
 The time saved is smaller than those counts suggest. In the first row below, the cache computed 127 positions (a prompt of 4, then one for each of 123 more steps) instead of 8,122, and took a little over half as long. Timed on the sandbox's 4-core CPU:
 

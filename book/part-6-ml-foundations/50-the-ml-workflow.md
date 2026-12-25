@@ -33,7 +33,7 @@ The lab follows these steps with three sets of messages, and nothing in the test
 
 ![The test set only receives: an arrow out of it is a leak](../images/ch50-workflow.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#f4f5ec20-6b15).*
+*[Click here to play with this interaction](../assets/ch50-workflow/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#f4f5ec20-6b15).*
 
 ## The data
 
@@ -98,7 +98,7 @@ Follow one message through it. Each word's value is its TF-IDF, and each weight 
 
 ![Each word votes, and the sigmoid turns the total into a probability](../images/ch50-word-votes.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#f4f5ec20-6b15).*
+*[Click here to play with this interaction](../assets/ch50-word-votes/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#f4f5ec20-6b15).*
 
 scikit-learn's `LogisticRegression` minimizes the same loss, written differently. Since version 1.10 its strength is `alpha`, the new name for `1 / C`, and it documents its loss as the mean log loss plus `alpha * sum(w ** 2) / (2 * n)`, for n rows; the lab's `sklearn_alpha` converts, `alpha = 2 * lam * n`. On our features, both find the same weights. The table's last row is a separate run, on scikit-learn's own tokenizer, so its features differ a little. Fit times are from the sandbox's 4-core CPU, the range over three runs:
 
@@ -141,7 +141,7 @@ The picture shows the scores of the lab's model, one dot for each message that s
 
 ![A higher threshold hides fewer messages from friends, and misses more spam](../images/ch50-threshold.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#f4f5ec20-6b15).*
+*[Click here to play with this interaction](../assets/ch50-threshold/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#f4f5ec20-6b15).*
 
 | Way | Example | Pros | Cons |
 | --- | --- | --- | --- |

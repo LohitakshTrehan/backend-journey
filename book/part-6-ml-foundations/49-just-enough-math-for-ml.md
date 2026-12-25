@@ -66,7 +66,7 @@ Here is the silent bug that a shape can cause. Take a row's own mean off each of
 
 ![The shape decides which numbers meet, not what you meant](../images/ch49-numpy-shapes.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#5cd8f4d4-8e44).*
+*[Click here to play with this interaction](../assets/ch49-numpy-shapes/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#5cd8f4d4-8e44).*
 
 ## Derivatives, and how to check one
 
@@ -112,7 +112,7 @@ The picture does that sum for four rows, one weight and no bias. The line lives 
 
 ![The slope adds up every error, times its feature](../images/ch49-loss-slope.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#5cd8f4d4-8e44).*
+*[Click here to play with this interaction](../assets/ch49-loss-slope/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#5cd8f4d4-8e44).*
 
 ## Least squares in one step
 
@@ -186,7 +186,7 @@ Two weights are enough to see it. Of the two made-up losses in the picture, the 
 
 ![One learning rate has to suit the steep direction and the flat one](../images/ch49-narrow-valley.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#5cd8f4d4-8e44).*
+*[Click here to play with this interaction](../assets/ch49-narrow-valley/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#5cd8f4d4-8e44).*
 
 The rates experiment ran batch descent at fractions of the edge, on 1,000 rows:
 
@@ -258,7 +258,7 @@ Here is one row, with scores of 1, 2 and 3 for the classes A, B and C. A push is
 
 ![The true class is pushed up by as much as the others are pushed down](../images/ch49-class-pushes.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#5cd8f4d4-8e44).*
+*[Click here to play with this interaction](../assets/ch49-class-pushes/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#5cd8f4d4-8e44).*
 
 ## From a line to a billion weights
 

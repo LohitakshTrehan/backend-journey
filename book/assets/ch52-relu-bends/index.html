@@ -1,0 +1,72 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Each ReLU adds one bend; without them, any number of neurons draws a straight line · Chapter 52</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const END = 5;
+const net = (n) => {
+  const at = (i) => i * END / n, slope = (i) => (Math.sin(at(i + 1)) - Math.sin(at(i))) / (END / n);
+  return Array.from({ length: n }, (_, i) => ({ t: at(i), w: i === 0 ? slope(0) : slope(i) - slope(i - 1) }));
+};
+const one = (q, x, relu) => q.w * (relu ? Math.max(0, x - q.t) : x - q.t);
+const total = (cells, x, relu) => cells.reduce((s, q) => s + one(q, x, relu), 0);
+const gap = (cells, relu) => Math.max(...Array.from({ length: 1001 }, (_, i) => Math.abs(total(cells, i * END / 1e3, relu) - Math.sin(i * END / 1e3))));
+const BookWidget = () => {
+  const [n, setN] = useState(4), [relu, setRelu] = useState(true);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)";
+  const cells = net(n), X = (x) => 64 + (x + 0.5) * 122, Y = (v) => 220 - v * 48, Z = (v) => 374 - v * 10;
+  const line = (f, place) => {
+    const xs = [-0.5, ...cells.map((q) => q.t), END];
+    return xs.map((x, i) => `${i === 0 ? "M" : "L"}${X(x).toFixed(1)} ${place(f(x)).toFixed(1)}`).join("");
+  };
+  const curve = Array.from({ length: 101 }, (_, i) => `${i === 0 ? "M" : "L"}${X(i * END / 100).toFixed(1)} ${Y(Math.sin(i * END / 100)).toFixed(1)}`).join("");
+  const btn = (on) => ({ font: "inherit", fontSize: 13, padding: on ? "5px 11px" : "6px 12px", borderRadius: 8, border: `${on ? 2 : 1}px solid ${on ? accent : edge}`, background: "transparent", color: ink, cursor: "pointer" });
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 440", role: "img", "aria-label": "Each ReLU adds one bend; without them, any number of neurons draws a straight line", fontSize: "13" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "Each ReLU adds one bend; without them, any number of neurons draws a straight line"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "One input, x, and one hidden layer. The weights are worked out by hand, not trained."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "key" }, /* @__PURE__ */ bookElement("path", { d: "M24 76H46", stroke: edge, strokeWidth: "5" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "key-curve", x: "54", y: "80", fill: ink }, "the curve to copy, sin(x)"), /* @__PURE__ */ bookElement("path", { d: "M236 76H258", stroke: accent, strokeWidth: "2.5" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "key-net", x: "266", y: "80", fill: ink }, "the network's output"), relu && /* @__PURE__ */ bookElement("g", null, /* @__PURE__ */ bookElement("circle", { cx: "424", cy: "76", r: "4.5", fill: accent }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "key-bend", x: "436", y: "80", fill: ink }, "a bend, one for each neuron"))), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "output" }, [1, 0, -1].map((v) => /* @__PURE__ */ bookElement("g", { key: v }, /* @__PURE__ */ bookElement("path", { d: v === 0 ? `M58 ${Y(0)}H735` : `M58 ${Y(v)}h6`, stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("text", { x: "52", y: Y(v) + 4, textAnchor: "end", fontSize: "12", fill: quiet }, v))), /* @__PURE__ */ bookElement("path", { d: "M64 96V276", stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "from", x: "125", y: "288", textAnchor: "middle", fontSize: "12", fill: quiet }, "x = 0"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "to", x: "735", y: "288", textAnchor: "end", fontSize: "12", fill: quiet }, "x = 5"), /* @__PURE__ */ bookElement("path", { d: curve, fill: "none", stroke: edge, strokeWidth: "5", strokeLinecap: "round" }), /* @__PURE__ */ bookElement("path", { d: line((x) => total(cells, x, relu), Y), fill: "none", stroke: accent, strokeWidth: "2.5" }), relu && cells.map((q) => /* @__PURE__ */ bookElement("circle", { key: q.t, cx: X(q.t), cy: Y(total(cells, q.t, true)), r: "4.5", fill: accent }))), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "neurons" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "neurons", x: "24", y: "312", fontWeight: "600", fill: ink }, "Each neuron times its output weight, on a smaller scale: the blue line is their sum"), /* @__PURE__ */ bookElement("path", { d: `M58 ${Z(0)}H735`, stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("path", { d: "M64 324V424", stroke: edge, strokeWidth: "1.25" }), [4, -4].map((v) => /* @__PURE__ */ bookElement("g", { key: v }, /* @__PURE__ */ bookElement("path", { d: `M58 ${Z(v)}h6`, stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("text", { x: "52", y: Z(v) + 4, textAnchor: "end", fontSize: "12", fill: quiet }, v))), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "zero", x: "52", y: "378", textAnchor: "end", fontSize: "12", fill: quiet }, "0"), cells.map((q) => /* @__PURE__ */ bookElement("path", { key: q.t, d: line((x) => one(q, x, relu), Z), fill: "none", stroke: quiet, strokeWidth: "1.5" })), relu && cells.map((q) => /* @__PURE__ */ bookElement("circle", { key: q.t, cx: X(q.t), cy: Z(0), r: "3.5", fill: accent })))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, relu ? `${n} neurons, ${n} bends: at most ${gap(cells, true).toFixed(2)} from the curve` : `${n} neurons, one straight line: up to ${gap(cells, false).toFixed(2)} from the curve`), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": relu, style: btn(relu), onClick: () => setRelu(true) }, "ReLU on"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": !relu, style: { ...btn(!relu), marginRight: 16 }, onClick: () => setRelu(false) }, "ReLU off"), /* @__PURE__ */ bookElement("label", { style: { display: "flex", alignItems: "center", gap: 12, whiteSpace: "nowrap" } }, `Neurons: ${n}`, /* @__PURE__ */ bookElement("input", { type: "range", min: "2", max: "8", step: "1", value: n, onChange: (e) => setN(Number(e.target.value)), style: { width: 220 } }))), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, relu && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-on" }, "Each neuron stays at 0 until its bend, then climbs or falls in a straight line. Where one starts, the sum turns."), !relu && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-off" }, "Without ReLU no neuron bends, and a sum of straight lines is a straight line. More neurons move it, but never bend it."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

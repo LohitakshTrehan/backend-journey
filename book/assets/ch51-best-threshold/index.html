@@ -1,0 +1,70 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The best threshold is the one that leaves the smallest errors · Chapter 51</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const ROWS = [{ x: 1.5, y: 1 }, { x: 2, y: 1.4 }, { x: 2.5, y: 1.2 }, { x: 3.5, y: 1.8 }, { x: 4.5, y: 2 }, { x: 5.5, y: 3.4 }, { x: 6.5, y: 3 }, { x: 8, y: 4.2 }];
+const sum = (list) => list.reduce((s, r) => s + r.y, 0);
+const mean = (list) => sum(list) / list.length;
+const misses = (list) => list.reduce((s, r) => s + (r.y - mean(list)) ** 2, 0);
+const splitAt = (t) => {
+  const left = ROWS.filter((r) => r.x <= t), right = ROWS.filter((r) => r.x > t);
+  return { t, left, right, after: misses(left) + misses(right), gain: sum(left) ** 2 / left.length + sum(right) ** 2 / right.length - sum(ROWS) ** 2 / ROWS.length };
+};
+const SPLITS = ROWS.slice(1).map((r, i) => splitAt(ROWS.at(i).x / 2 + r.x / 2));
+const BEST = SPLITS.reduce((a, b) => b.gain > a.gain ? b : a);
+const two = (v) => (Math.round(v * 100 + 1e-6) / 100).toFixed(2);
+const BookWidget = () => {
+  const [i, setI] = useState(4);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", tint = "var(--cds-chart-reference-tint)";
+  const now = SPLITS.at(i), X = (v) => 64 + (v - 0.5) * 78, Y = (v) => 250 - v * 36, base = 384, ml = mean(now.left), mr = mean(now.right);
+  const sums = (list) => `${list.length} ${list.length === 1 ? "row sums" : "rows sum"} to ${sum(list).toFixed(1)}`;
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 410", role: "img", "aria-label": "The best threshold is the one that leaves the smallest errors", fontSize: "13" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "The best threshold is the one that leaves the smallest errors"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "Eight made-up neighborhoods. Each side predicts its own mean, and a stick is one point's error."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "points" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "points", x: "24", y: "82", fontWeight: "600", fill: ink }, "House value ($100,000s), by income ($10,000s)"), [1, 2, 3, 4].map((v) => /* @__PURE__ */ bookElement("g", { key: v }, /* @__PURE__ */ bookElement("path", { d: `M58 ${Y(v)}h6`, stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("text", { x: "52", y: Y(v) + 4, textAnchor: "end", fontSize: "12", fill: quiet }, v))), /* @__PURE__ */ bookElement("path", { d: "M64 92V250H736", fill: "none", stroke: edge, strokeWidth: "1.25" }), ROWS.map((r) => /* @__PURE__ */ bookElement("path", { key: r.x, d: `M${X(r.x)} ${Y(r.y)}V${Y(r.x <= now.t ? ml : mr)}`, stroke: quiet, strokeWidth: "1.5" })), /* @__PURE__ */ bookElement("path", { d: `M64 ${Y(ml)}H${X(now.t)}M${X(now.t)} ${Y(mr)}H736`, fill: "none", stroke: ink, strokeWidth: "2" }), /* @__PURE__ */ bookElement("path", { d: `M${X(now.t)} 92V250`, stroke: accent, strokeWidth: "2", strokeDasharray: "5 4" }), ROWS.map((r) => /* @__PURE__ */ bookElement("circle", { key: r.x, cx: X(r.x), cy: Y(r.y), r: "5", fill: ink })), /* @__PURE__ */ bookElement("text", { x: "70", y: Y(ml) - 8, fill: ink }, `mean ${two(ml)}`), /* @__PURE__ */ bookElement("text", { x: "736", y: Y(mr) - 8, textAnchor: "end", fill: ink }, `mean ${two(mr)}`)), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "gains" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "gains", x: "24", y: "300", fontWeight: "600", fill: ink }, "Gain: how much squared error each threshold removes"), SPLITS.map((s, k) => /* @__PURE__ */ bookElement("g", { key: s.t }, /* @__PURE__ */ bookElement("rect", { x: X(s.t) - 14, y: base - s.gain * 7, width: "28", height: s.gain * 7, fill: k === i ? accent : tint, stroke: k === i ? accent : edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("text", { x: X(s.t), y: base - s.gain * 7 - 6, textAnchor: "middle", fontSize: "12", fontWeight: k === i ? 600 : 400, fill: ink }, two(s.gain)), /* @__PURE__ */ bookElement("text", { x: X(s.t), y: "268", textAnchor: "middle", fontSize: "12", fontWeight: k === i ? 600 : 400, fill: k === i ? ink : quiet }, s.t))), /* @__PURE__ */ bookElement("path", { d: `M64 ${base}H736`, stroke: edge, strokeWidth: "1.25" }))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, `Is income at most ${now.t}? Squared error ${two(misses(ROWS))} with no split, ${two(now.after)} with this one: gain ${two(now.gain)}`), /* @__PURE__ */ bookElement("label", { style: { display: "flex", alignItems: "center", gap: 12, fontSize: 13, whiteSpace: "nowrap" } }, /* @__PURE__ */ bookElement("span", { style: { minWidth: 100 } }, `Threshold: ${now.t}`), /* @__PURE__ */ bookElement("input", { type: "range", min: "0", max: "6", step: "1", value: i, onChange: (e) => setI(Number(e.target.value)), style: { width: 220 } })), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, `On the left ${sums(now.left)}, on the right ${sums(now.right)}: ${sum(now.left).toFixed(1)}²/${now.left.length} + ${sum(now.right).toFixed(1)}²/${now.right.length} - ${sum(ROWS).toFixed(0)}²/8 = ${two(now.gain)}. `, now === BEST && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-best" }, "No other threshold here gains as much, so this one is kept."), now !== BEST && /* @__PURE__ */ bookElement("span", null, `A threshold of ${BEST.t} gains more, so this one isn't kept.`))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

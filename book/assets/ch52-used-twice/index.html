@@ -1,0 +1,72 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A value used twice adds both gradients, then passes them on · Chapter 52</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const walk = (way, x) => {
+  const c = 3 * x, d = c + 1, add = (old, share) => way === "set" ? share : old + share;
+  let gc = 0, gd = 0, gx = 0;
+  gc = add(gc, d);
+  gd = add(gd, c);
+  if (way === "early") gx = add(gx, 3 * gc);
+  const sent = gc;
+  gc = add(gc, gd);
+  if (way !== "early") gx = add(gx, 3 * gc);
+  return { c, d, L: c * d, first: d, second: gd, gc, gx, sent: way === "early" ? sent : gc };
+};
+const BookWidget = () => {
+  const [way, setWay] = useState("right");
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", bad = "var(--cds-chart-status-critical)";
+  const g = walk(way, 2), good = walk("right", 2), early = way === "early", set = way === "set", ok = way === "right";
+  const box = (cx, cy, w, tone) => /* @__PURE__ */ bookElement("rect", { x: cx - w / 2, y: cy - 26, width: w, height: "52", rx: "8", fill: tone || "none", fillOpacity: "0.12", stroke: tone || edge, strokeWidth: tone ? 2 : 1.25 });
+  const arrow = (d, lost) => /* @__PURE__ */ bookElement("path", { d, fill: "none", stroke: lost ? bad : quiet, strokeWidth: lost ? 2 : 1.5, markerEnd: lost ? "url(#tw-lost)" : "url(#tw-arrow)" });
+  const btn = (on) => ({ font: "inherit", fontSize: 13, padding: on ? "5px 11px" : "6px 12px", borderRadius: 8, border: `${on ? 2 : 1}px solid ${on ? accent : edge}`, background: "transparent", color: ink, cursor: "pointer" });
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 288", role: "img", "aria-label": "A value used twice adds both gradients, then passes them on", fontSize: "13" }, /* @__PURE__ */ bookElement("defs", null, /* @__PURE__ */ bookElement("marker", { id: "tw-arrow", viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "6", markerHeight: "6", orient: "auto-start-reverse" }, /* @__PURE__ */ bookElement("path", { d: "M0 0L10 5L0 10z", fill: quiet })), /* @__PURE__ */ bookElement("marker", { id: "tw-lost", viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "5", markerHeight: "5", orient: "auto-start-reverse" }, /* @__PURE__ */ bookElement("path", { d: "M0 0L10 5L0 10z", fill: bad }))), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "A value used twice adds both gradients, then passes them on"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "c = 3 × x, d = c + 1 and L = c × d. The arrows carry gradients backward, in numbered order."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "arrows" }, arrow("M690 204V120H590", false), arrow("M644 230H435", set), arrow("M470 120H350V204", early), arrow("M265 230H156", false), /* @__PURE__ */ bookElement("text", { x: "598", y: "110", fill: ink }, `1. ${g.c}, c's value`), /* @__PURE__ */ bookElement("text", { x: "540", y: "220", textAnchor: "middle", fill: ink }, set ? `1. ${g.first}, d's value, then lost` : `1. ${g.first}, d's value`), /* @__PURE__ */ bookElement("text", { x: "358", y: "110", fill: ink }, early ? `3. ${g.second}, too late` : `2. ${g.second} × 1 = ${g.second}`), /* @__PURE__ */ bookElement("text", { x: "211", y: "220", textAnchor: "middle", fill: ink }, `${early ? 2 : 3}. ${g.sent} × 3 = ${g.gx}`)), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "node-x" }, box(90, 230, 132, ok ? "" : bad), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "x", x: "90", y: "226", textAnchor: "middle", fontWeight: "600", fill: ink }, "x = 2"), /* @__PURE__ */ bookElement("text", { x: "90", y: "244", textAnchor: "middle", fontSize: "12", fill: ink }, ok ? `∂L/∂x = ${g.gx}` : `${g.gx}, should be ${good.gx}`)), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "node-c" }, box(350, 230, 170, accent), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "c", x: "350", y: "226", textAnchor: "middle", fontWeight: "600", fill: ink }, "c = 6"), /* @__PURE__ */ bookElement("text", { x: "350", y: "244", textAnchor: "middle", fontSize: "12", fill: ink }, ok ? `∂L/∂c = ${g.first} + ${g.second} = ${g.gc}` : early ? `sent ${g.sent}, then became ${g.gc}` : `${g.first}, overwritten by ${g.second}`)), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "node-d" }, box(530, 120, 120, ""), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "d", x: "530", y: "116", textAnchor: "middle", fontWeight: "600", fill: ink }, "d = 7"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "d-grad", x: "530", y: "134", textAnchor: "middle", fontSize: "12", fill: ink }, "∂L/∂d = 6")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "node-L" }, box(690, 230, 92, ""), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "L", x: "690", y: "226", textAnchor: "middle", fontWeight: "600", fill: ink }, "L = 42"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "L-grad", x: "690", y: "244", textAnchor: "middle", fontSize: "12", fill: ink }, "∂L/∂L = 1"))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, ok ? `∂L/∂x = ${g.gx}, with both of c's gradients in it` : early ? `x gets ${g.gx}, not ${good.gx}: the ${g.second} reached c after c had passed on its ${g.sent}` : `x gets ${g.gx}, not ${good.gx}: the ${g.second} replaced the ${g.first}`), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": ok, style: btn(ok), onClick: () => setWay("right") }, "Both rules"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": early, style: btn(early), onClick: () => setWay("early") }, "c goes too early"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": set, style: btn(set), onClick: () => setWay("set") }, "= instead of +=")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, ok && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-right" }, "Check it: nudge x to 2.01, and L rises to 42.39. That's 0.39 for a step of 0.01, or 39 times."), early && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-early" }, "c passed its gradient on before d had added its share. Nothing fails, and nothing sends the rest on to x."), set && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-set" }, "The order is right, but the second gradient to arrive wiped out the first. Nothing fails here either."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>
