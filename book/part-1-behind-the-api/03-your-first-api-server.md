@@ -6,7 +6,7 @@ Your notes app gets a backend: a JSON API in Node with Express, with the routes,
 
 ![Every request passes through the same pipeline, and errors have one exit](../images/ch03-request-pipeline.png)
 
-A request flows left to right. It leaves early only through the 404 handler, when no route matches, or through the error handler, when anything throws.
+A request flows left to right. In this app, it leaves early only through the 404 handler, when no route matches, or through the error handler, when anything throws. Pick **POST, broken JSON** under the picture, and count the functions that never run. This chapter explains each box.
 
 ## What a framework does for you
 
@@ -18,7 +18,7 @@ In Chapter 1 you split the request line by hand. A framework like Express does t
 - **Builds responses**: status, headers and JSON.
 - **Catches errors** thrown by handlers and passes them to your error handler.
 
-Middleware is the idea that matters most. It's like a chain of `fetch` interceptors on the server: logging, auth checks and body parsing each do one job, then call `next()`.
+Middleware is the idea that matters most. It's like a chain of `fetch` interceptors on the server: logging, auth checks and body parsing each do one job, then call `next()`. There's one difference: an interceptor also sees the response on its way back, and Express middleware doesn't. Once something has answered, none of the functions before it runs again.
 
 Both kinds of function look like this. `req` is the request, and `res` builds the response:
 
@@ -47,7 +47,15 @@ A REST API names things (resources) with URLs and actions with HTTP methods.
 | `PATCH /notes/:id` | Change some fields | 200 | Yes, for this API: the same patch gives the same result, unless someone else changed the note in between (Hard problem 1) |
 | `DELETE /notes/:id` | Delete a note | 204 | Yes: a second call gets 404, but nothing changes |
 
-A request is idempotent when sending it twice leaves the server as sending it once would, so it's safe to retry. HTTP's own word "safe" means more: a safe method, such as `GET`, only reads. The client asks for no change, though the server may still write a log line (RFC 9110, section 9.2.1). Retries matter because a network call isn't a function call. It can time out, and then you can't tell whether the server did the work and only the reply was lost, so a retry may run it twice (Ref: DDIA: chapter 4 page 134). Chapter 10 makes `POST` safe to retry with idempotency keys. An idempotency key is an id that the client makes once per action and sends with every try, so the server can recognize a repeat.
+A request is idempotent when sending it twice leaves the server as sending it once would, so it's safe to retry. HTTP's own word "safe" means more: a safe method, such as `GET`, only reads. The client asks for no change, though the server may still write a log line (RFC 9110, section 9.2.1). Retries matter because a network call isn't a function call. It can time out, and then you can't tell whether the server did the work and only the reply was lost, so a retry may run it twice (Ref: DDIA: chapter 4 page 134).
+
+Switch what got lost, and compare the two sides. The client sees the same silence, and the server may already have done the work.
+
+![A timeout looks the same whether the request or the reply was lost](../images/ch03-lost-message.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#a7096bcd-61cb).*
+
+Chapter 10 makes `POST` safe to retry with idempotency keys. An idempotency key is an id that the client makes once per action and sends with every try, so the server can recognize a repeat.
 
 Status codes say whose fault a failure is. A **4xx** means the client must change the request: 400 invalid input, 401 not signed in, 403 not allowed, 404 not found, 409 conflict, such as signing up with an email address that already has an account. The main exception is 429 too many requests: the same request can succeed later, so wait as long as its `Retry-After` header says, then retry. A **5xx** means the server failed, and retrying later may work. Your own code sends 500 when it hits a bug, and 503 when it can't serve right now, for example because it's overloaded. A 502 or 504 usually comes from a load balancer or proxy in front of it: your server's answer was broken (502) or didn't come in time (504).
 
@@ -59,7 +67,7 @@ The edge here is the start of your handler, not the load balancer that Chapter 1
 
 Clients get one stable error shape, `{ "error": { "code": "not_found", "message": "..." } }`. The code is for programs and the message is for people. Never send stack traces or internal messages: they reveal table names, file paths and library versions to anyone probing your API. Log the details on the server instead.
 
-One bad request must never take down the server, as you saw in Chapter 1. Express 5 catches errors thrown in async handlers and passes them to your **error handler**. That's middleware with four parameters, `(err, req, res, next)`, registered last. Normal requests skip it. When anything before it throws, Express skips the rest of the line and calls it with the error. It can't catch an error in a promise the handler didn't `await`, or one thrown later, inside a `setTimeout` or an event listener: those still end the process.
+One bad request must never take down the server, as you saw in Chapter 1. Express 5 catches errors thrown in async handlers and passes them to your **error handler**. That's middleware with four parameters, `(err, req, res, next)`, registered last. Normal requests skip it. When anything before it throws, Express skips the rest of the line and calls it with the error. This chapter's first picture shows both ways there: a body that isn’t JSON, and a store that fails. It can't catch an error in a promise the handler didn't `await`, or one thrown later, inside a `setTimeout` or an event listener: those still end the process.
 
 ## Stateless servers
 
