@@ -71,7 +71,13 @@ The run takes the re-ranked list of 20 candidates for each answerable question a
 | Reciprocal rank | 0.5 | 1 |
 | nDCG@10 | 0.63 | 0.82 |
 
-An off-topic question has nothing to find, so these return `null` for it, and the means leave it out. Its score is whether the pipeline refused: either no evidence passed `minScore`, or the judge says the answer refused, in whatever words. Answerable questions are counted the same way, so a rise in refusals shows up too.
+The picture opens on the table's last column, two gold passages at ranks 1 and 7. Under it, turn **1** off and **2** on: recall stays where it was, and the other two fall.
+
+![One ranked list, three scores: the cut, the first hit, the whole order](../images/ch44-three-scores.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#cf28fc8d-4d23).*
+
+An off-topic question has nothing to find, so all three measures return `null` for it, and the means leave it out. Its score is whether the pipeline refused: either no evidence passed `minScore`, or the judge says the answer refused, in whatever words. Answerable questions are counted the same way, so a rise in refusals shows up too.
 
 ## Scoring answers
 
@@ -109,6 +115,12 @@ kappa = (po - pe) / (1 - pe)
 
 Kappa is 1 for perfect agreement, 0 for no better than chance, and below 0 for worse. A worked example: 50 answers, where you and the judge both say "yes" to 20 and "no" to 15, you say "yes" and the judge "no" to 5, and the reverse to 10. You agree on 35, so po is 0.7. You say "yes" to 25 of 50, the judge to 30 of 50, so chance agreement is 0.5 × 0.6 + 0.5 × 0.4 = 0.5. Kappa is (0.7 - 0.5) / (1 - 0.5) = 0.4. The always-"yes" judge above scores a kappa of 0. When both raters give every answer the same grade, chance explains all the agreement, and kappa can't be computed: the lab returns `null`. So label a set with failures in it, such as some answers from a weaker model, or kappa has nothing to measure.
 
+The picture draws the worked example. Then press **A judge that always says yes**: it agrees with you more often, and its kappa is 0.
+
+![Kappa counts only the agreement chance doesn't explain](../images/ch44-kappa.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#cf28fc8d-4d23).*
+
 How much kappa is enough has no law. A common rough guide (Landis and Koch, 1977) calls 0.41 to 0.60 moderate and 0.61 to 0.80 substantial agreement. For a judge that gates releases, aim for substantial, and read the confusion matrix too: a table that counts how often each of your grades met each of the judge's. A judge that calls your "no" answers "partly" is lenient in a way kappa only hints at. Plain kappa also counts every disagreement alike, though "yes" against "partly" is closer than "yes" against "no": *weighted kappa* gives near misses partial credit, or you can fold "partly" into "no" and compute kappa on two grades.
 
 Label 30 to 50 answers without looking at the judge's grades, so its grade can't steer yours. `evals/label.mjs` shows each question, its sources with their text and its answer, asks for the three grades, and saves them with a hash of the answer, so a different answer to the same question in a later run needs a new label.
@@ -129,7 +141,9 @@ An eval pays off when it runs on every change and fails loudly. `evals/gate.mjs`
 
 A run on fewer questions isn't comparable, so missing questions fail on their own. The refusals matter as much as the grades: a threshold set too high refuses every question, and each refusal is faithful and cheap, so a gate that watched only the grades, cost and speed would pass it. Thresholds should sit just above run-to-run noise: run the same eval twice and see how far the numbers move (Hard problem 2). Too tight, and the gate fails on noise until people ignore it; too loose, and it misses real drops.
 
-![An eval run, from questions to a gate](../images/ch44-evals.png)
+The picture puts the chapter together. Follow the top row, then down to the gate: a *record* is what the run saves for one question. *Calibration*, in the bottom row, is checking the judge against your own labels.
+
+![The judge grades the answers, and your labels grade the judge](../images/ch44-evals.png)
 
 A full run took about half an hour in the sandbox, so one failed call mustn't cost it. `run.mjs` retries a 429 or a 5xx after the provider's Retry-After plus a backoff, records a question that still fails and goes on, and saves its file after every question. It didn't at first: in the sandbox, the first Qwen3 run lost all 18 of its answers, 35 minutes of work, when the judge's model process was killed at the 15th grade.
 
