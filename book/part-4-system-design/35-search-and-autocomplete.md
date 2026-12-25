@@ -32,17 +32,17 @@ The first week's lab builds steps 1 to 4 by hand. The second week uses Postgres 
 
 The index can only find what analysis puts in it, and a query only matches terms analyzed the same way. Three common choices:
 
-**Exact words, lowercased.** The Go lab's `Tokenize` splits on anything that isn't a letter or a digit, and lowercases. It joins an apostrophe inside a word, so "don't" becomes "dont".
+**Exact words, lowercased.** The Go lab's `Tokenize` splits on anything that isn't a letter or a digit, and lowercases. It joins an apostrophe inside a word, so "don't" becomes "dont". A *combining mark*, a character drawn on the letter before it, stays in its word too: Hindi and Tamil write most of their vowels that way.
 
 - Example: "Running whales" becomes `running` and `whales`.
-- Pros: simple, predictable, and the same in every language with spaces between words.
+- Pros: simple, predictable, and the same rule for every language that puts spaces between words.
 - Cons: a search for "whale" misses "whales". On the lab's corpus of twelve books, the Go engine matched only paragraphs with the exact word "whales", while Postgres matched 886 paragraphs for it, because it also matched "whale".
 
 **Stems and stop words.** Postgres's `english` configuration reduces each word to its stem with the Snowball stemmer, and drops stop words such as "the" and "and".
 
 - Example: `to_tsvector('english', 'The Running whales')` gives `'run':2 'whale':3`. "Ran" stays "ran": a stemmer cuts endings, it doesn't know irregular verbs. The result is a *tsvector*, Postgres's type for an analyzed text. It holds the text's *lexemes*, as Postgres calls the words that analysis leaves, each with its positions. A search becomes a *tsquery*: lexemes joined by operators such as "and", "or" and "not".
 - Pros: one form of each word matches the others, and the index is smaller without the commonest words.
-- Cons: stems can merge words that differ ("universe" and "university" both become "univers"), and a query made only of stop words matches nothing. In the lab's comparison, a search for "the" found 0 paragraphs in Postgres.
+- Cons: stems can merge words that differ ("universe" and "university" both become "univers"), and a query made only of stop words matches nothing. In the lab's comparison, a search for "the" found 0 paragraphs in Postgres. Its parser also skips whatever looks like an HTML tag. In a note that says `Array<string>`, the word "string" isn't in the index.
 
 **Trigrams.** Postgres's `pg_trgm` splits a word into every run of three characters, with spaces added at its ends, so "sherlock" holds `"  s"`, `" sh"`, `"she"`, `"her"` and so on, and two words are similar if they share many.
 
@@ -50,7 +50,7 @@ The index can only find what analysis puts in it, and a query only matches terms
 - Pros: it tolerates typos, and also answers `LIKE '%lock%'` from an index.
 - Cons: it compares spelling, not meaning, and its index is bigger and slower to build: a trigram index on the lab's paragraphs, built once by hand outside `cmd/compare`, took 17 MB and 4.9 seconds, against 5.3 MB and about 0.6 seconds for the tsvector's GIN index. GIN is Postgres's inverted index: a postings list for each lexeme.
 
-Languages without spaces between words, such as Chinese and Japanese, need a different tokenizer altogether, and accents need a choice: is "café" the same term as "cafe"? Postgres's `unaccent` extension folds them together; the Go lab keeps them apart.
+Languages without spaces between words, such as Chinese and Japanese, need a different tokenizer altogether, and accents need a choice: is "café" the same term as "cafe"? Postgres's `unaccent` extension folds them together; the Go lab keeps them apart. Even "é" alone can be two terms. Unicode can store it as one character, or as an "e" and a combining accent, and the two look the same on screen. *Normalization* turns both into one form, most often the one called NFC, as `text.normalize('NFC')` does in JavaScript. The lab's `Tokenize` skips that step, because Go's standard library has no function for it, so it treats them as different terms.
 
 ## The inverted index
 
@@ -75,7 +75,7 @@ An index built one document at a time has to grow. Lucene, the library inside El
 
 - `Add` puts a document into the buffer, which searches read straight away. When the buffer holds 1,000 documents, `Flush` seals it into a segment.
 - A sealed segment's postings never change. A delete only marks the document as a *tombstone* beside them, and searches skip it; Lucene keeps these marks in a separate live-docs file.
-- An update is a delete plus an add: the old version becomes a tombstone, and the new one goes into the buffer.
+- An update is a delete plus an add: the old version becomes a tombstone, and the new one goes into the buffer. Tombstones count toward the 1,000 too, or saving one note over and over would grow the buffer forever.
 - `Merge` copies the live documents of every segment into one new segment, numbered afresh, and drops the tombstones with the old segments.
 
 Lucene makes the buffer searchable only at a *refresh*, which Elasticsearch runs every second by default on a shard searched in the last 30 seconds, so a new document takes up to a second to appear. The lab's buffer is a Go map it can search directly, so it skips that step. Lucene also counts deleted documents in its statistics until a merge removes them, so scores shift a little after a merge; the lab counts live documents only.
@@ -218,6 +218,11 @@ The hard part of the swap is the writes during the build. A new index is a snaps
 
 Why nothing is lost: an event the consumer applied before the mark was for a write that had committed before the mark, so it's in the snapshot. An event applied after the mark reaches the new generation directly. A write the snapshot predates arrives as an event with a higher version, and wins whichever comes first; a write the snapshot includes arrives with the same version, and changes nothing. Take the snapshot before the mark, and a write that commits in between, and is applied before the mark, is in neither: the new index silently lacks it.
 
+A reindex can also die halfway, or lose its lock. Two rules make that harmless:
+
+- **Clean up in one transaction.** The next reindex deletes the half-built generation's row, and drops its table. Between the two, the row names a table that's gone, and `applyEvent` fails on every event, so a crash there would stop the live index too. The delete goes first, because it waits for the events on their way: `applyEvent` reads the rows `FOR KEY SHARE`. Until that event commits, another transaction can change a generation's status, but can't delete its row.
+- **Swap on the lock's connection.** An advisory lock belongs to a connection, and Postgres frees it when that connection dies. A second reindex may then start, drop the first one's generation, and build its own under the same number. If the first one could still swap, through another connection, searches would read a half-full index.
+
 The next picture puts one write through both orders. Slide **When the write commits** along: a dot on the grey means the snapshot has the write, or its event reaches the new index. In the lab's order, there's no place to lose it.
 
 ![Snapshot first, and a write can fall between the two](../images/ch35-mark-first.png)
@@ -228,18 +233,18 @@ The version comes from a fact Chapter 26 built in: a note and its outbox row com
 
 How searches find the live generation is a choice too:
 
-- **A pointer row,** the lab's choice: `search_generations` says which table is live, and each search reads it first. Pros: the swap is an `UPDATE`, which waits for nothing. Cons: an extra query per search, and a search that read the old pointer may still read the old table, so it can't be dropped at once.
+- **A pointer row,** the lab's choice: `search_generations` says which table is live, and each search reads it first. Pros: the swap is an `UPDATE`, which waits for nothing. Cons: an extra query per search, and a search that read the old pointer may still read the old table, so it can't be dropped at once. If two reindexes finish between the two reads, the old table is gone, and the search reads the pointer again.
 - **A view,** `CREATE OR REPLACE VIEW search_docs AS SELECT * FROM search_docs_2`. Pros: searches name one view. Cons: replacing it takes an exclusive lock, which waits for every running search and makes every new one wait behind it; a slow query then stalls the whole service.
 - **A table rename** in one transaction. Example: `ALTER TABLE search_docs RENAME TO search_docs_old`, then `ALTER TABLE search_docs_new RENAME TO search_docs`. Pros and cons as for the view.
 
 ## BM25 in SQL
 
-Postgres has the index and the statistics, so the service ranks with BM25 in SQL. Each generation is a table with a `tsvector` per note. Postgres can label each position in a tsvector with a letter from A to D, which it calls a weight. The service labels the title's words A and the body's B, so the ranking can tell them apart. A GIN index on `(owner_id, tsv)` finds the matches; the `btree_gin` extension lets one GIN index cover the equality on `owner_id` too. Each user searches only their own notes, so the statistics are per owner: their number of notes, their average length, and how many of their notes hold each term.
+Postgres has the index and the statistics, so the service ranks with BM25 in SQL. Each generation is a table with a `tsvector` per note. Postgres can label each position in a tsvector with a letter from A to D, which it calls a weight. The service labels the title's words A and the body's B, so the ranking can tell them apart. The body's positions continue the title's, so a quoted phrase can also match the title's last word and the body's first. A GIN index on `(owner_id, tsv)` finds the matches; the `btree_gin` extension lets one GIN index cover the equality on `owner_id` too. Each user searches only their own notes, so the statistics are per owner: their number of notes, their average length, and how many of their notes hold each term.
 
 The query is a chain of *common table expressions*, or CTEs: subqueries that `WITH` gives a name (Chapter 10), so that each later step can read them as if they were tables:
 
-- `query`: the user's text through `websearch_to_tsquery`, which accepts what people type into search boxes: every word must appear, `"quoted words"` must appear together, `-word` must not, and `or` accepts either.
-- `terms`: the query's distinct terms, read from its `querytree`, which leaves out the words excluded with `-`, so they never add to a score.
+- `query`: the user's text through `websearch_to_tsquery`, which accepts what people type into search boxes: every word must appear, `"quoted words"` must appear together, `-word` must not, and `or` accepts either. People also paste things into a search box. Postgres refuses a NUL character, and its parser reads each dash before a word as a "not", so a divider of 32 dashes is too many for it. `cleanQuery` turns both into spaces first.
+- `terms`: the query's distinct terms, read from its `querytree`, which leaves out the words excluded with `-`, so they never add to a score. An excluded word after `or`, as in `whale or -white`, leaves nothing: no index can list the notes without a word. Such a query ranks no notes.
 - `stats`: the owner's number of live notes and their average length, from an index that also holds `len`. Postgres can then answer from the index alone, with Chapter 12's index-only scan. One thing can still send it to the table: an index entry doesn't say whether its row is an old version (Chapter 16). So vacuum marks a page *all-visible* once every transaction may see every row on it, and only for those pages does Postgres skip the table.
 - `df`: for each term, how many of the owner's notes hold it, one GIN lookup each.
 - `matched`: the owner's notes that match the query.
@@ -252,7 +257,7 @@ Measuring it found a trap worth knowing. Since Postgres 12, a `WITH` query that 
 
 ## Snippets, highlights and pages
 
-`ts_headline` returns a fragment of the document around the matches, with each match marked. It re-reads the whole document, so run it only on the page's ten rows. Its marks are a trap for a frontend: if they're `<mark>` and `</mark>`, and you render the result as HTML, the note's own text is HTML too. A note that contains `<img src=x onerror=alert(1)>` then runs its script in the reader's page (Chapter 7). The lab marks matches with two control characters, U+0002 and U+0003, which it first removes from the note's own text (a JSON API lets a note contain them), escapes everything, then turns the control characters into `<mark>` and `</mark>`: the result is safe to render.
+`ts_headline` returns a fragment of the document around the matches, with each match marked. It re-reads the whole document, so run it only on the page's ten rows. Its marks are a trap for a frontend: if they're `<mark>` and `</mark>`, and you render the result as HTML, the note's own text is HTML too. A note that contains `<img src=x onerror=alert(1)>` then runs its script in the reader's page (Chapter 7). `ts_headline` leaves out what its parser takes for a tag, but it doesn't recognize this one, so don't count on that. The lab marks matches with two control characters, U+0002 and U+0003, which it first removes from the note's own text (a JSON API lets a note contain them), escapes everything, then turns the control characters into `<mark>` and `</mark>`: the result is safe to render.
 
 Pages have two designs:
 
@@ -273,7 +278,7 @@ An index fed by events is always a little behind, and a search service should sa
 
 Week 1 is `labs/ch35-search/`, a Go module. `tokenize.go` and `segment.go` are complete: the tokenizer, the types, `New` with its options, `Postings` and `Stats`. You write `Add`, `Delete`, `Flush` and `Merge` in `index.go`; `IDF`, `TF`, `Search`, `Phrase` and `topK` in `search.go`; and the trie's `Add` and `Suggest` in `trie.go`. `corpus/fetch.sh` downloads twelve books from Project Gutenberg, and `cmd/compare`, complete, runs the same queries on your engine and on Postgres.
 
-Week 2 adds a `search/` service to the notes app, beside Chapter 26's `history/`, with its own database. `store.mjs` holds the schema's helpers, the snapshot reader, the status and the highlighter, complete; you write `upsertNote`, `tombstone`, `applyEvent`, `searchNotes` and `reindex`. `app.mjs`, `server.mjs`, `reindex.mjs`, `seed.mjs` and `lag.mjs` are complete.
+Week 2 adds a `search/` service to the notes app, beside Chapter 26's `history/`, with its own database. `store.mjs` holds the schema's helpers, the query cleaner, the snapshot reader, the status and the highlighter, complete; you write `upsertNote`, `tombstone`, `applyEvent`, `searchNotes` and `reindex`. `app.mjs`, `server.mjs`, `reindex.mjs`, `seed.mjs` and `lag.mjs` are complete.
 
 ## Read alongside
 
@@ -317,9 +322,10 @@ Write `Add` and `Flush` in `index.go`, without deletes for now. The commands fro
 
 ```go
 // Add indexes a document. A document with the same ID is replaced: the old one is deleted first.
-// Once the buffer holds flushEvery documents, Add seals it, as Flush does. Add already holds ix.mu,
-// so it can't call Flush, which takes the lock again and would wait for itself forever: put the
-// sealing in an unexported method that both call.
+// A document with no words is stored too: it counts in the statistics, and it can be deleted.
+// Once the buffer holds flushEvery documents, tombstones included, Add seals it, as Flush does. Add
+// already holds ix.mu, so it can't call Flush, which takes the lock again and would wait for itself
+// forever: put the sealing in an unexported method that both call.
 //
 // TODO (Step 1): under ix.mu, tokenize the text, give the document the buffer's next number, add
 // one posting per distinct term (with all its positions), and record its ID, length and deleted
@@ -358,7 +364,8 @@ Write `IDF`, `TF`, `Search` and `topK` in `search.go`:
 // Search returns the k live documents with the highest BM25 score for the query's terms, highest
 // first; equal scores are ordered by ID. A document matches if it has any of the terms. A term
 // repeated in the query counts once. The statistics (how many documents, their average length,
-// how many have each term) count live documents only, across every segment and the buffer.
+// how many have each term) count live documents only, across every segment and the buffer. k can
+// be larger than the number of matches, however large; with k of 0 or less, Search returns none.
 //
 // TODO (Step 2): under a read lock, get the live statistics with liveStats, then for each distinct
 // query term, its IDF from df, and add IDF times TF to the score of every live document in its
@@ -387,7 +394,8 @@ Write `Phrase`:
 ```go
 // Phrase returns the k live documents with the highest score for the phrase: its terms next to
 // each other, in order. A document's score is the phrase's IDF (the sum of its terms' IDFs) times
-// TF of the number of times the phrase appears in it, as Lucene scores a phrase query.
+// TF of the number of times the phrase appears in it, as Lucene scores a phrase query. A phrase with
+// no words matches nothing, and k works as in Search.
 //
 // TODO (Step 3): in each segment, find the live documents that have every term of the phrase, count
 // the positions p where the first term is at p, the second at p+1, and so on, and score each
@@ -482,11 +490,13 @@ Write `upsertNote`, `tombstone` and `applyEvent` in `search/store.mjs`:
 // Applies one event, in one transaction, to every generation that takes writes: the live one, and
 // the one a reindex is building, if any. Returns 'applied' when it changed a generation, 'unchanged'
 // for an event that's a repeat or older than what's there, and 'ignored' for a type it doesn't know.
-// It also records the event in search_progress, if it's the newest so far.
+// It also records the event in search_progress, if it's the newest so far, changed something or not.
 //
-// TODO (Step 7): in one transaction, read the generations whose status is building or live, write
-// the event to each with upsertNote or tombstone, and move search_progress forward. If anything
-// fails, roll back and give the client back with the error, client.release(err).
+// TODO (Step 7): in one transaction, read the generations whose status is building or live, FOR KEY
+// SHARE, so that a reindex can't delete one of them, and drop its table, before this event commits.
+// Write the event to each with upsertNote or tombstone, and move search_progress forward. If anything
+// fails, roll back, ignoring an error from the ROLLBACK itself, give the client back with the error,
+// client.release(err), and throw that error.
 export async function applyEvent(pool, event, { now = () => new Date() } = {}) {
   throw new Error('applyEvent: not written yet (Step 7)');
 }
@@ -519,7 +529,7 @@ ON CONFLICT (note_id) DO UPDATE
 
 <details><summary>Hint 2: applyEvent</summary>
 
-In one transaction: read the generations whose status is `building` or `live`, and call `upsertNote` or `tombstone` for each, with the event's id as the version. Then move the progress forward, only if this event is newer than the last one recorded, so a late, older event doesn't move it back:
+In one transaction: read the generations whose status is `building` or `live`, with `FOR KEY SHARE` at the end of the `SELECT`, and call `upsertNote` or `tombstone` for each, with the event's id as the version. Then move the progress forward, whether or not the event changed anything. Do it only if this event is newer than the last one recorded, so a late, older event doesn't move it back:
 
 ```sql
 UPDATE search_progress SET last_event_id = $1, last_event_at = $2, applied_at = $3 WHERE last_event_id < $1
@@ -535,15 +545,17 @@ Write `searchNotes`:
 // Searches one owner's notes in the live generation. q is what the user typed, in web-search syntax:
 // words must all appear (in any form the english stemmer folds together), "quoted words" must appear
 // together, -word must not appear, and "or" between words accepts either. Matches are ranked by BM25
-// over the query's words, without the excluded ones (querytree drops them from the query), with the
-// owner's own notes as the collection, best first, ties by note id. The title and snippet come from
-// ts_headline, after removing the two characters it marks matches with from the note's own text.
+// over the query's words, each counted once, without the excluded ones (querytree drops them from the
+// query), with the owner's own notes as the collection, best first, ties by note id. The title and
+// snippet come from ts_headline, after removing the two characters it marks matches with from the
+// note's own text.
 // Returns { total, results: [{ noteId, title, snippet, tags, score }] } for one page.
 //
-// TODO (Step 8): one query on the live generation, as the chapter's steps build it. Pass the
-// title through ts_headline with TITLE_OPTIONS and the body with HEADLINE_OPTIONS, each with the
-// characters U+0002 and U+0003 removed first (SQL's translate), and both results through toHighlight.
-// A page past the end has no rows to count from: use countMatches.
+// TODO (Step 8): clean q with cleanQuery. Then, inside onLiveTable, run one query on the table it
+// gives you, as the chapter's steps build it. Pass the title through ts_headline with TITLE_OPTIONS and
+// the body with HEADLINE_OPTIONS, each with the characters U+0002 and U+0003 removed first (SQL's
+// translate), and both results through toHighlight. A page past the end has no rows to count from: use
+// countMatches.
 export async function searchNotes(pool, { ownerId, q, limit = 10, offset = 0 }) {
   throw new Error('searchNotes: not written yet (Step 8)');
 }
@@ -557,7 +569,7 @@ The ranking test computes every expected score from the notes database itself, w
 
 <details><summary>Hint 1: the statistics and the matches</summary>
 
-Start with these, where `t` is the live generation's table:
+Start with these, where `t` is the table that `onLiveTable` gives you, and the second parameter the text that `cleanQuery` returned:
 
 ```sql
 WITH query AS (SELECT websearch_to_tsquery('english', $2) AS q),
@@ -592,7 +604,8 @@ Write `reindex`:
 ```js
 // Rebuilds the index with no downtime, and returns { generation, notes }:
 //   1. Under an advisory lock, taken on a connection of its own and released in a finally, drop the
-//      retired generations and any half-built one a crash left.
+//      retired generations and any half-built one a crash left: in one transaction, delete the row and
+//      drop the table. A row left marked 'building' with no table would make applyEvent fail every event.
 //   2. Create the next generation's table, then mark it 'building': from then on, applyEvent writes
 //      every event to it as well as to the live one.
 //   3. Backfill it from a snapshot of the notes database, taken after step 2 committed, writing each
@@ -600,7 +613,10 @@ Write `reindex`:
 //      with its version, for each note deleted before the snapshot. Then VACUUM (ANALYZE) the table,
 //      so the planner has its statistics and the stats step can read the index alone.
 //   4. Swap, in one transaction: the live generation becomes 'retired', the new one 'live'. The
-//      retired table stays until the next reindex, for searches that started before the swap.
+//      retired table stays until the next reindex, for searches that started before the swap. Swap on
+//      the lock's own connection: Postgres frees the lock when that connection dies, another reindex may
+//      then start, and this one must not swap. If the new generation isn't 'building' any more, throw
+//      instead of swapping.
 // hook(stage) is for tests: it's called with 'building' after step 2 and 'batch' after each batch.
 //
 // TODO (Step 9).
@@ -613,11 +629,11 @@ export async function reindex({ pool, notesPool, batchSize = 500, hook = async (
 node --test --test-name-pattern='reindex|backfill|keep answering' test/ch35.test.mjs
 ```
 
-`readNotesSnapshot` is complete: it reads every note with an owner, with its version, at one snapshot, a batch at a time, then passes `onDeleted` each note whose newest event is a delete. One test wraps the notes pool, and checks that the new generation was marked building when the snapshot's transaction began. Another pauses the backfill after its first batch, then updates, deletes and creates notes, and checks that the new generation ends with all of it. Others deliver an event just as the new table is created, make a reindex fail partway, and check that no connection still holds the lock afterward. The reindex test also checks that you ran `VACUUM (ANALYZE)` on the new table. A table just filled has no statistics until autovacuum reaches it, so the planner guesses its plans, and none of its pages is marked all-visible yet, so the statistics query reads the table instead of only its index.
+`readNotesSnapshot` is complete: it reads every note with an owner, with its version, at one snapshot, a batch at a time, then passes `onDeleted` each note whose newest event is a delete. One test wraps the notes pool, and checks that the new generation was marked building when the snapshot's transaction began. Another pauses the backfill after its first batch, then updates, deletes and creates notes, and checks that the new generation ends with all of it. Others deliver an event just as the new table is created, make a reindex fail partway, and check that no connection still holds the lock afterward. One cuts the lock's connection while the new generation is being built. Another kills the reindex after its first statement, then after its second, and so on, and checks that events and searches still work each time. The reindex test also checks that you ran `VACUUM (ANALYZE)` on the new table. A table just filled has no statistics until autovacuum reaches it, so the planner guesses its plans, and none of its pages is marked all-visible yet, so the statistics query reads the table instead of only its index.
 
 <details><summary>Hint 1: the order</summary>
 
-Take `pg_try_advisory_lock` on a connection of its own, and hold it until the end; without it, refuse with an error whose `code` is `reindex_running`. Drop the retired generations, and any building one a crash left. Create the next generation's table, insert its row as `building`, and only then call `hook('building')` and read the snapshot, writing each note with `upsertNote` and its version, and each deleted note with `tombstone` and its version. Run `VACUUM (ANALYZE)` on the new table, then swap in one transaction. Unlock in a `finally`, on the lock's own connection, so a reindex that fails releases it too. If anything failed, the unlock included, give that connection back with the error, `lock.release(err)`: the pool then closes it, and a lock its session still holds goes with it. The swap's client, if it takes one of its own, goes back the same way; the swap may also run on the lock's connection.
+Take `pg_try_advisory_lock` on a connection of its own, and hold it until the end; without it, refuse with an error whose `code` is `reindex_running`. Clean up the retired generations, and any building one a crash left, in one transaction: first delete their rows from `search_generations` (`RETURNING generation` gives you their numbers), then drop their tables. Create the next generation's table, insert its row as `building`, and only then call `hook('building')` and read the snapshot, writing each note with `upsertNote` and its version, and each deleted note with `tombstone` and its version. Run `VACUUM (ANALYZE)` on the new table, then swap in one transaction, on the lock's own connection: if the lock was lost, so was that connection, and the swap fails. Make the new generation live only `WHERE ... AND status = 'building'`, and throw if `rowCount` isn't 1. Unlock in a `finally`, on the lock's own connection, so a reindex that fails releases it too. If anything failed, the unlock included, give that connection back with the error, `lock.release(err)`: the pool then closes it, and a lock its session still holds goes with it.
 
 </details>
 

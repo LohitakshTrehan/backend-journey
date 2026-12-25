@@ -5,6 +5,7 @@ import { createPgStore } from '../store-pg.mjs';
 import { migrate } from '../migrate.mjs';
 import { createPollingRelay } from '../relay.mjs';
 import { createMemoryBus } from '../bus-memory.mjs';
+import { servicePool } from '../pools.mjs';
 import {
   migrateSearch, applyEvent, searchNotes, reindex, searchStatus, liveGeneration, docsTable,
   createGenerationTable, K1, B, TITLE_WEIGHT,
@@ -21,6 +22,11 @@ let notesPool;
 let pool;
 let searchUrl;
 const checkedOut = new Set(); // clients taken from the search pool and not yet released
+const watched = (aPool) => {
+  aPool.on('acquire', (client) => checkedOut.add(client));
+  aPool.on('release', (err, client) => checkedOut.delete(client));
+  return aPool;
+};
 
 before(async () => {
   const url = await freshDatabase('ch35');
@@ -28,9 +34,7 @@ before(async () => {
   notesPool = new pg.Pool({ connectionString: url });
   for (const user of [ADA, BOB]) await notesPool.query('INSERT INTO users (id, email) VALUES ($1, $2)', [user.id, user.email]);
   searchUrl = await freshDatabase('ch35_search');
-  pool = new pg.Pool({ connectionString: searchUrl });
-  pool.on('acquire', (client) => checkedOut.add(client));
-  pool.on('release', (err, client) => checkedOut.delete(client));
+  pool = watched(new pg.Pool({ connectionString: searchUrl }));
 });
 after(async () => {
   await notesPool.end();
@@ -45,10 +49,13 @@ afterEach(() => {
     assert.fail(`${leaked.length} client(s) taken from the search pool were never released: release every client you take in a finally, so an error can't skip it`);
   }
 });
-beforeEach(async () => {
-  await notesPool.query('TRUNCATE outbox, notes CASCADE');
+async function dropSearchTables() {
   const { rows } = await pool.query("SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename LIKE 'search\\_%'");
   for (const { tablename } of rows) await pool.query(`DROP TABLE ${tablename} CASCADE`);
+}
+beforeEach(async () => {
+  await notesPool.query('TRUNCATE outbox, notes CASCADE');
+  await dropSearchTables();
   await migrateSearch(pool);
 });
 
@@ -94,6 +101,40 @@ async function releasedWithError(aPool, fn) {
   }
   return released;
 }
+
+// The search pool, except that onRead runs once, right after the first query that reads
+// search_generations, before the code that asked gets its answer.
+function afterGenerationsRead(onRead) {
+  let done = false;
+  const wrap = (query) => async (...args) => {
+    const result = await query(...args);
+    if (!done && /\bFROM\s+search_generations\b/i.test(String(args[0]?.text ?? args[0]))) {
+      done = true;
+      await onRead();
+    }
+    return result;
+  };
+  return {
+    query: wrap(pool.query.bind(pool)),
+    connect: async () => {
+      const client = await pool.connect();
+      return { query: wrap(client.query.bind(client)), release: (err) => client.release(err) };
+    },
+  };
+}
+
+// The search pool, on a connection that fails when it's told to ROLLBACK.
+const rollbackFails = () => ({
+  query: (...args) => pool.query(...args),
+  connect: async () => {
+    const client = await pool.connect();
+    const isRollback = (sql) => /^\s*ROLLBACK/i.test(String(sql?.text ?? sql));
+    return {
+      query: (...args) => (isRollback(args[0]) ? Promise.reject(new Error('connection lost')) : client.query(...args)),
+      release: (err) => client.release(err),
+    };
+  },
+});
 
 const rowOf = async (generation, noteId) => (await pool.query(`SELECT * FROM ${docsTable(generation)} WHERE note_id = $1`, [noteId])).rows[0];
 const owned = (user) => ({ ownerId: user.id });
@@ -152,10 +193,15 @@ function checkRanking(what, got, want) {
 // --- Step 7: the index follows the events -------------------------------------------------------
 
 test('creates, updates and deletes reach the index through the outbox, the relay and the bus', T, async () => {
+  // Four copies of the service start at the same moment: on a new database, and on one that has the tables.
+  await dropSearchTables();
+  await pool.query('DROP FUNCTION IF EXISTS lexeme_query(text); DROP EXTENSION IF EXISTS btree_gin');
+  for (let i = 0; i < 3; i++) await Promise.all([1, 2, 3, 4].map(() => migrateSearch(pool)));
   const p = await pipeline();
   try {
     const plan = await p.notes.create({ title: 'Quarterly plan', body: 'Ship search before the holidays.', tags: ['work'], ...owned(ADA) });
-    const gone = await p.notes.create({ title: 'Old idea', body: 'Something to forget.', ...owned(ADA) });
+    const gone = await p.notes.create({ title: 'Old idea', body: 'Something to forget.', tags: ['secret'], ...owned(ADA) });
+    const wordless = await p.notes.create({ title: 'The', body: '', ...owned(ADA) });
     await p.notes.update(plan.id, { body: 'Ship search and autocomplete before the holidays.', tags: ['work', 'urgent'] }, owned(ADA));
     await p.notes.remove(gone.id, owned(ADA));
     await p.flush();
@@ -173,6 +219,8 @@ test('creates, updates and deletes reach the index through the outbox, the relay
     const tomb = await rowOf(live, gone.id);
     assert.ok(tomb?.deleted, 'a deleted note leaves a tombstone row');
     assert.equal(tomb.tsv, '', 'with nothing left to match');
+    assert.deepEqual([tomb.title, tomb.body, tomb.tags, tomb.len], ['', '', [], 0], 'and none of its text: a note its owner deleted must not stay readable in the index');
+    assert.equal((await rowOf(live, wordless.id))?.len, 0, 'a note with only stop words has no lexemes, and its length is 0');
   } finally {
     await p.stop();
   }
@@ -196,6 +244,8 @@ test('a repeated event, or one older than what the index has, changes nothing', 
   assert.equal((await rowOf(1, NOTE)).deleted, false);
   assert.equal(await applyEvent(pool, del), 'unchanged', 'the old delete, delivered again late, is older than the note now');
   assert.equal((await rowOf(1, NOTE)).deleted, false, 'so the note stays');
+  assert.equal(await applyEvent(pool, event({ id: 130, title: 'Handed over', ownerId: BOB.id })), 'applied');
+  assert.equal((await rowOf(1, NOTE)).owner_id, BOB.id, 'a newer event writes every column, the owner too: with the old one, Ada would still find a note that is Bob\'s now');
   assert.equal(await applyEvent(pool, { ...event(), type: 'note.archived' }), 'ignored', 'an unknown type');
   assert.equal(await applyEvent(pool, event({ id: 50, type: 'note.deleted', noteId: '22222222-2222-4222-8222-222222222222' })), 'applied', 'a delete for a note never seen leaves a tombstone');
   assert.ok((await rowOf(1, '22222222-2222-4222-8222-222222222222')).deleted);
@@ -225,10 +275,31 @@ test('every event goes to the live generation and to the one being built', T, as
     await pool.query(`ALTER TABLE ${docsTable(refuses)} ADD CONSTRAINT refuse_poison CHECK (title <> 'Poison')`);
     const failed = await releasedWithError(pool, () => assert.rejects(applyEvent(pool, event({ id: 700 + refuses, noteId, title: 'Poison' })), /refuse_poison/, `generation ${refuses} refuses the write`));
     assert.deepEqual(failed, [true], 'an event that fails gives its client back with the error, client.release(err), so the pool closes that connection instead of lending it out again');
+    await assert.rejects(applyEvent(rollbackFails(), event({ id: 710 + refuses, noteId, title: 'Poison' })), /refuse_poison/, "when ROLLBACK fails too, throw the error that made you roll back, not ROLLBACK's");
     await pool.query(`ALTER TABLE ${docsTable(refuses)} DROP CONSTRAINT refuse_poison`);
     assert.equal(await rowOf(keeps, noteId), undefined, `generation ${keeps} doesn't keep an event generation ${refuses} refused: write every generation in one transaction`);
   }
   assert.equal((await searchStatus(pool)).lastEventId, '450', 'and the progress doesn\'t move past a refused event');
+  // A reindex cleans up generation 2 just after an event read that it's being built. The cleanup must
+  // wait for the event: if it dropped the table first, the event would fail.
+  let cleanup;
+  const cleaner = await pool.connect();
+  const cleanUp = async () => {
+    const { rows: [{ pid }] } = await cleaner.query('SELECT pg_backend_pid() AS pid');
+    let over = false;
+    cleanup = cleaner.query(`BEGIN; DELETE FROM search_generations WHERE generation = 2; DROP TABLE ${docsTable(2)}; COMMIT`).finally(() => { over = true; });
+    cleanup.catch(() => {}); // awaited below
+    const blocked = async () => (await pool.query("SELECT 1 FROM pg_stat_activity WHERE pid = $1 AND wait_event_type = 'Lock'", [pid])).rows.length > 0;
+    for (let i = 0; i < 500 && !over && !(await blocked()); i++) await sleep(5);
+  };
+  try {
+    const during = await applyEvent(afterGenerationsRead(cleanUp), event({ id: 800, title: 'During a cleanup' })).catch((err) => err.message);
+    assert.equal(during, 'applied', 'an event that has read which generations take writes, and then a reindex deletes one: read them FOR KEY SHARE, so the reindex waits until the event commits');
+    await cleanup;
+  } finally {
+    cleaner.release(true);
+  }
+  assert.equal((await rowOf(1, NOTE)).title, 'During a cleanup');
 });
 
 test('the status says how far the index has got, and its lag', T, async () => {
@@ -247,6 +318,10 @@ test('the status says how far the index has got, and its lag', T, async () => {
   } finally {
     server.close();
   }
+  // A reindex already wrote this note as of event 410, and then the event itself arrives.
+  await pool.query(`INSERT INTO ${docsTable(1)} (note_id, owner_id, title, version) VALUES ($1, $2, 'From the backfill', 410) ON CONFLICT (note_id) DO UPDATE SET version = 410`, [NOTE, ADA.id]);
+  assert.equal(await applyEvent(pool, event({ id: 410 })), 'unchanged');
+  assert.equal((await searchStatus(pool)).lastEventId, '410', 'the newest event so far moves the progress even when it changes nothing, or the status would stand still after a reindex');
 });
 
 // --- Step 8: ranked search ----------------------------------------------------------------------
@@ -277,7 +352,7 @@ test('search ranks an owner\'s notes by BM25, a title word counting twice', T, a
   const p = await pipeline();
   try {
     await library(p);
-    for (const q of ['search', 'index cards', 'whale', 'white whale', 'running', 'search ranking', 'search whale index', 'Ishmael', 'state-of-the-art', 'example.com']) {
+    for (const q of ['search', 'index cards', 'whale', 'white whale', 'running', 'search ranking', 'search whale index', 'Ishmael', 'state-of-the-art', 'example.com', 'whale whales']) {
       const want = await expected(ADA.id, q);
       const got = await searchNotes(pool, { ownerId: ADA.id, q, limit: 50, offset: 0 });
       checkRanking(`q=${q}`, got, want);
@@ -286,6 +361,14 @@ test('search ranks an owner\'s notes by BM25, a title word counting twice', T, a
     const bob = await searchNotes(pool, { ownerId: BOB.id, q: 'search', limit: 10, offset: 0 });
     assert.equal(bob.total, 1, 'Bob sees only his own note');
     checkRanking('Bob\'s search', bob, await expected(BOB.id, 'search'));
+    // Two reindexes finish just after a search read which generation is live: the table it was sent to is gone.
+    const moved = afterGenerationsRead(async () => {
+      await createGenerationTable(pool, 2);
+      await pool.query(`INSERT INTO ${docsTable(2)} SELECT * FROM ${docsTable(1)}; DROP TABLE ${docsTable(1)};
+        DELETE FROM search_generations; INSERT INTO search_generations (generation, status) VALUES (2, 'live')`);
+    });
+    const late = await searchNotes(moved, { ownerId: ADA.id, q: 'whale', limit: 50, offset: 0 }).catch((err) => assert.fail(`a search whose table was dropped just after it read the pointer must read the pointer again: run the query inside onLiveTable. It failed with: ${err.message}`));
+    checkRanking('a search that began just before a swap', late, await expected(ADA.id, 'whale'));
   } finally {
     await p.stop();
   }
@@ -300,6 +383,14 @@ test('web-search syntax: every word, "a phrase", -not and or; stems match; stop 
     for (const q of ['"white whale"', 'whale -white', 'tomatoes or Ishmael', 'runs', 'search -"index cards"', '"index card"']) {
       const want = await expected(ADA.id, q);
       checkRanking(`q=${q}`, await find(q), want);
+    }
+    // What people paste: a lone dash between words is a "not", as before; a divider, a table's rule or a
+    // NUL character isn't part of the query. Dashes inside a word stay, and Postgres makes a phrase of it.
+    checkRanking('q=whale - white', await find('whale - white'), await expected(ADA.id, 'whale -white'));
+    for (const [q, same] of [[`whale ${'-'.repeat(40)}`, 'whale'], [`${'|---'.repeat(12)}| whale`, 'whale'], ['--whale', 'whale'], ['white\u0000whale', 'white whale'], [`whale ${'-'.repeat(40)} -white`, 'whale -white'], ['rain--Sunday', '"rain Sunday"']]) {
+      const got = await find(q).catch((err) => assert.fail(`q=${JSON.stringify(q)} failed with "${err.message}": pass q through cleanQuery first`));
+      checkRanking(`q=${JSON.stringify(q)}`, got, await expected(ADA.id, same));
+      assert.deepEqual((await searchNotes(pool, { ownerId: ADA.id, q, limit: 10, offset: 20 })).total, got.total, `q=${JSON.stringify(q)}: and the same total on a page past the end`);
     }
     assert.deepEqual(ids(await find('run')), [notes[3].id], '"run" finds "running" and "runs", which stem to "run" ("ran" doesn\'t)');
     assert.equal((await find('the and of')).total, 0, 'stop words alone match nothing');
@@ -325,13 +416,26 @@ test('results carry the title and a snippet, with matches marked and everything 
     assert.ok(!r.snippet.includes('<img'), `the note's own HTML must come back escaped, never as markup: ${r.snippet}`);
     assert.ok(r.snippet.includes('&lt;img src=x onerror=alert(1)&gt;') && r.snippet.includes('&amp;') && r.snippet.includes('&quot;quotes'), `escaped as text: ${r.snippet}`);
     assert.deepEqual(r.tags, ['lib']);
+    const { results: [blue] } = await searchNotes(pool, { ownerId: ADA.id, q: 'whale animals', limit: 1, offset: 0 });
+    assert.match(blue.snippet, /<mark>whales<\/mark>/, 'a search for "whale" marks "whales" too: give ts_headline the english configuration, as the index has');
     const whale = (await searchNotes(pool, { ownerId: ADA.id, q: 'whale', limit: 10, offset: 0 })).results.find((x) => x.title.startsWith('Moby'));
     assert.match(whale.snippet, /<mark>whale<\/mark>/);
     await p.notes.create({ title: 'A rather long title of thirteen words, none of them the word we seek', body: 'Here is the needle.', ...owned(ADA) });
     await p.notes.create({ title: 'Control \u0002 haystack', body: 'before \u0003 middle \u0002 haystack after', ...owned(ADA) });
+    await p.notes.create({ title: 'It\'s <img src=x onerror=alert(1)> \u0003 barns & fields', body: 'before \u0003 the haymow after', ...owned(ADA) });
+    await p.notes.create({ title: 'A long note', body: `${'some words before it '.repeat(100)}barnacle${' and more words after it'.repeat(100)}`, ...owned(ADA) });
     await p.flush();
     const [long] = (await searchNotes(pool, { ownerId: ADA.id, q: 'needle', limit: 1, offset: 0 })).results;
     assert.equal(long.title, 'A rather long title of thirteen words, none of them the word we seek', 'the whole title, even a long one with no match in it');
+    // Without its <mark>word</mark> pairs, a result must hold no < or > at all: no markup of the note's
+    // own, and no mark without its partner.
+    const bare = (html) => html.replace(/<mark>([^<>]*)<\/mark>/g, '$1');
+    const [html] = (await searchNotes(pool, { ownerId: ADA.id, q: 'haymow', limit: 1, offset: 0 })).results;
+    assert.ok(!/[<>]/.test(bare(html.title)), `the title is the note's own text too: pass it through toHighlight, or a note's title runs its script in the page: ${html.title}`);
+    assert.ok(html.title.includes('It&#39;s &lt;img') && html.title.includes('&amp;'), `the title comes back whole, escaped as text: ${html.title}`);
+    assert.ok(!/[<>]/.test(bare(html.snippet)), `every <mark> has its </mark>, and the note's own U+0003 makes neither: ${html.snippet}`);
+    const [whole] = (await searchNotes(pool, { ownerId: ADA.id, q: 'barnacle', limit: 1, offset: 0 })).results;
+    assert.ok(whole.snippet.includes('<mark>barnacle</mark>') && whole.snippet.length < 600, `the snippet is a fragment around the match, not the whole body: it has ${whole.snippet.length} characters. Pass the body through ts_headline with HEADLINE_OPTIONS`);
     const [ctl] = (await searchNotes(pool, { ownerId: ADA.id, q: 'haystack', limit: 1, offset: 0 })).results;
     assert.equal(ctl.snippet.match(/<mark>/g)?.length, 1, `the note's own control characters must not become marks: ${ctl.snippet}`);
     assert.match(ctl.snippet, /<mark>haystack<\/mark>/);
@@ -365,20 +469,28 @@ test('pages: limit and offset walk the ranking, and total stays the same', T, as
     }
     const past = await searchNotes(pool, { ownerId: ADA.id, q: 'paging', limit: 10, offset: 40 });
     assert.deepEqual(past, { total: 23, results: [] }, 'a page past the end is empty, with the total');
+    assert.equal((await searchNotes(pool, { ownerId: ADA.id, q: 'paging' })).results.length, 10, 'without limit and offset, the first ten');
 
     const server = createSearchApp({ pool }).listen(0);
     const get = (qs, user = ADA.id) => fetch(`http://127.0.0.1:${server.address().port}/search?${qs}`, { headers: user ? { 'x-user-id': user } : {} });
     try {
       assert.equal((await get('q=paging', null)).status, 401);
-      for (const bad of ['q=', 'limit=5', 'q=paging&limit=0', 'q=paging&limit=51', 'q=paging&offset=-1', 'q=paging&offset=1001', 'q=paging&limit=ten']) {
+      for (const bad of ['q=', 'limit=5', 'q=paging&limit=0', 'q=paging&limit=51', 'q=paging&offset=-1', 'q=paging&offset=1001', 'q=paging&limit=ten', `q=${'a'.repeat(201)}`, `q=${'-+'.repeat(40)}paging`]) {
         assert.equal((await get(bad)).status, 400, bad);
       }
+      for (const fine of [`q=paging+${'-'.repeat(40)}`, 'q=paging%00']) assert.equal((await (await get(fine)).json()).total, 23, fine);
+      assert.equal((await (await get(`q=paging&owner=${ADA.id}&ownerId=${ADA.id}`, BOB.id)).json()).total, 0, 'only X-User-Id says whose notes to search');
       const first = await (await get('q=paging&limit=20')).json();
       assert.equal(first.results.length, 20);
       assert.equal(first.nextOffset, 20);
       const last = await (await get('q=paging&limit=20&offset=20')).json();
       assert.equal(last.results.length, 3);
       assert.equal(last.nextOffset, null, 'no next page after the last');
+      // A search with more matches than MAX_OFFSET lets anyone page through.
+      await pool.query(`INSERT INTO ${docsTable(1)} (note_id, owner_id, title, tsv, len, version) SELECT gen_random_uuid(), $1, 'Deep', to_tsvector('english', 'Deep'), 1, 1 FROM generate_series(1, 1100)`, [BOB.id]);
+      const offsets = [];
+      for (const offset of [950, 1000]) offsets.push((await (await get(`q=deep&limit=50&offset=${offset}`, BOB.id)).json()).nextOffset);
+      assert.deepEqual(offsets, [1000, null], 'the page at the largest offset allowed has no next one, though more notes match: following it would answer 400');
     } finally {
       server.close();
     }
@@ -458,6 +570,7 @@ test('reindex rebuilds the index from the notes database, and swaps it in', T, a
     for (let i = 0; i < 40; i++) made.push(await p.notes.create({ title: `Book ${i}`, body: i % 2 ? 'odd chapter' : 'even chapter', tags: [`t${i % 3}`], ...owned(i % 4 ? ADA : BOB) }));
     await p.notes.update(made[0].id, { title: 'Book zero, revised' }, owned(BOB));
     await p.notes.remove(made[1].id, owned(ADA));
+    for (let i = 0; i < 3; i++) await p.notes.remove((await p.notes.create({ title: 'Also gone', body: 'chapter', ...owned(ADA) })).id, owned(ADA));
     await notesPool.query("INSERT INTO notes (title, body) VALUES ('No owner', 'chapter')"); // only admins can see it
     assert.equal((await searchNotes(pool, { ownerId: ADA.id, q: 'chapter', limit: 50, offset: 0 })).total, 0, 'the live index is empty to start with');
     // A later chapter adds event types that name a note without taking its row lock (Chapter 36's
@@ -476,6 +589,9 @@ test('reindex rebuilds the index from the notes database, and swaps it in', T, a
     assert.equal(midway, 'applied', 'an event that arrives while the reindex creates its table still applies: mark the generation building only once its table exists');
     const { rows: [upkeep] } = await pool.query("SELECT last_vacuum IS NOT NULL AS vacuumed, last_analyze IS NOT NULL AS analyzed FROM pg_stat_user_tables WHERE relname = 'search_docs_2'");
     assert.deepEqual({ ...upkeep }, { vacuumed: true, analyzed: true }, 'the reindex runs VACUUM (ANALYZE) on the new table');
+    const { rows: [after] } = await pool.query("SELECT reltuples::int AS counted, relallvisible > 0 AS visible, (SELECT count(*)::int FROM search_docs_2) AS stored, (SELECT count(*)::int FROM search_docs_2 WHERE deleted) AS tombstones FROM pg_class WHERE oid = 'search_docs_2'::regclass");
+    assert.equal(after.tombstones, 4, 'every note deleted before the snapshot gets its tombstone');
+    assert.deepEqual([after.counted, after.visible], [after.stored, true], 'after the backfill, not before it: on an empty table, VACUUM (ANALYZE) counts no rows and marks no page all-visible');
     assert.deepEqual(await searchStatus(pool).then((s) => [s.live, s.building]), [2, null]);
     assert.equal((await searchNotes(pool, { ownerId: ADA.id, q: 'chapter', limit: 50, offset: 0 })).total, 29);
     checkRanking('after the reindex', await searchNotes(pool, { ownerId: BOB.id, q: 'even chapter revised', limit: 50, offset: 0 }), await expected(BOB.id, 'even chapter revised'));
@@ -592,6 +708,29 @@ test('searches keep answering, with every note, all through a reindex', T, async
   }
 });
 
+// The search pool, for a reindex whose process dies once it has run `left` statements: no later one gets
+// through, no ROLLBACK and no unlock either, and each connection it gives back is closed.
+function dyingPool(left) {
+  const life = { over: false, last: '' };
+  const run = (query) => (...args) => {
+    if (left === 0) {
+      life.over = true;
+      return Promise.reject(new Error('the process died'));
+    }
+    left -= 1;
+    life.last = String(args[0]?.text ?? args[0]).replace(/\s+/g, ' ').trim().slice(0, 60);
+    return query(...args);
+  };
+  return {
+    life,
+    query: run(pool.query.bind(pool)),
+    connect: async () => {
+      const client = await pool.connect();
+      return { query: run(client.query.bind(client)), release: () => client.release(true) };
+    },
+  };
+}
+
 // How many advisory locks sessions hold in the search database.
 async function advisoryLocks() {
   const { rows: [{ n }] } = await pool.query("SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND database = (SELECT oid FROM pg_database WHERE datname = current_database())");
@@ -641,8 +780,9 @@ test('one reindex at a time, and one that crashed is cleaned up by the next', T,
     // A swap that fails gives back the client it ran on with the error, and so does the lock's
     // connection. The swap may run on a client of its own or on the lock's connection: both work.
     const clients = []; // what the test saw of each client the reindex took from swapFails
+    const isSwap = (sql) => /\bUPDATE\s+search_generations\b/i.test(sql);
     const swapFails = {
-      query: (...args) => pool.query(...args),
+      query: (...args) => (isSwap(String(args[0]?.text ?? args[0])) ? Promise.reject(new Error('swap refused')) : pool.query(...args)),
       connect: async () => {
         const client = await pool.connect();
         const seen = { locked: false, refused: false, released: false, error: undefined };
@@ -651,7 +791,7 @@ test('one reindex at a time, and one that crashed is cleaned up by the next', T,
           query: (...args) => {
             const sql = String(args[0]?.text ?? args[0]);
             if (/pg_(try_)?advisory_lock\b/i.test(sql)) seen.locked = true;
-            if (/^\s*UPDATE\s+search_generations/i.test(sql)) {
+            if (isSwap(sql)) {
               seen.refused = true;
               return Promise.reject(new Error('swap refused'));
             }
@@ -671,6 +811,53 @@ test('one reindex at a time, and one that crashed is cleaned up by the next', T,
     }
     for (const c of clients.filter((c) => c.locked)) {
       assert.ok(c.released && c.error, 'a reindex that fails gives its lock\'s connection back with the error too, lock.release(err)');
+    }
+    // The swap must not put an incomplete generation live. A note the backfill can't write stops the reindex.
+    const before = await liveGeneration(pool);
+    const refuse = async (stage) => {
+      if (stage === 'building') await pool.query(`ALTER TABLE ${docsTable((await searchStatus(pool)).building)} ADD CONSTRAINT refuse_item CHECK (title <> 'Item 7')`);
+    };
+    await assert.rejects(reindex({ pool, notesPool, batchSize: 50, hook: refuse }), /refuse_item/, 'a note that can\'t be written fails the reindex: swapping without it would lose it from every search');
+    assert.equal(await liveGeneration(pool), before, 'and the old generation stays live');
+    // Its lock's connection dies while it backfills. Postgres frees the lock, so another reindex may
+    // start, and drop the generation this one is building.
+    const own = watched(servicePool(searchUrl, { name: 'search', log: () => {} }));
+    const loseLock = async (stage) => {
+      if (stage === 'building') await pool.query("SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' AND database = (SELECT oid FROM pg_database WHERE datname = current_database())");
+    };
+    try {
+      await assert.rejects(reindex({ pool: own, notesPool, batchSize: 50, hook: loseLock }), 'a reindex that lost its lock must fail, not swap: run the swap on the lock\'s own connection');
+    } finally {
+      own.end().catch(() => {}); // not awaited: it waits for a client the reindex didn't give back
+    }
+    assert.equal(await liveGeneration(pool), before, 'a reindex that lost its lock leaves the live generation as it was');
+    const removeRow = async (stage) => {
+      if (stage === 'building') await pool.query("DELETE FROM search_generations WHERE status = 'building'");
+    };
+    await assert.rejects(reindex({ pool, notesPool, batchSize: 50, hook: removeRow }), 'the generation it was building is gone: check that the swap changed one row, and throw if it didn\'t');
+    assert.equal(await liveGeneration(pool), before, 'and roll back, so the old generation stays live');
+    // The process dies after its first statement, then after its second, and so on. Until the next reindex
+    // cleans up, every event and every search must still work. And the next one must start from an empty
+    // table: a row left from the half-built generation would keep its old text, or its old analysis.
+    await notesPool.query("DELETE FROM notes WHERE title <> 'Item 0'"); // fewer statements
+    const breakOff = async (stage) => { if (stage === 'building') throw new Error('crashed'); };
+    const found = async (q) => (await searchNotes(pool, { ownerId: ADA.id, q, limit: 1, offset: 0 }).catch((err) => err.message)).total;
+    const leaveHalfBuilt = async () => {
+      await reindex({ pool, notesPool, hook: breakOff }).catch(() => {});
+      return docsTable((await searchStatus(pool)).building);
+    };
+    let halfBuilt = await leaveHalfBuilt();
+    for (let statements = 1, over = true; over && statements < 100; statements++) {
+      await pool.query(`INSERT INTO ${halfBuilt} (note_id, owner_id, title, version) VALUES (gen_random_uuid(), $1, 'Leftover', 1)`, [ADA.id]);
+      const dying = dyingPool(statements);
+      await reindex({ pool: dying, notesPool }).catch(() => {});
+      over = dying.life.over;
+      const took = await applyEvent(pool, event({ id: 8_000_000 + statements, title: 'Still findable' })).catch((err) => err.message);
+      assert.equal(took, 'applied', `a reindex that died right after "${dying.life.last}" left an index that refuses every event. Delete a generation's row and drop its table in one transaction`);
+      assert.equal(await found('findable'), 1, `searches still work after a reindex died right after "${dying.life.last}"`);
+      halfBuilt = await leaveHalfBuilt();
+      const { rows } = await pool.query(`SELECT 1 FROM ${halfBuilt} WHERE title = 'Leftover'`);
+      assert.equal(rows.length, 0, `after a reindex died right after "${dying.life.last}", the next one filled a table that still held the old rows. Delete a generation's row and drop its table in one transaction`);
     }
   } finally {
     await p.stop();

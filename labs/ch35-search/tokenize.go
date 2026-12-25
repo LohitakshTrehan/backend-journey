@@ -12,9 +12,12 @@ type Token struct {
 }
 
 // Tokenize splits text into lowercase words, numbered in order. A word is a run of letters and
-// digits. An apostrophe between two letters joins them, so "don't" is "dont" and "Ada's" is
-// "adas". Every other character separates words. Nothing is stemmed and no word is dropped: "runs"
-// and "run" are different terms, and "the" is a term like any other.
+// digits. An apostrophe inside a word joins its parts, so "don't" is "dont" and "Ada's" is "adas".
+// A combining mark, a character drawn on the letter before it, stays in the word: Hindi and Tamil
+// write most vowels that way, and "é" can be stored as an "e" and an accent. Every other character
+// separates words. Nothing is stemmed and no word is dropped: "runs" and "run" are different terms,
+// and "the" is a term like any other. "é" as one character and as two are different terms too:
+// Unicode normalization (golang.org/x/text/unicode/norm, form NFC) would make them one.
 func Tokenize(text string) []Token {
 	var tokens []Token
 	var word strings.Builder
@@ -27,7 +30,7 @@ func Tokenize(text string) []Token {
 	}
 	for i, r := range runes {
 		switch {
-		case unicode.IsLetter(r) || unicode.IsDigit(r):
+		case unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r) && word.Len() > 0:
 			word.WriteRune(unicode.ToLower(r))
 		case (r == '\'' || r == '\u2019') && word.Len() > 0 && i+1 < len(runes) && unicode.IsLetter(runes[i+1]):
 			// an apostrophe inside a word: skip it, and keep the word going

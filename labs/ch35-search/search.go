@@ -37,7 +37,8 @@ type Hit struct {
 // Search returns the k live documents with the highest BM25 score for the query's terms, highest
 // first; equal scores are ordered by ID. A document matches if it has any of the terms. A term
 // repeated in the query counts once. The statistics (how many documents, their average length,
-// how many have each term) count live documents only, across every segment and the buffer.
+// how many have each term) count live documents only, across every segment and the buffer. k can
+// be larger than the number of matches, however large; with k of 0 or less, Search returns none.
 //
 // TODO (Step 2): under a read lock, get the live statistics with liveStats, then for each distinct
 // query term, its IDF from df, and add IDF times TF to the score of every live document in its
@@ -48,7 +49,8 @@ func (ix *Index) Search(query string, k int) []Hit {
 
 // Phrase returns the k live documents with the highest score for the phrase: its terms next to
 // each other, in order. A document's score is the phrase's IDF (the sum of its terms' IDFs) times
-// TF of the number of times the phrase appears in it, as Lucene scores a phrase query.
+// TF of the number of times the phrase appears in it, as Lucene scores a phrase query. A phrase with
+// no words matches nothing, and k works as in Search.
 //
 // TODO (Step 3): in each segment, find the live documents that have every term of the phrase, count
 // the positions p where the first term is at p, the second at p+1, and so on, and score each

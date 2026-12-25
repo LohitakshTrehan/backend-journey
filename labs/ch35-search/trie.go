@@ -43,8 +43,9 @@ func heavier(a, b Suggestion) bool {
 func (t *Trie) Add(term string, weight int) {
 }
 
-// Suggest returns up to n of the heaviest terms that start with prefix, heaviest first. n is at
-// most the k the trie was made with. The prefix is matched exactly, runes as they are.
+// Suggest returns up to n of the heaviest terms that start with prefix, heaviest first: never more
+// than the k the trie was made with, and none if n is 0 or less. The prefix is matched exactly, runes
+// as they are, so "Sea" finds nothing under "sea".
 //
 // TODO (Step 5): walk down the prefix and return a copy of the first n entries of that node's list.
 func (t *Trie) Suggest(prefix string, n int) []Suggestion {
