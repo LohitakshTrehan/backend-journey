@@ -49,6 +49,12 @@ Three ways to measure how close two vectors are, all of which pgvector supports:
 
 The cosine of the angle is the dot product divided by both lengths. For vectors of length 1, the dot product is the cosine, and the squared Euclidean distance is 2 minus twice the cosine, so all three put neighbors in the same order. The lab uses cosine distance, which doesn't care about length, and reports similarity as 1 minus it.
 
+In the picture, each vector has two numbers instead of 768, and the query and text A have length 1. Drag **B's length**. B never turns, so its cosine distance never changes, but the other two measures change their minds.
+
+![Direction is the meaning; length can mislead](../images/ch42-three-measures.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#7040ee48-48d5).*
+
 ## Storing vectors
 
 Four places to keep the vectors:
@@ -89,6 +95,12 @@ HNSW, for Hierarchical Navigable Small World, is a graph of the vectors in layer
 
 Three numbers tune it. `m`, 16 by default in pgvector, is how many neighbors each node keeps: more makes a bigger index and better recall. `ef_construction`, 64 by default, is how widely each insert searches while building. `ef_search`, 40 by default, set per query, is the size of the candidate list: the lab's trade between speed and accuracy.
 
+The picture shows why the list needs room. It holds 18 vectors of two numbers each, arranged to leave a gap on the way to the query and linked as on the bottom layer, and the search wants the three nearest the query. Raise **ef\_search** one at a time, and use **Back** and **Next** to replay the comparisons. With so few vectors, the search ends up comparing most of them: reading only a small fraction comes with size, and the table below shows the time that saves.
+
+![A short list gets stuck; a longer one finds the way around](../images/ch42-ef-search.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#7040ee48-48d5).*
+
 Accuracy here is *recall@10*: of the true ten nearest, from an exact search, how many the index found. Measured with the lab's benchmark on this book's cloud machine:
 
 | Search | 50,000 synthetic vectors: recall@10 | p50 (ms) | 1,893 book paragraphs: recall@10 | p50 (ms) |
@@ -113,7 +125,17 @@ Four ways to search, compared:
 
 ### Filtering
 
-The notes app searches one owner's notes, so every query filters on `owner_id`. The HNSW index holds every owner's vectors, though, and the filter throws away other owners' after the index has found them. If the index stops after `ef_search` candidates and most belonged to others, fewer than ten survive. pgvector 1.0 keeps going by default: with *iterative scans*, it fetches more candidates until enough pass the filter, up to 20,000 tuples. On the cloud machine, with the index forced on 20,000 vectors and a filter that kept 1% of them, a search with iterative scans off returned 3 of the 10 rows asked for; with pgvector 1.0's default, all 10. When a filter keeps very few rows, the planner usually skips the vector index altogether and sorts those few exactly. Two more effects of the graph. An update or delete leaves a dead entry in it until VACUUM, and dead entries can hide live rows behind them, so recall falls until they're cleaned up; pgvector's README covers vacuuming. And hybrid search asks for 50 candidates while `ef_search` is 40: iterative scans, on by default in 1.0, are what let it return all 50.
+The notes app searches one owner's notes, so every query filters on `owner_id`. The HNSW index holds every owner's vectors, though, and the filter throws away other owners' after the index has found them. If the index stops after `ef_search` candidates and most belonged to others, fewer than ten survive. pgvector 1.0 keeps going by default: with *iterative scans*, it fetches more candidates until enough pass the filter, up to 20,000 tuples.
+
+Measured on the cloud machine on 2026-12-25: 20,000 made-up notes on 100 subjects, in 100 accounts of 200 notes each, so a filter on one owner keeps 1% of them. An account's notes cover only ten of the subjects, so among the notes on a subject you search for, your share is ten times larger: 20 of 200, or about one in ten of the nearest.
+
+With the index forced, `ef_search` at its default of 40 and iterative scans off, 100 searches for ten rows returned from 1 to 8 rows, 3 or 4 in about half of them. With pgvector 1.0's default, every one returned all 10, after going through 49 to 156 notes. Without iterative scans, how an owner's notes are spread decides how short a search falls: with them scattered at random over all the subjects, 64 of 100 searches returned nothing; with each owner alone on one subject, 99 returned all ten.
+
+Count the blue squares on the picture's top line: the index stopped before it had met ten of yours.
+
+![The index doesn't know about owners](../images/ch42-owner-filter.png)
+
+When a filter keeps very few rows, the planner usually skips the vector index altogether and sorts those few exactly. Two more effects of the graph. An update or delete leaves a dead entry in it until VACUUM, and dead entries can hide live rows behind them, so recall falls until they're cleaned up; pgvector's README covers vacuuming. And hybrid search asks for 50 candidates while `ef_search` is 40: iterative scans, on by default in 1.0, are what let it return all 50.
 
 ## Hybrid search
 
@@ -140,6 +162,12 @@ Vectors find paraphrases, but they're weak on what has no meaning to find: a fli
 - Cons: a model call per candidate; Chapter 43 builds it.
 
 RRF, worked: "TP 1351" is first in both lists, so it scores 1/61 + 1/61 ≈ 0.0328. A note only BM25 found, first, scores 1/61 ≈ 0.0164, and one ranked third and fifth scores 1/63 + 1/65 ≈ 0.0313. This is Chapter 35's promise kept: the lab fuses `searchNotes`'s BM25 list with the vector search's list.
+
+In the picture, both searches found C, and neither put it first. Set **k** to 0: a first place is now worth so much that C's two places together no longer beat it. Then drag **C's place by meaning** up to 1, and down to where that search doesn't find it.
+
+![Being in both lists can beat being first in one](../images/ch42-rank-fusion.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#7040ee48-48d5).*
 
 ## What the lab builds
 
