@@ -94,7 +94,7 @@ The hit rate was 95% in every run. About 985 of the 1,000 notes get read at leas
 
 Look at the p99 with one read at a time: the cache didn't improve it. About 5% of the reads are misses, and misses are the slowest reads, so the slowest 1% are all misses. A miss costs more than no cache at all: a Redis GET, the Postgres read, then a Redis SET. With 50 reads at a time, the app's pool of 10 Postgres connections, pg's default, makes requests queue: a query that finds all 10 busy waits for one to free up. The cache takes 95% of reads off that queue, so the tail improves too.
 
-Here are 100 of those single reads in order, with rounded costs from the same bench. Find the 99th bar.
+Here are 100 of those single reads, sorted from fastest to slowest, each at the typical cost of a hit or a miss. Real reads vary, so both p99s in the table are higher. Find the 99th bar.
 
 ![With 5 misses in 100 reads, the 99th read is always a miss](../images/ch08-p99.png)
 

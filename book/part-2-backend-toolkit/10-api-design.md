@@ -100,7 +100,7 @@ On the wire, a field is sent as its number, not its name, which makes messages s
 
 Here are both, byte by byte, with the first byte of the short one taken apart.
 
-![The name title never travels: its number does](../images/ch10-bytes.png)
+![Protobuf sends a field's number, never its name](../images/ch10-bytes.png)
 
 ## REST, gRPC and GraphQL
 

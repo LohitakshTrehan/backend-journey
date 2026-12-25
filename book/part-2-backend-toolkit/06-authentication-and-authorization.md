@@ -49,7 +49,7 @@ A JWT (JSON Web Token) is a signed blob that carries its own claims, statements 
 
 The picture plays out the row about revoking. A thief copied your token, you signed out, and now the thief sends the copy. The session refuses it, and the JWT lets it in. Press **Back** to go through the events that led there.
 
-![Signing out ends a session everywhere, but only one copy of a JWT](../images/ch06-session-or-jwt.png)
+![Signing out kills every copy of a session token, but only your own copy of a JWT](../images/ch06-session-or-jwt.png)
 
 *Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#9f6eef19-7fc6).*
 

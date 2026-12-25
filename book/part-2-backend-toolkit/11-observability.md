@@ -353,7 +353,7 @@ Start the app and the worker with `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:
 
 - **A trace:** open Explore, in the left menu, and choose Tempo in the list at the top. Set Service Name to `notes-app`, press the blue button at the top right to search, and click the Trace ID of a `GET /notes/:id`. A first read shows `cache.get` with `postgres.get` inside it; a second read of the same note shows `cache.get` alone. The import ran in the worker, so its trace, `job.import`, is under `notes-worker`.
 
-  A first read looks like this in Grafana 13.4 (December 2026). The time before `cache.get` starts is mostly the sign-in check.
+  A first read looks like this in Grafana 13.4 (December 2026). The time before `cache.get` starts is mostly the sign-in check. The black lines are the critical path: at each moment, the span the request was waiting on. **Related logs** finds nothing here, because your logs go only to your terminal.
 
   ![Grafana showing the trace of one GET /notes/:id: cache.get inside the request, and postgres.get inside cache.get](../images/ch11-grafana-trace.png)
 - **A log line:** in your app's terminal, find the line whose `trace_id` matches that trace.

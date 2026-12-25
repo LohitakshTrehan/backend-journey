@@ -63,7 +63,7 @@ Two queues don't wait for a phase. After each callback, Node first runs every qu
 
 **Blocking.** Any callback that keeps the thread busy delays every other request. This chapter's lab includes `event-loop-demo.mjs`, which signs in 40 users 5 ms apart and measures how late the event loop runs: it asks for a timer every 1 ms, and records how long each one really took to come round. In this book's sandbox, runs with `crypto.scrypt`, which runs on the thread pool, gave an event-loop delay of about 2 ms at p99: 1.5 to 5.6 ms over 21 runs, where an idle loop reads about 1.1 ms. With `crypto.scryptSync`, which runs on the main thread, the p99 was 182 to 421 ms, and the 40 sign-ins took 1.0 to 1.7 s instead of 0.3 to 0.5 s. One hash takes only 25 to 42 ms of that. But while it runs, the timers of five or more later sign-ins come due, and the loop then runs their hashes back to back, before anything else gets a turn. Chapter 12's sign-in queue was the async version hitting the thread pool's limit; this is worse, because nothing else runs at all.
 
-Here are the first eight of those sign-ins, both ways. It's the same work on the same machine: look at how much of each main thread is free.
+Here are those 40 sign-ins, both ways. It's the same work on the same machine: look at how much of each main thread is free.
 
 ![The same hashes: on the pool they overlap, on the main thread they line up](../images/ch14-hashes.png)
 

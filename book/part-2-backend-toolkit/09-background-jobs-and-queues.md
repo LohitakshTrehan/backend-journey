@@ -92,7 +92,7 @@ Here are 50 jobs that failed together, and the four retries of each, with that r
 
 All of it together is the life of one job:
 
-![A job is acknowledged only after it finishes, so a crash means a retry](../images/ch09-job-lifecycle.png)
+![A job is acknowledged only after its run ends, so a crash means a retry](../images/ch09-job-lifecycle.png)
 
 Every path out of the worker ends in an ack, except a crash, and a crash is exactly what XAUTOCLAIM recovers from.
 

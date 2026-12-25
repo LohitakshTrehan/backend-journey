@@ -69,7 +69,7 @@ The edge here is the start of your handler, not the load balancer that Chapter 1
 
 Clients get one stable error shape, `{ "error": { "code": "not_found", "message": "..." } }`. The code is for programs and the message is for people. Never send stack traces or internal messages: they reveal table names, file paths and library versions to anyone probing your API. Log the details on the server instead.
 
-One bad request must never take down the server, as you saw in Chapter 1. Express 5 catches errors thrown in async handlers and passes them to your **error handler**. That's middleware with four parameters, `(err, req, res, next)`, registered last. Normal requests skip it. When anything before it throws, Express skips the rest of the line and calls it with the error. This chapter's first picture shows both ways there: a body that isn’t JSON, and a store that fails. It can't catch an error in a promise the handler didn't `await`, or one thrown later, inside a `setTimeout` or an event listener: those still end the process.
+One bad request must never take down the server, as you saw in Chapter 1. Express 5 catches errors thrown in async handlers and passes them to your **error handler**. That's middleware with four parameters, `(err, req, res, next)`, registered last. Normal requests skip it. When anything before it throws, Express skips the rest of the line and calls it with the error. This chapter's first picture shows both ways there: a body that isn't JSON, and a store that fails. It can't catch an error in a promise the handler didn't `await`, or one thrown later, inside a `setTimeout` or an event listener: those still end the process.
 
 ## Stateless servers
 
