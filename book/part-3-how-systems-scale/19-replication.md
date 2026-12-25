@@ -39,6 +39,12 @@ When a write commits, the leader can wait for followers or not. Waiting for ever
 
 With no synchronous standby named, every level stronger than `local` behaves like `local`: replication is asynchronous, and that's how this chapter's cluster runs. A synchronous standby has a cost of its own, which Break it 3 shows: when it stops, commits on the primary wait for it.
 
+The picture follows one commit's WAL, which the primary sends only after flushing it to its own disk. "In its OS" means in the memory of the standby's operating system, which is lost if that machine crashes. Click through the five levels, then switch to **None named**.
+
+![Each level waits one stop further, if a synchronous standby is named](../images/ch19-commit-levels.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#bf054061-e109).*
+
 ## Replication lag
 
 An asynchronous replica is behind by however long the WAL takes to arrive and be replayed. This chapter's cluster has two replicas: `replica1`, which replays as fast as it can, and `replica2`, which holds every commit for 2 seconds (`recovery_min_apply_delay`), so lag is easy to see. The lab's lag meter measured it two ways, from the primary's `pg_stat_replication` and by writing a heartbeat row and timing how long it took to appear on each replica:
@@ -48,7 +54,13 @@ An asynchronous replica is behind by however long the WAL takes to arrive and be
 | 100 one-row inserts a second | 0.2 to 0.7 ms | 0.8 to 2.7 ms | 27 to 57 KB | 2.0 s |
 | One 200,000-row insert a second | 77 to 155 ms | 1.9 to 108 ms | 47 to 95 MB | 2.0 s |
 
-The figures come from three runs of the first kind and two of the second on a 4-core sandbox, so read them as approximate. The first row shows the normal case: a replica on the same machine is about a millisecond behind. Under heavy writes, replay itself takes time, and `replica1` falls further behind. The bytes column hides a trap. Just after one small write, `replica2` showed only about 100 bytes behind while its data was 2 seconds old, because Postgres delays only the commit records: everything before them is replayed, and is invisible until its commit arrives. Measure lag in time, not only in bytes. Even `replay_lag` is an estimate: in the batch runs, `replica2`'s read as low as 1.26 s while every heartbeat took 2.0 s.
+The figures come from three runs of the first kind and two of the second on a 4-core sandbox, so read them as approximate. The first row shows the normal case: a replica on the same machine is about a millisecond behind. Under heavy writes, replay itself takes time, and `replica1` falls further behind. The bytes column hides a trap. Just after one small write, `replica2` was only about 100 bytes behind by the primary's count, about the size of that write, while its data was 2 seconds old, because Postgres delays only the commit records: everything before them is replayed, and is invisible until its commit arrives. Measure lag in time, not only in bytes. Even `replay_lag` is an estimate: in the batch runs, `replica2`'s read as low as 1.26 s while every heartbeat took 2.0 s.
+
+Here is that one small write, on the primary and on `replica2`. Drag **Time since the commit**: until 2 seconds have passed, the byte count stays the same while the data gets older.
+
+![About 100 bytes behind can mean 2 seconds old](../images/ch19-held-commit.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#bf054061-e109).*
 
 If writes stop, every asynchronous replica catches up in the end, and all the copies agree. That promise, and nothing stronger, is called eventual consistency (Ref: DDIA: chapter 5 page 161-162). Nothing bounds how long it takes: usually a fraction of a second, but seconds or more under heavy writes or a network fault, as the table above shows. Lag shows up in an app in three ways, and each has a guarantee that rules it out. Reading your own writes promises that users always see what they submitted themselves, though not always what others did. Monotonic reads promise that one user's reads never go back in time. Consistent prefix reads promise that writes made in an order are read in that order (Ref: DDIA: chapter 5 page 161-167):
 
@@ -60,7 +72,11 @@ If writes stop, every asynchronous replica catches up in the end, and all the co
 
 Postgres names every position in its WAL with a log sequence number, an LSN, written like `0/5A3C10`. The primary reports how far it has written with `pg_current_wal_lsn()`, and a replica how far it has replayed with `pg_last_wal_replay_lsn()`. That's all a router needs. It remembers the LSN of each user's last write, and of the newest data the user has read. Then it sends each read to a replica that has replayed that far.
 
-![A read goes to a replica that has replayed what its user wrote and saw](../images/ch19-read-router.png)
+In the picture, you write note A, someone else writes note N, and you reload three times. `maxWait` is how long a read waits for a replica to catch up before it goes to the primary. Press **Last write**: at reload 3, a note you had already seen is gone. Go **Back** to see why, then try **Last write and last seen**.
+
+![Remember both positions, and no reload goes backwards](../images/ch19-read-router.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#bf054061-e109).*
 
 ## Failover
 
@@ -83,7 +99,15 @@ Two other designs drop the single leader:
 
 Conflicts are the price of many leaders: two leaders accept different changes to the same data, and the replicas must still end up agreeing. The simplest rule, last write wins, stamps each write with a time and keeps the latest. It silently drops the others, though each was reported to its client as a success, and with clocks that drift, the "latest" may not be the last write at all (Ref: DDIA: chapter 5 page 173 and 186). CRDTs, data types that merge concurrent edits, keep both, and collaborative editors use them, which Chapter 31 returns to (Ref: DDIA: chapter 5 page 174).
 
-A leaderless store writes to `w` of its `n` replicas and reads from `r`. If `w + r > n`, every read overlaps every write in at least one replica, so a read can see the latest value: with `n = 3`, `w = 2` and `r = 2` tolerate one node down (Ref: DDIA: chapter 5 page 179-181). Replicas that missed a write catch up by read repair, when a read finds a stale copy, and by anti-entropy, a background process that compares replicas (Ref: DDIA: chapter 5 page 178), often with Merkle trees. A Merkle tree is a tree of hashes in which each parent hashes its children, so two replicas compare their roots and descend only into the key ranges that differ. Even with `w + r > n`, a read can return an old value at the edges. Two writes can be concurrent, a write can succeed on fewer than `w` replicas without being rolled back, a read can run while a write is still spreading, or a sloppy quorum can let writes land outside the usual `n` nodes (Ref: DDIA: chapter 5 page 181-183). Two writes are concurrent when neither knew of the other when it was made, so no order says which should win (Ref: DDIA: chapter 5 page 186-187). Hard problem 2 has you see why `w + r > n` matters in the first place.
+A leaderless store writes to `w` of its `n` replicas and reads from `r`. If `w + r > n`, every read overlaps every write in at least one replica, so a read can see the latest value: with `n = 3`, `w = 2` and `r = 2` tolerate one node down (Ref: DDIA: chapter 5 page 179-181).
+
+In the picture, `n` is 5. Drag **w** or **r** down until the read misses the write, and watch how many replicas may be down.
+
+![With w + r > n, even the unluckiest read meets the new value](../images/ch19-quorum-overlap.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#bf054061-e109).*
+
+Replicas that missed a write catch up by read repair, when a read finds a stale copy, and by anti-entropy, a background process that compares replicas (Ref: DDIA: chapter 5 page 178), often with Merkle trees. A Merkle tree is a tree of hashes in which each parent hashes its children, so two replicas compare their roots and descend only into the key ranges that differ. Even with `w + r > n`, a read can return an old value at the edges. Two writes can be concurrent, a write can succeed on fewer than `w` replicas without being rolled back, a read can run while a write is still spreading, or a sloppy quorum can let writes land outside the usual `n` nodes (Ref: DDIA: chapter 5 page 181-183). Two writes are concurrent when neither knew of the other when it was made, so no order says which should win (Ref: DDIA: chapter 5 page 186-187). Hard problem 2 has you see why `w + r > n` matters in the first place.
 
 ## Read alongside
 
