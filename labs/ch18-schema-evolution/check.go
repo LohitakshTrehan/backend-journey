@@ -12,9 +12,10 @@ type Rule string
 const (
 	// DeletedMessage: a message the old schema had is gone, or was renamed.
 	DeletedMessage Rule = "deleted message"
-	// DeletedField: a field is gone and its number isn't reserved, so a later field may reuse it.
+	// DeletedField: a field's number is gone and isn't reserved, so a later field may reuse it; or the
+	// field moved to another number, where nothing finds the values already stored under the old one.
 	DeletedField Rule = "deleted field"
-	// ChangedType: the field's number now has a type that reads the old bytes differently.
+	// ChangedType: the field's number now has a type that reads old values differently, in binary or in JSON.
 	ChangedType Rule = "changed type"
 	// ChangedCardinality: a singular field became repeated, or a repeated one singular.
 	ChangedCardinality Rule = "changed cardinality"
@@ -45,7 +46,8 @@ func (p Problem) String() string {
 // find the new message with the same full name. If there is none, report DeletedMessage. Otherwise,
 // for each old field, find the new field with the same number (Fields().ByNumber), and report the
 // first of these that applies, if any:
-//  1. There is none, and the number isn't in the new message's ReservedRanges(): DeletedField.
+//  1. There is none, and the number isn't in the new message's ReservedRanges(), or the field moved:
+//     a new field under another number has its JSON name (Fields().ByJSONName): DeletedField.
 //  2. Its type is in another group: ChangedType. Types in one group read each other's values, in
 //     binary and in JSON, as long as each value fits: int32, int64, uint32 and uint64; sint32 and
 //     sint64; fixed32 and sfixed32; fixed64 and sfixed64. Bool, string, bytes, float and double

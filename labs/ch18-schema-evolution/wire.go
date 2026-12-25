@@ -27,8 +27,9 @@ type Field struct {
 var (
 	// ErrTruncated means the input ends in the middle of a field.
 	ErrTruncated = errors.New("truncated field")
-	// ErrInvalid means the input can't be protobuf: a field number of 0 or above 2^29-1, a wire type
-	// that isn't one of the four above, or a varint longer than 10 bytes or above 64 bits.
+	// ErrInvalid means the input isn't something Decode reads: a field number of 0 or above 2^29-1, a
+	// wire type that isn't one of the four above (3 and 4 mark groups, which a full parser must still
+	// skip), or a varint longer than 10 bytes or above 64 bits.
 	ErrInvalid = errors.New("invalid wire format")
 )
 
@@ -43,7 +44,7 @@ var (
 // A varint stores 7 bits per byte, least significant group first, and sets the top bit (0x80) on every
 // byte but the last. A uint64 takes at most 10 bytes, and the 10th can only be 0 or 1. Field numbers run
 // from 1 to 2^29-1. Return an error matching ErrTruncated if the input ends in the middle of a field,
-// and one matching ErrInvalid for anything else that can't be protobuf; never panic.
+// and one matching ErrInvalid for anything else it can't read; never panic.
 func Decode(b []byte) ([]Field, error) {
 	return nil, fmt.Errorf("Decode: %w", errNotWritten)
 }

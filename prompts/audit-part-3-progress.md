@@ -30,12 +30,12 @@ Notes for whoever starts it (2026-12-25):
 - When a fix changes a widget, rebuild its page in `book/assets/` (AGENTS.md, "Repo layout and sync", step 4).
 - In the same session, the reviewers' briefs and the doc-edit helpers are in the scratchpad: `rev/BRIEF-technical.md`, `rev/BRIEF-clarity.md`, `stage/mkops.py`, `exp/cmp.sh`.
 
-- [ ] Baseline, with MongoDB and Cassandra up for 17 and a cluster for 19
-- [ ] Reviewers started: 16, 19, 17 and 18, each alone
+- [x] Baseline, with MongoDB and Cassandra up for 17 and a cluster for 19: the starters failed 12, 11, 14 and 11, and every reference passed with Go 1.27.5 (`-race`, `-count=3`) and 1.25.0
+- [x] Reviewers started: 16, 19, 17 and 18, each alone, and two for clarity (16 with 17, 18 with 19)
 - [ ] Chapter 16: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 19: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 17: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
-- [ ] Chapter 18: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
+- [x] Chapter 18: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Group B clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
 - [ ] Group B rerun: every count as AGENTS.md lists, every Break it reproduced
 

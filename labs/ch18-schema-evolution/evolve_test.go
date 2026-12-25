@@ -8,7 +8,9 @@ import (
 
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protodesc"
 	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/types/descriptorpb"
 	"google.golang.org/protobuf/types/dynamicpb"
 )
 
@@ -155,5 +157,38 @@ func TestNewSchemaPassesYourChecker(t *testing.T) {
 	must(t, "Load new/notes.proto", err)
 	for _, p := range Check(oldFile, newFile) {
 		t.Errorf("new/notes.proto breaks compatibility: %s", p)
+	}
+
+	// "Nothing else changes": put the three changes back, and the old schema must be left.
+	oldP, newP := protodesc.ToFileDescriptorProto(oldFile), protodesc.ToFileDescriptorProto(newFile)
+	newP.MessageType = slices.DeleteFunc(newP.MessageType, func(m *descriptorpb.DescriptorProto) bool { return m.GetName() == "Tag" })
+	for _, m := range newP.MessageType {
+		if m.GetName() != "Note" {
+			continue
+		}
+		m.OneofDecl = nil // an optional bool pinned would add a hidden one
+		m.Field = slices.DeleteFunc(m.Field, func(f *descriptorpb.FieldDescriptorProto) bool {
+			return f.GetName() == "pinned" || f.GetName() == "tag_details"
+		})
+		for _, f := range m.Field {
+			if f.GetName() == "headline" {
+				f.Name = proto.String("title")
+			}
+		}
+	}
+	byNumber := func(a, b *descriptorpb.FieldDescriptorProto) int { return int(a.GetNumber() - b.GetNumber()) }
+	left := map[string]*descriptorpb.DescriptorProto{}
+	for _, m := range newP.MessageType {
+		slices.SortFunc(m.Field, byNumber)
+		left[m.GetName()] = m
+	}
+	for _, m := range oldP.MessageType {
+		slices.SortFunc(m.Field, byNumber)
+		if !proto.Equal(m, left[m.GetName()]) {
+			t.Errorf("message %s changed beyond the change list: nothing but pinned, headline, tag_details and Tag may differ from old/notes.proto", m.GetName())
+		}
+	}
+	if len(newP.MessageType) > len(oldP.MessageType) || !slices.EqualFunc(oldP.Service, newP.Service, func(a, b *descriptorpb.ServiceDescriptorProto) bool { return proto.Equal(a, b) }) {
+		t.Error("new/notes.proto adds a message besides Tag, or changes the Notes service; nothing else should change")
 	}
 }

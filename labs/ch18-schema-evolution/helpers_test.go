@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/dynamicpb"
@@ -13,6 +15,28 @@ import (
 
 // The tests build messages from the .proto files at run time, with dynamicpb, instead of from
 // generated Go code: that way, editing new/notes.proto is all it takes to test a new schema.
+
+// TestMain stops a run that will never end. A Decode that takes nothing off its input appends fields
+// until the machine is out of memory, and then no test can say what went wrong.
+func TestMain(m *testing.M) {
+	stop := func(why string) {
+		fmt.Fprintf(os.Stderr, "stopped: %s. Does Decode take each tag and each value off its input before the next field?\n", why)
+		os.Exit(1)
+	}
+	go func() {
+		started := time.Now()
+		for range time.Tick(20 * time.Millisecond) {
+			var s runtime.MemStats
+			if runtime.ReadMemStats(&s); s.HeapAlloc > 1<<30 {
+				stop("the tests hold more than 1 GB")
+			}
+			if time.Since(started) > 60*time.Second {
+				stop("the tests have run for a minute, and need only seconds")
+			}
+		}
+	}()
+	os.Exit(m.Run())
+}
 
 func must(t *testing.T, what string, err error) {
 	t.Helper()
