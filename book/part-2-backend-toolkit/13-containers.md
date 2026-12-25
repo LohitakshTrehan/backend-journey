@@ -95,11 +95,11 @@ Health checks are a separate question. In `compose.yaml`, a copy's health check 
 
 Chapter 3 promised this: because the app keeps nothing between requests, any copy can serve any request. Notes and sessions live in Postgres, and the cache and the queue live in Redis. So you can run three copies, and put a load balancer in front of them. Running more copies is scaling out, or horizontal scaling; a bigger machine is scaling up, or vertical scaling. Scaling out is easy for a stateless service like this app, because any copy can answer any request. It is hard for a stateful system like Postgres, because a second copy needs the same data, and a note written to one must reach the other. That's why every copy of the app still shares one database (Ref: DDIA: chapter 1 page 17-18). Chapters 19 and 20 spread a database over several machines.
 
-![Three copies behind one door, restarted when they crash](../images/ch13-compose.png)
-
 In `compose.yaml`, `deploy.replicas: 3` starts three copies of the app. Compose puts all the containers on one private network, where the name of each entry in the file, such as `app` or `redis`, works as a host name. Docker's own DNS answers the name `app` with all three addresses. Finding a service's running copies by name is called **service discovery**.
 
 nginx (say "engine x") is a web server, and here it's the reverse proxy from Chapter 1. It takes each request on port 8080, passes it to one copy of the app, and passes the answer back. It hands requests to the copies in turn, which is called round robin. In the lab, 9 requests went 3 to each copy.
+
+![Three copies behind one door, restarted when they crash](../images/ch13-compose.png)
 
 nginx doesn't see Docker's health checks. It learns that a copy is down when a request to it fails, and then leaves that copy out for 10 seconds. A copy that hangs does more harm than one that crashed: it accepts its third of the requests, and each one waits 60 seconds before nginx gives up on it.
 

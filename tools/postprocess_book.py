@@ -213,7 +213,7 @@ DIAGRAMS = {
     'A job is acknowledged only after': 'ch09-job-lifecycle.png',
     'Only the request that claims the key': 'ch10-idempotency-keys.png',
     'One request, three signals': 'ch11-request-signals.png',
-    'Each fix roughly doubled the load': 'ch12-knee.png',
+    'Each fix roughly doubled': 'ch12-knee.png',
     'Three copies behind one door': 'ch13-compose.png',
     'One thread runs your JavaScript': 'ch14-event-loop.png',
     'Two limits stand between': 'ch15-two-limits.png',

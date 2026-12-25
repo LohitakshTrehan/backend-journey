@@ -41,9 +41,9 @@ The difference is that a server cache is shared by every user. In the browser, a
 
 ![Reads try Redis first; writes change Postgres, then delete the key](../images/ch08-cache-aside.png)
 
-Only the read path ever fills the cache; a write only empties it. The order of a write's two steps matters. If you deleted the key first, a read could land before Postgres changed and put the old note straight back, and nothing would delete it again.
+Only the read path ever fills the cache; a write only empties it. The order of a write's two steps matters. If you deleted the key first, a read could land before Postgres changed and put the old note straight back, and it would stay until its TTL ended or the next write.
 
-Delete rather than overwrite. Two writers can race: A writes the database, B writes the database, B updates the cache, then A updates the cache. The cache now holds A's older version until its TTL ends (Ref: DDIA: chapter 11 page 452-453). Deleting avoids that race: whichever write lands last, the next read loads it from Postgres. One rarer race remains, between a reader and a writer. The reader misses and loads the old note, the writer saves a new one and deletes the key, and only then does the reader store its old copy. It stays until its TTL ends. Hard problem 1 closes this race.
+Delete rather than overwrite. Two writers can race: A writes the database, B writes the database, B updates the cache, then A updates the cache. The cache now holds A's older version until its TTL ends or the next write (Ref: DDIA: chapter 11 page 452-453). Deleting avoids that race: whichever write lands last, the next read loads it from Postgres. One rarer race remains, between a reader and a writer. The reader misses and loads the old note, the writer saves a new one and deletes the key, and only then does the reader store its old copy. It stays until its TTL ends or the next write. Hard problem 1 closes this race.
 
 Go through the four orders, and compare the two stores at the end of each. The picture opens on two writers that overwrite. **Save, then delete** is what the lab does, and **The rare race** is the one that's left.
 
@@ -92,11 +92,11 @@ The lab's bench reads 1,000 notes 20,000 times, with skewed popularity: the k-th
 
 The hit rate was 95% in every run. About 985 of the 1,000 notes get read at least once, and each first read is a miss.
 
-Look at the p99 with one read at a time: the cache didn't improve it. About 5% of the reads are misses, and misses are the slowest reads, so the slowest 1% are all misses. A miss costs more than no cache at all: a Redis GET, the Postgres read, then a Redis SET. With 50 reads at a time, the app's pool of 10 Postgres connections, pg's default, makes requests queue: a query that finds all 10 busy waits for one to free up. The cache takes 95% of reads off that queue, so the tail improves too.
+Look at the p99 with one read at a time: the cache didn't improve it. About 5% of the reads are misses, and misses are the slowest reads, so nearly all of the slowest 1% are misses. A miss costs more than no cache at all: a Redis GET, the Postgres read, then a Redis SET. With 50 reads at a time, the app's pool of 10 Postgres connections, pg's default, makes requests queue: a query that finds all 10 busy waits for one to free up. The cache takes 95% of reads off that queue, so the tail improves too.
 
 Here are 100 of those single reads, sorted from fastest to slowest, each at the typical cost of a hit or a miss. Real reads vary, so both p99s in the table are higher. Find the 99th bar.
 
-![With 5 misses in 100 reads, the 99th read is always a miss](../images/ch08-p99.png)
+![With 5 misses in 100 reads, the 99th read is a miss](../images/ch08-p99.png)
 
 ## When the cache is down, or wrong
 
@@ -110,7 +110,7 @@ Three failures are quieter:
 
 - **One note, two keys.** Postgres accepts a UUID in upper or lower case. If the key used the id exactly as it arrived, a write would delete one spelling while the other kept serving the old note. The lab lowercases ids in its keys.
 - **Leaked data.** One cached copy of a note serves every reader. So the owner check from Chapter 6 must run on every read, hit or miss. The cache is part of your authorization, whether you planned it or not.
-- **Stale data after an outage.** If Redis is unreachable during a write, the delete fails. When Redis answers again, it may still hold the old copy until the TTL ends. That's why a TTL is never optional.
+- **Stale data after an outage.** If Redis is unreachable during a write, the delete fails. When Redis answers again, it may still hold the old copy until the TTL ends or the next write. That's why a TTL is never optional.
 
 At Google, caches sit in most serving paths, and dashboards show p50, p99 and hit rate side by side. Google's own paper on why the tail matters, The Tail at Scale, is in the reading below.
 
@@ -318,7 +318,7 @@ Two writers can race and leave the older version in the cache. Writer A saves to
 
 <details><summary>Answer</summary>
 
-The slowest 1% of reads are all misses, and a miss costs a Redis GET, the Postgres read and a Redis SET. That's more than reading Postgres alone. The p99 drops only when misses fall well below 1%, or when the cache removes queueing, as it did at 50 reads at a time.
+Nearly all of the slowest 1% of reads are misses, and a miss costs a Redis GET, the Postgres read and a Redis SET. That's more than reading Postgres alone. The p99 drops only when misses fall well below 1%, or when the cache removes queueing, as it did at 50 reads at a time.
 
 </details>
 
@@ -342,13 +342,13 @@ Without the guard, all 500 requests miss and all 500 query Postgres for the same
 
 <details><summary>Answer</summary>
 
-The cache fails open: each Redis call errors or times out, and the read goes to Postgres. But deletes failed too, so a note changed during the outage may still have its old copy in Redis if Redis kept its data. That copy is served until its TTL ends. If Redis restarted empty, every read misses at first, and Postgres takes the full load until the cache warms up.
+The cache fails open: each Redis call errors or times out, and the read goes to Postgres. But deletes failed too, so a note changed during the outage may still have its old copy in Redis if Redis kept its data. That copy is served until its TTL ends or the next write. If Redis restarted empty, every read misses at first, and Postgres takes the full load until the cache warms up.
 
 </details>
 
 ## Hard problems
 
-**1. Close the stale-set race.** Cache-aside has one race left. A reader misses and reads the old note from Postgres. A writer saves a new version and deletes the key. Then the reader stores its old copy, which stays until the TTL ends. The single flight widens the window: a read that starts just after the write can join a load that began before it. Reproduce it with a fake store whose `get` waits until the test releases it. Then fix it with a version number per note: every write increments it, a reader notes the version before loading, and it stores only if the version hasn't changed. The check and the store must happen as one step, and Redis offers two ways. One is a script in Lua, a small programming language built into Redis, which finishes the whole script before it runs any other command. The other is a Redis transaction: `MULTI` starts a list of commands, and `EXEC` runs them together. If you `WATCH` a key first, `EXEC` runs none of them when that key has changed since. A watch belongs to its connection, and any `EXEC` there ends it. So with `WATCH`, each load needs a connection of its own, from a client pool, instead of the one client the app shares. The Lua script has no such trap. Done when your deterministic test never leaves a stale copy, and all 7 tests still pass. The Facebook memcache paper's "leases" are the production version.
+**1. Close the stale-set race.** Cache-aside has one race left. A reader misses and reads the old note from Postgres. A writer saves a new version and deletes the key. Then the reader stores its old copy, which stays until the TTL ends or the next write. The single flight widens the window: a read that starts just after the write can join a load that began before it. Reproduce it with a fake store whose `get` waits until the test releases it. Then fix it with a version number per note: every write increments it, a reader notes the version before loading, and it stores only if the version hasn't changed. The check and the store must happen as one step, and Redis offers two ways. One is a script in Lua, a small programming language built into Redis, which finishes the whole script before it runs any other command. The other is a Redis transaction: `MULTI` starts a list of commands, and `EXEC` runs them together. If you `WATCH` a key first, `EXEC` runs none of them when that key has changed since. A watch belongs to its connection, and any `EXEC` there ends it. So with `WATCH`, each load needs a connection of its own, from a client pool, instead of the one client the app shares. The Lua script has no such trap. Done when your deterministic test never leaves a stale copy, and all 7 tests still pass. The Facebook memcache paper's "leases" are the production version.
 
 **2. Cache the list.** Cache `GET /notes` per user. Keep a generation number per owner and put it in the key, as in `notes:list:<owner>:<generation>`. Every write to that owner's notes increments the generation, so old list keys are never read again and their TTL cleans them up. Done when tests show a list read straight after a create includes the new note, and a second identical read skips Postgres.
 

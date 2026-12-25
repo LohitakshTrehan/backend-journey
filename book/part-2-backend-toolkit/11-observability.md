@@ -12,11 +12,11 @@ In the browser, you open DevTools when something is slow. A server has no DevToo
 | The Network tab's waterfall | A **trace**: one span per step, nested, with its timing | Where did this request spend its time? |
 | Web Vitals in a dashboard, such as p75 LCP | **Metrics**: counts and histograms, by route | How is the whole service doing, now and over weeks? |
 
-A trace id, a random number that stands for one request, joins them. Every log line written during a request carries that request's trace id, so a slow line in the logs leads straight to its trace. Metrics don't carry trace ids, because one number sums up thousands of requests. Metrics answer "how many, how fast, how often" for the whole service, and you search the logs and traces by route and time to find examples.
+A trace id, a random number that stands for one request, joins them. Every log line written during a request carries that request's trace id, so a slow line in the logs leads straight to its trace. Metrics don't carry trace ids, because one number sums up thousands of requests. Metrics answer "how many, how fast, how often" for the whole service, and you search the logs and traces by route and time to find examples. In the picture, Tempo is the database that keeps this lab's traces, and Prometheus the one that keeps its metrics.
 
 ![One request, three signals: a trace id joins the first two](../images/ch11-request-signals.png)
 
-The first 3 ms of this real request belong to no span: that's mostly the sign-in check, which this lab doesn't trace. Time without a span shows up as a gap in the waterfall, and a gap is a question to ask.
+The first 3 ms of this real request have no span of their own, only the request's: that's mostly the sign-in check, which this lab doesn't trace. Time without a span shows up as a gap in the waterfall, and a gap is a question to ask.
 
 ## Structured logs
 
