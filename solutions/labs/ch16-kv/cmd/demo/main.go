@@ -15,7 +15,7 @@ import (
 )
 
 func main() {
-	if len(os.Args) < 3 {
+	if len(os.Args) < 3 || os.Args[1] == "write" && len(os.Args) < 4 {
 		fmt.Fprintln(os.Stderr, "usage: demo write DIR N | demo count DIR")
 		os.Exit(2)
 	}

@@ -60,6 +60,7 @@ type DB struct {
 	active     *os.File // the newest segment, open for appending
 	activeID   int
 	activeSize int64
+	failed     error // set by the first write that fails: from then on, the store only reads
 
 	requests chan request  // to the writer goroutine
 	quit     chan struct{} // closed by Close
@@ -76,7 +77,8 @@ type request struct {
 }
 
 // Open opens the store in dir, creating dir if needed, and rebuilds the index by reading every
-// segment, oldest first.
+// segment, oldest first. Only one process may have a store open at a time. A real engine makes sure of
+// that with a lock file; here it's up to you. If Open has to create dir, nothing fsyncs dir's parent.
 func Open(dir string, opts Options) (*DB, error) {
 	if opts.MaxSegmentBytes <= 0 {
 		opts.MaxSegmentBytes = 1 << 20
@@ -112,9 +114,11 @@ func Open(dir string, opts Options) (*DB, error) {
 			return nil, err
 		}
 		f.Close()
-		if err := syncDir(dir); err != nil { // a new file is safe only once its directory is synced
-			return nil, err
-		}
+	}
+	// A new file is safe only once its directory is synced. Do it at every Open: a process killed just
+	// after it made a segment never got to.
+	if err := syncDir(dir); err != nil {
+		return nil, err
 	}
 	for i, id := range ids {
 		f, err := os.Open(db.segmentPath(id))
@@ -134,6 +138,15 @@ func Open(dir string, opts Options) (*DB, error) {
 	if err != nil {
 		db.closeReaders()
 		return nil, err
+	}
+	// A process killed between a write and its fsync leaves records that only the page cache holds. Get is
+	// about to return them, so make them durable first.
+	if opts.Sync && db.activeSize > 0 {
+		if err := syncFile(db.active); err != nil {
+			db.active.Close()
+			db.closeReaders()
+			return nil, err
+		}
 	}
 	go db.writer()
 	return db, nil
@@ -174,11 +187,11 @@ func (db *DB) load(id int, f *os.File, newest bool) (int64, error) {
 // Get returns the value stored under key, or ErrNotFound. It checks the record's checksum, so damage
 // on disk is an ErrCorrupt, never a wrong value.
 func (db *DB) Get(key string) ([]byte, error) {
-	if db.closed.Load() {
-		return nil, ErrClosed
-	}
 	db.mu.RLock()
 	defer db.mu.RUnlock()
+	if db.closed.Load() { // checked under the lock, which Close takes to close the files
+		return nil, ErrClosed
+	}
 	loc, ok := db.index[key]
 	if !ok {
 		return nil, ErrNotFound
@@ -188,15 +201,16 @@ func (db *DB) Get(key string) ([]byte, error) {
 		err = ErrCorrupt
 	}
 	if err != nil {
-		if errors.Is(err, io.ErrUnexpectedEOF) {
-			err = ErrCorrupt
+		if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) {
+			err = ErrCorrupt // the index points at a record, so a file that ends here is damaged
 		}
 		return nil, fmt.Errorf("%s at offset %d: %w", segmentName(loc.segment), loc.offset, err)
 	}
 	return rec.value, nil
 }
 
-// Put stores value under key.
+// Put stores value under key. After an error, the write may or may not have happened: its bytes may be in
+// the file already.
 func (db *DB) Put(key string, value []byte) error {
 	if len(key) == 0 || len(key) > maxKeySize || len(value) > maxValueSize {
 		return ErrBadKey
@@ -243,6 +257,10 @@ func (db *DB) writer() {
 		case <-db.quit:
 			return
 		}
+		if db.failed != nil {
+			first.done <- db.failed
+			continue
+		}
 		if first.compact {
 			first.done <- db.compact()
 			continue
@@ -250,7 +268,7 @@ func (db *DB) writer() {
 		batch := []request{first}
 		var compact *request
 	collect:
-		for len(batch) < 1000 {
+		for len(batch) < 1000 { // a real engine limits the bytes too: these could be 1,000 large values
 			select {
 			case r := <-db.requests: // a write that was already waiting joins this batch
 				if r.compact {
@@ -263,11 +281,19 @@ func (db *DB) writer() {
 			}
 		}
 		err := db.writeBatch(batch)
+		if err != nil {
+			// The file may end in half a record now, and after a failed fsync the next one can succeed
+			// although the data was lost. So accept no more writes: a new Open cuts the file back.
+			db.failed = fmt.Errorf("kv: reopen the store, it stopped writing after an error: %w", err)
+		}
 		for _, r := range batch {
 			r.done <- err
 		}
 		if compact != nil {
-			compact.done <- db.compact()
+			if err == nil {
+				err = db.compact()
+			}
+			compact.done <- err
 		}
 	}
 }
@@ -390,6 +416,7 @@ func (db *DB) compact() error {
 	if err != nil {
 		return err
 	}
+	defer os.Remove(tmpPath) // after an error: the disk may be full. Once renamed, it has another name.
 	index := map[string]location{}
 	out := bufio.NewWriter(tmp)
 	var offset int64
