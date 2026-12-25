@@ -33,6 +33,14 @@ Every part is in scope, all seven, in reading order. Each part waits for its own
 - [x] Exported, images and `DIAGRAMS` added, quotes, gold phrases and style checked
 - [x] AGENTS.md widget ids, ERRATA row, committed per chapter and pushed
 
+## Finding and planning, Parts III to VII (2026-12-25, the owner: "do it, for Parts III to VII")
+
+- [x] No audit running: every other session idle, every branch merged. The second audits of Parts III, IV and VII, and of the other ten chapters of Parts V and VI, haven't started; the owner is asked whether the pictures wait for them
+- [x] Hard passages found by six reading reviewers: `visuals-report-part-3.md`, `-4a.md` (25 to 32), `-4b.md` (33 to 39), `-5.md`, `-6.md`, `-7.md`
+- [x] Stock list: 47 older pictures, each with a verdict and a fix, in the plan
+- [x] `visuals-plan-parts-3-7.md`: 151 visuals, 66 of rank 3 and 85 of rank 2; six text errors, each confirmed against the code, Maelstrom's source or the book's own tables
+- [ ] Plan approved by the owner
+
 ## Part III: Chapters 15 to 24
 
 - [ ] Visuals built and checked
