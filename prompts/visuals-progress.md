@@ -23,6 +23,7 @@ Every part is in scope, all seven, in reading order. Each part waits for its own
 
 - [x] Visuals built and checked: 18, with the pilot's four; every simulation against an independent model or the real program, every state in light and dark
 - [x] Fresh review done: 11 findings (four high) and 8 smaller ones, all fixed
+- [x] Every sentence walked in every state, one reviewer: 19 findings (three high), all fixed
 - [x] Exported, images and `DIAGRAMS` added, quotes and style checked
 - [x] AGENTS.md widget ids, ERRATA row, committed per chapter and pushed
 
@@ -30,6 +31,7 @@ Every part is in scope, all seven, in reading order. Each part waits for its own
 
 - [x] Visuals built and checked: 26 (19 interactive, 6 static, one screenshot), and six older pictures fixed; every simulation against Postgres, Redis, Prometheus, Docker, Chromium, Node or the reference code, every state in light and dark, every first state at phone width
 - [x] Fresh review done, two reviewers: 34 findings (five high), all fixed, and the checks rerun
+- [x] Every sentence walked in every state, two reviewers: 23 findings (one high), all fixed
 - [x] Exported, images and `DIAGRAMS` added, quotes, gold phrases and style checked
 - [x] AGENTS.md widget ids, ERRATA row, committed per chapter and pushed
 
