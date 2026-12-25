@@ -95,7 +95,8 @@ export function createDispatcher({
     //    render(event, note, the matched watches' tags).
     // 5. store.addDelivery({ eventId: event.id, userId: event.ownerId, channel, recipient, title,
     //    body, notBefore }) for each channel, in CHANNELS order. It returns false for a delivery
-    //    that already exists. Return how many were new.
+    //    that already exists. Return how many were new. If a query fails, let it throw: the bus
+    //    delivers the event again, and only the rows that are missing get added.
     return 0;
   }
 
@@ -103,19 +104,22 @@ export function createDispatcher({
   async function attempt(delivery) {
     // TODO (Chapter 32): this is attempt number delivery.attempts + 1.
     // 1. Send with providers[delivery.channel].send({ to: delivery.recipient, title, body,
-    //    idempotencyKey, signal }). The key names the delivery and its generation,
+    //    idempotencyKey, signal }), alone in a try: only what the provider throws is a failed send.
+    //    The key names the delivery and its generation,
     //    `${eventId}:${userId}:${channel}:${generation}`, and stays the same on every attempt; a
     //    redrive, or a new address, adds one to the generation. The signal is
     //    AbortSignal.timeout(timeoutMs).
-    // 2. Sent: store.markSent(delivery, { attempts, providerId: the provider's id, at: now() }),
-    //    and return 'sent'.
-    // 3. It threw: if err.retryable === false, or this was attempt maxAttempts, store.markDead(
+    // 2. It threw: if err.retryable === false, or this was attempt maxAttempts, store.markDead(
     //    delivery, { attempts, error: err.message }) and return 'dead'.
-    // 4. Otherwise wait: asked = err.retryAfterMs ?? 0, the provider's own wait, not capped as
+    // 3. Otherwise wait: asked = err.retryAfterMs ?? 0, the provider's own wait, not capped as
     //    fetchWithRetry caps it, and wait = asked + backoffDelay(attempts - 1, { ...backoff,
     //    random, atLeastMs: asked }).
     //    store.scheduleRetry(delivery, { attempts, error: err.message, at: now() + wait, as a
     //    Date }), and return 'retry'.
+    // 4. Sent: after the try, store.markSent(delivery, { attempts, providerId: the provider's id,
+    //    at: now() }), and return 'sent'. If markSent fails, let it throw: Postgres failed, not the
+    //    provider, so this is no retry and no dead letter. The lease ends, and the delivery is sent
+    //    again with the same key, which the provider answers without sending it twice.
     throw new Error('TODO: attempt');
   }
 
@@ -125,7 +129,8 @@ export function createDispatcher({
   // - whose channel the user has turned off, or has no address for, is cancelled, never to be sent;
   // - that comes due in quiet hours is put back until they end, without spending an attempt;
   // - whose address has changed goes to the new one, as a new generation (so a new key).
-  // Only the deliveries attempted are counted.
+  // Only the deliveries attempted are counted. If an outcome can't be recorded, runOnce still waits for
+  // every other attempt, then throws that error: nothing goes on after it, so stop() can rely on it.
   async function runOnce({ limit = 50 } = {}) {
     const due = await store.claimDue(now(), { limit, leaseMs: timeoutMs * 2 });
     const users = new Map(); // userId -> { prefs, quietEnd }
@@ -147,14 +152,17 @@ export function createDispatcher({
       } else if (quietEnd) {
         await store.postpone(delivery, quietEnd);
       } else {
-        ready.push(recipient === delivery.recipient ? delivery : await store.readdress(delivery, recipient));
+        const current = recipient === delivery.recipient ? delivery : await store.readdress(delivery, recipient);
+        if (current) ready.push(current);
       }
     }
-    const outcomes = await Promise.all(ready.map(attempt));
+    const outcomes = await Promise.allSettled(ready.map(attempt));
     const count = { sent: 0, retry: 0, dead: 0 };
-    for (const outcome of outcomes) count[outcome] += 1;
+    for (const outcome of outcomes) if (outcome.status === 'fulfilled') count[outcome.value] += 1;
     if (cancelled) log(`cancelled ${cancelled}: the channel is now off, or has no address`);
     if (ready.length) log(`dispatched ${ready.length}: ${JSON.stringify(count)}`);
+    const failed = outcomes.find((outcome) => outcome.status === 'rejected');
+    if (failed) throw failed.reason;
     return count;
   }
 

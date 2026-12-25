@@ -14,7 +14,7 @@ Order of work (2026-12-25): the clarity reviews of all three groups ran first, b
 - [x] Reviewers started: 26 alone, 31 with 32, 33 with 34, and two for clarity (26 with 31, 32 with 33 and 34)
 - [x] Chapter 26: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [x] Chapter 31: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
-- [ ] Chapter 32: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
+- [x] Chapter 32: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [x] Chapter 33: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [x] Chapter 34: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [x] Group A clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed

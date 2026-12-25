@@ -114,11 +114,11 @@ Some deliveries will never go out: a phone number that doesn't exist, an email p
 
 Whatever holds them, alert on them: a dead-letter queue that grows is a broken provider, a bad deploy, or a bug in a template, the text that each message's details are filled into.
 
-A redrive in the lab sends to the address in the user's preferences now, which may have been fixed since, as a new generation with a new idempotency key. The new key matters: a provider that stores its answer per key, as Stripe's API does, replays the stored answer, errors included, to a retry. It has a cost: a delivery that died after a final timeout may have arrived, and its redrive can arrive again, so check the provider's log first. If the user has since turned the channel off or removed its address, the redrive refuses, and the delivery stays dead with that reason.
+A redrive in the lab sends to the address in the user's preferences now, which may have been fixed since, as a new generation with a new idempotency key. The new key matters: a provider that stores its answer per key, as Stripe's API does, replays the stored answer, errors included, to a retry. That holds for the lab's own retries too: after a `500` the provider stored, every try with the same key hears that `500` again, so find out what happened before you redrive. The new key has a cost: a delivery that died after a final timeout may have arrived, and its redrive can arrive again, so check the provider's log first. If the user has since turned the channel off or removed its address, the redrive refuses, and the delivery stays dead with that reason.
 
 ## Preferences, quiet hours and time zones
 
-Each user chooses their channels, addresses and quiet hours. Quiet hours depend on the user's local time, so store the user's time zone as a name such as `Asia/Kolkata` or `America/Los_Angeles`, not as an offset such as `+05:30`. A name knows when the clocks change; in Los Angeles, the offset `-07:00` is right from March to November, and an hour off all winter, so the lab's API refuses an offset where it wants a zone. The lab converts with `Intl.DateTimeFormat`, which knows every zone's rules. On the two nights a year the clocks change, a night is an hour longer or shorter, so counting minutes forward from 23:00 would end quiet hours at 06:00 or 08:00: the lab corrects its count by the local time it reaches. An end the clocks skip, such as 02:30 on the night they jump from 02:00 to 03:00, comes at the jump.
+Each user chooses their channels, addresses and quiet hours. Quiet hours depend on the user's local time, so store the user's time zone as a name such as `Asia/Kolkata` or `America/Los_Angeles`, not as an offset such as `+05:30`. A name knows when the clocks change; in Los Angeles, the offset `-07:00` is right from March to November, and an hour off all winter, so the lab's API refuses an offset where it wants a zone, even one under a name, such as `EST`. The lab converts with `Intl.DateTimeFormat`, which knows every zone's rules. On the two nights a year the clocks change, a night is an hour longer or shorter, so counting minutes forward from 23:00 would end quiet hours at 06:00 or 08:00: the lab corrects its count by the local time it reaches. An end the clocks skip, such as 02:30 on the night they jump from 02:00 to 03:00, comes at the jump.
 
 The dashed line is what counting eight hours on from 23:00 gives you. The blue marks are when quiet hours really end.
 
@@ -244,7 +244,7 @@ export function atLocalMinutes(guess, minutes, timeZone) {
 node --test --test-name-pattern quietUntil test/ch32.test.mjs
 ```
 
-The first test checks both edges of each kind of window, a window that wraps past midnight, one longer than 12 hours, and three time zones: 17:00 UTC is 22:30 in India, so quiet hours from 22:00 to 07:00 there end at 01:30 UTC the next day. The second checks the two nights a year the clocks change in California: quiet hours from 22:00 still end at 07:00, though one night is 10 hours long and the other 8. Quiet hours that end at 02:30 end at the jump, at 03:00, on the night that never reaches 02:30.
+The first test checks both edges of each kind of window, and four special ones: one that wraps past midnight, one that starts there, one that ends there, and one longer than 12 hours. It also checks three time zones: 17:00 UTC is 22:30 in India, so quiet hours from 22:00 to 07:00 there end at 01:30 UTC the next day. The second checks the two nights a year the clocks change in California: quiet hours from 22:00 still end at 07:00, though one night is 10 hours long and the other 8. Quiet hours that end at 02:30 end at the jump, at 03:00, on the night that never reaches 02:30. On Australia's Lord Howe Island, the clocks change by half an hour.
 
 <details><summary>Hint 1: the minutes left</summary>
 
@@ -272,7 +272,8 @@ Write `handleEvent`:
     //    render(event, note, the matched watches' tags).
     // 5. store.addDelivery({ eventId: event.id, userId: event.ownerId, channel, recipient, title,
     //    body, notBefore }) for each channel, in CHANNELS order. It returns false for a delivery
-    //    that already exists. Return how many were new.
+    //    that already exists. Return how many were new. If a query fails, let it throw: the bus
+    //    delivers the event again, and only the rows that are missing get added.
     return 0;
   }
 ```
@@ -281,7 +282,7 @@ Write `handleEvent`:
 node --test --test-name-pattern 'handleEvent|one notification|deleted note' test/ch32.test.mjs
 ```
 
-The tests send events straight to `handleEvent`: a watched tag, a tag nobody watches, another user's note, channels turned off, an event that arrives twice, a note with two watched tags on different channels, and a note whose watched tag was removed before it was deleted. One more note is made while nobody watches its tag, and deleted after Ada begins to: its delete must still be matched.
+The tests send events straight to `handleEvent`: a watched tag, a tag nobody watches, another user's note, channels turned off, an event that arrives twice, a note with two watched tags on different channels, and a note whose watched tag was removed before it was deleted. One more note is made while nobody watches its tag, and deleted after Ada begins to: its delete must still be matched. Then a query fails halfway through an event. `handleEvent` must fail with it, so the bus delivers the event again, and only the missing rows get added.
 
 <details><summary>Hint 1: why a delete needs rememberNote</summary>
 
@@ -298,24 +299,29 @@ Write `attempt`:
   async function attempt(delivery) {
     // TODO (Chapter 32): this is attempt number delivery.attempts + 1.
     // 1. Send with providers[delivery.channel].send({ to: delivery.recipient, title, body,
-    //    idempotencyKey, signal }). The key names the delivery and its generation,
+    //    idempotencyKey, signal }), alone in a try: only what the provider throws is a failed send.
+    //    The key names the delivery and its generation,
     //    `${eventId}:${userId}:${channel}:${generation}`, and stays the same on every attempt; a
     //    redrive, or a new address, adds one to the generation. The signal is
     //    AbortSignal.timeout(timeoutMs).
-    // 2. Sent: store.markSent(delivery, { attempts, providerId: the provider's id, at: now() }),
-    //    and return 'sent'.
-    // 3. It threw: if err.retryable === false, or this was attempt maxAttempts, store.markDead(
+    // 2. It threw: if err.retryable === false, or this was attempt maxAttempts, store.markDead(
     //    delivery, { attempts, error: err.message }) and return 'dead'.
-    // 4. Otherwise wait: asked = err.retryAfterMs ?? 0, the provider's own wait, not capped as
+    // 3. Otherwise wait: asked = err.retryAfterMs ?? 0, the provider's own wait, not capped as
     //    fetchWithRetry caps it, and wait = asked + backoffDelay(attempts - 1, { ...backoff,
     //    random, atLeastMs: asked }).
     //    store.scheduleRetry(delivery, { attempts, error: err.message, at: now() + wait, as a
     //    Date }), and return 'retry'.
+    // 4. Sent: after the try, store.markSent(delivery, { attempts, providerId: the provider's id,
+    //    at: now() }), and return 'sent'. If markSent fails, let it throw: Postgres failed, not the
+    //    provider, so this is no retry and no dead letter. The lease ends, and the delivery is sent
+    //    again with the same key, which the provider answers without sending it twice.
     throw new Error('TODO: attempt');
   }
 ```
 
-`runOnce`, complete, leases the due deliveries and reads each user's preferences again. It cancels any whose channel is now off or has no address, puts back any that came due in quiet hours, moves any whose address changed to the new one, as a new generation, and attempts the rest all at once. The lease is one query, complete in `store.mjs`. `FOR UPDATE` locks the rows its inner `SELECT` picks, and `SKIP LOCKED` passes over rows another transaction has locked instead of waiting for them, so two dispatchers leasing at the same moment take different rows. The lease then keeps a delivery being sent from being picked again until it ends, much as Chapter 9's consumer group gave each entry to one worker. `runOnce` asks for twice the send timeout, 10 seconds, in place of the 30-second default below, so a lease outlives any one send. If a dispatcher dies mid-send, its lease runs out, and another dispatcher sends the delivery again with the same idempotency key:
+`runOnce`, complete, leases the due deliveries and reads each user's preferences again. It cancels any whose channel is now off or has no address, puts back any that came due in quiet hours, moves any whose address changed to the new one, as a new generation, and attempts the rest all at once. The lease is one query, complete in `store.mjs`. `FOR UPDATE` locks the rows its inner `SELECT` picks, and `SKIP LOCKED` passes over rows another transaction has locked instead of waiting for them, so two dispatchers leasing at the same moment take different rows. The lease then keeps a delivery being sent from being picked again until it ends, much as Chapter 9's consumer group gave each entry to one worker. `runOnce` asks for twice the send timeout, 10 seconds, in place of the 30-second default below, so a lease outlives any one send. If a dispatcher dies mid-send, its lease runs out, and another dispatcher sends the delivery again with the same idempotency key.
+
+A dispatcher can also freeze past its lease, as when its machine is paused, and wake up with an outcome to record (Chapter 29's frozen lease). By then another may have sent the message, and calling it dead would invite a redrive, and a second email. So each update that records an outcome names the row's generation and state, and changes nothing once they have moved on. And if Postgres is the one that fails, `runOnce` waits for the other attempts, then throws; the delivery's lease ends, and it's tried again. The lease itself is this query:
 
 ```js
     // Leases up to limit pending deliveries that are due at `now`: each is skipped by every other
@@ -339,7 +345,7 @@ Write `attempt`:
 node --test test/ch32.test.mjs
 ```
 
-The tests script the fake providers: two failures then success, a 429 asking for 30 seconds and another asking for 90, a send that never answers, a number that's rejected and then fixed, a retry that comes due at night, and two dispatchers running at once. The 90-second wait comes on an attempt made 10 minutes late, so it must count from now. And a delivery held overnight must go out with the preferences the user has in the morning.
+The tests script the fake providers: two failures then success, a 429 asking for 30 seconds and another asking for 90, a send that never answers, a number that's rejected and then fixed, and a retry that comes due at night. They also run two dispatchers at once, and one that freezes in the middle of a send and wakes too late. The 90-second wait comes on an attempt made 10 minutes late, so it must count from now. A delivery held overnight must go out with the preferences the user has in the morning. And when Postgres is lost just after the provider took a message, on the last attempt, the message is no dead letter: `markSent` belongs outside the `try`.
 
 <details><summary>Hint 1: the timeout</summary>
 
@@ -371,7 +377,7 @@ curl -s -c jar -H 'content-type: application/json' -d '{"email":"you@example.com
 curl -s -b jar localhost:8080/auth/me
 ```
 
-Then tell the service how to reach you and what to watch. Put your own time zone in `timeZone`, and quiet hours that don't include the time now. The service trusts whatever `X-User-Id` it's sent, as Chapter 26's history service does. That's fine on your own machine; in production it must sit behind a gateway that sets the header after checking the session:
+Then tell the service how to reach you and what to watch. Put your own time zone in `timeZone`, and quiet hours that don't include the time now. The service trusts whatever `X-User-Id` it's sent, as Chapter 26's history service does. That's fine on your own machine, and nothing outside it can reach the service: it listens on `127.0.0.1` unless `HOST` says otherwise. In production it must sit behind a gateway that sets the header after checking the session:
 
 ```bash
 curl -s -X PUT -H "x-user-id: <your user id>" -H 'content-type: application/json' \
@@ -388,7 +394,7 @@ curl -s -b jar -H 'content-type: application/json' -d '{"title":"Launch checklis
 curl -s -b jar -X PATCH -H 'content-type: application/json' -d '{"title":"Launch checklist v2"}' localhost:8080/notes/<the note's id>
 ```
 
-In the reference's run, the service printed an email and an SMS within a second of each write, each pair followed by `dispatched 2: {"sent":2,"retry":0,"dead":0}`; `GET /deliveries` showed all four `sent` after one attempt. Then send the preferences again with quiet hours that start a few minutes before your local time. `PUT` replaces all of them, so send the email and phone too. Change the note again, and check `GET /deliveries`: in the reference's run, at 00:58 in Los Angeles with quiet hours from 00:45 to 07:00, the new email and SMS waited, `pending`, until 15:00 UTC, which is 07:00 there.
+In the reference's run, the service printed an email and an SMS within a second of each write, each pair followed by `dispatched 2: {"sent":2,"retry":0,"dead":0}`; `GET /deliveries` showed all four `sent` after one attempt. Then send the preferences again with quiet hours that start a few minutes before your local time. `PUT` replaces all of them, so send the email and phone too. A body it can't read in full, such as one without the JSON header, or with a misspelled field, gets a `400` that names the problem, and changes nothing. Change the note again, and check `GET /deliveries`: in the reference's run, at 00:58 in Los Angeles with quiet hours from 00:45 to 07:00, the new email and SMS waited, `pending`, until 15:00 UTC, which is 07:00 there.
 
 Finally, run the Redis bus test. It starts a consumer that handles an event and then dies before acknowledging it, and checks that the restarted consumer handles it again without a second delivery:
 
