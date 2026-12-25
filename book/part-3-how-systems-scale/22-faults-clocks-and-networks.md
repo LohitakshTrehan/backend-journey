@@ -40,7 +40,15 @@ You already use two clocks in the browser. `Date.now()` tells the time of day; `
 
 Clocks drift, because the quartz crystal in each machine runs a little fast or slow. Google assumes up to 200 parts per million for its servers: about 6 ms of drift between syncs 30 seconds apart, or 17 seconds in a day without one (Ref: DDIA: chapter 8 page 289). NTP corrects it, but only as precisely as the network delay to the time server allows, and a misconfigured server or a firewall that blocks NTP can leave a clock wrong for a long time (Ref: DDIA: chapter 8 page 289-291).
 
-The danger is code that quietly trusts time-of-day clocks across machines. Last write wins, used by Cassandra, keeps the write with the latest timestamp. If one node's clock runs 3 ms ahead, its writes win against writes another node made up to 3 ms later, and those later writes vanish without an error (Ref: DDIA: chapter 8 page 291-292). A clock reading is really a range, plus or minus its uncertainty. Google's Spanner gets that range from its TrueTime API and waits it out before committing, which Chapter 24 covers (Ref: DDIA: chapter 8 page 293-295).
+The danger is code that quietly trusts time-of-day clocks across machines. Last write wins, used by Cassandra, keeps the write with the latest timestamp. If one node's clock runs 3 ms ahead, its writes win against writes another node made up to 3 ms later, and those later writes vanish without an error (Ref: DDIA: chapter 8 page 291-292).
+
+In the picture, nodes A and B write the same key, and only A's clock is wrong. Drag **B writes this much later** past A's error: only then is the store sure to keep the write that really came last.
+
+![A clock that runs fast can beat a write made later](../images/ch22-fast-clock.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#32828716-2a64).*
+
+A clock reading is really a range, plus or minus its uncertainty. Google's Spanner gets that range from its TrueTime API and waits it out before committing, which Chapter 24 covers (Ref: DDIA: chapter 8 page 293-295).
 
 Unique IDs show the problem in miniature. An ID from the time alone repeats when two nodes read the same millisecond, or when NTP steps a clock back. Twitter's Snowflake adds a node number and a per-node counter to the time, so IDs are unique and roughly in time order, but two IDs from different nodes still can't tell you which event happened first (Ref: DDIA: chapter 8 page 295). Ordering across nodes needs logical clocks, which count events instead of seconds: Chapter 23.
 
@@ -68,7 +76,13 @@ To reason about any of this, an algorithm states its system model: what it assum
 
 Maelstrom, the tool behind Fly.io's Gossip Glomers, runs your nodes as processes and sends their messages through a simulated network that it can delay and cut. Its checkers then test safety and liveness from the outside. Chapter 19's Hard problem built broadcast by flooding: each node passes each new value once to its neighbors. That's a simple gossip protocol, in which nodes spread information by passing it on (Ref: DDIA: chapter 6 page 216). Under a partition, a flood loses values for good, because each message was sent once. The fix is the same as in Chapter 9's queue: keep each value until the neighbor acknowledges it, send it again after a timeout, and make receiving it twice harmless. That's at-least-once delivery made safe by idempotence.
 
-Efficiency is a second trade. Every message costs, and so does every hop. A tree or a star needs few hops; batching values into one message every 100 ms needs few messages but adds up to 100 ms of waiting at each hop. In the lab, 25 nodes run with 100 ms of network delay. An operation is a broadcast or a read, about half each, and a value's latency is how long it takes to reach every node:
+Efficiency is a second trade. Every message costs, and so does every hop. The picture opens at the end. Press **Play** to watch a value spread over the **Grid**, then over the **Star**, where one node, the hub, is joined to all the others, its leaves. **Start in the middle** begins at the grid's center or at the hub. **Back** and **Next hop** go one hop at a time.
+
+![Corner to corner on the grid takes 8 hops; through a hub, 2](../images/ch22-grid-star.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#32828716-2a64).*
+
+A tree or a star needs few hops; batching values into one message every 100 ms needs few messages but adds up to 100 ms of waiting at each hop. In the lab, 25 nodes run with 100 ms of network delay. An operation is a broadcast or a read, about half each. A value's latency, as Maelstrom measures it, runs from the broadcast's acknowledgment to the start of the last read that still missed the value. Reads are few, so it comes out under the time the value took to reach every node:
 
 | Design | Messages between nodes per operation | Median latency | Maximum latency |
 | --- | --- | --- | --- |
@@ -150,7 +164,7 @@ Change `broadcast.go` so a value lost in a partition is sent again. `TestBroadca
 
 ### Step 3: efficient broadcast
 
-`TestBroadcastEfficient` is challenge 3d and `TestBroadcastFewerMessages` is 3e. They share one run of 25 nodes, at 100 operations a second, with every message delayed 100 ms. Both count the messages between nodes per operation, and measure how long a value takes to reach every node, its stable latency:
+`TestBroadcastEfficient` is challenge 3d and `TestBroadcastFewerMessages` is 3e. They share one run of 25 nodes, at 100 operations a second, with every message delayed 100 ms. Both limit the messages between nodes per operation and each value's latency, measured as the lesson explains, which Maelstrom calls its stable latency:
 
 | Challenge | Messages per operation | Median latency | Maximum latency |
 | --- | --- | --- | --- |
