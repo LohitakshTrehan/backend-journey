@@ -4,6 +4,12 @@ Part VI is optional. It opens what Part V used as a given: how a model learns it
 
 It ends with a recommender you trained, answering from a small Python service, with its inputs watched for drift.
 
+That recommender takes something from every chapter before it, so skip none of them. They also build on each other, so read them in order. Press **Back** to see what comes back from each one, and where. The names needn't mean much yet: each chapter explains its own.
+
+![Chapter 54's recommender is built from the chapters before it](../images/part-6-map.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#7b116e8b-e0c0).*
+
 | Chapter | Estimated hours | Weeks |
 | --- | --- | --- |
 | [48 · Just enough math for ML](48-just-enough-math-for-ml.md) | 12–16 | 62–63 |
