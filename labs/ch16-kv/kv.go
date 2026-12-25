@@ -7,6 +7,7 @@ package kv
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -56,6 +57,7 @@ type DB struct {
 	active     *os.File // the newest segment, open for appending
 	activeID   int
 	activeSize int64
+	failed     error // set by the first write that fails: from then on, the store only reads
 
 	requests chan request  // to the writer goroutine
 	quit     chan struct{} // closed by Close
@@ -72,7 +74,8 @@ type request struct {
 }
 
 // Open opens the store in dir, creating dir if needed, and rebuilds the index by reading every
-// segment, oldest first.
+// segment, oldest first. Only one process may have a store open at a time. A real engine makes sure of
+// that with a lock file; here it's up to you. If Open has to create dir, nothing fsyncs dir's parent.
 func Open(dir string, opts Options) (*DB, error) {
 	if opts.MaxSegmentBytes <= 0 {
 		opts.MaxSegmentBytes = 1 << 20
@@ -108,9 +111,11 @@ func Open(dir string, opts Options) (*DB, error) {
 			return nil, err
 		}
 		f.Close()
-		if err := syncDir(dir); err != nil { // a new file is safe only once its directory is synced
-			return nil, err
-		}
+	}
+	// A new file is safe only once its directory is synced. Do it at every Open: a process killed just
+	// after it made a segment never got to.
+	if err := syncDir(dir); err != nil {
+		return nil, err
 	}
 	for i, id := range ids {
 		f, err := os.Open(db.segmentPath(id))
@@ -130,6 +135,15 @@ func Open(dir string, opts Options) (*DB, error) {
 	if err != nil {
 		db.closeReaders()
 		return nil, err
+	}
+	// A process killed between a write and its fsync leaves records that only the page cache holds. Get is
+	// about to return them, so make them durable first.
+	if opts.Sync && db.activeSize > 0 {
+		if err := syncFile(db.active); err != nil {
+			db.active.Close()
+			db.closeReaders()
+			return nil, err
+		}
 	}
 	go db.writer()
 	return db, nil
@@ -155,15 +169,17 @@ func (db *DB) load(id int, f *os.File, newest bool) (int64, error) {
 
 // Get returns the value stored under key, or ErrNotFound.
 //
-// TODO: return ErrClosed after Close. Hold db.mu for reading (RLock) while you look the key up in
-// db.index and read its record with readRecord from db.readers[loc.segment]. readRecord checks the
-// checksum: pass its error on, wrapped, so a damaged record is an ErrCorrupt, never a wrong value.
-// io.ErrUnexpectedEOF counts as ErrCorrupt here, and so does a record whose key isn't key.
+// TODO: hold db.mu for reading (RLock) for all of it. Return ErrClosed once db.closed is set: check it
+// under the lock, because Close closes the files under the same lock. Look the key up in db.index, and
+// read its record with readRecord from db.readers[loc.segment]. readRecord checks the checksum: pass its
+// error on, wrapped, so a damaged record is an ErrCorrupt, never a wrong value. io.EOF and
+// io.ErrUnexpectedEOF count as ErrCorrupt here, and so does a record whose key isn't key.
 func (db *DB) Get(key string) ([]byte, error) {
 	return nil, errors.New("Get is not written yet")
 }
 
-// Put stores value under key.
+// Put stores value under key. After an error, the write may or may not have happened: its bytes may be in
+// the file already.
 func (db *DB) Put(key string, value []byte) error {
 	if len(key) == 0 || len(key) > maxKeySize || len(value) > maxValueSize {
 		return ErrBadKey
@@ -210,6 +226,10 @@ func (db *DB) writer() {
 		case <-db.quit:
 			return
 		}
+		if db.failed != nil {
+			first.done <- db.failed
+			continue
+		}
 		if first.compact {
 			first.done <- db.compact()
 			continue
@@ -217,7 +237,7 @@ func (db *DB) writer() {
 		batch := []request{first}
 		var compact *request
 	collect:
-		for len(batch) < 1000 {
+		for len(batch) < 1000 { // a real engine limits the bytes too: these could be 1,000 large values
 			select {
 			case r := <-db.requests: // a write that was already waiting joins this batch
 				if r.compact {
@@ -230,11 +250,19 @@ func (db *DB) writer() {
 			}
 		}
 		err := db.writeBatch(batch)
+		if err != nil {
+			// The file may end in half a record now, and after a failed fsync the next one can succeed
+			// although the data was lost. So accept no more writes: a new Open cuts the file back.
+			db.failed = fmt.Errorf("kv: reopen the store, it stopped writing after an error: %w", err)
+		}
 		for _, r := range batch {
 			r.done <- err
 		}
 		if compact != nil {
-			compact.done <- db.compact()
+			if err == nil {
+				err = db.compact()
+			}
+			compact.done <- err
 		}
 	}
 }
@@ -244,8 +272,10 @@ func (db *DB) writer() {
 // TODO:
 //  1. Encode every record with encodeRecord, into one buffer, and remember where each one starts:
 //     db.activeSize plus its position in the buffer.
-//  2. Write the buffer with one db.active.Write.
-//  3. If db.opts.Sync is set, fsync once with syncFile(db.active), then call testHook("synced").
+//  2. Write the buffer with one db.active.Write. If it fails, return its error: the writer then stops
+//     the store.
+//  3. If db.opts.Sync is set, fsync once with syncFile(db.active), return its error if it fails, then
+//     call testHook("synced").
 //  4. Only then, holding db.mu for writing (Lock), point the index at the new records: a record puts
 //     its key at location{db.activeID, its offset}, and a tombstone deletes the key. Updating the
 //     index last means a reader never sees a write that could still be lost.
@@ -285,7 +315,8 @@ func (db *DB) roll() error {
 // compact rewrites every segment but the newest, keeping each key's latest record. It runs on the
 // writer goroutine, so no write happens while it works.
 //
-// TODO: a crash at any step must leave a store that Open reads correctly. Do it in this order:
+// TODO: a crash at any step must leave a store that Open reads correctly. So must an error: return the
+// first one at once, before the next step. Do it in this order:
 //  1. If the newest segment holds anything, db.roll(), so it's empty and every record is in an older one.
 //  2. The inputs are every segment older than db.activeID; newest is the newest of them. Read every
 //     record of the inputs, oldest segment first, keeping the latest record of each key, tombstones
