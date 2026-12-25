@@ -68,6 +68,12 @@ OK
 
 `bob` gets nothing, because the only entry went to `anna`. `XPENDING` prints the pending list, from the lowest id (`-`) to the highest (`+`), at most 10 entries. Each one shows its id, who holds it, for how many milliseconds, and how many times it was handed out. If `anna` crashed now, the entry would stay on that list, and once it had been idle for long enough, `bob` could take it with `XAUTOCLAIM`. After the `XACK`, the list is empty.
 
+Now work one by hand. Press **anna crashes**, **Wait 60 s** and **bob claims**, and watch whose name is on the pending list. Then look at the stream itself: nothing ever left it.
+
+![Nothing leaves the stream; the pending list is what changes](../images/ch09-stream.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#20c43646-50ca).*
+
 An idle worker shouldn't ask for new entries in a tight loop. With `BLOCK 2000` added, `XREADGROUP` waits inside Redis for up to 2 seconds and answers as soon as an entry arrives, like a long poll.
 
 Three pieces sit beside the stream:
@@ -77,6 +83,14 @@ Three pieces sit beside the stream:
 - **Dead letters**, in a second stream, which most systems call a dead-letter queue. A job lands there after its last attempt, or at once for an error that a retry can't fix, such as a 404. Someone has to look at it.
 
 Retries wait longer each time, with randomness, which is called **exponential backoff with jitter**. The lab waits a random time up to 2^(n−1) seconds before retry n, capped at 5 minutes. That's up to 1 second, then 2, 4 and 8, and by then the job has had its 5 attempts. So the lab rides out about 15 seconds of trouble at most, and an outage of a minute sends its jobs to the dead letters. A production queue allows more attempts, spread over hours. The wait grows because a short failure is over by the first retry, while a site that's still down after three tries won't be helped by a request every second. Without the randomness, every job that failed in the same second retries in the same second, and hits the recovering service all at once.
+
+Here are 50 jobs that failed together, and the four retries of each, with that randomness and without it.
+
+![Without randomness, every retry is a crowd of its own](../images/ch09-backoff.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#20c43646-50ca).*
+
+All of it together is the life of one job:
 
 ![A job is acknowledged only after it finishes, so a crash means a retry](../images/ch09-job-lifecycle.png)
 
