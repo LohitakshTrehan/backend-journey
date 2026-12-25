@@ -15,4 +15,10 @@ It ends with nine machine-coding builds, each finished in its time and scored by
 
 The labs are standalone Maven projects in `labs/`, one per chapter, in Java 21 with JUnit 5: `mvn test` inside one compiles it and runs its tests. Install Maven when the part begins, as Start here's Lab setup says; Java 21 is already on your Mac from Chapter 22. Chapters 55 to 57 teach, each with a lab in steps, as earlier parts do. Chapters 58 to 60 share one format. You get a short spec and a small facade the tests drive: one class whose few methods are the system's whole interface, like an interview's starter code. You have 90 minutes to build it. Then a second test file brings the interviewer's follow-up, a twist a good design absorbs, and a rubric scores the design as well as the tests.
 
+Each build on the right of this map starts from one short spec, against a timer, and some point back to an earlier chapter. Press **Back** and **Next** to go through the chapters.
+
+![Three chapters of parts, then nine builds against a timer](../images/part-7-map.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#714c2538-c8b3).*
+
 Chapter 14 already taught interfaces, composition, an LRU cache and a promise task pool, and Part VII builds on them without repeating them. It moves to Java because Java's threads share memory, so Chapter 57 can teach what Node's single thread hides from you: locks, conditions, thread pools and the memory model. Your M1 is an ARM machine, which reorders memory accesses that an x86 laptop never reorders, so Chapter 57 also shows how to write and test code that stays correct on both. Part VII cites no DDIA.
