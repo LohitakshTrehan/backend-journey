@@ -98,6 +98,12 @@ data: {"usage":{"inputTokens":134,"cachedInputTokens":0,"outputTokens":22,"think
 
 Streams are where Chapter 40's warning comes due. A network chunk can end in the middle of a line, or in the middle of a character: an emoji is four bytes, and they can arrive in four chunks. So the lab's `readLines` decodes UTF-8 with `{ stream: true }`, which holds an unfinished character until the rest arrives, and keeps an unfinished line for the next chunk. Ollama streams one JSON object per line; Gemini streams server-sent events, which `readSse` builds on `readLines`.
 
+Move **Chunk size**: which characters break depends only on where the cuts fall. Real chunks come in all sizes; equal ones keep the picture simple.
+
+![The network cuts bytes, not characters](../images/ch41-cut-bytes.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#45be3bb3-9b3b).*
+
 One rule follows from streaming. Once the first byte of the answer has gone out, the status was 200, and it can't change. So an error before the first token is a plain HTTP status, such as 503 with `Retry-After`, and an error after it is an `event: error` inside the stream. That's why the route waits for the model's first token before it sends anything. Either way, the browser gets a message of the route's own, such as `the model took too long`. The error itself, which can name a host or a database user, goes to the log.
 
 ## When the model is slow or down
@@ -116,7 +122,11 @@ Retries follow Chapter 28's rules, with three changes. First, Chapter 28 never r
 
 Around every try sits Chapter 38's circuit breaker, with its defaults. When at least half of the last 10 seconds' calls failed, and there were at least 10, it opens, and the route answers 503 at once for the next 5 seconds instead of making users wait for a model that's down. Then it's half-open: one question goes through as a probe while the others still get a 503, and the probe's result closes the breaker or opens it again. What counts as a failure matters: a 400 is the app's own bug, not the model's, so it doesn't open the breaker. And the breaker sees each try only up to its first token, so a model that starts every answer and then stalls never opens it: watch the log for those.
 
+Pick how the call goes. **Too slow three times** and **It stalls partway** are the same trouble, a model that goes quiet, and it reaches the browser in two different ways. Reserve and Settle are the two steps of the daily budget, which "Paying for it" explains below.
+
 ![No retry once a token has reached the browser](../images/ch41-ask.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#45be3bb3-9b3b).*
 
 ## Canceling
 
@@ -147,6 +157,12 @@ A budget needs a limit, and a place to enforce it. Four options:
 | At the provider | A spending cap on the billing account | The last line of defense | Stops every user at once, and only after the money is spent |
 
 The lab's budget works like a hotel's hold on your card, or Chapter 33's seat holds: the most it can cost is set aside first, and settled when the stay is over. Before a call starts, `reserve` checks that what the user spent today, plus the most this call can cost, fits under their budget, and records a reservation for that much. The most it can cost is the prompt at one token per byte, since no token stands for less than a byte, plus 8 tokens a message for the chat template's markers (Chapter 40). It's counted once for each of the three tries, and the whole `maxTokens` answer is added once. When the call ends, `settle` replaces the reservation with the real cost. Step 6's question shows the gap. Its system message and prompt are 418 bytes in two messages, so `reserve` counts 418 + 2 × 8 = 434 tokens in, three times, and 400 out. At $0.25 and $1.50 per million, that's 325.5 + 600, rounded up to 926 micro-dollars. The call really used 134 and 22 tokens and cost 67. Each user's budget is a row in `ai_budgets`, made at their first call from `AI_DAILY_BUDGET_MICROS`: changing the variable later changes nothing for a user who has a row, so update the row to try a smaller budget.
+
+Here is that question, and one user's day of such questions, with a budget of 3,000 instead of the lab's 50,000. The picture starts just after a refusal. Press **An answer ends**, then **Ask**: most of a hold comes back, and the next question fits.
+
+![A running call holds the most it could cost](../images/ch41-budget-hold.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#45be3bb3-9b3b).*
 
 Two requests from one user at once are Chapter 33's oversell again: both read "spent 0" and both reserve. So `reserve` locks the user's row in `ai_budgets` with `FOR UPDATE` before it reads, and the second request waits until the first has reserved. Budgets reset at midnight UTC, and a refusal is a 429 whose `Retry-After` counts the seconds until then. If the server crashes between the two steps, or a deploy stops it mid-answer, the reservation is never settled. So a user's next `reserve` first settles any of theirs older than 15 minutes, as failed, at all it had reserved: nobody can say what that call used, and the budget errs toward refusing rather than overspending.
 
