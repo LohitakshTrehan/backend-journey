@@ -106,7 +106,7 @@ A token bucket needs more than one command, so the lab sends the whole check to 
 
 Two rules make a script safe to move to Redis Cluster, which Chapter 20 introduced. Pass every key the script touches in `KEYS`, never build a key name inside the script, so Redis knows where the script must run. And give a client's two window counters the same hash tag, the part of the key in braces, such as `rl:login:{ada@example.com|203.0.113.7}:1997269`: Redis hashes only the tag, so both counters land in one slot. Without it, the cluster refuses the script with `CROSSSLOT Keys in request don't hash to the same slot`, as a one-node cluster did in this chapter's sandbox.
 
-**Whose clock?** The script needs the time. The lab passes each app copy's own clock as an argument, which lets the tests control it. Copies' clocks differ by a few milliseconds, even with NTP correcting them (Chapter 22). So a copy whose clock is behind could compute a negative refill, and take tokens away. Or it could move the bucket's time backwards, and the next copy would add the tokens for those milliseconds a second time (Ref: DDIA: chapter 8 page 291-292). The script guards against that: it only adds tokens when `now` is after the stored time. The other choice is Redis's own clock: a script can call `TIME`, so every copy uses one clock. That's more accurate, but tests can't control Redis's clock, and your code then depends on one Redis server's time.
+**Whose clock?** The script needs the time. The lab passes each app copy's own clock as an argument, which lets the tests control it. Copies' clocks differ by a few milliseconds, even with NTP correcting them (Chapter 22). So a copy whose clock is behind could compute a negative refill, and take tokens away. Or it could move the bucket's time backwards, and the next copy would add the tokens for those milliseconds a second time (Ref: DDIA: chapter 8 page 291-292). The script guards against that: it only adds tokens when `now` is after the stored time. A clock that runs far ahead does more harm. One request through a copy that is 60 seconds ahead stores a time 60 seconds in the future, and the other copies then add no tokens until their own clocks reach it. In this chapter's sandbox, a client that kept asking was refused all that time. The other choice is Redis's own clock: a script can call `TIME`, so every copy uses one clock, and no copy can run ahead of the rest. That's more accurate, but tests can't control Redis's clock, and your code then depends on one Redis server's time.
 
 ## Where the limiter lives
 
@@ -176,7 +176,7 @@ RateLimit: api;a=9;w=2
 
 `RateLimit-Policy` describes the rule: the policy named `api` has a quota (`q`) of 20 over a window (`w`) of 2 seconds, the time an empty bucket takes to fill. `RateLimit` describes the client's state: 9 requests available (`a`), and the client shouldn't use more than those within the next 2 seconds (`w`). The draft says `Retry-After` shouldn't point earlier than the end of that window, so on a refusal the lab sets the window to the same number of seconds as `Retry-After`. The draft also defines problem types for refusals, such as `quota-exceeded` for a 429 and `temporary-reduced-capacity` for a 503. A problem type names the kind of error inside the JSON error format that [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457.html) standardizes; the lab keeps the app's own format.
 
-**Fail open or fail closed?** When Redis can't be reached, the limiter can't count. Slow counts as down: a Redis that stops answering without closing its connection would hold every request, so the lab's middleware waits at most 100 ms (`timeoutMs`). In the reference's run, with Redis frozen by `kill -STOP`, which pauses a process until `kill -CONT` wakes it, a sign-in went through after 104 ms; without the timeout, it waited until the client gave up.
+**Fail open or fail closed?** When Redis can't be reached, the limiter can't count. Slow counts as down: a Redis that stops answering without closing its connection would hold every request, so the lab's middleware waits at most 100 ms (`timeoutMs`). In the reference's run, with Redis frozen by `kill -STOP`, which pauses a process until `kill -CONT` wakes it, a sign-in went through after 104 ms; without the timeout, it waited until the client gave up. The timeout ends the wait, not the check: once Redis wakes, it runs the scripts it was sent, and counts requests that were answered long ago.
 
 |  | Fail open (the lab's default) | Fail closed |
 | --- | --- | --- |
@@ -186,9 +186,11 @@ RateLimit: api;a=9;w=2
 
 Stripe fails open: any error in its limiters, including Redis going down, lets requests through. It also adds a switch to turn each limiter off, and runs a new limiter in a log-only mode first, to see what it would have refused. The lab lets both of its limits fail open, sign-in included: failing closed would lock every user out while Redis is down, and each guess still costs a slow password hash (Chapter 6). A stricter system fails sign-in closed, and replicates Redis (Chapter 19) so it is rarely down.
 
+A mistake of your own fails open too. With an error in the Lua script, every request gets through, and only the log says so: `rate limiter api unavailable`. So alert on that line, even while Redis is up. The lab's `createLimiter` catches the simplest mistakes sooner: a setting that can't work, such as a misspelled `refillPerSecond` or a limit of 0, throws an error, and the server doesn't start.
+
 ## What the lab builds
 
-`rate-limit.mjs` holds three Lua scripts (the token bucket and the sliding-window counter, which you write, and a complete fixed window for comparison), `createLimiter`, which runs them, and `rateLimit`, the Express middleware, which you write. `createApp` gains an optional `rateLimit` option: a `login` limit that runs before the password check, and a `requests` limit for `/notes`, `/imports` and `/jobs`. Without the option, the app is exactly as before. The server turns both on with `RATE_LIMITS=true`, keyed by `loginKey` (the email and the address) for sign-in, and by user for requests.
+`rate-limit.mjs` holds three Lua scripts (the token bucket and the sliding-window counter, which you write, and a complete fixed window for comparison), `createLimiter`, which runs them, and `rateLimit`, the Express middleware, which you write. `createApp` gains an optional `rateLimit` option: a `login` limit that runs before the password check, and a `requests` limit for `/notes`, `/imports` and `/jobs`. Both are Express middleware, so Chapter 10's gRPC calls, which never pass through Express, aren't limited. Without the option, the app is exactly as before. The server turns both on with `RATE_LIMITS=true`, keyed by `loginKey` (the email and the address) for sign-in, and by user for requests.
 
 ## Read alongside
 
@@ -351,7 +353,7 @@ node --test --test-name-pattern="sliding|fixed window|three app copies|expires" 
 
 <details><summary>Hint 1: why two windows of expiry</summary>
 
-A window's count is "this window" while it runs, and "the previous window" all through the next one. If it expired after one window, the next window would see 0 for its previous count partway through, and let a burst through.
+A window's count is "this window" while it runs, and "the previous window" all through the next one. `PEXPIRE` runs on every request that's counted, so with an expiry of one window, the count would go one window after its last request. By then, all its requests are more than a window old, so the limit would still hold. But the count would drop to 0 at once instead of shrinking, and a client could get in before the `Retry-After` it was told.
 
 </details>
 
@@ -501,7 +503,7 @@ Sign up through port 8080 as in Step 5, then send 60 requests at once, so all th
 seq 60 | xargs -P 60 -I{} curl -s -b jar -o /dev/null -w '%{http_code}\n' localhost:8080/notes | sort | uniq -c
 ```
 
-In three runs, the reference answered 21 or 22 with 200, and the rest with 429. With a counter in each copy's memory, it would have allowed up to 60.
+In three runs, the reference answered 21 or 22 with 200, and the rest with 429. If far more get through, your 60 requests took longer to send: 10 tokens come back each second. With a counter in each copy's memory, it would have allowed up to 60.
 
 Last, stop Redis (`docker compose stop redis`) and send a request. It succeeds, and `docker compose logs app`, which prints the logs of all three copies, shows a WARNING line: `rate limiter api unavailable, letting the request through: The client is offline`. Start Redis again with `docker compose start redis`, and stop the stack with `docker compose down` when you're done.
 
