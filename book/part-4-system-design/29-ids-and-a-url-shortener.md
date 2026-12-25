@@ -58,6 +58,12 @@ No scheme has every property. A random ID is unguessable but not sorted; a time-
 
 **Snowflake IDs.** Twitter's design from 2010, built as it moved from MySQL to Cassandra, which has no way to hand out sequential IDs. An ID is 41 bits of milliseconds since a chosen epoch, 10 bits of worker ID and 12 bits of sequence, in a 64-bit number. The 41 bits of milliseconds last about 69 years, so each system picks a recent epoch: the lab's is 2026-01-01, so its IDs run out in 2095. The top bit stays 0, so the ID is a positive signed 64-bit integer, as Postgres's `bigint` and Java's `long` expect. The lab builds this one.
 
+The picture shows the three fields and the one number they make. The sequence counts the IDs one worker makes within a millisecond. Press **Next ID**, then **1 ms later**, and see which one moves the number more.
+
+![A Snowflake ID: 41 bits of time, 10 of worker, 12 of sequence](../images/ch29-layout.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#db6fdbd7-0e70).*
+
 - Example: worker 174 makes up to 4,096 IDs in each millisecond, numbered 0 to 4,095, and no other worker can make the same ones.
 - Pros: 64 bits, roughly sorted by time (Twitter promised within a second across machines, aiming for tens of milliseconds), and no coordination per ID. Discord uses them for every message, as part of the key that orders a channel's history.
 - Cons: every running worker needs a unique worker ID, the clock can step backwards, an ID reveals its creation time and worker, and one worker can't make more than 4,096 IDs a millisecond.
@@ -73,8 +79,6 @@ No scheme has every property. A random ID is unguessable but not sorted; a time-
 | Snowflake | 64 | Yes, roughly | A worker ID per process | Creation time and worker | No |
 | Random short code | About 42 for 7 characters | No | A uniqueness check | Nothing | Against counting, not guessing |
 
-![A Snowflake ID: 41 bits of time, 10 of worker, 12 of sequence](../images/ch29-layout.png)
-
 Only the database counter orders events by what caused what, because one server hands out every number; none of the others does. A worker with a slow clock gives a later event a smaller ID, and so do two servers with blocks handed out at different times (Ref: DDIA: chapter 9 page 344-345). Snowflake's order is only approximate for the same reason (Ref: DDIA: chapter 8 page 295). When an effect must sort after its cause, use a logical clock, such as Chapter 23's Lamport timestamps. When every node must agree on one order as it happens, you need a single leader or consensus, as Chapter 23's log did, and you pay for it: every number needs a round trip to the leader.
 
 ## Worker IDs
@@ -88,6 +92,12 @@ A Snowflake generator is only as unique as its worker ID: two processes with the
 
 Losing the lease is the subtle part. DDIA's own example of a process pause is a lease. A node checks that its lease is valid, then pauses, for garbage collection or because its virtual machine was suspended, and wakes up after the lease has expired, when another node may hold it (Ref: DDIA: chapter 8 page 295-297). The lab defends against it three ways. The lease is valid until the time of its last renewal plus four fifths of the TTL, a margin for pauses and for clocks that disagree, Redis's included: Redis times the key's expiry with its own clock. A renewal that finds the key gone or taken ends the lease at once. And the generator checks the lease before every ID, against both of Go's clock readings: the monotonic one can stop while the machine is suspended, but the time of day keeps counting, so a lease that ran out during a suspend reads as expired. A pause just after that check does no harm, because the ID carries the time of the check, which is earlier than any ID the next holder can make, as long as the two machines' clocks agree within the margin. In the lab's run, a process frozen with `kill -STOP` for 12 seconds, past its 10-second TTL, logged `lost worker ID 365: ids: the worker ID's lease was lost` the moment it woke, and exited.
 
+The picture shows that freeze, right after a renewal. Stop **Frozen for** at 9 s, between the two deadlines: the process no longer trusts its number, and Redis hasn't given it away yet.
+
+![The process stops trusting its worker ID before Redis gives it away](../images/ch29-frozen-lease.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#db6fdbd7-0e70).*
+
 A lease in one Redis isn't proof against every failure. If Redis fails over and loses the write that recorded a lease, two processes can hold the same worker ID. A fencing token (Chapter 22) doesn't help here: it needs a resource that checks it, and nothing checks a worker ID when an ID is made. So where duplicate IDs would be costly, take worker IDs from a consensus store such as etcd or ZooKeeper (Chapter 23), which keeps an acknowledged write when its leader fails.
 
 ## Clocks that step back
@@ -99,9 +109,15 @@ The time in an ID comes from the machine's time-of-day clock, which NTP corrects
 - **Keep the old time.** Example: keep using the last ID's millisecond, and its sequence, until the clock catches up. Pros: never stalls. Cons: the 4,096 IDs of one millisecond must stretch over the whole step back, and the IDs' times are wrong while they do.
 - **Avoid big steps.** Example: run NTP so it slews (slows or speeds the clock gently) rather than steps, or smear leap seconds over a day. Pros: no step to handle. Cons: it depends on every machine's configuration, so the generator still needs one of the answers above.
 
+The lab's generator gives the first two answers. The picture starts with a step of 15 ms, too big to wait out. Move **Steps back by** to 10 ms or less, and the errors go, leaving only a wait.
+
+![A small step back makes callers wait, and a big one gives them errors first](../images/ch29-clock-back.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#db6fdbd7-0e70).*
+
 ## IDs in JSON
 
-A Snowflake ID is a 64-bit integer, and in JavaScript every number is a 64-bit float, with 53 bits for the digits. Above 2^53, a float can't hold every integer, so `JSON.parse` rounds. The diagram's ID, 127186195276554241, came back from `JSON.parse` in Node as 127186195276554240: the ID made just before it, in the same millisecond. Two different notes would become one in the browser.
+A Snowflake ID is a 64-bit integer, and in JavaScript every number is a 64-bit float, with 53 bits for the digits. Above 2^53, a float can't hold every integer, so `JSON.parse` rounds. The ID in this chapter's first picture, 127186195276554241, came back from `JSON.parse` in Node as 127186195276554240: the ID made just before it, in the same millisecond. Two different notes would become one in the browser.
 
 The fix is to send IDs as strings, `"id":"127186195276554241"`, and to treat them as opaque strings on the client, which is all a client needs to do with an ID anyway. The lab's `ID` type writes itself to JSON that way. `BigInt` can hold them exactly, but `JSON.parse` won't make one for you.
 
@@ -118,6 +134,10 @@ A shortener turns `https://example.com/a/very/long/path?with=parameters` into `h
 **4. Data model.** One row per link, found by its code: `links (code, url, owner_id, created_at, expires_at)`, with an index on `owner_id` for a user's own list.
 
 **5. High-level design.** Clients reach redirect servers through a load balancer. A redirect looks its code up in a cache, then in the store, and each click goes out as an event to a separate analytics service (Chapter 26), so a slow analytics database never slows a redirect. New links go through the same servers, which make the code and write the row.
+
+These are step 5's boxes and arrows, with step 2's numbers. Trace one click along the blue path: the event that counts it leaves the path at the servers.
+
+![A redirect looks up one code, and counting the click happens outside it](../images/ch29-shortener.png)
 
 **6. Deep dives.** Three parts decide whether the design holds at these numbers: how codes are made, how the redirect answers, and where the links live.
 
