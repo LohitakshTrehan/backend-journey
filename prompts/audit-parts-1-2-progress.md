@@ -47,7 +47,7 @@ Wrong implementations run with `tools/mutate_node.py`, added for this audit.
 - [x] Chapter 5: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [x] Chapter 12: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [x] Chapter 14: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
-- [ ] Start here (Lab setup for an M1 Mac, timeline, contents) and the part pages: fixed, exported, committed. All but Part I's hours and weeks, which wait for the owner's choice (a fifth week, or four with corrected hours; asked 2026-12-24)
+- [x] Start here (Lab setup for an M1 Mac, timeline, contents) and the part pages: fixed, exported, committed. Part I's fifth week was the owner's choice, applied on 2026-12-25
 - [ ] Reading review of Start here and Chapters 1 to 5: fixes in, exported, committed
 - [x] DDIA page ranges of Chapters 1 to 14 rechecked by the range rule. Checked 2026-12-24: three sections end a page early, because the next one starts at the top of a page. Fixed in Chapters 4 and 10; Fixed in Chapter 8 too. "The Slippery Concept of a Transaction" is 222-232 (Chapter 4), "Keeping Systems in Sync" 452-453 (Chapter 8, twice), "Thrift and Protocol Buffers" 117-121 (Chapter 10)
 - [x] Group C clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed

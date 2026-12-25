@@ -14,18 +14,30 @@ notes-app/       the app that grows from Chapter 3 on: Parts I and II, Chapter 1
 starters/        files to add to notes-app when you reach Chapters 4 to 13, 15, 26 to 28, 32, 35, 36, 38 and 41 to 47
 notes/           your write-ups (ch01.md, ch02.md, ...) and your L6 work log
 prompts/         instructions for the sessions that write and check the book (you don't need it)
-tools/           scripts that export the living book to book/ and check it (you need only `arm-test.sh`, in Chapter 57)
+tools/           solution.mjs shows a chapter's finished code, arm-test.sh runs a Java lab's tests on ARM; the rest export and check the book
+.solutions/      the solutions you asked for (git ignores it)
 ```
+
+## Branches
+
+Do all your work on a branch of your own for each chapter. [Start here](book/00-start-here.md#working-through-the-repo) explains the whole loop, with the commands.
+
+| Branch | What it holds | What you do with it |
+| --- | --- | --- |
+| `main` | The book, the starters, the tests, and every chapter you've merged | Pull it before each chapter. Don't commit to it directly |
+| `ch01`, `ch02` and so on | Your work on one chapter | Make it from `main`, and stay on it until you merge it |
+| `reference-solutions` | A finished, tested solution for every lab | Don't switch to it or merge it: run `node tools/solution.mjs 4` to see Chapter 4's |
+| `claude/...` | Leftovers from the sessions that wrote the book | Ignore them |
 
 ## How to work a chapter
 
-The first time, do [Start here](book/00-start-here.md)'s Lab setup: it installs Node 22, clones this repo and runs a first test.
+The first time, do [Start here](book/00-start-here.md)'s Lab setup and Working through the repo: you install Node 22, clone this repo and run a first test. Before each chapter, look it up in [Start here's table](book/00-start-here.md#before-each-chapter): it says what to install, what to have running, and which chapter to finish first.
 
 1. Read the chapter in the book, with its **Read alongside** list.
 2. Do the lab in its folder. Run the tests until they pass: `node --test` in `labs/...`, `npm test` in `notes-app/`, `go test ./...` in a Go lab, `uv run pytest` in a Python lab, or `mvn test` in a Java lab.
-3. Do the **Break it** steps, answer the **Check** questions, and pick a **Hard problem**.
+3. Compare your code with the solution: `node tools/solution.mjs N`, for chapter N. Then do the **Break it** steps, answer the **Check** questions, and pick a **Hard problem**.
 4. Write `notes/chNN.md`, and add an entry to `notes/work-log.md` for the **At work** task.
-5. Commit your work on the chapter's branch (for example `ch03`), push it, open a pull request and ask Claude to review it. Start here's Lab setup has the commands. Merge it before you start the next chapter.
+5. Commit your work on the chapter's branch (for example `ch03`), push it, open a pull request and ask Claude to review it. Start here has the commands. Merge it before you start the next chapter.
 
 ## Progress
 

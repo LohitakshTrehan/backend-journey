@@ -324,7 +324,7 @@ node drill.mjs --list
 node drill.mjs
 ```
 
-It picks a drill you haven't recorded, and prints each phase as it starts, over 45 minutes (`MINUTES=60` for an hour). Work on paper or a whiteboard. When time is up, watch or read the two references it names, score your design with the rubric, and add a row to `milestone.md`. Do ten in weeks 47 to 49, about three a week; that's Part IV's milestone.
+It picks a drill you haven't recorded, and prints each phase as it starts, over 45 minutes (`MINUTES=60` for an hour). Work on paper or a whiteboard. When time is up, watch or read the two references it names, score your design with the rubric, and add a row to `milestone.md`. Do ten in weeks 48 to 50, about three a week; that's Part IV's milestone.
 
 ## Break it
 

@@ -76,7 +76,7 @@ DDIA splits one of these in two: *response time* is the whole time the client se
 
 ## Lab
 
-Before you start, do Start here's Lab setup, if you haven't: install Node 22, clone the repo, and make the branch `ch01`.
+Before you start, do Start here's Lab setup and Working through the repo, if you haven't: install Node 22, clone the repo, and make the branch `ch01`.
 
 Part A takes about 20 minutes and measures stages 2 to 9 on a real site. Part B takes one or two sessions: you build stage 7 yourself, with nothing but a TCP socket.
 

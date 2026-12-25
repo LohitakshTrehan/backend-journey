@@ -4,7 +4,7 @@ The last round of Part VII: the small classes every service leans on, built to b
 
 ## Two weeks, four rounds and a mock
 
-This chapter takes weeks 82 and 83, 12 to 16 hours. A fair split: in week 82, the lesson, the rate limiter and the logger; in week 83, pub-sub, the scheduler, the reading and the mock interview. Each round works as in Chapters 58 and 59: a spec in a facade's Javadoc, a 90-minute timer, a sealed follow-up for 30 minutes, then the rubric.
+This chapter takes weeks 83 and 84, 12 to 16 hours. A fair split: in week 83, the lesson, the rate limiter and the logger; in week 84, pub-sub, the scheduler, the reading and the mock interview. Each round works as in Chapters 58 and 59: a spec in a facade's Javadoc, a 90-minute timer, a sealed follow-up for 30 minutes, then the rubric.
 
 These four aren't products: they're the plumbing inside products. That changes what an interviewer looks for. Nobody asks whether a logger's classes model the domain well. They ask what happens when a thousand threads log at once, when the disk falls behind, and when the program exits with lines still queued. Every build here is used from many threads. Three hand work to a queue that another thread empties, and two of them, the logger and the scheduler, own that thread and must start, feed and stop it cleanly.
 

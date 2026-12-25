@@ -2,7 +2,7 @@
 
 Dec 15, 2026 · @Lohitaksh Trehan
 
-This book turns an experienced frontend engineer into someone who can own a feature across the whole stack: backend, distributed systems, system design and AI. It runs about 60 weeks at 6 to 8 hours a week, plus 23 optional weeks of machine learning foundations and low-level design (the classes and functions inside one program). Every chapter ends in code you wrote and a note you can explain.
+This book turns an experienced frontend engineer into someone who can own a feature across the whole stack: backend, distributed systems, system design and AI. It runs about 61 weeks at 6 to 8 hours a week, plus 23 optional weeks of machine learning foundations and low-level design (the classes and functions inside one program). Every chapter ends in code you wrote and a note you can explain.
 
 ## How to use this book
 
@@ -20,33 +20,33 @@ Each chapter also has two sections beyond the lab. **Read alongside** lists the 
 
 **At work.** Each chapter ends with a task in your real codebase. Those tasks add up to evidence for L6: backend changes you landed, design reviews you contributed to, and finally a cross-stack design you led. Keep a weekly log of them in `notes/work-log.md`, in general terms, as if the repo were public: no system names, links or people.
 
-**When stuck,** comment on any paragraph in this doc and send it to Claude. The answer arrives in that thread. When a test fails and you can't see why, run that one test with its log on, as Chapter 3's lab shows, then open the next hint. Still stuck? Ask Claude for a hint, in a Claude Code session on your repo.
+**When stuck,** comment on any paragraph in this doc and send it to Claude. The answer arrives in that thread. When a test fails and you can't see why, run that one test with its log on, as Chapter 3's lab shows, then open the next hint. Still stuck? Ask Claude for a hint, in a Claude Code session on your repo. Working through the repo, below, shows how to see a finished solution.
 
 ## Roadmap
 
-![A cross-stack design by week 49, then AI engineering by week 60](images/roadmap.png)
+![A cross-stack design by week 50, then AI engineering by week 61](images/roadmap.png)
 
 Each part ends in a milestone you can demonstrate. Part III's names Gossip Glomers, Fly.io's free set of distributed systems challenges. The At work row turns each part into evidence at your job. The AI chapters come after Part IV.
 
 ## Timeline
 
-At 6 to 8 hours a week, the core plan takes 60 weeks, the optional ML part 14 more, and the optional low-level design part 9 more. Dates assume you start on Monday Jan 4, 2027. Ask Claude to shift them for a different start date.
+At 6 to 8 hours a week, the core plan takes 61 weeks, the optional ML part 14 more, and the optional low-level design part 9 more. Dates assume you start on Monday Jan 4, 2027. Ask Claude to shift them for a different start date.
 
 | Part | Chapters | Weeks | Hours in total | Finish by |
 | --- | --- | --- | --- | --- |
-| I · Behind the API | 1–5 | 1–4 | 24–32 | Jan 31, 2027 |
-| II · Backend toolkit | 6–14 | 5–13 | 54–72 | Apr 4, 2027 |
-| III · How systems scale | 15–24 | 14–25 | 72–96 | Jun 27, 2027 |
-| IV · System design | 25–39 | 26–49 | 149–193 | Dec 12, 2027 |
-| V · AI engineering | 40–47 | 50–60 | 70–90 | Feb 27, 2028 |
-| VI · ML foundations, optional | 48–54 | 61–74 | 84–112 | Jun 4, 2028 |
-| VII · Low-level design, optional | 55–60 | 75–83 | 56–74 | Aug 6, 2028 |
+| I · Behind the API | 1–5 | 1–5 | 33–42 | Feb 7, 2027 |
+| II · Backend toolkit | 6–14 | 6–14 | 54–72 | Apr 11, 2027 |
+| III · How systems scale | 15–24 | 15–26 | 75–95 | Jul 4, 2027 |
+| IV · System design | 25–39 | 27–50 | 149–193 | Dec 19, 2027 |
+| V · AI engineering | 40–47 | 51–61 | 70–90 | Mar 5, 2028 |
+| VI · ML foundations, optional | 48–54 | 62–75 | 84–112 | Jun 11, 2028 |
+| VII · Low-level design, optional | 55–60 | 76–84 | 56–74 | Aug 13, 2028 |
 
 Expect launches, on-call weeks and holidays to cost a few weeks a year. If you fall behind, drop the Go deeper reading, and every Hard problem after the first, before you drop a write-up.
 
 ## Contents and progress
 
-The book has 60 chapters in seven parts. Part V, AI engineering, comes after Part IV. Part VI, machine learning foundations, is optional and runs from week 61 to week 74. Part VII, low-level design in detail, is optional too and runs from week 75 to week 83. Each chapter has its own tab, and lists its own readings from DDIA, AlgoMaster and free sources. Update the Status column as you go.
+The book has 60 chapters in seven parts. Part V, AI engineering, comes after Part IV. Part VI, machine learning foundations, is optional and runs from week 62 to week 75. Part VII, low-level design in detail, is optional too and runs from week 76 to week 84. Each chapter has its own tab, and lists its own readings from DDIA, AlgoMaster and free sources. Update the Status column as you go.
 
 **Tabs, in order:**
 
@@ -152,6 +152,53 @@ export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
 
 On Linux, use your package manager's packages, whose names may differ (Java 21 is `openjdk-21-jdk` on Debian and Ubuntu), and point `JAVA_HOME` at Java 21 only if `mvn -v` names another Java.
 
+## Before each chapter
+
+Find your chapter here before you start it. **Install first** lists what's new, with the commands in the table above. A chapter's own packages, such as npm's, come with its lab's first commands. **Have running** is what must be up for its tests, or for the runs its lab asks for. **Builds on** is the chapter whose code it continues, so finish that one first. "Alone" means that you can do the lab at any time.
+
+| Chapter | Install first | Have running | Builds on |
+| --- | --- | --- | --- |
+| 1 and 2 | Node 22, git and `gh` | Nothing | Alone |
+| 3 | Nothing new | Nothing | Alone: it starts the notes app |
+| 4 | Postgres 16 | Postgres | Chapter 3 |
+| 5 | For Step 5: `gcloud`, and accounts at Neon and Google Cloud | Postgres | Chapter 4 |
+| 6 and 7 | Nothing new | Postgres | The chapter before |
+| 8 | Redis | Postgres and Redis, as for every notes app chapter from here on | Chapter 7 |
+| 9 and 10 | Nothing new | Postgres and Redis | The chapter before |
+| 11 | Docker | Postgres, Redis and Docker | Chapter 10 |
+| 12 | k6 | Postgres, Redis and Docker | Chapter 11 |
+| 13 | Nothing new | Postgres, Redis and Docker | Chapter 12 |
+| 14 | Nothing new | Nothing | Alone |
+| 15 | Go | Postgres | Chapter 13 |
+| 16, 18 and 24 | Nothing new | Nothing | Alone |
+| 17 | Nothing new | Postgres and Docker | Alone |
+| 19 | Nothing new, except for Hard problem 3 | Nothing: the lab starts three Postgres servers of its own | Alone |
+| 20 and 21 | Nothing new | Postgres | Alone |
+| 22 and 23 | Java 21, Graphviz and gnuplot | Nothing | Alone |
+| 25 | Nothing new | Postgres and Redis | Chapter 13, whose app it measures |
+| 26 | Nothing new | Postgres and Redis, and Docker in its second week | Chapter 13 |
+| 27 and 28 | Nothing new | Postgres, Redis and Docker | The chapter before |
+| 29 | Nothing new | Redis | Alone |
+| 30, 31 and 33 | Nothing new | Postgres and Redis | Alone |
+| 32 | Nothing new | Postgres and Redis | Chapter 28 |
+| 34 | Nothing new | Postgres | Alone |
+| 35 | Nothing new | Postgres and Redis | Alone in its first week, then Chapter 32 |
+| 36 | Nothing new | Postgres, Redis and Docker | Chapter 35 |
+| 37 | Nothing new | Docker | Alone |
+| 38 | Nothing new | Postgres, Redis and Docker | Chapter 36 |
+| 39 | Nothing new | Nothing | Chapter 25, whose checker it runs |
+| 40 | Ollama and its models | Ollama, for the experiments | Alone |
+| 41 | Nothing new | Postgres and Redis, and Ollama to try it on a real model | Chapter 38 |
+| 42 to 44 | Nothing new | Postgres, Redis, Docker and Ollama | The chapter before |
+| 45 | Python 3.12 and uv | Postgres, Redis, Docker and Ollama | Chapter 44 |
+| 46 and 47 | Nothing new | Postgres, Redis, Docker and Ollama | The chapter before |
+| 48 to 54 | Python 3.12 and uv, if you skipped Chapter 45 | Nothing | Alone |
+| 55 to 60 | Maven, and Java 21 if you skipped Chapter 22 | Nothing | Alone |
+
+When a test fails with `connect ECONNREFUSED`, something in the third column isn't running. The number after the address is the port, and it says which: 5432 is Postgres, 6379 is Redis, 5442 is Chapter 42's Postgres and 11434 is Ollama. After a restart, Homebrew's services come back when you log in. Docker doesn't, if you use Colima: run `colima start`, then the chapter's own `docker` command.
+
+## Working through the repo
+
 **The labs repo** is [LohitakshTrehan/backend-journey](https://github.com/LohitakshTrehan/backend-journey). Every starter file and test in the labs is already there: `labs/` for the standalone labs (Chapters 1, 2, 14, 16 to 25, 29 to 31, 33 to 35, 37, 39, 40 and 48 to 60), `notes-app/` from Chapter 3 on, and `starters/` for the files each later chapter adds. The book itself is in `book/` as Markdown.
 
 **Get it once.** The repo is private, so GitHub shows a 404 page until you sign in. When `gh auth login` asks, choose GitHub.com, HTTPS and the web browser, sign in with your personal account, and say yes to authenticating Git too. Run this in the folder where you keep code:
@@ -165,6 +212,16 @@ node --test
 
 The last command runs Chapter 1's tests. All five fail, and that's right: your laptop is ready, and the server is yours to write.
 
+**Which branch is which.** You work on a branch of your own for each chapter, and never need to switch to anyone else's:
+
+| Branch | What it holds | What you do with it |
+| --- | --- | --- |
+| `main` | The book, the starters, the tests, and every chapter you've merged | Pull it before each chapter, because corrections to the book arrive here. Don't commit to it directly |
+| `ch01`, `ch02` and so on | Your work on one chapter | Make it when you start the chapter, and stay on it until you merge it |
+| `ch03-hard` and the like | A Hard problem that later chapters' tests don't expect | Keep it, and don't merge it |
+| `reference-solutions` | A finished, tested solution for every lab | Don't switch to it or merge it. The command below shows you one chapter at a time |
+| `claude/...` | Leftovers from the sessions that wrote this book | Ignore them |
+
 **Each chapter is a branch.** The `backend-journey` folder is what the book calls the repo root. Start each chapter there, from an up-to-date `main`:
 
 ```bash
@@ -172,6 +229,8 @@ git switch main
 git pull
 git switch -c ch01
 ```
+
+Stay on that branch until you merge it. The book is there too, in `book/`, with the same text as this doc, so read whichever you like. Then run the lab's first commands. Each chapter says how many of its tests fail at the start. If you see a different number, something listed under Before each chapter isn't installed or running, or the chapter it builds on isn't finished.
 
 When the chapter is done, commit the lab and your write-up, `notes/ch01.md`, push the branch and open a pull request:
 
@@ -183,6 +242,28 @@ gh pr create --fill
 ```
 
 Then ask Claude, in a Claude Code session on the repo, to review the pull request: it runs the tests and reads your code. When you're happy with it, `gh pr merge --merge` merges it. Merge each chapter before you start the next, because from Chapter 3 on, most chapters build on the last one's code.
+
+**See the solution from your own branch.** The solutions branch keeps the notes app as it stands after Chapter 47, so switching to it for Chapter 4 would show you code from forty chapters ahead. Ask for one chapter instead, from the repo root:
+
+```bash
+node tools/solution.mjs 4
+```
+
+It puts Chapter 4's finished code in `.solutions/ch04/`, a folder that git ignores, and lists the files you write in that chapter. It also prints a command that compares one of them with yours, line by line. A solution is one good answer, not the only one: if your tests pass and you can explain the differences, keep yours.
+
+Look at it after your own tests pass. When you're stuck, open the chapter's hints first, then ask Claude for another. In Chapters 56, 58, 59 and 60 the solution includes the sealed follow-ups, so finish those before you look.
+
+**Stuck for good, or skipping a chapter?** Take the finished code and go on. Commit your own work first, then copy the solution over it, from the repo root:
+
+```bash
+git add -A
+git commit -m "Chapter 4, as far as I got"
+node tools/solution.mjs 4
+cp -R .solutions/ch04/. .
+git diff
+```
+
+The last command shows what the solution did that yours didn't. Put that in your write-up, because it's the part you hadn't learned yet. In a notes app chapter, run `npm install` and `npm test` in `notes-app/` too: every test should pass. To start at a later chapter, take the solution of the one it builds on, and run the setup commands of the labs you skipped, such as Chapter 4's `createdb`.
 
 ## Companions
 

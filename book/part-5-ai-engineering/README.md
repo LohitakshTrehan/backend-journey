@@ -1,19 +1,19 @@
 # Part V · AI engineering
 
-Part V is about building features on large language models: how a model reads and writes, calling one from a backend, searching by meaning, answering from your own documents with sources, and measuring whether any of it works. Each chapter explains every option it discusses with an example and its pros and cons, and builds one of them in its lab. The labs run small models on your own laptop, through Ollama, with Gemini as the large model to compare against. Part V runs from week 50 to week 60.
+Part V is about building features on large language models: how a model reads and writes, calling one from a backend, searching by meaning, answering from your own documents with sources, and measuring whether any of it works. Each chapter explains every option it discusses with an example and its pros and cons, and builds one of them in its lab. The labs run small models on your own laptop, through Ollama, with Gemini as the large model to compare against. Part V runs from week 51 to week 61.
 
 It ends when you pitch an AI feature for your own product, built on what the chapters taught.
 
 | Chapter | Estimated hours | Week |
 | --- | --- | --- |
-| [40 · How LLMs work](40-how-llms-work.md) | 7–9 | 50 |
-| [41 · Calling models from a backend](41-calling-models-from-a-backend.md) | 7–9 | 51 |
-| [42 · Embeddings and vector search](42-embeddings-and-vector-search.md) | 8–10 | 52–53 |
-| [43 · RAG pipelines](43-rag-pipelines.md) | 8–10 | 54 |
-| [44 · Evals](44-evals.md) | 8–10 | 55 |
-| [45 · Prompting, RAG or fine-tuning?](45-prompting-rag-or-fine-tuning.md) | 8–10 | 56 |
-| [46 · Tool use and agents](46-tool-use-and-agents.md) | 12–16 | 57–58 |
-| [47 · Shipping AI features](47-shipping-ai-features.md) | 12–16 | 59–60 |
+| [40 · How LLMs work](40-how-llms-work.md) | 7–9 | 51 |
+| [41 · Calling models from a backend](41-calling-models-from-a-backend.md) | 7–9 | 52 |
+| [42 · Embeddings and vector search](42-embeddings-and-vector-search.md) | 8–10 | 53–54 |
+| [43 · RAG pipelines](43-rag-pipelines.md) | 8–10 | 55 |
+| [44 · Evals](44-evals.md) | 8–10 | 56 |
+| [45 · Prompting, RAG or fine-tuning?](45-prompting-rag-or-fine-tuning.md) | 8–10 | 57 |
+| [46 · Tool use and agents](46-tool-use-and-agents.md) | 12–16 | 58–59 |
+| [47 · Shipping AI features](47-shipping-ai-features.md) | 12–16 | 60–61 |
 
 Chapter 42 takes two weeks: vector search in the first, then hybrid search. Chapter 46 takes two as well (the agent, then MCP and agent evals), and so does Chapter 47 (guardrails and fallbacks, then the rollout, the browser and the pitch). Chapters 40, 41 and 43 to 45 run a little over a 6 to 8 hour week. Chapter 40's lab stands alone in `labs/ch40-llm/`; the labs of Chapters 41 to 47 extend the notes app in `notes-app/`.
 

@@ -66,7 +66,7 @@ Choosing the length is a trade: too short, and a server that is only slow is tre
 - **DDIA** chapter 8, section "Unreliable Networks", page 277-287, especially "Timeouts and Unbounded Delays", page 281-284. It explains why a timeout can't tell you whether the other side is dead or just slow.
 - **AlgoMaster** Computer Networks, the Transport lessons: [The TCP Three-Way Handshake](https://algomaster.io/learn/computer-networks/tcp-three-way-handshake), [Congestion Control: Slow Start, AIMD, Reno, Cubic, BBR](https://algomaster.io/learn/computer-networks/congestion-control) and [Head-of-Line Blocking](https://algomaster.io/learn/computer-networks/head-of-line-blocking).
 - **AlgoMaster** Computer Networks, DNS and HTTP: [DNS Record Types](https://algomaster.io/learn/computer-networks/dns-record-types), [DNS Caching and TTLs](https://algomaster.io/learn/computer-networks/dns-caching-and-ttls), [HTTP/1.1 vs HTTP/2 vs HTTP/3](https://algomaster.io/learn/computer-networks/http-1-vs-2-vs-3) and [TLS Handshake Step-by-Step](https://algomaster.io/learn/computer-networks/tls-handshake).
-- **Free:** High Performance Browser Networking, [Building Blocks of TCP](https://hpbn.co/building-blocks-of-tcp/) and [Transport Layer Security](https://hpbn.co/transport-layer-security-tls/).
+- **Free:** High Performance Browser Networking, [Building Blocks of TCP](https://hpbn.co/building-blocks-of-tcp/).
 
 **Go deeper:**
 
@@ -75,7 +75,7 @@ Choosing the length is a trade: too short, and a server that is only slow is tre
 - **AlgoMaster** Operating Systems: [Network Sockets: Buffers, Backlog, and Accept Queues](https://algomaster.io/learn/operating-systems/network-sockets-and-the-kernel), what the kernel, the core of the operating system, does with a connection before your code accepts it, and [Investigating Network and Sockets](https://algomaster.io/learn/operating-systems/investigating-network-and-sockets). System Design Interviews: [Networking Concepts](https://algomaster.io/learn/system-design-interviews/networking), this chapter as interviews test it.
 - **Free:** [The Illustrated TLS 1.3 Connection](https://tls13.xargs.org/), every byte of a real handshake, annotated.
 - **Free:** [Mess With DNS](https://messwithdns.net/), a sandbox where you create real DNS records and watch queries arrive, and Julia Evans's [What happens when you update your DNS?](https://jvns.ca/blog/how-updating-dns-works/).
-- **Free:** High Performance Browser Networking, [HTTP/2](https://hpbn.co/http2/), and Daniel Stenberg's [HTTP/3 explained](https://http3-explained.haxx.se/).
+- **Free:** High Performance Browser Networking, [Transport Layer Security](https://hpbn.co/transport-layer-security-tls/) and [HTTP/2](https://hpbn.co/http2/), and Daniel Stenberg's [HTTP/3 explained](https://http3-explained.haxx.se/).
 - **Jordan has no life** (YouTube): [TCP vs. UDP in 12 minutes](https://www.youtube.com/watch?v=hPSsPCNxta4).
 
 ## Lab

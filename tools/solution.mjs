@@ -18,7 +18,7 @@ const BRANCH = 'reference-solutions';
 // Files you write from nothing, so no starter brings them: the chapter that adds each one.
 const WRITTEN = { Procfile: 5, '.gcloudignore': 5, 'migrations/004_note_tags_by_tag.sql': 12, 'postmortems/2026-12-18-postgres-down.md': 38 };
 const SEALED = [56, 58, 59, 60]; // chapters whose follow-ups you're meant to meet with a timer running
-const NOT_YOURS = /^(\.github\/|arm-mutants\.py$)/; // kept on the branch for other jobs
+const NOT_YOURS = /^(\.github\/|arm-mutants\.py$|README\.md$)/; // kept on the branch for other jobs
 
 const git = (...args) => execFileSync('git', args, { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 1 << 28 });
 const pad = (n) => String(n).padStart(2, '0');

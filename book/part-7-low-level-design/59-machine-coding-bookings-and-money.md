@@ -4,7 +4,7 @@ Three classic rounds, each with a trap an interviewer waits for: a parking lot w
 
 ## Two weeks, three rounds
 
-This chapter takes weeks 80 and 81, 12 to 16 hours. A fair split: in week 80, the lesson, the parking lot and the movie booking; in week 81, Splitwise, the reading and a Hard problem or two. Each round works as Chapter 58's did: a spec in a facade's Javadoc, a 90-minute timer, a sealed follow-up for 30 minutes, then the rubric.
+This chapter takes weeks 81 and 82, 12 to 16 hours. A fair split: in week 81, the lesson, the parking lot and the movie booking; in week 82, Splitwise, the reading and a Hard problem or two. Each round works as Chapter 58's did: a spec in a facade's Javadoc, a 90-minute timer, a sealed follow-up for 30 minutes, then the rubric.
 
 Two of the three echo earlier chapters. Chapter 33 sold seats to a thousand concurrent buyers through Postgres, with row locks and holds that expire; here the same problem lives in one Java process, with threads instead of connections, and the lock is yours to write. Chapter 34 kept money in whole cents in a ledger; here the cents have to be split three ways without losing one.
 

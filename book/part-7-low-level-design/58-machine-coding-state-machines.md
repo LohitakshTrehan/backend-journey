@@ -4,7 +4,7 @@ A machine-coding round hands you a short spec and 90 minutes to make it work, an
 
 ## The round you're practicing
 
-This chapter takes week 79, 6 to 8 hours. Chapters 55 to 57 taught the parts: objects behind interfaces, the patterns that pay, and threads. This chapter and the next two put the parts under a clock. A **machine-coding round** is an interview in which you write working code for a small system, usually in 60 to 120 minutes, and then run it. It differs from an **object-oriented design (OOD) round**, where you talk through classes on a whiteboard and nothing runs. Machine coding checks both at once: is the design sound, and does the code work?
+This chapter takes week 80, 6 to 8 hours. Chapters 55 to 57 taught the parts: objects behind interfaces, the patterns that pay, and threads. This chapter and the next two put the parts under a clock. A **machine-coding round** is an interview in which you write working code for a small system, usually in 60 to 120 minutes, and then run it. It differs from an **object-oriented design (OOD) round**, where you talk through classes on a whiteboard and nothing runs. Machine coding checks both at once: is the design sound, and does the code work?
 
 Each build in Part VII has the same shape:
 
