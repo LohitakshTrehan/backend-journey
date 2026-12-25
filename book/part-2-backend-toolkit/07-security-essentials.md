@@ -40,6 +40,12 @@ This app stacks up three lighter defenses instead:
 - **Check `Origin`** on every state-changing request, and refuse origins that aren't yours. The browser writes this header, and page scripts can't change it. An attacker can send any `Origin` from curl, but curl doesn't have your user's cookie. CSRF needs the user's own browser, and the browser tells the truth about where a request came from. The check matters because "same-site" is wider than "same-origin": `evil.notes.example` counts as the same *site* as `notes.example`, so `SameSite` alone won't stop an attack from a compromised sibling subdomain. An origin includes the full host name and the port; a site is just the scheme and the domain you registered. A sibling can fall to an attacker when its DNS record still points at a hosting service you've left, and they claim the name there ([subdomain takeover](https://developer.mozilla.org/en-US/docs/Web/Security/Attacks/Subdomain_takeover)). Browsers also send `Sec-Fetch-Site` with each request to an HTTPS site or to localhost: `same-origin`, `same-site`, `cross-site`, or `none` when the user typed the URL. Page scripts can't set it, and curl and server-to-server calls don't send it.
 - **Accept only JSON bodies.** An HTML form can't send `application/json`, and a script that tries must first pass a CORS check. A cross-site `fetch` that sets `Content-Type: application/json` makes the browser send an `OPTIONS` request first, the preflight, and send the real request only if your server answers with an `Access-Control-Allow-Origin` header that names that site, which yours never does.
 
+The picture puts the three together. It starts with the sibling subdomain: `SameSite` lets its cookie through, and only its `Origin` gives it away. Try the other senders, then **Switch off the Origin check** and see which defense is left.
+
+![The browser says who is asking, and your server decides on that](../images/ch07-csrf.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#d465a765-3a53).*
+
 ## Server-side request forgery (SSRF)
 
 Any feature that fetches a URL for the user is a door into your network. That includes importing a page, link previews and webhooks, where a customer registers a URL and your server calls it whenever something happens. The attacker supplies an address that only your server can reach:
@@ -47,6 +53,12 @@ Any feature that fetches a URL for the user is a door into your network. That in
 - `http://localhost:9000/admin`, an internal admin port. Your server makes this request, so `localhost` is your server, not the attacker's laptop
 - `http://10.0.0.5/`, another internal service
 - `http://169.254.169.254/`, the cloud metadata server, which can hand out the machine's credentials. Any cloud machine can ask this fixed address about itself: its name, its region, and a short-lived access token for the account it runs as. Whoever reads that token can do anything your server is allowed to do
+
+Look at who connects to what. The attacker's arrow stops at your server, and your server makes the next one, from inside. Try the other addresses, then **Turn the defenses on**. Those are two from the list below: check the address first, and don't follow a redirect.
+
+![The attacker can't get in, but your server is in already](../images/ch07-ssrf.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#d465a765-3a53).*
 
 In 2019, an attacker used SSRF against a cloud metadata service in a breach of Capital One that exposed data on over 100 million people. The credentials that the service handed out could list and read the bank's stored files. The defenses:
 
@@ -58,6 +70,12 @@ In 2019, an attacker used SSRF against a cloud metadata service in a breach of C
    - **carrier-grade NAT**, 100.64/10: addresses inside a provider's network, where many customers share one public address (NAT, network address translation, rewrites addresses at the edge)
    - the **unspecified** addresses 0.0.0.0 and ::, which reach this machine
    - **multicast**, which delivers to a whole group of machines (224/4 and ff00::/8), and ranges **reserved** for special uses, such as 240/4
+
+   The number after the slash is easy to misread. Pick a range to see the bits it fixes. In 172.16/12, they end in the middle of the second number, so the range covers 172.16 to 172.31.
+
+   ![The number after the slash says how many bits are fixed](../images/ch07-address-range.png)
+
+   *Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#d465a765-3a53).*
 
    An IPv4 address written as IPv6 (::ffff:0:0/96) needs its IPv4 part checked the same way. IANA, which assigns address ranges, lists the special ones for [IPv4](https://www.iana.org/assignments/iana-ipv4-special-registry/) and [IPv6](https://www.iana.org/assignments/iana-ipv6-special-registry/). Other IPv6 ranges carry an IPv4 address too, and a translator on the network may deliver to it. They are NAT64 (64:ff9b::/96 and 64:ff9b:1::/48), 6to4 (2002::/16), Teredo (2001::/32) and the old IPv4-compatible form (::/96). Refuse them all. The exception is a network that reaches IPv4 only through NAT64: there, check the address in the last 32 bits instead, or you'd refuse every IPv4-only site.
 3. Don't follow redirects blindly. The attacker's own public page passes your check, then answers `302` with `Location: http://169.254.169.254/`, and `fetch` follows it by default. Each hop needs the same check.

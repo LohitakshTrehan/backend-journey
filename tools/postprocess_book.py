@@ -41,8 +41,11 @@ DIAGRAMS = {
     'Part I follows one request': 'part-1-map.png',
     'A Google sign-in joins': 'ch06-linking.png',
     'Signing out ends a session': 'ch06-session-or-jwt.png',
-    'Every request passes': 'ch03-request-pipeline.png',
+    'Every request takes': 'ch03-request-pipeline.png',
     'Three checks guard one sign-in': 'ch06-sign-in-with-google.png',
+    'The browser says who is asking': 'ch07-csrf.png',
+    "The attacker can't get in": 'ch07-ssrf.png',
+    'The number after the slash': 'ch07-address-range.png',
     'Reads try Redis first': 'ch08-cache-aside.png',
     'A job is acknowledged only after': 'ch09-job-lifecycle.png',
     'Only the request that claims the key': 'ch10-idempotency-keys.png',
@@ -137,17 +140,17 @@ def diagrams(text, dest):
     book = next(p for p in [dest.parent, *dest.parent.parents] if p.name == 'book')
 
     def swap(m):
-        title = m.group(1)
+        indent, title = m.groups()  # a picture inside a list item is indented with it
         for prefix, image in DIAGRAMS.items():
             if title.startswith(prefix):
                 rel = os.path.relpath(book / 'images' / image, dest.parent)
                 shown, _, caption = title.partition(' (')
-                line = f'\n\n*Interactive in the [living book]({live_link(dest, book)}).*' if caption.startswith('interactive') else ''
-                return f'![{shown}]({rel}){line}'
+                line = f'\n\n{indent}*Interactive in the [living book]({live_link(dest, book)}).*' if caption.startswith('interactive') else ''
+                return f'{indent}![{shown}]({rel}){line}'
         print(f'warning: no image for diagram "{title}" in {dest}', file=sys.stderr)
         return m.group(0)
 
-    return re.sub(r'^\*(?:Diagram|Chart): (.+)\*$', swap, text, flags=re.M)
+    return re.sub(r'^( *)\*(?:Diagram|Chart): (.+)\*$', swap, text, flags=re.M)
 
 
 def widget_text(text):
@@ -157,7 +160,7 @@ def widget_text(text):
     keep = []
     for i, block in enumerate(blocks):
         lines = block.split('\n')
-        near = any(re.match(r'^\*(?:Diagram|Chart): .+\*$', b) for b in blocks[max(0, i - 1):i + 2] if b is not block)
+        near = any(re.match(r'^ *\*(?:Diagram|Chart): .+\*$', b) for b in blocks[max(0, i - 1):i + 2] if b is not block)
         if near and len(lines) >= 2 and all(l.endswith('\\') for l in lines[:-1]) and not lines[0].startswith(('|', '`', '-', '<')):
             continue
         keep.append(block)
