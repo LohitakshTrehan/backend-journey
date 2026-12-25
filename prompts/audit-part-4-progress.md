@@ -23,10 +23,10 @@ Order of work (2026-12-25): the clarity reviews of all three groups ran first, b
 ## Group B: Chapters 27, 28, 29, 35 and 36
 
 - [x] Baseline, with the media opt-in for 36 (starting states and the notes app's references; the Go references in their reviewers' runs)
-- [ ] Reviewers started: 27 with 28, 29 alone, 35 alone, 36 alone
+- [ ] Reviewers started: 27 with 28, 29 and 35 (36 still to start)
 - [ ] Chapter 27: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 28: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
-- [ ] Chapter 29: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
+- [x] Chapter 29: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 35: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 36: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [x] Group B clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed

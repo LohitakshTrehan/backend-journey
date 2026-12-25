@@ -13,7 +13,7 @@ You've given React list items a `key`, called `crypto.randomUUID()` for an optim
 | Sorting a list by `createdAt` | IDs that sort by when they were made, so "newest first" needs no extra column |
 | `JSON.parse` turning a big number into a slightly different one | 64-bit IDs that JavaScript can't hold exactly, so APIs send them as strings |
 
-That last row is real. JavaScript's numbers hold integers exactly only up to 2^53 (`Number.MAX_SAFE_INTEGER`, 9,007,199,254,740,991). The lab's IDs count milliseconds from a starting moment of their own, called their *epoch*, and they pass that limit 25 days after it. X's API (formerly Twitter's) uses this kind of ID: its older version sent each one twice, as the number `id` and the string `id_str`, and its current one sends only strings.
+That last row is real. JavaScript's numbers hold every integer exactly only up to 2^53 (`Number.MAX_SAFE_INTEGER` is one less, 9,007,199,254,740,991). The lab's IDs count milliseconds from a starting moment of their own, called their *epoch*, and they pass that limit 25 days after it. X's API (formerly Twitter's) uses this kind of ID: its older version sent each one twice, as the number `id` and the string `id_str`, and its current one sends only strings.
 
 ## What an ID has to do
 
@@ -85,18 +85,22 @@ Only the database counter orders events by what caused what, because one server 
 
 A Snowflake generator is only as unique as its worker ID: two processes with the same one will, sooner or later, make the same ID in the same millisecond. Four ways to give each process one:
 
-- **From configuration.** Example: `WORKER_ID=17` in each server's environment. Pros: simple, no dependency. Cons: a person must never give two servers the same number, and copies started by an autoscaler (Chapter 28) need numbers nobody wrote down.
-- **From the orchestrator.** Example: Kubernetes can run pods (Chapter 13) as a [StatefulSet](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/). Each pod gets a fixed, numbered name, `ids-0` to `ids-9`, and its replacement gets the same one. The process takes its worker ID from that number. Pros: stable and automatic. Cons: ties you to that orchestrator, and only works for workloads run that way.
-- **From the machine.** Example: the low 10 bits of the server's IP address. Pros: nothing to store. Cons: two machines can share those bits, and a collision makes duplicate IDs silently.
-- **Leased from a coordinator**, the lab's choice. Example: at startup, a process claims a free number in Redis with `SET ... NX`, which succeeds only if the key doesn't exist yet, and a TTL. It renews the key every few seconds, and gives it back when it stops. Pros: automatic, works with any number of copies up to 1,024, and a crashed process's number comes back after its TTL. Cons: Redis is on the startup path, and the lease can be lost.
+- **From configuration.** Example: `WORKER_ID=17` in each server's environment. Pros: simple, no dependency. Cons: a person must never give two servers the same number, and copies started by an autoscaler (Chapter 28) need numbers nobody wrote down. A replacement also reuses its predecessor's number at once, a risk this section comes back to.
+- **From the orchestrator.** Example: Kubernetes can run pods (Chapter 13) as a [StatefulSet](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/). Each pod gets a fixed, numbered name, `ids-0` to `ids-9`, and its replacement gets the same one. The process takes its worker ID from that number. Pros: stable and automatic. Cons: ties you to that orchestrator, only works for workloads run that way, and also hands the number to a replacement at once.
+- **From the machine.** Example: the low 10 bits of the server's IP address. Pros: nothing to store. Cons: two machines can share those bits, and two processes on one machine always do. A collision makes duplicate IDs silently.
+- **Leased from a coordinator**, the lab's choice. Example: at startup, a process claims a free number in Redis with `SET ... NX`, which succeeds only if the key doesn't exist yet, and a TTL. It renews the key every few seconds, and gives it back when it stops. Pros: automatic, works with any number of copies up to 1,024, and a crashed process's number comes back after its TTL. Cons: the lease can be lost, and Redis is needed all the time, not only at startup. With the lab's 10-second TTL, `idgen` stopped making IDs about 7 seconds into a Redis outage, and had exited within 10. Every copy does so together, and a Redis that restarts empty stops them all at their next renewal. So this design has "no single point of failure", as the property table puts it, only for outages shorter than the lease. A longer TTL rides out longer outages, but a crashed process's number then takes longer to come back.
 
-Losing the lease is the subtle part. DDIA's own example of a process pause is a lease. A node checks that its lease is valid, then pauses, for garbage collection or because its virtual machine was suspended, and wakes up after the lease has expired, when another node may hold it (Ref: DDIA: chapter 8 page 295-297). The lab defends against it three ways. The process trusts its lease for only four fifths of the TTL, counted from the moment it sent the last renewal. The fifth left over is a margin for pauses and for clocks that disagree, Redis's included: Redis times the key's expiry with its own clock. A renewal that finds the key gone or taken ends the lease at once. And the generator checks the lease before every ID, against both of Go's clock readings: the monotonic one can stop while the machine is suspended, but the time of day keeps counting, so a lease that ran out during a suspend reads as expired. A pause just after that check does no harm, because the ID carries the time of the check, which is earlier than any ID the next holder can make, as long as the two machines' clocks agree within the margin. In the lab's run, a process frozen with `kill -STOP` for 12 seconds, past its 10-second TTL, logged `lost worker ID 365: ids: the worker ID's lease was lost` the moment it woke, and exited.
+Losing the lease is the subtle part. DDIA's own example of a process pause is a lease. A node checks that its lease is valid, then pauses, for garbage collection or because its virtual machine was suspended, and wakes up after the lease has expired, when another node may hold it (Ref: DDIA: chapter 8 page 295-297). The lab defends against it three ways. The process trusts its lease for only four fifths of the TTL, counted from the moment it sent the last renewal. The fifth left over is a margin for pauses and for clocks that disagree, Redis's included: Redis times the key's expiry with its own clock. A renewal that finds the key gone or taken ends the lease at once. And the generator checks the lease before every ID, against both of Go's clock readings: the monotonic one can stop while the machine sleeps, but the time of day keeps counting, so a lease that ran out during the sleep reads as expired. A pause just after that check does no harm, because the ID carries the time of the check, which is earlier than any ID the next holder can make, as long as the two machines' clocks agree within the margin. The same goes for a virtual machine paused by its host, where neither clock moves. The lease still looks valid when the machine wakes, but until its clock is corrected, its IDs carry the old time, and after that the lease reads as expired. In the lab's run, a process frozen with `kill -STOP` for 12 seconds, past its 10-second TTL, logged `lost worker ID 365: ids: the worker ID's lease was lost` the moment it woke, and exited.
 
 The picture shows that freeze, right after a renewal. Stop **Frozen for** at 9 s, between the two deadlines: the process no longer trusts its number, and Redis hasn't given it away yet.
 
 ![The process stops trusting its worker ID before Redis gives it away](../images/ch29-frozen-lease.png)
 
 *[Click here to play with this interaction](../assets/ch29-frozen-lease/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#db6fdbd7-0e70).*
+
+Giving a number back needs the same margin. If `Release` simply deleted the key, another process could take the number in the same millisecond, and repeat the old holder's last IDs. In a test of that, 289 of 300 handovers repeated one, and a new holder whose clock runs behind repeats more. So `Release` ends the lease, then leaves the key in place for the margin, 2 seconds here, before anyone else can take the number.
+
+A number from configuration or a StatefulSet has no such pause. The replacement starts at once, perhaps on a machine whose clock runs behind, and it can't know the time in its predecessor's last ID. The usual cure is to wait before making the first ID. Twitter's Snowflake did that after claiming its worker ID, for 10 seconds in its sample configuration.
 
 A lease in one Redis isn't proof against every failure. If Redis fails over and loses the write that recorded a lease, two processes can hold the same worker ID. A fencing token (Chapter 22) doesn't help here: it needs a resource that checks it, and nothing checks a worker ID when an ID is made. So where duplicate IDs would be costly, take worker IDs from a consensus store such as etcd or ZooKeeper (Chapter 23), which keeps an acknowledged write when its leader fails.
 
@@ -117,7 +121,7 @@ The lab's generator gives the first two answers. The picture starts with a step 
 
 ## IDs in JSON
 
-A Snowflake ID is a 64-bit integer, and in JavaScript every number is a 64-bit float, with 53 bits for the digits. Above 2^53, a float can't hold every integer, so `JSON.parse` rounds. The ID in this chapter's first picture, 127186195276554241, came back from `JSON.parse` in Node as 127186195276554240: the ID made just before it, in the same millisecond. Two different notes would become one in the browser.
+A Snowflake ID is a 64-bit integer, and in JavaScript every number is a 64-bit float, with 53 bits for the digits. Above 2^53, a float can't hold every integer, so `JSON.parse` rounds. The ID in this chapter's first picture, 127186195276554241, came back from `JSON.parse` in Node as 127186195276554240: the ID made just before it, in the same millisecond. Two different notes would become one in the browser. Printing a number changes digits too: JavaScript writes only as many as it needs to read the same float back. So 127186195272359936, which a float does hold exactly, prints as 127186195272359940, a different ID.
 
 The fix is to send IDs as strings, `"id":"127186195276554241"`, and to treat them as opaque strings on the client, which is all a client needs to do with an ID anyway. The lab's `ID` type writes itself to JSON that way. `BigInt` can hold them exactly, but `JSON.parse` won't make one for you.
 
@@ -125,7 +129,7 @@ The fix is to send IDs as strings, `"id":"127186195276554241"`, and to treat the
 
 A shortener turns `https://example.com/a/very/long/path?with=parameters` into `https://sho.rt/aZ3kQ9x`, and sends anyone who follows the short link to the long one. Here it is in Chapter 25's seven steps.
 
-**1. Requirements.** Make a short link, with an optional custom code and expiry, and send anyone who follows it to the long URL. Redirects are the hot path: say under 50 ms at p99, and 99.99% available. A link, once made, must never be lost or point somewhere else.
+**1. Requirements.** Make a short link, with an optional custom code and expiry, and send anyone who follows it to the long URL. Redirects are the hot path: say under 50 ms at p99, and 99.99% available. A link, once made, must never be lost, and only its owner may change where it points.
 
 **2. Estimate.** 100 million new links a month is about 40 a second. If each link is followed 100 times, that's 4,000 redirects a second on average, more at peak. Five years of links at 500 bytes each is 6 billion links and 3 TB, 9 TB with three copies.
 
@@ -148,7 +152,7 @@ These are step 5's boxes and arrows, with step 2's numbers. Trace one click alon
 - **Random characters, checked.** Example: pick 7 random characters and insert them with a unique constraint, trying again on a clash. With 6 billion links stored, a new random code clashes about 0.17% of the time. Pros: short, impossible to count or walk through, and no coordination beyond the insert. They resist counting, not guessing: with 6 billion links stored, about 1 random guess in 590 finds one, so private links need longer codes. Cons: an extra attempt now and then, more often as the space fills.
 - **A pool of codes made ahead.** Example: a key-generation service fills a table with unused random codes, and each server takes 1,000 at a time. Pros: the write path does no checking. Cons: another service to run, and codes held by a server that crashes are lost, which costs nothing but space.
 
-**How to redirect.** `301 Moved Permanently` lets browsers and caches remember the redirect, so later clicks may never reach you. `302 Found` (or `307`) isn't cached unless you say so, so every click comes back: that costs more, but lets you count clicks and change or disable a link later. Choose 302 when you need either; a 301 is the cheaper choice for links that never change.
+**How to redirect.** `301 Moved Permanently` lets browsers and caches remember the redirect, so later clicks may never reach you. `302 Found` (or `307`) isn't cached unless you say so, so every click comes back: that costs more, but lets you count clicks, and change or disable a link later. It also lets a link expire: a browser that remembered a 301 goes on following it, and never sees the 410. Choose 302 when you need any of these; a 301 is the cheaper choice for links that never change or expire.
 
 **Where to store it.** The data is one lookup by code, read far more often than written. Two choices:
 
@@ -157,7 +161,7 @@ These are step 5's boxes and arrows, with step 2's numbers. Trace one click alon
 
 Either way, spread the links across shards by a hash of the code (Ref: DDIA: chapter 6 page 203-205), put Chapter 8's cache in front for the hot links, and a CDN (Chapter 36) at the edge for the hottest. A CDN that answers the redirect hides those clicks, as a 301 does, and keeps serving a changed or disabled link until its copy expires: count clicks from its logs, or let it keep a redirect for only a few seconds.
 
-**7. Trade-offs and next steps.** The design trades cost for control: a 302 brings every click back, a request each time, so you can count clicks and change links, and random codes cost an extra insert now and then. Custom codes (`sho.rt/launch`) need the same uniqueness check, and expiry is a column, or a TTL. Next: abuse needs checks against lists of malicious sites, and Chapter 27's rate limits per user. At 10 times the load, most redirects must come from the cache and the CDN, and the analytics service must keep up with 40,000 click events a second. Hard problem 1 builds it.
+**7. Trade-offs and next steps.** The design trades cost for control: a 302 brings every click back, a request each time, so you can count clicks and change or expire links, and random codes cost an extra insert now and then. Custom codes (`sho.rt/launch`) need the same uniqueness check, and expiry is a column, or a TTL. Next: abuse needs checks against lists of malicious sites, and Chapter 27's rate limits per user. At 10 times the load, most redirects must come from the cache and the CDN, and the analytics service must keep up with 40,000 click events a second. Hard problem 1 builds it.
 
 ## What the lab builds
 
@@ -232,7 +236,7 @@ go test -race -timeout 60s -run 'Layout|Increase|Sequence|Step|Concurrent|Worker
 
 <details><summary>Hint 1: one loop, three ways round it</summary>
 
-The loop only goes round again after a sleep: when the clock stepped back a little, or when the millisecond's 4,096 IDs are used up. Every other path returns. Read the clock at the top of each pass, never once before the loop, so a pass after a sleep sees the new time.
+The loop only goes round again after a sleep: when the clock stepped back a little, or when the millisecond's 4,096 IDs are used up. Every other path returns. Read the clock at the top of each pass, never once before the loop, so a pass after a sleep sees the new time. Read it only once a pass, too: the ID must carry the time its lease was checked at.
 
 </details>
 
@@ -276,16 +280,22 @@ return 0
 ```
 
 ```go
-// releaseScript deletes the key only if it still holds this lease's token.
+// releaseScript gives the worker ID back only if the key still holds this lease's token. It doesn't
+// delete the key: 'released' replaces the token, so no renewal can extend the key any more, and the
+// key lives on for a margin before anyone else can take the ID.
+// KEYS[1]: the worker ID's key. ARGV: the token, the margin in milliseconds. Returns 1, or 0 if lost.
 var releaseScript = redis.NewScript(`
--- TODO (Chapter 29): if GET KEYS[1] equals ARGV[1], return the result of DEL KEYS[1]; otherwise 0.
+-- TODO (Chapter 29): if GET KEYS[1] equals ARGV[1], SET KEYS[1] to 'released' with PX ARGV[2], the
+-- margin, and return 1; otherwise return 0. Don't delete the key: the ID has to rest for the margin.
 return 0
 `)
 ```
 
 ```go
 // Acquire leases a free worker ID: it tries them from a random start, so processes starting
-// together don't all race for worker 0, and claims the first with SET NX and the TTL.
+// together don't all race for worker 0, and claims the first with SET NX and the TTL. When Redis's
+// answer gets lost, go-redis sends the command again, which then finds this process's own key, so the
+// search goes on: that worker ID is wasted until its TTL ends, but nobody else gets it.
 func Acquire(ctx context.Context, rdb redis.UniversalClient, prefix string, ttl time.Duration, opts ...LeaseOption) (*Lease, error) {
 	cfg := leaseConfig{workers: MaxWorker + 1, clock: SystemClock{}}
 	for _, opt := range opts {
@@ -295,8 +305,8 @@ func Acquire(ctx context.Context, rdb redis.UniversalClient, prefix string, ttl 
 	// 1. Make a token with newToken(), and pick a random start from 0 to cfg.workers - 1
 	//    (crypto/rand's rand.Int, with big.NewInt(cfg.workers) from math/big, which you import).
 	// 2. Try the worker IDs from start, wrapping around: for each, note began := cfg.clock.Now(),
-	//    then rdb.SetNX(ctx, workerKey(prefix, id), token, ttl). On true, build the Lease (ID, rdb,
-	//    key, token, ttl, clock), call l.extend(began), and return it.
+	//    then rdb.SetNX(ctx, workerKey(prefix, id), token, ttl). On an error, return it. On true,
+	//    build the Lease (ID, rdb, key, token, ttl, clock), call l.extend(began), and return it.
 	// 3. If every worker ID is taken, return ErrNoWorkerID.
 	return nil, ErrNoWorkerID
 }
@@ -308,7 +318,8 @@ func Acquire(ctx context.Context, rdb redis.UniversalClient, prefix string, ttl 
 func (l *Lease) Renew(ctx context.Context) error {
 	// TODO (Chapter 29): note began := l.clock.Now(), run renewScript with the key, the token and the
 	// TTL in milliseconds, and read its answer with .Int(). On a Redis error, return it. On 0, call
-	// l.end() and return ErrLeaseLost. On 1, call l.extend(began) and return nil.
+	// l.end() and return ErrLeaseLost. On 1, call l.extend(began) and return nil. Ask Redis even when
+	// the lease's own deadline has passed: while the key holds your token, the worker ID is yours.
 	return ErrLeaseLost
 }
 ```
@@ -318,11 +329,11 @@ go test -race -timeout 60s -run 'Acquire|Renew|Release|Lease|KeepAlive|Losing' .
 go test -race -timeout 60s -count=3 ./...
 ```
 
-The lease tests use real time with short TTLs (200 to 400 ms), and the whole suite takes about 3 seconds. A renewal that finds its key gone or taken must end the lease. One that can't reach Redis must return the error and keep the lease's deadline, so `KeepAlive` can try again at its next tick. Note `began` before each call, as the comments say. Redis starts the TTL when the command reaches it, which is a little later, so your deadline comes before the key's. If you noted it after the answer, a slow reply could push your deadline past the key's.
+The lease tests use real time with short TTLs (200 to 400 ms), and the whole suite takes about 3 seconds. A renewal that finds its key gone or taken must end the lease. One that can't reach Redis must return the error and keep the lease's deadline, so `KeepAlive` can try again at its next tick. One that comes late, after your deadline but before the key's, makes the lease valid again. Note `began` before each call, as the comments say. Redis starts the TTL when the command reaches it, which is a little later, so your deadline comes before the key's. If you noted it after the answer, a slow reply could push your deadline past the key's.
 
 <details><summary>Hint 1: why the token</summary>
 
-Every lease has a random token, stored as the key's value. Renewing and releasing check it first, in the same script, because the key you set may have expired and been claimed by another process. A plain `PEXPIRE` or `DEL` would extend or delete their lease, not yours.
+Every lease has a random token, stored as the key's value. Renewing and releasing check it first, in the same script, because the key you set may have expired and been claimed by another process. A plain `PEXPIRE` or `SET` would extend or overwrite their lease, not yours.
 
 </details>
 
@@ -339,7 +350,7 @@ curl -s localhost:8089/id
 curl -s localhost:8089/decode/127186195276554241
 ```
 
-Each answer has the ID as a string, with its time, worker and sequence. Start a second copy in another terminal with `PORT=8090`: its log says it leased a different worker ID. Stop both with Ctrl-C: each gives its worker ID back, and `redis-cli --scan --pattern 'ids:worker:*'` prints nothing.
+Each answer has the ID as a string, with its time, worker and sequence. Start a second copy in another terminal with `PORT=8090`: its log says it leased a different worker ID. Stop both with Ctrl-C: each gives its worker ID back, and 2 seconds later, once the margin has passed, `redis-cli --scan --pattern 'ids:worker:*'` prints nothing.
 
 Then build the service, run it in the background, and freeze it past its 10-second TTL, as a long garbage-collection pause or a suspended virtual machine would. The `&` runs the service as background job 1, which `%1` names. `kill -STOP` freezes a process where it stands, without ending it, and `kill -CONT` lets it go on:
 
@@ -353,8 +364,8 @@ In the reference's run, the moment it woke it logged `lost worker ID 365: ids: t
 
 ## Break it
 
-1. **Forget the sequence's limit.** In `Next`, never wait for a full sequence: replace `g.seq == MaxSequence` with `false`. With `go test -timeout 60s ./...`, four tests fail, among them `TestFullSequenceWaitsForTheNextMillisecond`, with `the 4,097th ID = {Time:2026-01-01 00:00:05 +0000 UTC Worker:3 Sequence:0}, want the next millisecond with sequence 0`. Sequence 4,096 needs a 13th bit, the worker's lowest, so the `|` that joins the parts sets that bit and leaves the sequence bits at 0. Worker 3's lowest bit is already set, so the 4,097th ID above is its first ID of the millisecond again; worker 1 repeats itself the same way, and worker 2 would make worker 3's first ID. `TestTwoWorkersNeverCollide` shows the result: `ID 29360132096 was made twice: first by worker 1, then by worker 1`.
-2. **Ignore the clock stepping back.** Replace `ms < g.last` with `false`. `TestSmallStepBackIsWaitedOut` fails with `after a 5 ms step back, got 37727776768, not above 37748748288`: the generator went back in time with the clock. `TestLargeStepBackIsRefused` fails with `Next after a 1 s step back: err = <nil>, want ErrClockMovedBackwards`.
+1. **Forget the sequence's limit.** In `Next`, never wait for a full sequence: replace `g.seq == MaxSequence` with `false`. With `go test -timeout 60s ./...`, two tests always fail, and two more do on a machine fast enough to make over 4,096 IDs in a millisecond. The first of the two is `TestFullSequenceWaitsForTheNextMillisecond`, with `the 4,097th ID = {Time:2026-01-01 00:00:05 +0000 UTC Worker:3 Sequence:0}, want the next millisecond with sequence 0`. Sequence 4,096 needs a 13th bit, the worker's lowest, so the `|` that joins the parts sets that bit and leaves the sequence bits at 0. Worker 3's lowest bit is already set, so the 4,097th ID above is its first ID of the millisecond again; worker 1 repeats itself the same way, and worker 2 would make worker 3's first ID. `TestTwoWorkersNeverCollide` shows the result: `ID 29360132096 was made twice: first by worker 1, then by worker 1`.
+2. **Ignore the clock stepping back.** Replace `ms < g.last` with `false`. Three tests fail. `TestSmallStepBackIsWaitedOut` fails with `after a 5 ms step back, got 37727776768, not above 37748748288`: the generator went back in time with the clock. `TestLargeStepBackIsRefused` fails with `Next after a 1 s step back: err = <nil>, want ErrClockMovedBackwards`.
 3. **Renew without the token.** Make the renew script a plain `PEXPIRE`. `TestRenewKeepsTheLeaseAndExpiryFreesIt` fails with `A renewing after B took the worker ID: err = <nil>, want ErrLeaseLost`: A's renewal extended B's key, and A would go on making IDs with B's worker ID.
 4. **Send numbers to JavaScript.** Make `MarshalJSON` write the digits without quotes. `TestIDsTravelAsJSONStrings` fails with `JSON = {"id":10871635968004097}, want {"id":"10871635968004097"}: as a string, so a browser can't round it`. In Node, `JSON.parse("10871635968004097")` gives 10871635968004096.
 
