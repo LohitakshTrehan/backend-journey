@@ -6,6 +6,8 @@ import pg from 'pg';
 import { LogicalReplicationService, PgoutputPlugin } from 'pg-logical-replication';
 import { toEvent } from './outbox.mjs';
 
+const HEARTBEAT = 'outbox.heartbeat'; // the prefix that marks the relay's own messages in the log
+
 export function createCdcRelay({ connectionString, bus, slot = 'notes_outbox', publication = 'notes_outbox', heartbeatMs = 10_000, log = console.log }) {
   // Creates the publication (which tables the slot sends) and the slot (which remembers how far
   // this relay has read) if they're missing. The slot only sees changes made after it exists.
@@ -27,7 +29,8 @@ export function createCdcRelay({ connectionString, bus, slot = 'notes_outbox', p
   let service = null;
   let failed = null; // the error that stopped the relay, if one did
   let heartbeat = null; // the heartbeat's timer and connection, while the relay runs
-  let heartbeats = 0; // how many heartbeats this relay has written
+  let heartbeats = 0; // how many heartbeats have come back through the slot
+  let beatIsOut = false; // whether the last one is still on its way
 
   // Streams the outbox from the slot until stop(). For each committed transaction, it publishes the
   // outbox rows the transaction inserted, then acknowledges the transaction's end, which tells
@@ -35,7 +38,8 @@ export function createCdcRelay({ connectionString, bus, slot = 'notes_outbox', p
   // stops: on the next start, Postgres sends that transaction again (at-least-once).
   async function start() {
     failed = null;
-    // The last position acknowledged: the slot's own to begin with, then each published transaction's end.
+    beatIsOut = false;
+    // The last position acknowledged: the slot's own to begin with.
     let acknowledged = await confirmedLsn();
     // timeoutSeconds: 0 turns off the library's own status timer, which would acknowledge the last
     // position it has *received*, before the bus has those events.
@@ -46,8 +50,8 @@ export function createCdcRelay({ connectionString, bus, slot = 'notes_outbox', p
     };
     // messages: true asks pgoutput for logical messages too, which the heartbeat below writes.
     const plugin = new PgoutputPlugin({ protoVersion: 1, publicationNames: [publication], messages: true });
-    let batch = [];
-    service.on('data', async (lsn, message) => {
+    let batch = []; // the current transaction's events
+    const handle = async (message) => {
       if (failed) return;
       if (message.tag === 'begin') {
         batch = [];
@@ -64,11 +68,33 @@ export function createCdcRelay({ connectionString, bus, slot = 'notes_outbox', p
         }
         batch = [];
       }
+    };
+    // How many messages have arrived and aren't handled yet (the library parses each one as it
+    // arrives, then hands them over one at a time), and whether a transaction is half read.
+    let waiting = 0;
+    let open = false;
+    const parse = plugin.parse.bind(plugin);
+    plugin.parse = (bytes) => { waiting += 1; return parse(bytes); };
+    service.on('data', async (lsn, message) => {
+      if (message.tag === 'begin') open = true;
+      await handle(message);
+      if (message.tag === 'message' && message.prefix === HEARTBEAT) {
+        heartbeats += 1;
+        beatIsOut = false;
+      }
+      if (message.tag === 'commit') open = false;
+      waiting -= 1; // not when handle throws: the relay then never confirms past that message
     });
-    // Postgres asks for an answer now and then, and drops a reader that doesn't answer in time. The
-    // answer is a position: the last one published, never one further on.
+    // While it has nothing to send, Postgres says how far its log has got, in a keepalive. It wants
+    // that position confirmed: the slot keeps the log from the confirmed position on, a shutdown
+    // waits until every reader has confirmed everything, and a reader that doesn't answer in time is
+    // dropped. When everything that arrived is published, the relay confirms the keepalive's
+    // position. Otherwise it answers only if asked, with the last position it confirmed.
     service.on('heartbeat', (lsn, time, shouldRespond) => {
-      if (shouldRespond && !failed) service.acknowledge(acknowledged).catch(() => {});
+      if (failed) return;
+      const idle = waiting === 0 && !open;
+      if (idle) acknowledged = lsn;
+      if (idle || shouldRespond) service.acknowledge(acknowledged).catch(() => {});
     });
     service.on('error', (err) => log(`cdc relay: ${err.message}`));
     const started = new Promise((resolve, reject) => {
@@ -80,18 +106,19 @@ export function createCdcRelay({ connectionString, bus, slot = 'notes_outbox', p
     });
     await started;
 
-    // The slot moves only when the relay acknowledges a commit, and pgoutput sends only transactions
-    // that insert into the outbox. While the outbox is quiet, the slot would hold every byte of log
-    // the server writes, for other tables and other databases too. So every heartbeatMs, the relay
-    // writes a logical message through the slot, as Debezium's heartbeat does. It arrives as 'begin',
-    // 'message' and 'commit', with nothing to publish, and acknowledging its commit moves the slot.
+    // Every heartbeatMs, the relay writes a logical message, which takes an event's path: into the log
+    // with a commit, back through the slot as 'begin', 'message' and 'commit', and to the handler
+    // above, behind any event still being published. If one hasn't come back by the next beat, something
+    // on that path is slow or stuck, and the relay says so.
     if (heartbeatMs > 0) {
       const beat = new pg.Pool({ connectionString, max: 1 });
       beat.on('error', (err) => log(`cdc relay heartbeat: ${err.message}`));
       const timer = setInterval(() => {
         if (failed) return;
-        beat.query("SELECT pg_logical_emit_message(true, 'outbox.heartbeat', '')")
-          .then(() => { heartbeats += 1; }, (err) => log(`cdc relay heartbeat: ${err.message}`));
+        if (beatIsOut) log("cdc relay: the last heartbeat hasn't come back");
+        beatIsOut = true;
+        beat.query('SELECT pg_logical_emit_message(true, $1, $2)', [HEARTBEAT, ''])
+          .catch((err) => log(`cdc relay heartbeat: ${err.message}`));
       }, heartbeatMs);
       heartbeat = { beat, timer };
     }

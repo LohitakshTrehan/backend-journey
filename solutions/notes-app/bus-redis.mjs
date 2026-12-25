@@ -3,16 +3,27 @@
 // all of them; within a group, each event goes to one consumer, which acknowledges it once handled.
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export function createRedisBus({ redis, stream = 'notes.events', maxLen = 100_000, retryMs = 10_000, log = console.log }) {
+export function createRedisBus({ redis, stream = 'notes.events', maxLen = 100_000, retryMs = 10_000, timeoutMs = 5_000, log = console.log }) {
   // Appends events in order, in one MULTI, so a batch lands whole. MAXLEN ~ trims the oldest
-  // events once the stream passes maxLen: a consumer that falls that far behind loses events.
+  // events once the stream passes maxLen: a consumer that falls that far behind loses events. It
+  // fails when Redis hasn't answered within timeoutMs: a Redis that hangs would otherwise hold the
+  // relay, its transaction and its lock, without a word. Redis may still add the events later, and
+  // the relay sends them again, so consumers see them twice.
   async function publish(events) {
     if (events.length === 0) return;
     const multi = redis.multi();
     for (const event of events) {
       multi.xAdd(stream, '*', { event: JSON.stringify(event) }, { TRIM: { strategy: 'MAXLEN', strategyModifier: '~', threshold: maxLen } });
     }
-    await multi.exec();
+    let timer;
+    const late = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`Redis didn't answer within ${timeoutMs} ms`)), timeoutMs);
+    });
+    try {
+      await Promise.race([multi.exec(), late]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   // Calls handler(event) for each event, in order, and acknowledges it only after the handler
@@ -53,6 +64,11 @@ export function createRedisBus({ redis, stream = 'notes.events', maxLen = 100_00
         for (const { id, message } of messages) {
           if (!running) break;
           try {
+            if (message === null) { // still pending, but trimmed from the stream before it was handled
+              log(`event ${id} is lost: ${stream} was trimmed before it was handled`);
+              await reader.xAck(stream, group, id);
+              continue;
+            }
             await handler(JSON.parse(message.event));
             await reader.xAck(stream, group, id);
           } catch (err) {

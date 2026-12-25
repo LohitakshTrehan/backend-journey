@@ -67,6 +67,9 @@ export function createPollingRelay({ pool, bus, batchSize = 100, intervalMs = 10
 if (import.meta.filename === process.argv[1]) {
   const { busFromEnv } = await import('./buses.mjs');
   const bus = await busFromEnv(process.env);
+  // Ends the process within 10 s of a signal, even when Redis or Kafka hangs. An event whose publish
+  // was cut short isn't marked or acknowledged, so the next start sends it.
+  const endInTime = () => setTimeout(() => { console.error('shutdown timed out'); process.exit(1); }, 10_000).unref();
   if (process.argv.includes('--cdc')) {
     const { createCdcRelay } = await import('./relay-cdc.mjs');
     const relay = createCdcRelay({ connectionString: process.env.DATABASE_URL, bus });
@@ -79,14 +82,14 @@ if (import.meta.filename === process.argv[1]) {
         process.exit(1);
       }
     }, 1000);
-    const shutdown = () => { clearInterval(watch); return relay.stop().then(() => bus.close()); };
+    const shutdown = async () => { endInTime(); clearInterval(watch); await relay.stop(); await bus.close(); };
     process.once('SIGTERM', shutdown);
     process.once('SIGINT', shutdown);
   } else {
     const pool = servicePool(process.env.DATABASE_URL, { name: 'notes' });
     const relay = createPollingRelay({ pool, bus });
     relay.start();
-    const shutdown = async () => { await relay.stop(); await pool.end(); await bus.close(); };
+    const shutdown = async () => { endInTime(); await relay.stop(); await pool.end(); await bus.close(); };
     process.once('SIGTERM', shutdown);
     process.once('SIGINT', shutdown);
   }

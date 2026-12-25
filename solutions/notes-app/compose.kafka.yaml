@@ -5,7 +5,7 @@
 services:
   kafka:
     image: apache/kafka:4.1.1
-    ports: ["9092:9092"]
+    ports: ["127.0.0.1:9092:9092"]   # 127.0.0.1: this broker has no password, so only this machine may reach it
     healthcheck:
       test: ["CMD", "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "localhost:9092", "--list"]
       interval: 2s

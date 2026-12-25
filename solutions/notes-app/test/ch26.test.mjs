@@ -31,7 +31,7 @@ before(async () => {
   pool = new pg.Pool({ connectionString: url });
   for (const user of [ADA, BOB]) await pool.query('INSERT INTO users (id, email) VALUES ($1, $2)', [user.id, user.email]);
   historyPool = new pg.Pool({ connectionString: await freshDatabase('ch26_history') });
-  await migrateHistory(historyPool);
+  await Promise.all([migrateHistory(historyPool), migrateHistory(historyPool)]); // as when two copies of the service start together
 });
 after(async () => {
   await cleanup();
@@ -46,9 +46,9 @@ async function reset() {
 }
 const outboxRows = async () => (await pool.query('SELECT * FROM outbox ORDER BY id')).rows;
 
-// Runs fn on a connection of its own, outside the pool the relays use.
-async function onOwnConnection(fn) {
-  const probe = new pg.Client({ connectionString: pool.options.connectionString });
+// Runs fn on a connection of its own to a pool's database, outside the pool.
+async function onOwnConnection(fn, to = pool) {
+  const probe = new pg.Client({ connectionString: to.options.connectionString });
   await probe.connect();
   try {
     return await fn(probe);
@@ -63,9 +63,9 @@ const relayLockFree = () => onOwnConnection(async (probe) => {
   await probe.query('ROLLBACK');
   return locked;
 });
-// How many connections to this database sit inside a transaction, doing nothing.
-const idleInTransaction = () => onOwnConnection(async (probe) => (await probe.query(
-  "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND state LIKE 'idle in transaction%' AND pid <> pg_backend_pid()")).rows[0].n);
+// How many connections to a pool's database sit inside a transaction, doing nothing.
+const idleInTransaction = (of = pool) => onOwnConnection(async (probe) => (await probe.query(
+  "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND state LIKE 'idle in transaction%' AND pid <> pg_backend_pid()")).rows[0].n, of);
 
 // A bus that keeps what it's given. failNext makes the next publish throw.
 function memoryBus() {
@@ -124,7 +124,7 @@ function pairUp(stage, waitMs = 300) {
 
 const event = (id, type, noteId, tags, extra = {}) => ({
   v: 1, id: String(id), type, noteId, ownerId: ADA.id, at: new Date(Date.UTC(2027, 6, 1, 0, 0, id)).toISOString(),
-  note: type === 'note.deleted' ? null : { id: noteId, title: `v${id}`, body: '', tags, ownerId: ADA.id },
+  note: type === 'note.deleted' ? null : { id: noteId, title: `v${id}`, body: `body ${id}`, tags, ownerId: ADA.id },
   ...extra,
 });
 
@@ -155,6 +155,11 @@ test('with the outbox on, each write adds one outbox row, with the note as it wa
   const last = (await outboxRows()).at(-1);
   assert.deepEqual([last.type, last.note_id, last.owner_id], ['note.deleted', bobs.id, BOB.id],
     "a delete with { allOwners: true } records the owner the row had (RETURNING owner_id), not the caller's scope");
+
+  // Chapter 9's imports create a note with an id of their own.
+  const imported = randomUUID();
+  await store.create({ id: imported, title: 'Imported', body: '', ownerId: ADA.id });
+  assert.equal((await outboxRows()).at(-1).note_id, imported, 'a create that brings its own id records its event too');
 });
 
 test('a write that fails or finds nothing adds no outbox row', async () => {
@@ -186,6 +191,20 @@ test('a write that fails or finds nothing adds no outbox row', async () => {
   }
   assert.deepEqual((await outboxRows()).map((r) => r.type), ['note.created', 'note.created'],
     'the refused create, update and delete left no outbox rows');
+
+  // The other way round: when the outbox refuses a row, the note's write must fail with it. Postgres
+  // turns the COMMIT of a failed transaction into a rollback without an error, so a store that ignores
+  // the outbox's error answers with a note that was never saved.
+  await pool.query('ALTER TABLE outbox ADD CONSTRAINT outbox_refuses CHECK (false) NOT VALID');
+  try {
+    const hint = "when the outbox row can't be added, the whole write fails: await recordEvent and its query, and let their error through";
+    await assert.rejects(store.create({ body: '', title: 'Lost', ownerId: ADA.id }), /outbox_refuses/, hint);
+    await assert.rejects(store.update(note.id, { title: 'Lost' }, { ownerId: ADA.id }), /outbox_refuses/, hint);
+    await assert.rejects(store.remove(note.id, { ownerId: ADA.id }), /outbox_refuses/, hint);
+  } finally {
+    await pool.query('ALTER TABLE outbox DROP CONSTRAINT outbox_refuses');
+  }
+  assert.equal((await store.get(note.id, { ownerId: ADA.id })).title, 'Once', 'the note is as it was');
 });
 
 test('the relay publishes unpublished rows in id order, in batches, and each once', async () => {
@@ -242,6 +261,14 @@ test('the relay publishes unpublished rows in id order, in batches, and each onc
   bus.events.length = 0;
   assert.equal(await relay.runOnce(), 1, 'the row that committed late is still unpublished: mark only the ids you published');
   assert.deepEqual(bus.events.map((e) => e.id), ['9000010']);
+
+  // The same, for a relay that has already published the higher id.
+  bus.events.length = 0;
+  for (const id of [9_000_021, 9_000_020]) {
+    await pool.query("INSERT INTO outbox (id, note_id, owner_id, type, payload) VALUES ($1, gen_random_uuid(), $2, 'note.created', '{}')", [id, ADA.id]);
+    await relay.runOnce();
+  }
+  assert.deepEqual(bus.events.map((e) => e.id), ['9000021', '9000020'], "read the rows whose published_at is NULL; don't start after the last id you sent");
   assert.equal(await relayLockFree(), true, 'each run lets go of the relay lock when its transaction ends');
 });
 
@@ -294,6 +321,51 @@ test('a failed publish marks nothing, and the next run publishes the same events
   } finally {
     await own.end();
   }
+
+  // start() calls runOnce again and again until stop().
+  const add = (n) => pool.query("INSERT INTO outbox (note_id, owner_id, type, payload) SELECT gen_random_uuid(), $1, 'note.created', '{}' FROM generate_series(1, $2)", [ADA.id, n]);
+  const arrive = async (n, why) => { for (let i = 0; i < 150 && bus.events.length < n; i++) await sleep(20); assert.equal(bus.events.length, n, why); };
+  let runs = 0;
+  const counting = { connect: () => { runs += 1; return pool.connect(); } };
+  const at = []; // when each event was published
+  const timed = { publish: async (batch) => { await bus.publish(batch); at.push(Date.now()); } };
+  const looping = createPollingRelay({ pool: counting, bus: timed, batchSize: 1, intervalMs: 400, log: () => {} });
+  bus.events.length = 0;
+  await add(1);
+  bus.failNext = true;
+  looping.start();
+  try {
+    await arrive(1, 'the loop goes on after a run that failed');
+    await add(6);
+    await arrive(7, 'and finds the rows that came later');
+    assert.ok(at[6] - at[1] < 1200, 'while there is a backlog, the loop goes straight on: it waits intervalMs only after a batch that came back short');
+    await sleep(100);
+    const before = runs;
+    await sleep(1000);
+    assert.ok(runs - before <= 4, `with nothing to publish, the loop waits intervalMs (400 ms) between runs, but it ran ${runs - before} times in a second`);
+  } finally {
+    await looping.stop();
+  }
+  // stop() waits for the run in progress, so whoever calls it can close the pool and the bus next.
+  let entered;
+  const inPublish = new Promise((r) => { entered = r; });
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const slow = createPollingRelay({ pool, bus: { publish: () => { entered(); return gate; } }, intervalMs: 20, log: () => {} });
+  await add(1);
+  slow.start();
+  let stopping;
+  try {
+    await within(2_000, inPublish, 'the relay to start publishing');
+    let stopped = false;
+    stopping = slow.stop().then(() => { stopped = true; });
+    await sleep(100);
+    assert.equal(stopped, false, 'stop() waits for the batch being published');
+  } finally {
+    release();
+    await (stopping ?? slow.stop());
+  }
+  assert.ok((await outboxRows()).every((r) => r.published_at !== null), 'and the batch is marked by the time stop() returns');
 });
 
 test('one relay publishes at a time, so two relays never send the same rows', { timeout: 10_000 }, async () => {
@@ -339,7 +411,23 @@ test('applyEvent keeps every version, and tag counts for the live notes', async 
   const versions = await historyOf(historyPool, n1, ADA.id);
   assert.deepEqual(versions.map((v) => [v.eventId, v.type, v.title]), [['1', 'note.created', 'v1'], ['3', 'note.updated', 'v3'], ['4', 'note.deleted', null]]);
   assert.deepEqual(versions[1].tags, ['work', 'home']);
+  assert.deepEqual([versions[1].body, versions[1].at], ['body 3', '2027-07-01T00:00:03.000Z'], "a version keeps the note's body, and the time of its event, not of its arrival");
   assert.equal(await historyOf(historyPool, n1, BOB.id), null, "Bob can't read the history of Ada's note");
+
+  // A note that loses its last tag, then gets it back.
+  await applyEvent(historyPool, event(5, 'note.updated', n2, []));
+  assert.deepEqual(await tagCounts(historyPool, ADA.id), [], 'an update can leave a note with no tags');
+  await applyEvent(historyPool, event(6, 'note.updated', n2, ['work']));
+  assert.deepEqual(await tagCounts(historyPool, ADA.id), [{ tag: 'work', count: 1 }], 'and a later one can put one back');
+
+  // Bob's notes carry Ada's tags. What happens to hers changes only her counts.
+  const [b1, b2, n3] = [randomUUID(), randomUUID(), randomUUID()];
+  await applyEvent(historyPool, event(7, 'note.created', b1, ['work', 'home'], { ownerId: BOB.id }));
+  await applyEvent(historyPool, event(8, 'note.created', b2, ['work'], { ownerId: BOB.id }));
+  await applyEvent(historyPool, event(9, 'note.created', n3, ['work', 'home']));
+  await applyEvent(historyPool, event(10, 'note.deleted', n3));
+  assert.deepEqual(await tagCounts(historyPool, ADA.id), [{ tag: 'work', count: 1 }]);
+  assert.deepEqual(await tagCounts(historyPool, BOB.id), [{ tag: 'work', count: 2 }, { tag: 'home', count: 1 }], "Ada's delete leaves Bob's counts alone: match owner_id as well as tag");
 });
 
 test('applyEvent applies each event once, however often it arrives', async () => {
@@ -350,6 +438,7 @@ test('applyEvent applies each event once, however often it arrives', async () =>
   assert.deepEqual(worked, [false], 'an event that applied gives its client back with no error, client.release(), so the pool can lend it out again');
   assert.equal(await applyEvent(historyPool, e), 'duplicate');
   assert.equal(await applyEvent(historyPool, { ...e }), 'duplicate');
+  assert.equal(await idleInTransaction(historyPool), 0, 'a duplicate ends its transaction, with ROLLBACK, before it gives its connection back');
   assert.deepEqual(await tagCounts(historyPool, ADA.id), [{ tag: 'a', count: 1 }, { tag: 'b', count: 1 }]);
   assert.equal((await historyOf(historyPool, n, ADA.id)).length, 1);
 
@@ -370,8 +459,10 @@ test('an older event that arrives late joins the history, but leaves the newer s
   const n = randomUUID();
   // Ids that gain a digit: 11 is newer than 9 and 10, which a comparison of strings gets wrong.
   assert.equal(await applyEvent(historyPool, event(9, 'note.created', n, ['a'])), 'applied');
-  assert.equal(await applyEvent(historyPool, event(11, 'note.updated', n, ['c'])), 'applied');
+  // Event 11's time is the earliest: a transaction can start first, wait for the note's row, and take its id last.
+  assert.equal(await applyEvent(historyPool, event(11, 'note.updated', n, ['c'], { at: '2027-06-30T23:59:59.000Z' })), 'applied');
   assert.equal(await applyEvent(historyPool, event(10, 'note.updated', n, ['b'])), 'stale', 'event 10 arrives after event 11');
+  assert.equal(await idleInTransaction(historyPool), 0, 'a stale event ends its transaction, with COMMIT, before it gives its connection back');
   assert.deepEqual(await tagCounts(historyPool, ADA.id), [{ tag: 'c', count: 1 }]);
   assert.deepEqual((await historyOf(historyPool, n, ADA.id)).map((v) => v.eventId), ['9', '10', '11'], 'the history is in event order');
   assert.equal(await applyEvent(historyPool, event(12, 'note.deleted', n)), 'applied');
@@ -396,7 +487,7 @@ test('two copies of one event applied at the same moment apply once', { timeout:
   assert.deepEqual(await tagCounts(historyPool, ADA.id), [{ tag: 'x', count: 1 }]);
 });
 
-test('two events for one note applied at the same moment leave the right tag counts', { timeout: 10_000 }, async () => {
+test('two events for one note applied at the same moment leave the right tag counts', { timeout: 15_000 }, async () => {
   await reset();
   // A note the history hasn't seen yet: its row must exist, locked, before either event reads it.
   const fresh = randomUUID();
@@ -434,6 +525,37 @@ test('two events for one note applied at the same moment leave the right tag cou
   ]);
   assert.deepEqual(swapped, ['applied', 'applied']);
   assert.deepEqual(await tagCounts(historyPool, ADA.id), [{ tag: 'a', count: 1 }, { tag: 'b', count: 1 }]);
+
+  // Events for different notes change one count at the same moment. A trigger makes each change to a
+  // count take 100 ms, so the second event always meets the first one's change before it commits.
+  await reset();
+  await historyPool.query("CREATE FUNCTION take_a_while() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN PERFORM pg_sleep(0.1); RETURN NULL; END'");
+  await historyPool.query('CREATE TRIGGER take_a_while AFTER INSERT OR UPDATE OR DELETE ON tag_counts FOR EACH ROW EXECUTE FUNCTION take_a_while()');
+  try {
+    const [p, q, r, s] = Array.from({ length: 4 }, () => randomUUID());
+    const count = async () => (await tagCounts(historyPool, ADA.id))[0]?.count ?? 0;
+    // Returns what each event came to; a rejection's message says which rule of the table was broken.
+    const together = (...events) => {
+      const hook = pairUp('read');
+      return Promise.all(events.map((e) => applyEvent(historyPool, e, { hook }).catch((err) => err.message)));
+    };
+    await applyEvent(historyPool, event(1, 'note.created', p, ['t']));
+    assert.deepEqual(await together(event(2, 'note.created', q, ['t']), event(3, 'note.created', r, ['t'])), ['applied', 'applied']);
+    assert.equal(await count(), 3, 'two notes gained the tag: add 1 in the UPDATE itself, not to a count you read before');
+    await applyEvent(historyPool, event(4, 'note.deleted', p));
+    assert.deepEqual(await together(event(5, 'note.deleted', q), event(6, 'note.deleted', r)), ['applied', 'applied'],
+      'the last two notes with a tag go at the same moment: lock the count (SELECT ... FOR UPDATE) before you decide between DELETE and UPDATE');
+    assert.equal(await count(), 0, 'and the tag is gone');
+    await applyEvent(historyPool, event(7, 'note.created', p, ['t']));
+    const gains = applyEvent(historyPool, event(8, 'note.created', s, ['t']));
+    await sleep(50); // the count is 2 by now, but not committed
+    await applyEvent(historyPool, event(9, 'note.deleted', p));
+    await gains;
+    assert.equal(await count(), 1, 'one note loses the tag while another gains it: lock the count before you read it');
+  } finally {
+    await historyPool.query('DROP TRIGGER take_a_while ON tag_counts');
+    await historyPool.query('DROP FUNCTION take_a_while');
+  }
 });
 
 test('an event with a field this version doesn\'t know still applies; an unknown type is ignored', async () => {
@@ -444,16 +566,19 @@ test('an event with a field this version doesn\'t know still applies; an unknown
   assert.deepEqual((await historyOf(historyPool, n, ADA.id)).map((v) => v.type), ['note.created']);
 });
 
-// A way to Redis that the test can cut: cut() ends every connection made through it, as a Redis restart does.
+// A way to Redis that the test can cut: cut() ends every connection made through it, as a Redis restart
+// does. hang(true) keeps the connections and lets nothing through, as a Redis that has stopped answering.
 async function cuttableRedis() {
   const url = new URL(process.env.TEST_REDIS_URL ?? 'redis://localhost:6379');
   const target = { host: url.hostname, port: Number(url.port || 6379) };
   const sockets = new Set();
+  let hung = false;
+  let held = []; // what arrived while hung, with where it was going
   const proxy = net.createServer((client) => {
     const server = net.connect(target);
     for (const [from, to] of [[client, server], [server, client]]) {
       sockets.add(from);
-      from.pipe(to);
+      from.on('data', (bytes) => { if (hung) held.push([to, bytes]); else to.write(bytes); });
       from.on('error', () => {});
       from.on('close', () => { sockets.delete(from); to.destroy(); });
     }
@@ -461,12 +586,18 @@ async function cuttableRedis() {
   proxy.listen(0, '127.0.0.1');
   await once(proxy, 'listening');
   const cut = () => { for (const s of sockets) s.destroy(); };
+  const hang = (on) => {
+    hung = on;
+    if (on) return;
+    for (const [to, bytes] of held) to.write(bytes);
+    held = [];
+  };
   url.hostname = '127.0.0.1';
   url.port = String(proxy.address().port);
-  return { url: url.toString(), cut, close: () => { proxy.close(); cut(); } };
+  return { url: url.toString(), cut, hang, close: () => { proxy.close(); cut(); } };
 }
 
-test('end to end on a Redis stream: outbox, relay, bus, history service', { timeout: 20_000 }, async () => {
+test('end to end on a Redis stream: outbox, relay, bus, history service', { timeout: 30_000 }, async () => {
   await reset();
   const store = createPgStore(pool, { outbox: true });
   const bus = createRedisBus({ redis, stream: `${prefix}notes.events`, log: () => {} });
@@ -506,6 +637,11 @@ test('end to end on a Redis stream: outbox, relay, bus, history service', { time
     assert.deepEqual(body.versions.map((v) => v.title), ['Trip', 'Trip to Pune']);
     assert.equal((await fetch(`${base}/notes/${note.id}/history`, { headers: { 'x-user-id': BOB.id } })).status, 404);
     assert.equal((await fetch(`${base}/notes/${note.id}/history`)).status, 401);
+    assert.equal((await fetch(`${base}/tags`, { headers: { 'x-user-id': 'ada' } })).status, 401, "an X-User-Id that isn't a UUID");
+    assert.equal((await fetch(`${base}/notes/abc/history`, { headers: { 'x-user-id': ADA.id } })).status, 404, "a note id that isn't a UUID");
+    const odd = await fetch(`${base}/notes/%E0%A4%A/history`, { headers: { 'x-user-id': ADA.id } });
+    assert.equal(odd.status, 400);
+    assert.deepEqual(Object.keys(await odd.json()), ['error'], 'an error is JSON, with no stack trace');
     const tags = await (await fetch(`${base}/tags`, { headers: { 'x-user-id': ADA.id } })).json();
     assert.deepEqual(tags.tags, [{ tag: 'family', count: 1 }, { tag: 'travel', count: 1 }]);
     assert.ok(await historyOf(historyPool, other.id, BOB.id));
@@ -519,6 +655,7 @@ test('end to end on a Redis stream: outbox, relay, bus, history service', { time
   sub = await patient.subscribe({
     group: 'history',
     handler: async (e) => {
+      if (e.id === '1') await sleep(30); // the later events wait for the one being handled
       tried.push({ id: e.id, at: Date.now() });
       if (e.id === '2' && tried.length < 5) throw new Error('database is down');
     },
@@ -532,6 +669,67 @@ test('end to end on a Redis stream: outbox, relay, bus, history service', { time
   }
   assert.deepEqual(tried.map((t) => t.id), ['1', '2', '3', '2', '2'], 'event 2 comes back until it works, and holds nothing else up');
   assert.ok(tried[3].at - tried[1].at >= 190 && tried[4].at - tried[3].at >= 190, 'it waits retryMs before each try');
+
+  // After an outage, every event that failed comes back, however many there are.
+  const many = createRedisBus({ redis, stream: `${prefix}many.events`, retryMs: 200, log: () => {} });
+  await many.publish(Array.from({ length: 250 }, (_, i) => ({ id: i })));
+  let down = true;
+  let failures = 0;
+  const back = new Set();
+  sub = await many.subscribe({ group: 'history', handler: async (e) => { if (down) { failures += 1; throw new Error('database is down'); } back.add(e.id); } });
+  try {
+    for (let i = 0; i < 250 && failures < 250; i++) await sleep(20);
+    down = false;
+    for (let i = 0; i < 150 && back.size < 250; i++) await sleep(20);
+  } finally {
+    await sub.stop();
+  }
+  assert.equal(back.size, 250, 'the consumer pages through all its pending events, 100 at a time');
+
+  // An event that failed, then was trimmed from the stream (MAXLEN) before its next try, is lost. The
+  // consumer says so once and lets it go, instead of failing on it forever.
+  const said = [];
+  const trimmed = createRedisBus({ redis, stream: `${prefix}trimmed.events`, retryMs: 100, log: (line) => said.push(line) });
+  await trimmed.publish([{ id: '1' }]);
+  sub = await trimmed.subscribe({ group: 'history', handler: async () => { throw new Error('database is down'); } });
+  const waiting = async () => (await redis.xPending(`${prefix}trimmed.events`, 'history')).pending;
+  try {
+    for (let i = 0; i < 100 && said.length === 0; i++) await sleep(20);
+    await redis.xTrim(`${prefix}trimmed.events`, 'MAXLEN', 0);
+    for (let i = 0; i < 100 && (await waiting()) > 0; i++) await sleep(20);
+  } finally {
+    await sub.stop();
+  }
+  assert.equal(await waiting(), 0, `the trimmed event is acknowledged; the last line logged was: ${said.at(-1)}`);
+  assert.equal(said.filter((line) => line.includes('is lost')).length, 1, 'and its loss is logged once');
+
+  // The stream holds about maxLen events, however many are published.
+  const short = createRedisBus({ redis, stream: `${prefix}short.events`, maxLen: 100, log: () => {} });
+  await short.publish(Array.from({ length: 1000 }, (_, i) => ({ id: i })));
+  assert.ok(await redis.xLen(`${prefix}short.events`) < 400, 'publish() trims the stream, or it would fill Redis\'s memory');
+
+  // stop() waits for the event being handled, so whoever calls it can close the database next.
+  let [started, finished] = [false, false];
+  sub = await short.subscribe({ group: 'history', handler: async () => { started = true; await sleep(100); finished = !finished; } });
+  while (!started) await sleep(5);
+  await sub.stop();
+  assert.equal(finished, true, 'stop() waits for the handler, and hands it no more events');
+
+  // A Redis that hangs: a publish gives up after timeoutMs, so the relay can roll back, say so and try again.
+  const line = await cuttableRedis();
+  const client = redis.duplicate({ url: line.url, disableOfflineQueue: true });
+  client.on('error', () => {});
+  await client.connect();
+  try {
+    const hanging = createRedisBus({ redis: client, stream: `${prefix}hung.events`, timeoutMs: 200, log: () => {} });
+    line.hang(true);
+    await assert.rejects(within(2000, hanging.publish([{ id: '1' }]), 'publish'), (err) => /200 ms/.test(err.message), 'a publish that Redis never answers fails after timeoutMs');
+    line.hang(false);
+    await hanging.publish([{ id: '2' }]);
+  } finally {
+    line.close();
+    client.destroy();
+  }
 
   // A service outlives its connections to Redis. They go while event 2 is being handled, before its ack.
   const link = await cuttableRedis();

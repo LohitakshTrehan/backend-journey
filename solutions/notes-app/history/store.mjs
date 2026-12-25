@@ -2,8 +2,11 @@
 // the history service's routes. The service never reads the notes app's database.
 import { readFile } from 'node:fs/promises';
 
+// Creates the tables, if they're missing. Two copies of the service starting at once would both
+// try, and CREATE TABLE IF NOT EXISTS isn't safe against itself, so each takes the same lock first.
 export async function migrateHistory(pool) {
-  await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'));
+  const schema = await readFile(new URL('./schema.sql', import.meta.url), 'utf8');
+  await pool.query(`BEGIN; SELECT pg_advisory_xact_lock(26027); ${schema}; COMMIT;`);
 }
 
 const KNOWN = new Set(['note.created', 'note.updated', 'note.deleted']);
@@ -52,8 +55,10 @@ export async function applyEvent(pool, event, { hook = async () => {} } = {}) {
           'INSERT INTO tag_counts (owner_id, tag, count) VALUES ($1, $2, 1) ON CONFLICT (owner_id, tag) DO UPDATE SET count = tag_counts.count + 1',
           [event.ownerId, tag]);
       } else {
-        const gone = await client.query('DELETE FROM tag_counts WHERE owner_id = $1 AND tag = $2 AND count = 1', [event.ownerId, tag]);
-        if (gone.rowCount === 0) await client.query('UPDATE tag_counts SET count = count - 1 WHERE owner_id = $1 AND tag = $2', [event.ownerId, tag]);
+        // Read the count and lock it, so it can't change before the DELETE or the UPDATE runs.
+        const { rows: [{ count }] } = await client.query('SELECT count FROM tag_counts WHERE owner_id = $1 AND tag = $2 FOR UPDATE', [event.ownerId, tag]);
+        if (count === 1) await client.query('DELETE FROM tag_counts WHERE owner_id = $1 AND tag = $2', [event.ownerId, tag]);
+        else await client.query('UPDATE tag_counts SET count = count - 1 WHERE owner_id = $1 AND tag = $2', [event.ownerId, tag]);
       }
     }
     await client.query('UPDATE notes_current SET tags = $2, deleted = $3, last_event_id = $4 WHERE note_id = $1',
