@@ -57,7 +57,19 @@ field 5, Len, 6 bytes, a message?
 
 `0a` is field 1 with wire type 2: `1 << 3 | 2` is 10. A repeated string or message is the same field number again, once per element, while repeated numbers are packed into one `LEN` field. A message inside a message, such as the `Timestamp` in field 5, is a `LEN` field whose bytes are another message. The field names, `name`, `title` and `tags`, appear nowhere. Compact JSON with the same fields takes 91 bytes.
 
+A number above 127 needs more than one byte. Drag **Number** past 127 and past 16,383, where a byte is added. Then press **The note's time**, and find its bytes at the end of the dump above.
+
+![A varint spends one bit of each byte on 'more to come'](../images/ch18-varint.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#27c243af-1e6e).*
+
 Two rules follow from the bytes. A name never travels, so renaming a field can't break a binary reader. A number is the only identity a field has, so changing it, or reusing a deleted one, makes old bytes mean something else (Ref: DDIA: chapter 4 page 120-122). JSON is different: in ProtoJSON the key of a field is its JSON name, by default its name in lowerCamelCase, so `tag_details` becomes `tagDetails`, unless `json_name` sets another.
+
+Try **Rename** and **Renumber**: each breaks the reader that the other one spares. **Reuse the number** is worse: the binary reader gets a wrong value and no error.
+
+![Binary finds a field by its number, JSON by its name](../images/ch18-number-or-name.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#27c243af-1e6e).*
 
 ## Rules for changing a schema
 
@@ -87,6 +99,12 @@ Protobuf's binary format avoids this by keeping unknown fields: Go's `proto.Unma
 ## Avro: names instead of numbers
 
 Avro, from the Hadoop world, has no field numbers at all. A record is just its values, in the schema's order, with nothing to mark where a field starts. That's why it's the smallest in the table above, and why a reader needs the exact schema the data was written with (Ref: DDIA: chapter 4 page 122-127). Avro calls it the writer's schema, and the code reading it has its own, the reader's schema. Avro resolves the two by field name: a field only the reader knows takes its default, and a field only the writer knows is skipped. So in Avro, a field you add or remove must have a default value.
+
+Here is a note in Avro, read by code whose schema has other fields, in another order. Avro doubles a whole number before it writes it as a varint, so `0e`, which is 14, is a length of 7. Switch to **With the reader's alone** to see what goes wrong when the writer's schema is missing.
+
+![The writer's schema cuts the bytes; the reader's picks by name](../images/ch18-avro-schemas.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#27c243af-1e6e).*
 
 The writer's schema has to reach the reader somehow. A file stores it once at the start. A Kafka topic usually stores a small schema id in each message, and a schema registry maps the id to the schema. Protobuf needs none of this, because each field carries its number and wire type, and that is the trade: a few bytes per field, against a registry to run.
 
