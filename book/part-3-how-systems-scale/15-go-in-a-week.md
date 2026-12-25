@@ -29,6 +29,12 @@ That's the difference from Chapter 14's event loop. Two goroutines can touch the
 - **Channels**, which pass values between goroutines. Go's own advice is "Do not communicate by sharing memory; instead, share memory by communicating." Instead of several goroutines guarding one variable with a lock, one goroutine owns the value and the others send it messages.
 - **Atomics**, in `sync/atomic`, for a single counter or flag.
 
+The picture runs `n++` once in each of two goroutines. Press **Start again**, then use **A's next step** and **B's next step** to find an order that gives 7. Then turn on **With a mutex**, press **Start again**, and try to lose one.
+
+![Two increments can add up to one, unless a lock keeps them apart](../images/ch15-two-increments.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#b8253e66-0510).*
+
 The **race detector** finds what you missed. Build or test with `-race`, and Go watches every memory access, then prints `WARNING: DATA RACE` with both goroutines' stacks when two touch the same memory without order, and at least one of them writes. It only sees races that happen during the run, so it needs tests that run goroutines at once.
 
 A **deadlock** is goroutines waiting for each other forever. Go detects it only when every goroutine is stuck: a two-line program that sends on a channel nobody reads dies with `fatal error: all goroutines are asleep - deadlock!`. A server always has goroutines waiting for connections, so its deadlocks are never reported. Its requests just hang, and that's Break it 4.
@@ -45,6 +51,12 @@ A semaphore is a counter of permits: taking one waits while none is left, and fi
 Why turn requests away? Chapter 12's knee showed that past saturation, a queue grows and every request in it gets slower. A request that waits 2 seconds has usually been abandoned by its user, and the server still does all its work. Refusing quickly, which is called load shedding, keeps the requests it accepts fast, and tells the client when to retry. It's different from Chapter 27's rate limiter, which counts each client's requests over time; an in-flight limit counts work in progress, whoever sent it. `/health` skips the limit, so a load balancer doesn't take a busy copy for a dead one.
 
 The limit is a buffered channel of `max` slots: sending takes a slot, receiving gives one back. Go's `select` waits on several channel operations at once, and that's how a request waits for "a slot, or the timer, or the client giving up", whichever comes first. One detail: when more than one case is ready, `select` picks one at random. So the limiter first tries for a free slot without waiting, and only then starts the timer.
+
+This channel has three slots, and one request is waiting for one. Decide what happens to it first: **One finishes**, **100 ms pass**, or **One hangs up**, when a waiting client gives up. Send more requests with **One arrives**.
+
+![The buffer is the limit: once it's full, the next request can only wait](../images/ch15-channel-slots.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#b8253e66-0510).*
 
 ## Porting without surprises
 
