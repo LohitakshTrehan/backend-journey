@@ -85,6 +85,14 @@ CREATE TABLE notes_by_tag (
 ) WITH CLUSTERING ORDER BY (created DESC, note_id ASC);
 ```
 
+The picture asks that table four questions: two name a tag, and two don't. Compare **Newest 2 tagged db** with **Titled four**: only one says where to look.
+
+![Name the partition, and the answer is the top of one list](../images/ch17-partition.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#1e0a5bb0-a09b).*
+
+Here is that partition again, beside the same notes in Postgres and MongoDB:
+
 ![The same notes, three shapes: joined when read, nested, or copied per query](../images/ch17-data-shapes.png)
 
 `CreateNote` then writes the note once more for each of its tags, which looks wasteful until you remember Chapter 16. Cassandra stores each table as an LSM-tree, so a write is an append to a log and a memtable, and writing many rows is cheap. The idea is old: in the network model, standardized as CODASYL, the links between records were made when a record was inserted, so "the join was effectively done at insert time" (Ref: DDIA: chapter 2 page 37). A wide-column design brings that back on purpose.
@@ -95,6 +103,10 @@ Two Cassandra rules surprise people from SQL:
 - **A batch is not a transaction.** A logged batch makes sure all its writes eventually happen, and isolates them only within one partition. By default Cassandra refuses a batch over 50 KiB, so a big change takes several batches. Counters, the one kind of column you can increment, can't share a batch with other writes, and an increment that is retried counts twice.
 
 One name trips people up: wide-column is not column-oriented. Bigtable, HBase and Cassandra keep a row's columns together on disk, within each column family, so they're still row stores. Column stores, built for analytics, keep each column in a file of its own, so a query that needs 3 columns of 100 reads only those 3 (Ref: DDIA: chapter 3 page 95-99).
+
+Here is one small table laid out both ways, with a query that needs a single column:
+
+![The same nine values on disk: row by row, or column by column](../images/ch17-row-or-column.png)
 
 ## What the lab measured
 
