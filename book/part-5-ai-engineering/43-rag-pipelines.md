@@ -25,7 +25,7 @@ The name comes from a 2020 paper that joined a retriever to a generator, *Retrie
 2. **Augment:** put those passages in the prompt, numbered, with rules for using them.
 3. **Generate:** the model answers from the passages, citing them by number.
 
-The lab's version adds two steps around them: a re-ranker between retrieval and the prompt, and a check of the citations after the answer.
+The lab's version adds two steps around them, in blue in the picture: a re-ranker between retrieval and the prompt, and a check of the citations after the answer.
 
 ![A question becomes an answer with checked sources](../images/ch43-rag.png)
 
@@ -52,6 +52,12 @@ Chunks can be too small, too: a lone sentence loses the context that says what "
 
 The overlap in fixed-size chunking keeps a sentence of up to 40 words (the overlap) that straddles a cut whole in at least one chunk. It costs storage: with 200 words and an overlap of 40, a fifth of each window is a copy.
 
+The picture cuts a section of 450 words, with one sentence of 40 words marked. Set **Overlap** to 0: the sentence starts out lying across word 200, where the first chunk ends, so no chunk has all of it. Then use **Move the sentence** to find the other cut that splits it.
+
+![With a 40-word overlap, some chunk holds all of a 40-word sentence](../images/ch43-chunk-overlap.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#d5487e0b-10ab).*
+
 The lab combines two. It cuts Markdown by heading, and cuts any section longer than 200 words into fixed-size windows with an overlap of 40. Each chunk's title is its heading path, such as "42 · Embeddings and vector search: meaning as numbers, HNSW and hybrid search › Lab › Step 3: exact and approximate", which tells both BM25 and the embedding what the chunk is about, and tells the reader where a citation points. Headings inside fenced code aren't headings: a `#` line in a shell block is a comment. Sizes count words, runs of characters between spaces, and Chinese, Japanese and Thai don't put spaces between words: there, a whole section can count as one. The browser's and Node's `Intl.Segmenter` finds the words in such text. The lab's corpus is English, so it keeps to spaces, and its ingest cuts any chunk too long for a note into pieces rather than lose the end.
 
 On this book, as written up to this chapter, plus `notes/`, that gave 2,061 chunks from 52 files; with Chapters 44 to 47 it gives 2,396 from 57. Most long sections are cut, so the median chunk is 200 words, and the smallest is 24.
@@ -71,6 +77,10 @@ Loading the book showed a cost of the event-driven design. The vectors service e
 Hybrid search's semantic half compares the question's vector with each chunk's vector, made separately and ahead of time: a *bi-encoder* setup. An encoder is a model that turns text into numbers rather than writing more text, as EmbeddingGemma does, and "bi" means that the two texts are encoded apart. That's what makes it fast, because every chunk is embedded once, before any question is asked. It's also what limits it: the model never sees the question and the chunk together, so it can't notice that the chunk mentions a fencing token (Chapter 22's growing number that comes with each lease) only in passing.
 
 A *cross-encoder* reads the question and one passage as a single input, and returns one score for the pair. In its attention layers (Chapter 40), every word of the question is weighed against every word of the passage, so it can tell a passage that explains a term from one that only mentions it. It can't be precomputed, though: scoring the whole corpus would mean 2,061 model runs per question. So it only re-orders the 20 candidates retrieval found.
+
+Look for the grey in the picture. On the left, every passage was read ahead of time, so a question costs one more short text to read. On the right, nothing can start until the question arrives.
+
+![Read apart, passages can be read in advance; read together, they can't](../images/ch43-two-encoders.png)
 
 | Re-ranker | Example | Pros | Cons |
 | --- | --- | --- | --- |
@@ -109,6 +119,12 @@ The re-ranked list goes through three filters before it becomes the prompt's sou
 There are two places to decide not to answer, and the lab uses both. A threshold before the call is free, testable and can't be talked out of its decision. The system prompt's rule ("if the sources don't answer the question, say so") catches the rest, but a model may still answer from its own knowledge, which is exactly what the rule tries to prevent.
 
 Step 6 also shows how to choose `minScore`. At 0.2, the comparison's first value, the pipeline refused "Which anomaly lets two doctors both go off call at once?", which Chapter 21 answers. Its best passage, the section on write skew, scored only 0.115, perhaps because the chapter's example is about engineers, not doctors. The three questions the book can't answer scored at most 0.038. So the lab's default is 0.1, between the two, and at 0.1 the doctors question gets a one-source answer that names write skew. Eleven questions are too few to trust a threshold: Chapter 44 measures it on fifty, and it needs measuring again whenever the corpus or the re-ranker changes.
+
+The picture has all eleven questions' best scores, each question named by a word or two (they're written out in `rag/questions.txt`). The scores come from a second run on 2026-12-25, over the book as edited since, up to Chapter 42. They moved, but the two groups stayed apart: the doctors question now gets 0.170, and the three the book can't answer at most 0.039. Move **minScore** right until a question the book answers is refused, then left until one it can't answer gets in.
+
+![Too low lets in what the book can't answer; too high refuses what it can](../images/ch43-min-score.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#d5487e0b-10ab).*
 
 ## The prompt: numbered sources, as data
 
