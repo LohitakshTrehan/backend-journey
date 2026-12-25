@@ -69,7 +69,8 @@ func NewCoordinator(job Job, timeout time.Duration, now func() time.Time) *Coord
 
 // RequestTask returns the next task for a worker: an idle map task, or a map task whose attempt has
 // run for the timeout or longer; once every map task is done, the same for reduce tasks; WaitTask
-// when every task of the current phase is running; ExitTask once every reduce task is done.
+// when every task of the current phase is running; ExitTask once every reduce task is done. A job with
+// no inputs has no map task to wait for, so its reduce tasks come first, and write empty files.
 func (c *Coordinator) RequestTask(worker string) Task {
 	c.mu.Lock()
 	defer c.mu.Unlock()
