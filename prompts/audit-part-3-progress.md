@@ -20,6 +20,16 @@ The session running `prompts/audit-part-3.md` ticks each item as it finishes, so
 
 ## Group B: Chapters 16, 19, 17 and 18
 
+Notes for whoever starts it (2026-12-25):
+
+- The owner checks `/usage` and says yes first. Four technical reviewers and about two for clarity; Group A's five used about 2.4 million tokens.
+- Starters should fail 16 all 12, 17 all 11, 18 all 14 and 19 all 11.
+- The Docker daemon stopped at its 2-hour limit: start it again for 17, with `mongo:8` and `cassandra:5` from `mirror.gcr.io/library/`. Give 19's reviewer a cluster of its own (`PORT=5543`, run as `postgres` from `/var/lib/postgresql`).
+- Fix the two DDIA citations listed under "Across the part" for 17 and 18.
+- Clarity: Chapter 19 never defines "quorum" in words, and Chapter 20's Hard problem 5 now glosses it as `w + r > n`.
+- When a fix changes a widget, rebuild its page in `book/assets/` (AGENTS.md, "Repo layout and sync", step 4).
+- In the same session, the reviewers' briefs and the doc-edit helpers are in the scratchpad: `rev/BRIEF-technical.md`, `rev/BRIEF-clarity.md`, `stage/mkops.py`, `exp/cmp.sh`.
+
 - [ ] Baseline, with MongoDB and Cassandra up for 17 and a cluster for 19
 - [ ] Reviewers started: 16, 19, 17 and 18, each alone
 - [ ] Chapter 16: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
