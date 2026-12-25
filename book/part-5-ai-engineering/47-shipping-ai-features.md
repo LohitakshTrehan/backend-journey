@@ -32,7 +32,7 @@ Each guard in this chapter answers one risk. Most writing on the subject, this w
 
 ![Each guard sits where its risk enters the path of an answer](../images/ch47-answer-path.png)
 
-Read it top to bottom: an answer reaches the user only through every box on the left, and each box on the right is a way out that still tells the user something true.
+Read it top to bottom. Every answer the server writes goes through every box on the left, though its words are already on the page, streaming, when the last check runs. Each box on the right is a way out that still tells the user something true. Three of them, no good evidence, every model down and not supported, are logged too, so the user can rate them.
 
 ## Personal data, before it leaves
 
@@ -48,6 +48,12 @@ A local model keeps everything on your machine. A hosted model sends the prompt,
 What you keep matters as much as what you send. A log of users' questions and notes is a liability as well as an asset: it can leak, be demanded, or be misused later by someone you'd never have given it to. Keep only what you need, for as long as you need it (Ref: DDIA: chapter 12 page 540-542). The lab deletes answers after 90 days (`ship/expire.mjs`, run once a day), and on-device answers that never came back after an hour; it never puts a prompt in a trace.
 
 The lab redacts by pattern, the first line of defense. It covers email addresses and phone numbers in the shapes people write them in the US, the UK, France and India. It also covers card numbers (only those that pass the Luhn check), IP addresses, US Social Security numbers, and API keys with a known prefix, OpenAI's, Stripe's, AWS's, Google's, GitHub's and Slack's among them. The Luhn check is a checksum built into every card number: a mistyped digit breaks it, and nine in ten random runs of digits fail it. A shape the patterns don't know gets through, so test them on your own users' text. Each value gets a numbered placeholder, the same value the same one (email addresses compared without case), so the model can still tell that two mentions are one address. Shapes are written loosely in practice, and each needs its pattern: a card number followed by its expiry, for one, would otherwise join the expiry's digits, fail the Luhn check and get through. A phone number written with spaces, or an IPv6 address, would get through too, without a pattern for that shape. So would one pasted from a web page, whose spaces and hyphens are often the no-break kind that looks the same on screen; `plainShape` turns those into plain ones before the patterns look. The answer comes back with placeholders, and the server puts the values back before the user sees it. In a stream that takes care: `[EMAIL_1]` can arrive as `[EMA` and `IL_1]`, so the restorer holds back text from a `[` that could still become a placeholder, and lets a citation such as `[2` through at once.
+
+Here is one sentence, streamed. Press **From the start**, then **Next**: the placeholder's bracket waits for one more piece, and the citation's goes out at once. Then try **Send each piece at once**.
+
+![Hold back a bracket until you know what it is](../images/ch47-held-bracket.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#df683d98-434f).*
 
 Redaction covers the chat model. With `EMBED_PROVIDER=gemini`, Chapter 42's embeddings send every note and question to Google as well, unredacted, which is one more reason the lab keeps embeddings local.
 
@@ -76,6 +82,12 @@ Chapter 43 checked that an answer's citations name real sources. That's not the 
 - any other sentence must cite a source that exists, itself: an uncited one can't pass on its neighbor's citation, so `splitSentences` looks hard for where each one ends;
 - at least half of its content words, runs of four or more letters or digits that aren't common words, must appear in the sources it cites;
 - and every number in it must appear there too, since numbers are facts a model often gets wrong, and a sentence with one wrong number keeps all its words, so the word check alone would pass it. A date is compared as a date: "June 1, 2027" matches a source's "2027-06-01", and "March 1, 2027" doesn't. "1,450", "1450" and "1450.00" are one number. The check reads numbers, not their units, so "$612 a month" passes against a source's "$612 a year".
+
+Here is the check on one sentence at a time, against one source. The first one passes, and it's wrong. Then try the others.
+
+![The check compares words and numbers; it doesn't read](../images/ch47-grounding-check.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#df683d98-434f).*
 
 An answer with any unsupported sentence is replaced by a refusal: "I couldn't find an answer your notes support." A warning under a wrong answer is weak: people tend to read the answer and skip the warning.
 
@@ -136,6 +148,10 @@ A model that hangs is worse, since each call waits out its deadline. The sandbox
 - Each then fell back to keywords, re-ranked on the sandbox's four busy cores, waited 30 seconds for a first token, and got the search results 52 seconds after it asked; the eight failures opened the local link's breaker.
 - The next question skipped the chat model, whose breaker was open, and got its search results in 10 seconds, 8 of them a probe of the embedding model, whose breaker had been open for over 30 seconds.
 - A question 31 seconds later carried a probe of each model, and took 40 seconds: 8 waiting for the embedding, 30 for a first token, and the rest searching by keyword and re-ranking.
+
+Here are those three moments, drawn to scale. In the second bar, look for what's missing: the wait for the chat model.
+
+![An open breaker turns a 30-second wait into none](../images/ch47-hung-model.png)
 
 Chapter 38's breaker settings didn't fit at first. They open after ten calls in ten seconds and probe after five, which suits a busy API whose calls take milliseconds. In the first run, nine model calls timed out together, one short of ten, and the breaker stayed closed. A model call can wait 30 seconds for its first token, and a notes app on a laptop sees few questions, so the lab's breakers look back a minute, open after five calls and probe every 30 seconds (`SLOW_CALLS` in `ship/env.mjs`). The pitch's design below, at 17 questions a second and 52 at its peak, keeps Chapter 38's. Against a model that hangs, one user alone never opens them, since questions 40 seconds apart never put five failures in a minute; then the deadlines, 8 seconds for the embedding and 30 for the first token, are what bound each wait.
 
