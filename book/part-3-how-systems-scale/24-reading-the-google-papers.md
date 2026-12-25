@@ -18,6 +18,10 @@ S. Keshav's [How to Read a Paper](https://web.stanford.edu/class/ee384m/Handouts
 
 Your write-up answers them in one page per paper. The sections below give each paper's answers in brief, to check yours against, not to replace the reading.
 
+Keep this map while you read. Four of the papers describe systems that use one another.
+
+![Four of the six papers describe one stack](../images/ch24-paper-stack.png)
+
 ## GFS: a file system for big files on cheap machines (2003)
 
 The Google File System was built for a workload unlike a laptop's. Machines fail all the time, so failure is normal, not exceptional. Files are huge, many gigabytes each. Most writes append to the end of a file, and most reads stream through it. The paper's largest clusters had over 1,000 storage machines.
@@ -60,6 +64,12 @@ Dynamo isn't Google's, but it's the counterpoint every design review needs. Amaz
 - Concurrent writes become conflicting versions, tagged with vector clocks; the application merges them. A vector clock keeps one counter per replica that handled the key. A version came after another if each of its counters is at least the other's; if neither did, the writes were concurrent (Ref: DDIA: chapter 5 page 184-191). A cart's merge keeps every added item, so a deleted item can reappear.
 - Replicas compare Merkle trees, hashes of their key ranges, to find and repair what differs.
 
+Here is that rule on one cart, copied to two replicas, X and Y. One clock covers another when each of its counters is at least the other's. Press **They meet**. Then **Start again**, change only one side, and let them meet.
+
+![If neither clock covers the other, both carts are kept](../images/ch24-vector-clocks.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#ef75a046-fb5a).*
+
 Cassandra and Riak followed its design. Amazon's DynamoDB, despite the name, "shared most of the name of the previous Dynamo system but little of its architecture": each partition's replicas use Multi-Paxos, with a leader.
 
 ## Spanner: transactions across the planet (2012)
@@ -70,9 +80,13 @@ Its promise is external consistency: if transaction T1 commits before T2 starts,
 
 TrueTime makes the disagreement explicit. `TT.now()` returns an interval, \[earliest, latest\], that is guaranteed to contain the true time. Time masters in each data center have GPS receivers or atomic clocks; every machine polls them every 30 seconds, and assumes its own clock drifts up to 200 µs per second in between. So the interval's half-width, ε, is a sawtooth: about 1 ms right after a poll, rising to about 7 ms before the next, and 4 ms on average (Ref: DDIA: chapter 8 page 289 and 293-295).
 
-Commit wait turns that into ordering. The leader picks the commit timestamp s = `TT.now().latest`, so s is at or after the true time. Then it waits until `TT.after(s)` is true, about 2ε, before any client sees the commit. When the client hears of it, s has certainly passed, so any transaction that starts afterward, anywhere, gets a timestamp above s. The paper says the wait usually overlaps with Paxos replication, which the commit needs anyway. In its benchmarks, though, a write took about 14 ms with commit wait and 9.4 ms without, so the wait still added about 5 ms. Here it is with the lab's two machines, one reading 4.65 ms ahead of true time and one 4.65 ms behind:
+Commit wait turns that into ordering. The leader picks the commit timestamp s = `TT.now().latest`, so s is at or after the true time. Then it waits until `TT.after(s)` is true, about 2ε, before any client sees the commit. When the client hears of it, s has certainly passed, so any transaction that starts afterward, anywhere, gets a timestamp above s. The paper says the wait usually overlaps with Paxos replication, which the commit needs anyway. In its benchmarks, though, a write took about 14 ms with commit wait and 9.4 ms without, so the wait still added about 5 ms. Here it is with the lab's two machines, 25 seconds after a sync: one reads 4.65 ms ahead of true time, and one 4.65 ms behind.
+
+In the picture, s1 and s2 are the two commit timestamps. Choose **Don't wait** to see them come out backward. Then go back to **Wait**, and drag **Seconds since the last sync**.
 
 ![Commit wait makes a later transaction get a larger timestamp](../images/ch24-commit-wait.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#ef75a046-fb5a).*
 
 A read-only transaction takes s = `TT.now().latest` too, and runs without locks on any replica that has applied every write up to s. Spanner's timestamps are then consistent with causality, which Lamport clocks gave Chapter 23 only by passing counters along (Ref: DDIA: chapter 9 page 345-346). What it gave up: every commit waits, and keeping that wait short takes special hardware in every data center.
 
