@@ -174,7 +174,7 @@ The picture follows one car for a whole trip. Floors 5, 2 and 8 were pressed ins
 
 ![LOOK goes no further than its last stop, and picks up a DOWN call on the way back](../images/ch59-one-trip.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#5bfeb1aa-2066).*
+*[Click here to play with this interaction](../assets/ch59-one-trip/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#5bfeb1aa-2066).*
 
 Dispatch needs a cost for each car, and the lab's is in floors. An idle car costs its distance to the call, and so does a car already heading the call's way with the call at its floor or further on that way. Any other car must finish its sweep first, so it costs the floors to the end of its sweep and back. That's an estimate, not a simulation, and that's fine: an interviewer wants a reasoned rule behind an interface, so a better rule can replace it.
 
@@ -182,7 +182,7 @@ Here are three cars and one call. Move **The call's floor**, then switch between
 
 ![A car past the call, or going the other way, pays for the rest of its sweep](../images/ch59-car-costs.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#5bfeb1aa-2066).*
+*[Click here to play with this interaction](../assets/ch59-car-costs/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#5bfeb1aa-2066).*
 
 ### Making change: greedy isn't enough
 

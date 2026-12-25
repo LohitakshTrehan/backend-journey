@@ -1,0 +1,75 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The counters only grow; the slots are used again and again · Chapter 58</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+svg text { font-family: inherit; } /* as in the doc, where a font set as an attribute has no effect */
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const CAP = 4;
+const first = () => ({ head: 6, tail: 9, did: "", slot: 0, message: 0, refused: 0 });
+const offer = (s) => s.tail - s.head === CAP ? { ...s, did: "full", refused: s.did === "full" ? s.refused + 1 : 1 } : { ...s, tail: s.tail + 1, did: "offer", slot: s.tail & CAP - 1, message: s.tail, refused: 0 };
+const poll = (s) => s.head === s.tail ? { ...s, did: "empty", refused: s.did === "empty" ? s.refused + 1 : 1 } : { ...s, head: s.head + 1, did: "poll", slot: s.head & CAP - 1, message: s.head, refused: 0 };
+const inSlot = (s, i) => Array.from({ length: s.tail - s.head }, (_, k) => s.head + k).find((m) => (m & CAP - 1) === i);
+const at = (r, deg) => `${(196 + r * Math.cos(deg * Math.PI / 180)).toFixed(1)} ${(212 + r * Math.sin(deg * Math.PI / 180)).toFixed(1)}`;
+const px = (r, deg) => 196 + r * Math.cos(deg * Math.PI / 180);
+const py = (r, deg) => 212 + r * Math.sin(deg * Math.PI / 180);
+const mid = (i) => i * 90 - 45;
+const sector = (i) => `M${at(48, mid(i) - 45)}L${at(122, mid(i) - 45)}A122 122 0 0 1 ${at(122, mid(i) + 45)}L${at(48, mid(i) + 45)}A48 48 0 0 0 ${at(48, mid(i) - 45)}Z`;
+const times = (n) => n > 1 ? `, ${n} times in a row` : "";
+const BookWidget = () => {
+  const [s, setS] = useState(first);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", tint = "var(--cds-chart-reference-tint)";
+  const waiting = s.tail - s.head, next = s.tail & CAP - 1, oldest = s.head & CAP - 1, fresh = s.did === "" && s.head === 6 && s.tail === 9;
+  const btn = (off) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: "1px solid var(--cds-chart-axis)", background: "transparent", color: ink, cursor: "pointer", opacity: off ? 0.45 : 1 });
+  const pointer = (name, n, deg, hot) => /* @__PURE__ */ bookElement("g", null, /* @__PURE__ */ bookElement("path", { d: `M${at(150, deg)}L${at(126, deg)}`, fill: "none", stroke: hot ? accent : ink, strokeWidth: "2", markerEnd: hot ? "url(#slots-tail)" : "url(#slots-head)" }), /* @__PURE__ */ bookElement("text", { x: px(158, deg), y: py(162, deg) + 5, textAnchor: Math.cos(deg * Math.PI / 180) > 0 ? "start" : "end", fontWeight: "600", fill: ink }, `${name} ${n}`));
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 388", role: "img", "aria-label": "The counters only grow; the slots are used again and again", fontSize: "13" }, /* @__PURE__ */ bookElement("defs", null, /* @__PURE__ */ bookElement("marker", { id: "slots-tail", viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "6", markerHeight: "6", orient: "auto-start-reverse" }, /* @__PURE__ */ bookElement("path", { d: "M0 0L10 5L0 10z", fill: accent })), /* @__PURE__ */ bookElement("marker", { id: "slots-head", viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "6", markerHeight: "6", orient: "auto-start-reverse" }, /* @__PURE__ */ bookElement("path", { d: "M0 0L10 5L0 10z", fill: ink }))), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "The counters only grow; the slots are used again and again"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "A ring of four slots, with messages numbered from 0. Both pointers move clockwise, a slot at a time."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "slots" }, [0, 1, 2, 3].map((i) => {
+    const m = inSlot(s, i), held = m !== void 0;
+    return /* @__PURE__ */ bookElement("g", { key: i }, /* @__PURE__ */ bookElement("path", { d: sector(i), fill: held ? tint : "none", stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("text", { x: px(87, mid(i)), y: py(87, mid(i)) - 5, textAnchor: "middle", fontSize: "12", fill: quiet }, `slot ${i}`), /* @__PURE__ */ bookElement("text", { x: px(87, mid(i)), y: py(87, mid(i)) + 14, textAnchor: "middle", fontWeight: held ? 600 : 400, fill: held ? ink : quiet }, held ? `msg ${m}` : "free"));
+  })), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "pointers" }, pointer("head", s.head, mid(oldest) - 14, false), pointer("tail", s.tail, mid(next) + 14, true)), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "counters" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "tail-name", x: "440", y: "122", fontWeight: "600", fill: ink }, "tail"), /* @__PURE__ */ bookElement("text", { x: "490", y: "122", fontWeight: "600", fill: ink }, s.tail), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "tail-says", x: "440", y: "142", fill: quiet }, "how many messages were added"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "head-name", x: "440", y: "182", fontWeight: "600", fill: ink }, "head"), /* @__PURE__ */ bookElement("text", { x: "490", y: "182", fontWeight: "600", fill: ink }, s.head), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "head-says", x: "440", y: "202", fill: quiet }, "how many were taken"), /* @__PURE__ */ bookElement("path", { d: "M440 222H736", stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("text", { x: "440", y: "250", fontWeight: "600", fill: ink }, `${s.tail} − ${s.head} = ${waiting} waiting`), /* @__PURE__ */ bookElement("text", { x: "440", y: "270", fill: quiet }, waiting === 0 ? "0 means empty" : waiting === CAP ? "4, the number of slots, means full" : "neither empty (0) nor full (4)"), /* @__PURE__ */ bookElement("text", { x: "440", y: "310", fontWeight: "600", fill: ink }, `${s.tail} % 4 = ${next}`), /* @__PURE__ */ bookElement("text", { x: "440", y: "330", fill: quiet }, waiting === CAP ? `the next would go in slot ${next}, still in use` : `the next message goes in slot ${next}`))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, s.did === "full" ? `Full: offer returned false${times(s.refused)}` : s.did === "empty" ? `Empty: poll returned null${times(s.refused)}` : s.did === "offer" ? `offer put message ${s.message} in slot ${s.slot}` : s.did === "poll" ? `poll took message ${s.message} from slot ${s.slot}` : "Nine messages added, six taken, three waiting"), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", style: btn(false), onClick: () => setS(offer) }, "Offer"), /* @__PURE__ */ bookElement("button", { type: "button", style: btn(false), onClick: () => setS(poll) }, "Poll"), /* @__PURE__ */ bookElement("button", { type: "button", disabled: fresh, style: btn(fresh), onClick: () => setS(first()) }, "Start again")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, waiting === 0 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-empty" }, "Empty: head has caught up with tail, so both point at the same slot. They stand just as they do when the ring is full, but here the counters are equal."), waiting === 4 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-full" }, "Full: tail is a whole turn ahead of head, so both point at the same slot. They stand just as they do when the ring is empty, but here the counters differ by 4."), waiting > 0 && waiting < 4 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-some" }, "head points at the oldest message, the next to be taken. tail points at the next slot to fill. Neither number ever goes back to 0."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

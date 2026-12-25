@@ -82,7 +82,7 @@ Compare **Deliver at once** with **Queue it**, and watch the second listener. Th
 
 ![Delivered at once, b reaches the second listener before a does](../images/ch57-event-order.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#784532e0-a7ef).*
+*[Click here to play with this interaction](../assets/ch57-event-order/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#784532e0-a7ef).*
 
 The pattern's costs are real. Control flow disappears: reading the password code, you can't see that an SMS goes out. A listener nobody closes keeps its objects alive, a leak known as the lapsed listener. And observers called synchronously run on the publisher's time, so a slow listener slows every publish; Chapter 58 builds the thread pool that would let them run elsewhere.
 
@@ -104,7 +104,7 @@ Try the table's three orders, each named from the outside in, on two messages. *
 
 ![The same three layers, and only one order is right](../images/ch57-layer-order.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#784532e0-a7ef).*
+*[Click here to play with this interaction](../assets/ch57-layer-order/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#784532e0-a7ef).*
 
 ## Builder: making the order impossible to get wrong
 

@@ -1,0 +1,103 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LOOK goes no further than its last stop, and picks up a DOWN call on the way back · Chapter 59</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+svg text { font-family: inherit; } /* as in the doc, where a font set as an attribute has no effect */
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const HIGH = 9, CALL = 4;
+const RULES = [{ id: "fcfs", name: "First come, first served" }, { id: "scan", name: "SCAN" }, { id: "look", name: "LOOK" }];
+const trip = (rule, call) => {
+  let left = call ? [5, 2, 8, CALL] : [5, 2, 8], floor = 0, dir = 1;
+  const path = [{ floor: 0, open: false }];
+  const move = (by) => {
+    floor += by;
+    path.push({ floor, open: false });
+  };
+  const stop = () => {
+    path.push({ floor, open: true });
+    path.push({ floor, open: false });
+    left = left.filter((f) => f !== floor);
+  };
+  if (rule === "fcfs") {
+    while (left.length > 0) {
+      const to = left.at(0);
+      while (floor !== to) move(Math.sign(to - floor));
+      stop();
+    }
+    return path;
+  }
+  while (true) {
+    const ahead = left.some((f) => (f - floor) * dir > 0), wall = dir > 0 ? floor === HIGH : floor === 0, turns = rule === "scan" ? wall : !ahead;
+    if (left.includes(floor) && (floor !== CALL || dir < 0 || turns)) {
+      stop();
+      continue;
+    }
+    if (rule === "scan" ? !wall : ahead) {
+      move(dir);
+      continue;
+    }
+    if (left.length === 0) return path;
+    dir = -dir;
+  }
+};
+const floorsOf = (path) => path.slice(1).reduce((n, p, i) => n + Math.abs(p.floor - path.at(i).floor), 0);
+const stopsOf = (path) => path.filter((p) => p.open).length;
+const passesOf = (path) => path.map((p, step) => ({ ...p, step })).filter((p) => p.floor === CALL && p.step > 0 && p.step < path.length - 1 && path.at(p.step - 1).floor !== CALL && path.at(p.step + 1).floor !== CALL);
+const BookWidget = () => {
+  const [rule, setRule] = useState("look");
+  const [call, setCall] = useState(true);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", page = "var(--cds-surface-1)";
+  const path = trip(rule, call), X = (s) => 152 + s * 22, Y = (f) => 92 + (HIGH - f) * 25;
+  const others = RULES.filter((r) => r.id !== rule).map((r) => `${r.name}: ${floorsOf(trip(r.id, call))}`), name = RULES.find((r) => r.id === rule).name;
+  const pressed = (f) => f === 5 ? "pressed 1st" : f === 2 ? "pressed 2nd" : f === 8 ? "pressed 3rd" : f === CALL && call ? "DOWN, last" : "";
+  const btn = (o) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: o ? "2px solid var(--cds-chart-categorical-1)" : "1px solid var(--cds-chart-axis)", background: o ? "color-mix(in srgb, var(--cds-chart-categorical-1) 12%, transparent)" : "transparent", color: ink, cursor: "pointer" });
+  const passes = call ? passesOf(path) : [];
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 376", role: "img", "aria-label": "LOOK goes no further than its last stop, and picks up a DOWN call on the way back", fontSize: "13" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "LOOK goes no further than its last stop, and picks up a DOWN call on the way back"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "One car, from floor 0. A dot: its doors open. A hollow dot: it passes the DOWN call, doors closed."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "floors" }, [9, 8, 7, 6, 5, 4, 3, 2, 1, 0].map((f) => /* @__PURE__ */ bookElement("g", { key: f }, /* @__PURE__ */ bookElement("path", { d: `M144 ${Y(f)}H736`, stroke: "var(--cds-chart-grid)", strokeWidth: "1" }), /* @__PURE__ */ bookElement("text", { x: "24", y: Y(f) + 4, fontWeight: pressed(f) ? 600 : 400, fill: pressed(f) ? ink : quiet }, f), /* @__PURE__ */ bookElement("text", { x: "46", y: Y(f) + 4, fontSize: "12", fill: ink }, pressed(f)))), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "floor-name", x: "24", y: "74", fontSize: "12", fill: quiet }, "floor")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "steps", fontSize: "12" }, [0, 5, 10, 15, 20, 25].map((s) => /* @__PURE__ */ bookElement("text", { key: s, x: X(s), y: Y(0) + 24, textAnchor: "middle", fill: quiet }, s)), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "steps", x: "144", y: Y(0) + 40, fill: quiet }, "steps: one floor, or opening, or closing the doors")), /* @__PURE__ */ bookElement("path", { d: path.map((p, s) => `${s === 0 ? "M" : "L"}${X(s)} ${Y(p.floor)}`).join(""), fill: "none", stroke: accent, strokeWidth: "2.5", strokeLinejoin: "round" }), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "stops" }, path.map((p, s) => p.open ? /* @__PURE__ */ bookElement("circle", { key: s, cx: X(s), cy: Y(p.floor), r: "6", fill: accent }) : null), passes.map((p) => /* @__PURE__ */ bookElement("circle", { key: `pass${p.step}`, cx: X(p.step), cy: Y(p.floor), r: "5", fill: page, stroke: ink, strokeWidth: "1.75" })))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, `${name}: ${floorsOf(path)} floors, ${stopsOf(path)} stops (${others.join("; ")})`), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, fontSize: 13 } }, RULES.map((r) => /* @__PURE__ */ bookElement("button", { key: r.id, type: "button", "aria-pressed": r.id === rule, style: btn(r.id === rule), onClick: () => setRule(r.id) }, r.name)), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": call, style: { ...btn(call), marginLeft: 12 }, onClick: () => setCall((on) => !on) }, "DOWN pressed on floor 4")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, rule === "look" && call && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-look-call" }, "Going up, the car passes floor 4: whoever waits there wants to go down. Floor 8 is its last stop that way, so it turns there and opens at 4 coming back."), rule === "look" && !call && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-look" }, "The car goes no further than floor 8, its last stop, and waits there."), rule === "scan" && call && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-scan-call" }, "The car goes on to floor 9 with nobody there, opens at floor 4 coming down, and goes on to floor 0 with nobody there either."), rule === "scan" && !call && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-scan" }, "After its last stop, the car still goes on to floor 9, with nobody there."), rule === "fcfs" && call && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-fcfs-call" }, "The car takes the buttons in the order they were pressed. It passes floor 4 three times before that call's turn comes."), rule === "fcfs" && !call && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-fcfs" }, "The car takes the buttons in the order they were pressed: up to 5, back down to 2, and up again to 8."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

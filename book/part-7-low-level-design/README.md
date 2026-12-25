@@ -19,6 +19,6 @@ Each build on the right of this map starts from one short spec, against a timer,
 
 ![Three chapters of parts, then nine builds against a timer](../images/part-7-map.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#714c2538-c8b3).*
+*[Click here to play with this interaction](../assets/part-7-map/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#714c2538-c8b3).*
 
 Chapter 14 already taught interfaces, composition, an LRU cache and a promise task pool, and Part VII builds on them without repeating them. It moves to Java because Java's threads share memory, so Chapter 58 can teach what Node's single thread hides from you: locks, conditions, thread pools and the memory model. Your M1 is an ARM machine, which reorders memory accesses that an x86 laptop never reorders, so Chapter 58 also shows how to write and test code that stays correct on both. Part VII cites no DDIA.

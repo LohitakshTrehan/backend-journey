@@ -1,0 +1,81 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>If the clock steps back, an expired hold can come back to life · Chapter 60</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+svg text { font-family: inherit; } /* as in the doc, where a font set as an attribute has no effect */
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const LAST = 6;
+const clockAt = (step) => step < 2 ? 0 : step < 4 ? 10 : 5;
+const timeAt = (trust, step) => trust ? clockAt(step) : Math.max(...Array.from({ length: step }, (_, i) => clockAt(i + 1)));
+const fate = (who, trust, step) => {
+  const alice = who === "Alice", end = alice ? 10 : 20, asks = alice ? 5 : 6;
+  if (step < (alice ? 1 : 3)) return "later";
+  if (step >= asks) return timeAt(trust, asks) < end ? "booked" : "refused";
+  return timeAt(trust, step) < end ? "held" : "expired";
+};
+const owners = (trust, step) => ["Alice", "Bob"].filter((who) => fate(who, trust, step) === "booked");
+const hhmm = (t) => `18:${String(t).padStart(2, "0")}`;
+const wordsOf = (who, trust, step) => {
+  const f = fate(who, trust, step);
+  return f === "later" ? "" : f === "booked" ? `booked at ${hhmm(timeAt(trust, step))}` : f === "refused" ? "refused: expired" : f === "expired" ? "expired" : who === "Alice" && step > 3 ? "good again" : `held, to ${who === "Alice" ? "18:10" : "18:20"}`;
+};
+const BookWidget = () => {
+  const [trust, setTrust] = useState(true);
+  const [step, setStep] = useState(LAST);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", bad = "var(--cds-chart-status-critical)", tint = "var(--cds-chart-reference-tint)";
+  const X = (t) => 150 + t * 27, time = timeAt(trust, step), twice = owners(trust, step).length > 1;
+  const bar = (who, from, y) => {
+    const f = fate(who, trust, step), over = f === "expired" || f === "refused", wrong = twice || who === "Alice" && step > 3 && !over, c = wrong ? bad : accent;
+    return /* @__PURE__ */ bookElement("g", { opacity: f === "later" ? 0.25 : 1 }, /* @__PURE__ */ bookElement("rect", { x: X(from), y, width: "270", height: "38", rx: "8", fill: over || f === "later" ? tint : c, fillOpacity: over || f === "later" ? 1 : 0.12, stroke: over || f === "later" ? edge : c, strokeWidth: over || f === "later" ? 1.25 : 2 }), /* @__PURE__ */ bookElement("text", { x: X(from) + 14, y: y + 24, fontWeight: f === "booked" ? 600 : 400, fill: ink }, wordsOf(who, trust, step)));
+  };
+  const btn = (o) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: o ? "2px solid var(--cds-chart-categorical-1)" : "1px solid var(--cds-chart-axis)", background: o ? "color-mix(in srgb, var(--cds-chart-categorical-1) 12%, transparent)" : "transparent", color: ink, cursor: "pointer" });
+  const pick = (o) => setTrust(o);
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 316", role: "img", "aria-label": "If the clock steps back, an expired hold can come back to life", fontSize: "13" }, /* @__PURE__ */ bookElement("defs", null, /* @__PURE__ */ bookElement("marker", { id: "stepback-arrow", viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "6", markerHeight: "6", orient: "auto-start-reverse" }, /* @__PURE__ */ bookElement("path", { d: "M0 0L10 5L0 10z", fill: quiet }))), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "If the clock steps back, an expired hold can come back to life"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "One seat, A1. A bar runs from when a hold is made to its end. The blue line is the time the system goes by."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "clock" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "clock", x: "24", y: "98", fontWeight: "600", fill: ink }, "The clock"), /* @__PURE__ */ bookElement("circle", { cx: X(0), cy: "92", r: "4", fill: quiet }), /* @__PURE__ */ bookElement("g", { opacity: step > 1 ? 1 : 0.25 }, /* @__PURE__ */ bookElement("path", { d: `M${X(0)} 92H${X(10)}`, fill: "none", stroke: quiet, strokeWidth: "1.5", markerEnd: "url(#stepback-arrow)" })), /* @__PURE__ */ bookElement("g", { opacity: step > 3 ? 1 : 0.25 }, /* @__PURE__ */ bookElement("path", { d: `M${X(10)} 92v20H${X(5)}`, fill: "none", stroke: quiet, strokeWidth: "1.5", markerEnd: "url(#stepback-arrow)" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "set-back", x: X(10) + 14, y: "106", fontSize: "12", fill: ink }, "set back to 18:05"))), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "alice" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "alice", x: "24", y: "160", fontWeight: "600", fill: ink }, "Alice's hold"), bar("Alice", 0, 136)), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "bob" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "bob", x: "24", y: "210", fontWeight: "600", fill: ink }, "Bob's hold"), bar("Bob", 10, 186)), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "axis", fontSize: "12" }, /* @__PURE__ */ bookElement("path", { d: `M${X(0)} 242H${X(20)}`, stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("path", { d: [0, 5, 10, 15, 20].map((t) => `M${X(t)} 242v5`).join(""), stroke: edge, strokeWidth: "1.25" }), [0, 5, 10, 15, 20].map((t) => /* @__PURE__ */ bookElement("text", { key: t, x: X(t), y: "264", textAnchor: "middle", fill: quiet }, hhmm(t)))), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "now" }, /* @__PURE__ */ bookElement("path", { d: `M${X(time)} 126V247`, stroke: accent, strokeWidth: "2" }), /* @__PURE__ */ bookElement("text", { x: Math.max(X(time), 100), y: "288", textAnchor: "middle", fill: ink }, `the system goes by ${hhmm(time)}`))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, step === 1 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "is-1" }, "18:00: Alice holds A1"), step === 2 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "is-2" }, "18:10: Alice's time is up, and A1 is free"), step === 3 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "is-3" }, "18:10: Bob holds A1"), step === 4 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "is-4" }, "The machine's clock is set back to 18:05"), step === 5 && trust && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "is-5-trust" }, "Alice confirms, and gets the seat that Bob holds"), step === 5 && !trust && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "is-5-never" }, "Alice confirms, and is refused"), step === 6 && trust && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "is-6-trust" }, "Bob confirms too: A1 is booked twice"), step === 6 && !trust && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "is-6-never" }, "Bob confirms: A1 is booked once")), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": trust, style: btn(trust), onClick: () => pick(true) }, "Trust the clock"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": !trust, style: btn(!trust), onClick: () => pick(false) }, "Never go back")), /* @__PURE__ */ bookElement("div", { style: { display: "flex", gap: 8, marginTop: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", disabled: step === 1, style: { ...btn(false), opacity: step === 1 ? 0.45 : 1 }, onClick: () => setStep((n) => Math.max(1, n - 1)) }, "Back"), /* @__PURE__ */ bookElement("button", { type: "button", disabled: step === LAST, style: { ...btn(false), opacity: step === LAST ? 0.45 : 1 }, onClick: () => setStep((n) => Math.min(LAST, n + 1)) }, "Next")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, step === 1 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-1" }, "The hold stores when it ends, 18:10. Every later check compares that with the time."), step === 2 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-2" }, "Nothing runs at 18:10. The next check sees that the hold has ended, and treats the seat as free."), step === 3 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-3" }, "Alice's hold has expired, so it isn't in the way. So far, both rules agree."), step === 4 && trust && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-4-trust" }, "By this clock it isn't 18:10 yet. Alice's hold is good again, while Bob's still holds the seat."), step === 4 && !trust && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-4-never" }, "Bob's call read 18:10, so the system has seen it. It goes by that until the clock passes it."), step === 5 && trust && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-5-trust" }, "The check asks one thing: is it before 18:10? The clock says 18:05, so Alice is in time."), step === 5 && !trust && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-5-never" }, "For the system it's still 18:10, so a hold that has expired stays expired."), step === 6 && trust && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-6-trust" }, "A check asks only if the hold has ended. At 18:05 neither has, so one seat is sold twice."), step === 6 && !trust && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-6-never" }, "Bob's hold runs to 18:20, so Bob is in time, and the only owner."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

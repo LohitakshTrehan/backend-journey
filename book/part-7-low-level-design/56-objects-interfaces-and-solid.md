@@ -237,7 +237,7 @@ What composition gives is a class for each rule: the $50 rule lives in the stand
 
 ![One edit in the parent, and express orders of $50 and over ship free](../images/ch56-skipped-call.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#31f94621-23a0).*
+*[Click here to play with this interaction](../assets/ch56-skipped-call/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#31f94621-23a0).*
 
 |  | Inheritance (`extends`) | Composition (hold an interface) |
 | --- | --- | --- |

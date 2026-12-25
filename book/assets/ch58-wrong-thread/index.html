@@ -1,0 +1,93 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>With one condition, a signal can wake the wrong thread, and then it's gone · Chapter 58</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+svg text { font-family: inherit; } /* as in the doc, where a font set as an attribute has no effect */
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const LANES = ["P1", "P2", "C1", "C2"];
+const LAST = 6;
+const START = [
+  { row: 1, who: "P2", say: "full: sleeps 1st", sleep: 2 },
+  { row: 1, who: "P1", say: "full: sleeps 2nd", sleep: 4 },
+  { row: 2, who: "C1", say: "takes, signals", wakes: "P2" },
+  { row: 2, who: "C2", say: "waits for lock", lock: true },
+  { row: 3, who: "P2", say: "waits for lock", lock: true }
+];
+const ONE = [
+  ...START,
+  { row: 3, who: "C2", say: "empty: sleeps", sleep: 7 },
+  { row: 4, who: "P2", say: "puts, signals", wakes: "P1", hot: true },
+  { row: 5, who: "P1", say: "full: sleeps", sleep: 7 }
+];
+const TWO = [
+  ...START.filter((e) => e.who !== "P1"),
+  { row: 1, who: "P1", say: "full: sleeps 2nd", sleep: 5 },
+  { row: 3, who: "C2", say: "empty: sleeps", sleep: 4 },
+  { row: 4, who: "P2", say: "puts, signals", wakes: "C2", hot: true },
+  { row: 5, who: "C2", say: "takes, signals", wakes: "P1" },
+  { row: 6, who: "P1", say: "puts, signals" }
+];
+const eventsOf = (two) => two ? TWO : ONE;
+const itemsAt = (two, step) => eventsOf(two).filter((e) => e.row <= step).reduce((n, e) => n + (e.say.startsWith("puts") ? 1 : e.say.startsWith("takes") ? -1 : 0), 1);
+const asleepAt = (two, step) => LANES.filter((w) => eventsOf(two).some((e) => e.who === w && e.sleep && e.row <= step && e.sleep > step));
+const BookWidget = () => {
+  const [two, setTwo] = useState(false);
+  const [step, setStep] = useState(LAST);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", bad = "var(--cds-chart-status-critical)", tint = "var(--cds-chart-reference-tint)";
+  const W = 118, H = 32, X = (w) => 48 + LANES.indexOf(w) * 148, Y = (r) => 98 + (r - 1) * 44;
+  const list = eventsOf(two), asleep = asleepAt(two, step), stuck = !two && step === LAST;
+  const end = (e) => Math.min(e.sleep, LAST, step >= e.row ? Math.max(step, e.row) : LAST);
+  const lost = (e) => stuck && e.sleep > LAST;
+  const btn = (o) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: o ? "2px solid var(--cds-chart-categorical-1)" : "1px solid var(--cds-chart-axis)", background: o ? "color-mix(in srgb, var(--cds-chart-categorical-1) 12%, transparent)" : "transparent", color: ink, cursor: "pointer" });
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 376", role: "img", "aria-label": "With one condition, a signal can wake the wrong thread, and then it is gone", fontSize: "13" }, /* @__PURE__ */ bookElement("defs", null, /* @__PURE__ */ bookElement("marker", { id: "signal-arrow", viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "6", markerHeight: "6", orient: "auto-start-reverse" }, /* @__PURE__ */ bookElement("path", { d: "M0 0L10 5L0 10z", fill: quiet }))), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "With one condition, a signal can wake the wrong thread, and then it's gone"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "Room for one item. Time runs down. Grey: asleep. Dashed: awake, waiting for the lock. Arrow: a signal."), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "p1", x: X("P1"), y: "84", fontWeight: "600", fill: ink }, "P1 puts"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "p2", x: X("P2"), y: "84", fontWeight: "600", fill: ink }, "P2 puts"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "c1", x: X("C1"), y: "84", fontWeight: "600", fill: ink }, "C1 takes"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "c2", x: X("C2"), y: "84", fontWeight: "600", fill: ink }, "C2 takes"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "queue", x: "648", y: "84", fontWeight: "600", fill: ink }, "The queue"), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "rows" }, [1, 2, 3, 4, 5, 6].map((r) => /* @__PURE__ */ bookElement("g", { key: r, opacity: step >= r ? 1 : 0.25 }, /* @__PURE__ */ bookElement("text", { x: "24", y: Y(r) + 21, fontSize: "12", fill: quiet }, r), /* @__PURE__ */ bookElement("rect", { x: "648", y: Y(r), width: "88", height: H, rx: "8", fill: "none", stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("text", { x: "692", y: Y(r) + 21, textAnchor: "middle", fontWeight: itemsAt(two, r) > 0 ? 600 : 400, fill: itemsAt(two, r) > 0 ? ink : quiet }, itemsAt(two, r) > 0 ? "one item" : "empty")))), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "asleep-later", opacity: "0.25" }, list.filter((e) => e.sleep && end(e) < Math.min(e.sleep, LAST)).map((e) => /* @__PURE__ */ bookElement("rect", { key: `${two}${e.who}${e.row}`, x: X(e.who), y: Y(e.row), width: W, height: (Math.min(e.sleep, LAST) - e.row) * 44 + (e.sleep <= LAST ? 24 : H), rx: "8", fill: tint, stroke: edge, strokeWidth: "1.25" }))), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "threads" }, list.map((e) => /* @__PURE__ */ bookElement("g", { key: `${two}${e.who}${e.row}`, opacity: step >= e.row ? 1 : 0.25 }, /* @__PURE__ */ bookElement("rect", { x: X(e.who), y: Y(e.row), width: W, height: e.sleep ? (end(e) - e.row) * 44 + (e.sleep <= LAST && end(e) === e.sleep ? 24 : H) : H, rx: "8", fill: lost(e) ? bad : e.sleep ? tint : e.hot ? accent : "none", fillOpacity: lost(e) || e.hot ? 0.12 : 1, stroke: lost(e) ? bad : e.hot ? accent : edge, strokeWidth: lost(e) || e.hot ? 2 : 1.25, strokeDasharray: e.lock ? "4 4" : "none" }), /* @__PURE__ */ bookElement("text", { x: X(e.who) + 11, y: Y(e.row) + 21, fontSize: "12", fontWeight: e.hot ? 600 : 400, fill: e.lock ? quiet : ink }, e.say)))), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "signals" }, list.filter((e) => e.wakes).map((e) => {
+    const left = X(e.wakes) < X(e.who);
+    return /* @__PURE__ */ bookElement("path", { key: `${two}${e.row}`, opacity: step >= e.row ? 1 : 0.25, d: `M${left ? X(e.who) - 2 : X(e.who) + W + 2} ${Y(e.row) + 16}H${left ? X(e.wakes) + W + 2 : X(e.wakes) - 2}`, fill: "none", stroke: quiet, strokeWidth: "1.75", markerEnd: "url(#signal-arrow)" });
+  })), stuck && /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "stuck" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "stuck-p1", x: X("P1") + 11, y: Y(6) + 21, fontSize: "12", fontWeight: "600", fill: bad }, "stuck"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "stuck-c2", x: X("C2") + 11, y: Y(6) + 21, fontSize: "12", fontWeight: "600", fill: bad }, "stuck"))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, stuck ? "Stuck: an item is waiting, and C2, who came for one, sleeps" : two && step === LAST ? "Done: every thread that slept was woken when it could go on" : `After step ${step}: ${itemsAt(two, step) > 0 ? "one item" : "no item"}, and ${asleep.length > 0 ? `${asleep.join(" and ")} asleep` : "nobody asleep"}`), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": !two, style: btn(!two), onClick: () => setTwo(false) }, "One condition"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": two, style: btn(two), onClick: () => setTwo(true) }, "Two conditions"), /* @__PURE__ */ bookElement("button", { type: "button", disabled: step === 1, style: { ...btn(false), marginLeft: 12, opacity: step === 1 ? 0.45 : 1 }, onClick: () => setStep((n) => Math.max(1, n - 1)) }, "Back"), /* @__PURE__ */ bookElement("button", { type: "button", disabled: step === LAST, style: { ...btn(false), opacity: step === LAST ? 0.45 : 1 }, onClick: () => setStep((n) => Math.min(LAST, n + 1)) }, "Next")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, step === 1 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-1" }, "The queue is full, so both producers sleep, P2 first. A signal wakes whoever has slept longest on its condition."), step === 2 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-2" }, "C1 takes the item and signals, so P2 wakes. But C2 was already waiting for the lock, so C2 gets it next."), step === 3 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-3" }, "C2 finds the queue empty and goes to sleep, which gives the lock to P2."), step === 4 && !two && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-4-one" }, "P2 puts its item, and its signal is meant for C2. But P1 sleeps on the same condition, and has slept longer, so P1 wakes."), step === 4 && two && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-4-two" }, "P2 puts its item and signals notEmpty, where only consumers sleep. C2 wakes."), step === 5 && !two && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-5-one" }, "P1 finds the queue full and goes back to sleep. The signal is used up, and C2 never heard of it."), step === 5 && two && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-5-two" }, "C2 takes the item and signals notFull, where only producers sleep. P1 wakes."), step === 6 && !two && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-6-one" }, "C1 and P2 have finished, so none of these four will signal again. Step 4 was the wrong turn."), step === 6 && two && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-6-two" }, "P1 puts its item. Its signal finds nobody asleep, and all four threads have finished."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

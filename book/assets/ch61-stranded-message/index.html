@@ -1,0 +1,78 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A message can land after the last look and before the flag is cleared · Chapter 61</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+svg text { font-family: inherit; } /* as in the doc, where a font set as an attribute has no effect */
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const apply = (s, act) => act === "take" ? { box: s.box.slice(1), flag: s.flag } : act === "clear" ? { box: s.box, flag: false } : act === "again" ? { box: s.box, flag: s.box.length > 0 } : act === "m2" || act === "m3" ? { box: [...s.box, act], flag: true } : s;
+const script = (again) => [
+  { by: "drain", act: "take", say: ["takes m1 out, and delivers it"] },
+  { by: "drain", act: "look", say: ["looks in the mailbox: empty"] },
+  { by: "publisher", act: "m2", say: ["adds m2. The flag is set,", "so it starts no drain"] },
+  { by: "drain", act: "clear", say: ["clears the flag"] },
+  ...again ? [{ by: "drain", act: "again", say: ["looks once more: m2 is there, so", "it sets the flag, starts a drain"] }, { by: "drain", act: "take", say: ["the new drain takes m2 out,", "and delivers it"] }] : [{ by: "drain", act: "end", say: ["ends, without another look"] }, { by: "publisher", act: "m3", say: ["later, adds m3. The flag", "is clear: it starts a drain"] }]
+];
+const after = (again, n) => script(again).slice(0, n).reduce((s, r) => apply(s, r.act), { box: ["m1"], flag: true });
+const BookWidget = () => {
+  const [again, setAgain] = useState(false);
+  const [step, setStep] = useState(5);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", bad = "var(--cds-chart-status-critical)", tint = "var(--cds-chart-reference-tint)";
+  const LAST = 6;
+  const row = (r, i) => {
+    const s = after(again, i + 1), y = 98 + i * 52, x = r.by === "drain" ? 48 : 528, w = r.by === "drain" ? 248 : 208, full = s.box.length > 0, lost = r.act === "end" && full;
+    return /* @__PURE__ */ bookElement("g", { key: `${again}${i}`, opacity: step > i ? 1 : 0.25 }, /* @__PURE__ */ bookElement("text", { x: "24", y: y + 27, fontSize: "12", fill: quiet }, i + 1), /* @__PURE__ */ bookElement("rect", { x, y, width: w, height: "44", rx: "8", fill: "none", stroke: edge, strokeWidth: "1.25" }), r.say.map((words, k) => /* @__PURE__ */ bookElement("text", { key: words, x: x + 12, y: r.say.length === 1 ? y + 27 : y + 19 + k * 17, fill: ink }, words)), /* @__PURE__ */ bookElement("rect", { x: "316", y, width: "108", height: "44", rx: "8", fill: lost ? bad : full ? accent : "none", fillOpacity: "0.12", stroke: lost ? bad : full ? accent : edge, strokeWidth: full ? 2 : 1.25 }), /* @__PURE__ */ bookElement("text", { x: "370", y: lost ? y + 19 : y + 27, textAnchor: "middle", fontWeight: full ? 600 : 400, fill: full ? ink : quiet }, full ? s.box.join(", ") : "empty"), lost && /* @__PURE__ */ bookElement("text", { x: "370", y: y + 35, textAnchor: "middle", fontSize: "12", fill: ink }, "stranded"), /* @__PURE__ */ bookElement("rect", { x: "436", y, width: "72", height: "44", rx: "8", fill: s.flag ? tint : "none", stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("text", { x: "472", y: y + 27, textAnchor: "middle", fill: ink }, s.flag ? "set" : "clear"));
+  };
+  const btn = (o) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: o ? "2px solid var(--cds-chart-categorical-1)" : "1px solid var(--cds-chart-axis)", background: o ? "color-mix(in srgb, var(--cds-chart-categorical-1) 12%, transparent)" : "transparent", color: ink, cursor: "pointer" });
+  const pick = (o) => {
+    setAgain(o);
+    setStep(o ? 6 : 5);
+  };
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 422", role: "img", "aria-label": "A message can land after the last look and before the flag is cleared", fontSize: "13" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "A message can land after the last look and before the flag is cleared"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "The flag says a drain is queued or running. A publisher starts one only if it's clear. Time runs down."), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "h-drain", x: "48", y: "86", fontWeight: "600", fill: ink }, "The drain"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "h-mailbox", x: "370", y: "86", textAnchor: "middle", fontWeight: "600", fill: ink }, "The mailbox"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "h-flag", x: "472", y: "86", textAnchor: "middle", fontWeight: "600", fill: ink }, "The flag"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "h-publisher", x: "528", y: "86", fontWeight: "600", fill: ink }, "A publisher"), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "steps" }, script(again).map(row))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, step === 1 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "is-1" }, "m1 is delivered"), step === 2 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "is-2" }, "The drain has found the mailbox empty"), step === 3 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "is-3" }, "m2 is in the mailbox, and nothing was started for it"), step === 4 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "is-4" }, "The flag is clear, with m2 still in the mailbox"), step === 5 && !again && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "is-5-stops" }, "m2 is stranded: nobody is coming for it"), step === 5 && again && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "is-5-again" }, "The second look finds m2"), step === 6 && !again && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "is-6-stops" }, "m2 goes out only because m3 came"), step === 6 && again && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "is-6-again" }, "m2 is delivered")), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": !again, style: btn(!again), onClick: () => pick(false) }, "It just stops"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": again, style: btn(again), onClick: () => pick(true) }, "It looks once more")), /* @__PURE__ */ bookElement("div", { style: { display: "flex", gap: 8, marginTop: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", disabled: step === 1, style: { ...btn(false), opacity: step === 1 ? 0.45 : 1 }, onClick: () => setStep((n) => Math.max(1, n - 1)) }, "Back"), /* @__PURE__ */ bookElement("button", { type: "button", disabled: step === LAST, style: { ...btn(false), opacity: step === LAST ? 0.45 : 1 }, onClick: () => setStep((n) => Math.min(LAST, n + 1)) }, "Next")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, step === 1 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-1" }, "The flag is set, because this drain is running."), step === 2 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-2" }, "There's nothing left to deliver, so the drain is about to end. It hasn't cleared the flag yet."), step === 3 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-3" }, "A set flag tells the publisher that a drain is on it. But this one has already looked."), step === 4 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-4" }, "A publisher that comes now finds the flag clear. The one that brought m2 came a moment too early."), step === 5 && !again && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-5-stops" }, "Both sides followed the rule, and neither knows. m2 waits until someone publishes to this subscriber again."), step === 5 && again && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-5-again" }, "This look sees anything added before the flag was cleared. For anything added after, the publisher finds the flag clear and starts a drain, unless this look already has."), step === 6 && !again && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-6-stops" }, "The new drain delivers m2, then m3. With no m3, m2 would still be waiting."), step === 6 && again && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-6-again" }, "The new drain ends the same way: it clears the flag, then looks once more."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

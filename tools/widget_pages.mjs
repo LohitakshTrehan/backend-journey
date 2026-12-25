@@ -43,6 +43,7 @@ const STYLE = `
 body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
 main { max-width: 672px; margin: 24px auto; }
 svg { display: block; width: 100%; }
+svg text { font-family: inherit; } /* as in the doc, where a font set as an attribute has no effect */
 .drawing { padding-bottom: 6px; } /* the space the doc leaves there */
 button:disabled { opacity: .45; }
 /* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */

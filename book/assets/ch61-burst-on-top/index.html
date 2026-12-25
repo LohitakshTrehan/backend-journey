@@ -1,0 +1,75 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Both limit to 10 a second, but the bucket lets a burst in on top · Chapter 61</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+svg text { font-family: inherit; } /* as in the doc, where a font set as an attribute has no effect */
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const LIMIT = 10, SECOND = 1e3, GAP = 100;
+const times = (burst) => [...Array.from({ length: burst }, () => 0), ...Array.from({ length: 19 }, (_, k) => (k + 1) * GAP)];
+const bucket = (burst) => times(burst).reduce((s, t) => {
+  const level = Math.min(LIMIT * GAP, s.level + t - s.at), pass = level >= GAP;
+  return { level: pass ? level - GAP : level, at: t, sent: [...s.sent, { t, pass }] };
+}, { level: LIMIT * GAP, at: 0, sent: [] }).sent;
+const log = (burst) => times(burst).reduce((s, t) => {
+  const kept = s.kept.filter((x) => x > t - SECOND), pass = kept.length < LIMIT;
+  return { kept: pass ? [...kept, t] : kept, sent: [...s.sent, { t, pass }] };
+}, { kept: [], sent: [] }).sent;
+const inBand = (sent) => sent.filter((r) => r.pass && r.t < SECOND).length;
+const BookWidget = () => {
+  const [burst, setBurst] = useState(10);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", bad = "var(--cds-chart-status-critical)", tint = "var(--cds-chart-reference-tint)";
+  const X = (t) => 252 + t * 0.24, sentB = bucket(burst), sentL = log(burst), passB = inBand(sentB), passL = inBand(sentL);
+  const dots = (sent, y) => sent.map((r, i) => {
+    const x = X(r.t), cy = y - 8 - (r.t === 0 ? i * 10 : 0);
+    return r.pass ? /* @__PURE__ */ bookElement("circle", { key: i, cx: x, cy, r: "4", fill: accent }) : /* @__PURE__ */ bookElement("circle", { key: i, cx: x, cy, r: "3.3", fill: "none", stroke: bad, strokeWidth: "1.6" });
+  });
+  const line = (y) => /* @__PURE__ */ bookElement("path", { d: `M${X(0)} ${y}H732`, stroke: edge, strokeWidth: "1.25" });
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 366", role: "img", "aria-label": "Both limit to 10 a second, but the bucket lets a burst in on top", fontSize: "13" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "Both limit to 10 a second, but the bucket lets a burst in on top"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "Blue requests passed, hollow red ones were refused. The grey band is one second wide."), /* @__PURE__ */ bookElement("rect", { x: X(-50), y: "92", width: "240", height: "220", fill: tint }), /* @__PURE__ */ bookElement("text", { x: X(0) - 4, y: "84", fontSize: "12", fill: ink }, burst > 1 ? "a burst, then one request every 100 ms" : "one request every 100 ms"), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "bucket" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "bucket-name", x: "24", y: "140", fontWeight: "600", fill: ink }, "Token bucket"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "bucket-note", x: "24", y: "158", fontSize: "12", fill: quiet }, "holds 10, gains 10 a second"), /* @__PURE__ */ bookElement("text", { x: "24", y: "182", fill: ink }, `${passB} passed in the band`), line(200), dots(sentB, 200)), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "log" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "log-name", x: "24", y: "252", fontWeight: "600", fill: ink }, "Sliding log"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "log-note", x: "24", y: "270", fontSize: "12", fill: quiet }, "10 in the last second"), /* @__PURE__ */ bookElement("text", { x: "24", y: "294", fill: ink }, `${passL} passed in the band`), line(312), dots(sentL, 312)), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "time", fontSize: "12" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "t0", x: X(0), y: "332", textAnchor: "middle", fill: quiet }, "0 s"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "t05", x: X(500), y: "332", textAnchor: "middle", fill: quiet }, "0.5 s"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "t1", x: X(1e3), y: "332", textAnchor: "middle", fill: quiet }, "1 s"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "t15", x: X(1500), y: "332", textAnchor: "middle", fill: quiet }, "1.5 s"))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, `In that second, the bucket let ${passB} through and the log ${passL}`), /* @__PURE__ */ bookElement("label", { style: { display: "flex", alignItems: "center", gap: 12, fontSize: 13, whiteSpace: "nowrap" } }, `The burst: ${burst} at once`, /* @__PURE__ */ bookElement("input", { type: "range", min: "0", max: "10", step: "1", value: burst, onChange: (e) => setBurst(Number(e.target.value)), style: { width: 220 } })), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, burst > 1 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-burst" }, "The bucket starts full, so the burst passes, and a token is back in time for each later request. The log counts the burst, so once 10 have passed it refuses until the burst is a second old."), burst < 2 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-steady" }, "There's no burst to let in, and a request every 100 ms is 10 a second. Neither one refuses anything."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

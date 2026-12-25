@@ -44,7 +44,7 @@ In this picture only Alice and Bob want the same seats. A buyer has a lock only 
 
 ![Smaller locks make fewer buyers wait, but taking several can deadlock](../images/ch60-lock-sizes.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#2ee6ef4e-4bca).*
+*[Click here to play with this interaction](../assets/ch60-lock-sizes/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#2ee6ef4e-4bca).*
 
 The lab's reference takes one lock per show: an interviewer asking "now make it scale" gets a clear answer, and a multi-seat hold stays all or nothing without lock ordering. The other rows are fine answers too, each with its cost named.
 
@@ -54,7 +54,7 @@ A machine's clock can also be set back, when its time is corrected, and Step 3's
 
 ![If the clock steps back, an expired hold can come back to life](../images/ch60-clock-steps-back.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#2ee6ef4e-4bca).*
+*[Click here to play with this interaction](../assets/ch60-clock-steps-back/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#2ee6ef4e-4bca).*
 
 **Testing it.** A test that starts 32 threads and checks that no seat was sold twice catches most locking bugs, most of the time. It can't catch a bug that only shows on another machine's memory model, or a read that happened to see the right value. So the booking tests add Chapter 58's race check: your classes are rewritten as they load so that a vector-clock tracker sees every field access, every array element, every call on a `java.util` collection or on one of its views, and every lock. A collection, array or field that one thread writes and another reads or writes, with nothing ordering them, fails the test every run, whatever this machine happened to show. The test names the field and the two methods.
 
@@ -73,7 +73,7 @@ Move **The total**. At 995 two shares lose the same amount, and the first listed
 
 ![The cents left over go to the shares that lost the most](../images/ch60-last-cents.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#2ee6ef4e-4bca).*
+*[Click here to play with this interaction](../assets/ch60-last-cents/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#2ee6ef4e-4bca).*
 
 **Balances and debts.** A user's balance is what they're owed minus what they owe; every balance adds up to zero, which makes a good test. Debts are kept per pair and netted: if Ana owes Ben 500 and Ben owes Ana 150, Ana owes Ben 350, and that's the only line between them.
 

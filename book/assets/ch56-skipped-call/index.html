@@ -1,0 +1,72 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>One edit in the parent, and express orders of $50 and over ship free · Chapter 56</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+svg text { font-family: inherit; } /* as in the doc, where a font set as an attribute has no effect */
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const PRICES = [4e3, 4999, 5e3, 6e3];
+const usd = (c) => `$${Math.floor(c / 100)}.${String(c % 100).padStart(2, "0")}`;
+const says = (c) => c === 0 ? "free" : usd(c);
+const standard = (c) => c >= 5e3 ? 0 : 599;
+const ship = (edited, express, c) => {
+  const asked = !(edited && c >= 5e3);
+  return { asked, pays: !asked ? 0 : express ? 1499 : standard(c) };
+};
+const BookWidget = () => {
+  const [step, setStep] = useState("after");
+  const [price, setPrice] = useState(6e3);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", bad = "var(--cds-chart-status-critical)", tint = "var(--cds-chart-reference-tint)";
+  const mono = "ui-monospace, SFMono-Regular, Menlo, monospace", edited = step !== "before", both = step === "both", std = ship(edited, false, price), exp = ship(edited, true, price), wrong = exp.pays !== 1499, std2 = ship(both, false, price), exp2 = ship(both, true, price);
+  const box = (x, y, w, h, color) => /* @__PURE__ */ bookElement("rect", { x, y, width: w, height: h, rx: "8", fill: color ? color : "none", fillOpacity: "0.12", stroke: color ? color : edge, strokeWidth: color ? 2 : 1.25 });
+  const call = (x, made, color) => made ? /* @__PURE__ */ bookElement("path", { d: `M${x} 168V230`, fill: "none", stroke: quiet, strokeWidth: "1.5", markerEnd: "url(#ship-arrow)" }) : /* @__PURE__ */ bookElement("path", { d: `M${x} 169V231`, fill: "none", stroke: color, strokeWidth: "1.5", strokeDasharray: "4 5" });
+  const pays = (x, w, words, isBad) => /* @__PURE__ */ bookElement("g", null, /* @__PURE__ */ bookElement("rect", { x, y: "310", width: w, height: "34", rx: "8", fill: isBad ? bad : tint, fillOpacity: isBad ? 0.12 : 1, stroke: isBad ? bad : "none", strokeWidth: "2" }), /* @__PURE__ */ bookElement("text", { x: x + w / 2, y: "332", textAnchor: "middle", fontWeight: "600", fill: ink }, words));
+  const btn = (o) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: o ? "2px solid var(--cds-chart-categorical-1)" : "1px solid var(--cds-chart-axis)", background: o ? "color-mix(in srgb, var(--cds-chart-categorical-1) 12%, transparent)" : "transparent", color: ink, cursor: "pointer" });
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 366", role: "img", "aria-label": "One edit in the parent, and express orders of $50 and over ship free", fontSize: "13" }, /* @__PURE__ */ bookElement("defs", null, /* @__PURE__ */ bookElement("marker", { id: "ship-arrow", viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "6", markerHeight: "6", orient: "auto-start-reverse" }, /* @__PURE__ */ bookElement("path", { d: "M0 0L10 5L0 10z", fill: quiet }))), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "One edit in the parent, and express orders of $50 and over ship free"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "What one order pays to ship, by its price after discounts. A dashed line is a call that isn't made."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "inheritance" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "inheritance", x: "24", y: "84", fontWeight: "600", fill: ink }, "Inheritance"), box(24, 96, 464, 72, edited ? accent : ""), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "parent", x: "40", y: "119", fontWeight: "600", fill: ink }, "OrderProcessor, the parent"), /* @__PURE__ */ bookElement("text", { x: "472", y: "119", textAnchor: "end", fontSize: "12", fill: ink }, `afterDiscount: ${price} (${usd(price)})`), /* @__PURE__ */ bookElement("text", { x: "40", y: "149", fontSize: "12", fontFamily: mono, fill: ink }, edited && /* @__PURE__ */ bookElement("tspan", { fontWeight: "700" }, "afterDiscount >= 5000 ? 0 : "), /* @__PURE__ */ bookElement("tspan", null, "shippingCents(afterDiscount)")), call(134, std.asked, quiet), /* @__PURE__ */ bookElement("text", { x: "146", y: "204", fontSize: "12", fill: ink }, std.asked ? "called" : "not called"), call(378, exp.asked, bad), /* @__PURE__ */ bookElement("text", { x: "390", y: "204", fontSize: "12", fontWeight: exp.asked ? 400 : 600, fill: ink }, exp.asked ? "called" : "not called"), box(24, 232, 220, 62, ""), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "own", x: "134", y: "257", textAnchor: "middle", fontWeight: "600", fill: ink }, "The parent's answer"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "own-says", x: "134", y: "278", textAnchor: "middle", fill: ink }, "free from $50, else $5.99"), box(268, 232, 220, 62, ""), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "sub", x: "378", y: "257", textAnchor: "middle", fontWeight: "600", fill: ink }, "The subclass's answer"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "sub-says", x: "378", y: "278", textAnchor: "middle", fill: ink }, "always $14.99"), pays(24, 220, `Standard order: ${says(std.pays)}`, false), pays(268, 220, `Express order: ${says(exp.pays)}`, wrong)), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "composition" }, /* @__PURE__ */ bookElement("text", { x: "520", y: "84", fontWeight: "600", fill: ink }, both ? "Composition, edited too" : edited ? "Composition, not edited" : "Composition"), box(520, 96, 216, 72, both ? accent : ""), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "checkout", x: "628", y: "127", textAnchor: "middle", fontWeight: "600", fill: ink }, "Checkout"), /* @__PURE__ */ bookElement("text", { x: "628", y: "148", textAnchor: "middle", fill: ink }, both ? "0 from $50, else asks" : "asks the order's policy"), call(571, std2.asked, quiet), call(685, exp2.asked, bad), !exp2.asked && /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "not-asked", x: "628", y: "204", textAnchor: "middle", fontSize: "12", fontWeight: "600", fill: ink }, "not called"), box(520, 232, 102, 62, ""), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "standard", x: "571", y: "251", textAnchor: "middle", fontWeight: "600", fill: ink }, "Standard"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "standard-1", x: "571", y: "269", textAnchor: "middle", fontSize: "12", fill: ink }, "free from $50,"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "standard-2", x: "571", y: "285", textAnchor: "middle", fontSize: "12", fill: ink }, "else $5.99"), box(634, 232, 102, 62, ""), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "express", x: "685", y: "251", textAnchor: "middle", fontWeight: "600", fill: ink }, "Express"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "express-1", x: "685", y: "269", textAnchor: "middle", fontSize: "12", fill: ink }, "always"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "express-2", x: "685", y: "285", textAnchor: "middle", fontSize: "12", fill: ink }, "$14.99"), pays(520, 102, says(std2.pays), false), pays(634, 102, says(exp2.pays), exp2.pays !== 1499))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, `${both ? "On both sides" : "With inheritance"}, standard: ${says(std.pays)}. Express: ${says(exp.pays)}${wrong ? ", and it should be $14.99" : ""}.`), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": step === "before", style: btn(step === "before"), onClick: () => setStep("before") }, "Before the edit"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": step === "after", style: btn(step === "after"), onClick: () => setStep("after") }, "After the edit"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": both, style: btn(both), onClick: () => setStep("both") }, "Edit Checkout too")), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, marginTop: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "price" }, "Price after discounts"), PRICES.map((p) => /* @__PURE__ */ bookElement("button", { key: p, type: "button", "aria-pressed": p === price, style: btn(p === price), onClick: () => setPrice(p) }, usd(p)))), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 63, marginTop: 12 } }, !edited && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-before" }, "The parent makes the call for every order. An express order goes to an ExpressOrderProcessor object, so Java runs that class's version."), step === "after" && price >= 5e3 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-skipped" }, "The parent answers 0 by itself, so nobody asks the subclass, which still says $14.99. On the right, the $50 rule is the standard policy's own, so an edit to that rule can't reach express."), both && price >= 5e3 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-both" }, "The same shortcut in Checkout does the same harm: the express policy still says $14.99, and nobody asks it. Composition keeps an edit to one rule away from the others, but it can't help when the caller stops asking."), edited && price < 5e3 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-small" }, "Below $50 an edited line still makes the call, so nothing changes. A test that tried only a small express order would pass."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

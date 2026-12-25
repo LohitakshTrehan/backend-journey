@@ -57,7 +57,7 @@ Here is that wrong turn, with two producers, two consumers and a queue that hold
 
 ![With one condition, a signal can wake the wrong thread, and then it's gone](../images/ch58-wrong-thread.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#8cf6ec59-6ecc).*
+*[Click here to play with this interaction](../assets/ch58-wrong-thread/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#8cf6ec59-6ecc).*
 
 ### Interrupts
 
@@ -192,7 +192,7 @@ The first two rows are two ways to one bug. A writer stores a message, then sets
 
 ![On ARM, a flag can be seen before its message, unless both sides ask for order](../images/ch58-ask-for-order.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#8cf6ec59-6ecc).*
+*[Click here to play with this interaction](../assets/ch58-ask-for-order/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#8cf6ec59-6ecc).*
 
 ### Happens-before
 
@@ -211,7 +211,7 @@ The picture draws that chain. Switch to **The flag is plain**: two of the arrows
 
 ![One volatile flag also carries the message written before it](../images/ch58-volatile-flag.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#8cf6ec59-6ecc).*
+*[Click here to play with this interaction](../assets/ch58-volatile-flag/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#8cf6ec59-6ecc).*
 
 Two accesses to the same variable, at least one a write, with no happens-before between them, are a **data race**. A program with a data race gets few guarantees. A read may see a stale value; a `long` or `double` that isn't volatile may come half from one write and half from another; and a reference may point to an object whose fields don't look set yet. Data spread over several fields, such as a message in the ring, can mix writes. You can't count on seeing a race happen, but you can detect one. The lab's `RaceCheckTest` rewrites the classes so that every field access, array element, lock, volatile access, call on a `java.util` collection and thread start is recorded. It keeps the happens-before relation with vector clocks, as race detectors such as VMLens do: each thread counts its synchronization steps, and knows how far it has seen into every other thread's. A field one thread wrote and another read with nothing ordering them fails the test, even when this machine showed the new value.
 
@@ -256,7 +256,7 @@ Press **Offer**, which adds a message, until the ring refuses one. Then press **
 
 ![The counters only grow; the slots are used again and again](../images/ch58-ring-slots.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#8cf6ec59-6ecc).*
+*[Click here to play with this interaction](../assets/ch58-ring-slots/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#8cf6ec59-6ecc).*
 
 With one producer and one consumer, it needs no lock and no compare-and-set. Each counter has exactly one writer: only the producer writes tail, only the consumer writes head. Each side reads its own counter plainly and the other's with an acquire load, and publishes its own with a release store.
 

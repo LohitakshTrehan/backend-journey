@@ -47,7 +47,7 @@ Set to the same 10 a second, the two still differ right after a burst. Move **Th
 
 ![Both limit to 10 a second, but the bucket lets a burst in on top](../images/ch61-burst-on-top.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#a0dd080a-425e).*
+*[Click here to play with this interaction](../assets/ch61-burst-on-top/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#a0dd080a-425e).*
 
 **Exact arithmetic.** A token bucket refills continuously: 10 a second is a tenth of a token every 10 ms. Doubles drift, and a drifting limiter lets a request through that it shouldn't, or refuses one it should take. Keep tokens in billionths of a token, a `long`: a second at 10 a second adds 10 billion billionths, and a nanosecond adds 10. Then cap the refill before multiplying: idle nanoseconds times the rate overflows a `long` after about 106 days at 1,000 a second.
 
@@ -81,7 +81,7 @@ Here every run takes 10 ms, except the first. Move **The first run**, and watch 
 
 ![After a slow run, fixed rate catches up and fixed delay just moves on](../images/ch61-two-schedules.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#a0dd080a-425e).*
+*[Click here to play with this interaction](../assets/ch61-two-schedules/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#a0dd080a-425e).*
 
 ## Pub-sub in one process
 
@@ -95,7 +95,7 @@ The lab's broker gives each subscriber a mailbox, and runs its handler on an exe
 
   ![A message can land after the last look and before the flag is cleared](../images/ch61-stranded-message.png)
 
-  *Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#a0dd080a-425e).*
+  *[Click here to play with this interaction](../assets/ch61-stranded-message/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#a0dd080a-425e).*
 - **One order per topic.** Two threads publishing to one topic at once must not leave two subscribers with different orders. Publishing holds the topic's lock while it adds the message to every subscriber's mailbox. Adding never waits for a handler, so the lock is held for microseconds.
 - **Cancel means stop.** Once `cancel` is called, no new handler call may start, and `cancel` returns only when a call in progress has ended. The reference sets a `volatile` flag first, then takes the lock that each handler call holds. Setting the flag inside the lock instead fails: a delivery thread that just finished a call can take the lock again first, and start one more.
 

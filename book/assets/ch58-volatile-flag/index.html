@@ -1,0 +1,60 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>One volatile flag also carries the message written before it · Chapter 58</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+svg text { font-family: inherit; } /* as in the doc, where a font set as an attribute has no effect */
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const BookWidget = () => {
+  const [safe, setSafe] = useState(true);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", bad = "var(--cds-chart-status-critical)";
+  const box = (x, y, hot) => /* @__PURE__ */ bookElement("rect", { x, y, width: "236", height: "48", rx: "8", fill: hot ? hot : "none", fillOpacity: "0.12", stroke: hot ? hot : edge, strokeWidth: hot ? 2 : 1.25 });
+  const btn = (o) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: o ? "2px solid var(--cds-chart-categorical-1)" : "1px solid var(--cds-chart-axis)", background: o ? "color-mix(in srgb, var(--cds-chart-categorical-1) 12%, transparent)" : "transparent", color: ink, cursor: "pointer" });
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 396", role: "img", "aria-label": "One volatile flag also carries the message written before it", fontSize: "13" }, /* @__PURE__ */ bookElement("defs", null, /* @__PURE__ */ bookElement("marker", { id: "hb-arrow", viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "6", markerHeight: "6", orient: "auto-start-reverse" }, /* @__PURE__ */ bookElement("path", { d: "M0 0L10 5L0 10z", fill: quiet })), /* @__PURE__ */ bookElement("marker", { id: "hb-arrow-hot", viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "6", markerHeight: "6", orient: "auto-start-reverse" }, /* @__PURE__ */ bookElement("path", { d: "M0 0L10 5L0 10z", fill: accent }))), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "One volatile flag also carries the message written before it"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "An arrow means that the first action happens-before the second. The message starts at 0."), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "producer", x: "24", y: "88", fontWeight: "600", fill: ink }, "The producer"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "consumer", x: "460", y: "88", fontWeight: "600", fill: ink }, "The consumer"), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "writes" }, box(24, 104, ""), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "write-message", x: "40", y: "133", fill: ink }, "writes message = 42"), box(24, 212, ""), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "write-flag", x: "40", y: "241", fill: ink }, "writes flag = true")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "reads" }, box(460, 212, ""), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "read-flag", x: "476", y: "241", fill: ink }, "reads flag, and sees true"), box(460, 320, safe ? accent : bad), safe && /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "read-42", x: "476", y: "349", fontWeight: "600", fill: ink }, "reads message: 42, always"), !safe && /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "read-0", x: "476", y: "349", fontWeight: "600", fill: ink }, "reads message: 42, or still 0")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "program-order", fill: "none", stroke: quiet, strokeWidth: "1.5" }, /* @__PURE__ */ bookElement("path", { d: "M142 152V210", markerEnd: "url(#hb-arrow)" }), /* @__PURE__ */ bookElement("path", { d: "M578 260V318", markerEnd: "url(#hb-arrow)" })), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "po-1", x: "154", y: "186", fill: quiet }, "program order"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "po-2", x: "590", y: "294", fill: quiet }, "program order"), safe && /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "volatile-chain" }, /* @__PURE__ */ bookElement("path", { d: "M260 236H458", fill: "none", stroke: quiet, strokeWidth: "1.5", markerEnd: "url(#hb-arrow)" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "volatile-edge", x: "359", y: "226", textAnchor: "middle", fill: quiet }, "volatile write, then read"), /* @__PURE__ */ bookElement("path", { d: "M260 128H718a10 10 0 0 1 10 10V334a10 10 0 0 1 -10 10H700", fill: "none", stroke: accent, strokeWidth: "2", strokeDasharray: "6 5", markerEnd: "url(#hb-arrow-hot)" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "so", x: "276", y: "118", fill: ink }, "so the message's write happens-before its read")), !safe && /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "races" }, /* @__PURE__ */ bookElement("path", { d: "M260 236H460", fill: "none", stroke: bad, strokeWidth: "1.5", strokeDasharray: "2 5" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "race-flag", x: "360", y: "226", textAnchor: "middle", fill: bad }, "data race: no order"), /* @__PURE__ */ bookElement("path", { d: "M260 128H718a10 10 0 0 1 10 10V334a10 10 0 0 1 -10 10H696", fill: "none", stroke: bad, strokeWidth: "1.5", strokeDasharray: "2 5" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "race-message", x: "276", y: "118", fill: bad }, "data race: no order"))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, safe ? "If the consumer sees true, the message is 42" : "Even if the consumer sees true, the message may still be 0"), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": safe, style: btn(safe), onClick: () => setSafe(true) }, "The flag is volatile"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": !safe, style: btn(!safe), onClick: () => setSafe(false) }, "The flag is plain")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, safe && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-volatile" }, "Three grey arrows, end to end, make the blue one. The message itself is a plain field: only the flag is volatile. A read that comes too early sees false, and doesn't wait."), !safe && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-plain" }, "Each thread still has its own order, but nothing joins the two threads, so neither the flag nor the message has an arrow across."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

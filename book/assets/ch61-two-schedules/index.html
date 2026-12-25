@@ -1,0 +1,85 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>After a slow run, fixed rate catches up and fixed delay just moves on · Chapter 61</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+svg text { font-family: inherit; } /* as in the doc, where a font set as an attribute has no effect */
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const EVERY = 100, SHORT = 10, UNTIL = 800;
+const runs = (first, due) => {
+  const list = [];
+  let end = 0;
+  for (let k = 0; k < 20; k++) {
+    const at = due(k, end), start = Math.max(at, end);
+    if (start >= UNTIL) break;
+    end = start + (k === 0 ? first : SHORT);
+    list.push({ k, due: at, start, end });
+  }
+  return list;
+}, runsCopy2_ = (first, due) => {
+  const list = [];
+  let end = 0;
+  for (let k = 0; k < 20; k++) {
+    const at = due(k, end), start = Math.max(at, end);
+    if (start >= UNTIL) break;
+    end = start + (k === 0 ? first : SHORT);
+    list.push({ k, due: at, start, end });
+  }
+  return list;
+};
+const fixedRate = (first) => runs(first, (k) => k * EVERY);
+const fixedDelay = (first) => runsCopy2_(first, (k, end) => k === 0 ? 0 : end + EVERY);
+const sayList = (xs) => xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`;
+const BookWidget = () => {
+  const [first, setFirst] = useState(350);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", tint = "var(--cds-chart-reference-tint)";
+  const X = (t) => 28 + t * 0.87, rate = fixedRate(first), delay = fixedDelay(first), late = rate.filter((r) => r.start > r.due);
+  const bar = (r, y, hot) => /* @__PURE__ */ bookElement("rect", { key: r.k, x: X(r.start) + 0.5, y, width: Math.max(6, (r.end - r.start) * 0.87 - 1.5), height: "30", rx: "3", fill: hot ? accent : tint, fillOpacity: hot ? 0.3 : 1, stroke: hot ? accent : quiet, strokeWidth: hot ? 1.75 : 1.25 });
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 324", role: "img", "aria-label": "After a slow run, fixed rate catches up and fixed delay just moves on", fontSize: "13" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "After a slow run, fixed rate catches up and fixed delay just moves on"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "Each bar is a run. A line joins each fixed-rate run to the time it was due, and blue runs started late."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "fixed-rate" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "rate", x: "24", y: "88", fontWeight: "600", fill: ink }, "Fixed rate"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "rate-note", x: "96", y: "88", fill: ink }, "due every 100 ms"), rate.map((r) => /* @__PURE__ */ bookElement("g", { key: r.k }, /* @__PURE__ */ bookElement("circle", { cx: X(r.due), cy: "106", r: "3", fill: r.start > r.due ? accent : quiet }), /* @__PURE__ */ bookElement("path", { d: `M${X(r.due)} 106L${X(r.start) + 1} 140`, stroke: r.start > r.due ? accent : quiet, strokeWidth: "1.25" }))), rate.map((r) => bar(r, 140, r.start > r.due))), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "fixed-delay" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "delay", x: "24", y: "212", fontWeight: "600", fill: ink }, "Fixed delay"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "delay-note", x: "104", y: "212", fill: ink }, "100 ms after the run before it ends"), delay.slice(1).map((r) => /* @__PURE__ */ bookElement("g", { key: r.k }, /* @__PURE__ */ bookElement("path", { d: `M${X(r.start - EVERY) + 2} 241H${X(r.start) - 1}M${X(r.start - EVERY) + 2} 237v8M${X(r.start) - 1} 237v8`, stroke: quiet, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("text", { x: X(r.start - EVERY / 2), y: "233", textAnchor: "middle", fontSize: "12", fill: quiet }, "100 ms"))), delay.map((r) => bar(r, 226, false))), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "axis", fontSize: "12" }, /* @__PURE__ */ bookElement("path", { d: `M${X(0)} 276H${X(800)}`, stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("path", { d: [0, 1, 2, 3, 4, 5, 6, 7, 8].map((k) => `M${X(k * 100)} 276v5`).join(""), stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "t0", x: X(0), y: "298", textAnchor: "middle", fill: quiet }, "0"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "t200", x: X(200), y: "298", textAnchor: "middle", fill: quiet }, "200"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "t400", x: X(400), y: "298", textAnchor: "middle", fill: quiet }, "400"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "t600", x: X(600), y: "298", textAnchor: "middle", fill: quiet }, "600"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "t800", x: "736", y: "298", textAnchor: "end", fill: quiet }, "800 ms"))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, `Started before 800 ms: ${rate.length} runs at a fixed rate, ${delay.length} with a fixed delay`), /* @__PURE__ */ bookElement("label", { style: { display: "flex", alignItems: "center", gap: 12, fontSize: 13, whiteSpace: "nowrap" } }, `The first run: ${first} ms`, /* @__PURE__ */ bookElement("input", { type: "range", min: "10", max: "350", step: "10", value: first, onChange: (e) => setFirst(Number(e.target.value)), style: { width: 220 } })), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, late.length > 0 && /* @__PURE__ */ bookElement("span", null, late.length === 1 ? `The run due at ${late.at(0).due} ms had to wait, and starts as soon as the first one ends.` : `The runs due at ${sayList(late.map((r) => r.due))} ms had to wait. They start back to back, none skipped and none overlapping.`), late.length > 0 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-late" }, " A fixed delay counts from the end of each run, so it has nothing to catch up."), late.length === 0 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-on-time" }, "The first run ends in time for the next, so a fixed rate keeps its beat. A fixed delay adds each run's own length, so its runs slip later and later."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

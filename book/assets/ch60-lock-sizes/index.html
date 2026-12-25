@@ -1,0 +1,98 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Smaller locks make fewer buyers wait, but taking several can deadlock · Chapter 60</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+svg text { font-family: inherit; } /* as in the doc, where a font set as an attribute has no effect */
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const BUYERS = [{ who: "Alice", show: "matinee", seats: ["A1", "A2"], note: "" }, { who: "Bob", show: "matinee", seats: ["A2", "A1"], note: "" }, { who: "Carol", show: "matinee", seats: ["B5"], note: ", though nobody else wants B5" }, { who: "Dan", show: "evening", seats: ["A1"], note: ", who is at another show" }];
+const WAYS = [{ id: "one", button: "One lock" }, { id: "show", button: "One per show" }, { id: "asked", button: "One per seat, as asked" }, { id: "sorted", button: "One per seat, sorted" }];
+const perSeat = (way) => way === "asked" || way === "sorted";
+const need = (way, b) => way === "one" ? ["all"] : way === "show" ? [b.show] : (way === "sorted" ? [...b.seats].sort() : b.seats).map((s) => `${b.show} ${s}`);
+const tryNext = (all, who) => {
+  const b = all.find((x) => x.who === who), next = b.need.at(b.has.length);
+  return next && !all.some((x) => x.has.includes(next)) ? all.map((x) => x.who === who ? { ...x, has: [...x.has, next] } : x) : all;
+};
+const settle = (way) => [...BUYERS, ...BUYERS].reduce((all, b) => tryNext(all, b.who), BUYERS.map((b) => ({ ...b, need: need(way, b), has: [] })));
+const ahead = (all, b) => {
+  const next = b.need.at(b.has.length);
+  return next ? all.find((x) => x.has.includes(next)) : null;
+};
+const stateOf = (all, b) => {
+  const other = ahead(all, b), back = other && ahead(all, other);
+  return !other ? "runs" : back && back.who === b.who ? "stuck" : "waits";
+};
+const seatOf = (lock) => lock.split(" ").at(1);
+const sayOf = (way, all, b) => {
+  const other = ahead(all, b);
+  if (!perSeat(way)) return other ? `waits for ${other.who}${b.note}` : way === "one" ? "has the only lock" : `has the ${b.show}'s lock`;
+  return other ? `waits for ${other.who}` : b.has.length > 1 ? "has the locks of both seats" : `has ${seatOf(b.has.at(0))}'s lock`;
+};
+const BookWidget = () => {
+  const [way, setWay] = useState("show");
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", bad = "var(--cds-chart-status-critical)", tint = "var(--cds-chart-reference-tint)";
+  const all = settle(way), count = (s) => all.filter((b) => stateOf(all, b) === s).length, runs = count("runs"), waits = count("waits"), stuck = count("stuck");
+  const owner = (lock) => all.find((b) => b.has.includes(lock));
+  const tone = (b) => stateOf(all, b) === "stuck" ? bad : accent;
+  const buyer = (b, i) => {
+    const s = stateOf(all, b), y = 88 + i * 65;
+    return /* @__PURE__ */ bookElement("g", { key: b.who, "data-claude-anchor": `buyer-${b.who}` }, /* @__PURE__ */ bookElement("rect", { x: "24", y, width: "330", height: "55", rx: "8", fill: s === "waits" ? tint : tone(b), fillOpacity: s === "waits" ? 1 : 0.12, stroke: s === "waits" ? edge : tone(b), strokeWidth: s === "waits" ? 1.25 : 2 }), /* @__PURE__ */ bookElement("text", { x: "40", y: y + 23, fontWeight: "600", fill: ink }, b.who), /* @__PURE__ */ bookElement("text", { x: "86", y: y + 23, fill: ink }, `${b.show}, ${b.seats.join(" and ")}`), /* @__PURE__ */ bookElement("text", { x: "338", y: y + 23, textAnchor: "end", fontWeight: "600", fill: ink }, s), /* @__PURE__ */ bookElement("text", { x: "40", y: y + 42, fontSize: "12", fill: ink }, sayOf(way, all, b)));
+  };
+  const seat = (show, row, k, y) => {
+    const name = `${row}${k + 1}`, x = 397 + k * 66, wanted = BUYERS.some((b) => b.show === show && b.seats.includes(name)), has = owner(`${show} ${name}`);
+    return /* @__PURE__ */ bookElement("g", { key: name }, /* @__PURE__ */ bookElement("rect", { x, y, width: "58", height: "40", rx: "8", fill: has ? tone(has) : "none", fillOpacity: "0.12", stroke: has ? tone(has) : edge, strokeWidth: has ? 2 : 1.25, strokeOpacity: wanted ? 1 : 0.5 }), wanted && /* @__PURE__ */ bookElement("text", { x: x + 29, y: has ? y + 17 : y + 25, textAnchor: "middle", fontSize: "12", fontWeight: "600", fill: ink }, name), has && /* @__PURE__ */ bookElement("text", { x: x + 29, y: y + 32, textAnchor: "middle", fontSize: "12", fill: ink }, stateOf(all, has) === "stuck" ? "locked" : has.who));
+  };
+  const seats = (show, row, y) => [0, 1, 2, 3, 4].map((k) => seat(show, row, k, y));
+  const panel = (show, y, h) => {
+    const has = owner(show);
+    return /* @__PURE__ */ bookElement("g", null, /* @__PURE__ */ bookElement("rect", { x: "388", y, width: "340", height: h, rx: "8", fill: has ? accent : "none", fillOpacity: "0.12", stroke: has ? accent : edge, strokeWidth: has ? 2 : 1.25 }), has && /* @__PURE__ */ bookElement("text", { x: "712", y: y + 22, textAnchor: "end", fontSize: "12", fill: ink }, `${has.who} has the lock`));
+  };
+  const btn = (o) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: o ? "2px solid var(--cds-chart-categorical-1)" : "1px solid var(--cds-chart-axis)", background: o ? "color-mix(in srgb, var(--cds-chart-categorical-1) 12%, transparent)" : "transparent", color: ink, cursor: "pointer" });
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 366", role: "img", "aria-label": "Smaller locks make fewer buyers wait, but taking several can deadlock", fontSize: "13" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "Smaller locks make fewer buyers wait, but taking several can deadlock"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "Four buyers ask at the same moment. On the right, a colored outline is a lock that someone has."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "buyers" }, all.map(buyer)), way === "one" && /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "one-lock" }, /* @__PURE__ */ bookElement("rect", { x: "380", y: "80", width: "356", height: "266", rx: "10", fill: accent, fillOpacity: "0.12", stroke: accent, strokeWidth: "2" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "one-lock", x: "558", y: "242", textAnchor: "middle", fontSize: "12", fill: ink }, "one lock for both shows, and Alice has it")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "matinee" }, panel("matinee", 88, 134), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "matinee", x: "404", y: "110", fontWeight: "600", fill: ink }, "Matinee"), seats("matinee", "A", 122), seats("matinee", "B", 170)), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "evening" }, panel("evening", 252, 86), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "evening", x: "404", y: "274", fontWeight: "600", fill: ink }, "Evening"), seats("evening", "A", 286))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, stuck > 0 ? `${runs} run, ${stuck} are stuck for good: a deadlock` : `${runs} ${runs === 1 ? "runs" : "run"}, ${waits} ${waits === 1 ? "waits" : "wait"}`), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, fontSize: 13 } }, WAYS.map((w) => /* @__PURE__ */ bookElement("button", { key: w.id, type: "button", "aria-pressed": w.id === way, style: btn(w.id === way), onClick: () => setWay(w.id) }, w.button))), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, way === "one" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-one" }, "Carol wants another seat, and Dan another show. With one lock, they still wait in the same line."), way === "show" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-show" }, "Dan's show has a lock of its own. Carol still waits for Alice, who never asked for Carol's seat."), way === "asked" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-asked" }, "With unlucky timing, Alice waits for Bob while Bob waits for Alice, and neither ever finishes. Check 2 asks why."), way === "sorted" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-sorted" }, "Every buyer takes the locks in the same order, so nobody gets stuck. Bob only waits until Alice is done."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>
