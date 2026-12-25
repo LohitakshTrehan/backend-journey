@@ -31,6 +31,8 @@ MapReduce, Google's framework from 2004, runs the same shape on thousands of mac
 3. **Shuffle.** Each reduce task collects its file from every map task, and sorts the pairs by key.
 4. **Reduce.** For each key, the reduce function turns all its values into one output: for word count, how many there are.
 
+Below, three map tasks feed two reduce tasks, and each blue file is one map task's pairs for one reduce task. The *coordinator* hands the tasks to *workers*, which run them; the next section explains what it does when a worker dies.
+
 ![Each reduce task reads one file from every map task](../images/ch37-mapreduce.png)
 
 The lab's word count over Chapter 35's twelve books shows where the work goes. 12.9 MB of text became 2.29 million pairs, 48.5 MB of intermediate files, which reduced to 422 KB of output: 38,275 distinct words. The shuffle moved almost four times the input's bytes: on a cluster that's network traffic, and usually the expensive part. MapReduce's *combiner* runs a combine function, often the reduce function itself, on each map task's own output before the shuffle, so a map task sends `("whale", "57")` once instead of `("whale", "1")` 57 times (Hard problem 1). The same shape builds Chapter 35's table of suggestions from a query log: map each logged query to each of its prefixes, and reduce each prefix to its ten most frequent queries.
@@ -99,6 +101,10 @@ A window can be cut four ways (Ref: DDIA: chapter 11 page 472):
 - **Sliding:** every event within some interval of each other. Example: "two payments from one card within 10 seconds".
 - **Session:** a key's events until a gap of inactivity. Example: a user's visit ends after 30 minutes without a click.
 
+In each row below, find the blue event and count the windows that hold it.
+
+![Two kinds of window follow the clock, two follow the events](../images/ch37-window-kinds.png)
+
 ## Watermarks: when is a window done?
 
 A *watermark* is the processor's claim that no more events older than some time t will arrive. When the watermark reaches a window's end, the window fires: its count is emitted. The lab's watermark trails the newest event time seen by `MaxDelay`, a bound on how out of order events usually are.
@@ -109,6 +115,12 @@ Late events still arrive. There are two things to do with one (Ref: DDIA: chapte
 
 - **Drop it, and count it.** Example: the lab's `Dropped`. Pros: each window is emitted once, and simple consumers can trust it. Cons: the counts are low by the dropped events, so alert if that number grows.
 - **Publish a correction.** Example: the lab keeps each window open for `AllowedLateness` after the watermark reaches its end, and emits an update, with `Update` set, for each late event. Pros: the answer converges on the truth. Cons: consumers must accept updates, by upserting a window's count rather than appending it, and the processor holds every window's state for longer.
+
+Here are ten clicks that arrive out of order, six of them from the 9:00 window. Each new latest click pulls the watermark along, the **Delay** behind it (the dotted lines). Raise the **Delay**: fewer clicks are dropped, and the answer comes later. Then lower it again and try **Correct for 30 s**.
+
+![The watermark decides when the 9:00 count goes out, and which clicks come too late](../images/ch37-watermark-delay.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#4e8010c0-e49e).*
 
 The window's state has to go eventually, or memory grows forever. The lab forgets a window once the watermark is `AllowedLateness` past its end; an event for it after that is dropped.
 
@@ -124,13 +136,25 @@ A stream processor's state, the open windows' counts, lives in memory, and a cra
 
 Processing those events twice is harmless inside the engine: its state was restored from before them. It matters at the edge, where results leave. The lab's sink upserts each window's newest count, so a result emitted twice leaves the same row, and keeps each dropped event by its offset. That works because the Go processor's results are a function of the log's order: a replay emits the same results again. An appending sink would count twice; Kafka's transactions or Flink's two-phase commit sinks make the output and the offset commit together instead (Ref: DDIA: chapter 11 page 477-478).
 
+The picture shows the end of a replay: the same ten clicks, a checkpoint after four of them, and a crash after seven. Switch the sink from **Append** to **Upsert by window**, and look at its rows. Then press **Back** to see how the replay got there.
+
+![A replay sends 9:00 a second time: an upsert keeps one row, an append keeps two](../images/ch37-replay-sink.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#4e8010c0-e49e).*
+
 ## Three engines, one stream
 
 Week 3 sends the same clicks through Kafka to Flink, whose SQL job counts them in the same one-minute windows with the same 10-second watermark. On a stream with no late events, the Go processor, Flink and the batch recompute gave exactly the same 668 window counts. On the stream with late events they disagreed. The Go processor dropped 3,724 events, Flink only 197, and the batch none.
 
 Neither engine is wrong. The Go processor moves its watermark after every event. Flink moves it periodically, every 200 ms by default, and it read the backlog of three hours of clicks in seconds, so many events went by between two watermarks: many late events arrived while their windows were still open. Set to emit a watermark every millisecond, it dropped 2,723. A stream's answer depends on when its watermark moved, which depends on how fast it read (Ref: DDIA: chapter 11 page 470-471). Replaying the same log can give a different answer, which is one reason Flink's exactly-once sinks hold output back until a checkpoint commits (Ref: DDIA: chapter 11 page 477-478). Only the batch recompute, and a processor like the lab's that moves its watermark by the log alone, is a function of the data.
 
-That's why many systems run both. The *lambda architecture* runs a fast stream job for fresh, approximate answers, and a batch job later that replaces them with exact ones. The *kappa architecture* runs only the stream, and recomputes by replaying the log through a new version of the job (Ref: DDIA: chapter 12 page 497-498). Lambda's pros: exact answers in the end, and fresh ones now. Its cons: the same logic written twice, for two systems, which drift apart. Kappa's pros: one codebase. Its cons: the log must be kept long enough to replay, a replay takes time, and, as above, it can give another answer unless the replay runs with enough allowed lateness or in Flink's batch mode.
+Switch between **After every click (the lab)** and **After every five clicks**, and watch what happens to 9:00:40 and 9:00:30.
+
+![Same clicks, same delay: how often the watermark moves changes the count](../images/ch37-watermark-ticks.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#4e8010c0-e49e).*
+
+That's why many systems run both a stream job and a batch job. The *lambda architecture* runs a fast stream job for fresh, approximate answers, and a batch job later that replaces them with exact ones. The *kappa architecture* runs only the stream, and recomputes by replaying the log through a new version of the job (Ref: DDIA: chapter 12 page 497-498). Lambda's pros: exact answers in the end, and fresh ones now. Its cons: the same logic written twice, for two systems, which drift apart. Kappa's pros: one codebase. Its cons: the log must be kept long enough to replay, a replay takes time, and, as above, it can give another answer unless the replay runs with enough allowed lateness or in Flink's batch mode.
 
 ## What the lab builds
 
