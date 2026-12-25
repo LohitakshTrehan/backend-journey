@@ -29,7 +29,8 @@ export function cacheBytes({ readsPerDay, bytesPerRead, hotFraction = 0.2 }) {
   return readsPerDay * bytesPerRead * hotFraction;
 }
 
-// Little's law: requests in progress at once = arrival rate × time each one takes.
+// Little's law: requests in progress at once = arrival rate × time each one takes. It's an average, so
+// don't round it.
 export function inFlight(requestsPerSecond, latencySeconds) {
   return requestsPerSecond * latencySeconds;
 }
@@ -48,7 +49,11 @@ export function maxThroughput(resources) {
 }
 
 // Servers for the peak, each run at targetUtilization of what it can do, plus spares for failures and deploys.
+// targetUtilization is a share, above 0 and at most 1: 70 for 70% would ask for 2 servers instead of 12.
 export function serversNeeded({ peakPerSecond, perServerPerSecond, targetUtilization = 0.7, spares = 1 }) {
+  if (!(targetUtilization > 0 && targetUtilization <= 1)) {
+    throw new RangeError(`targetUtilization must be above 0 and at most 1, not ${targetUtilization}`);
+  }
   const servers = peakPerSecond / (perServerPerSecond * targetUtilization);
   return Math.ceil(Number(servers.toPrecision(12))) + spares;
 }
@@ -56,8 +61,9 @@ export function serversNeeded({ peakPerSecond, perServerPerSecond, targetUtiliza
 const SCALE = { '': 1, k: 1e3, m: 1e6, g: 1e9, t: 1e12, p: 1e15, ki: 2 ** 10, mi: 2 ** 20, gi: 2 ** 30, ti: 2 ** 40, pi: 2 ** 50 };
 
 // "219 TB" -> 219e12, "320 GiB" -> 320 * 2^30, "1.2K/s" -> 1200, "7,638" -> 7638.
+// Commas stand only between groups of three digits: "1,5 TB" is an error, because it may mean 1.5 TB.
 export function parseQuantity(text) {
-  const m = /^\s*(\d[\d,]*(?:\.\d+)?|\.\d+)\s*(ki|mi|gi|ti|pi|k|m|g|t|p)?(b?)(?:\/s)?\s*$/i.exec(String(text));
+  const m = /^\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)\s*(ki|mi|gi|ti|pi|k|m|g|t|p)?(b?)(?:\/s)?\s*$/i.exec(String(text));
   if (!m) throw new Error(`can't read "${text}" as a number`);
   if (m[3] === 'b') throw new Error(`"${text}" is in bits: write bytes with a capital B`);
   return Number(m[1].replaceAll(',', '')) * SCALE[(m[2] ?? '').toLowerCase()];
