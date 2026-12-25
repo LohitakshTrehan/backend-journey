@@ -17,6 +17,10 @@ DNS maps names to addresses through records:
 
 When no cache has the answer, your resolver works through the name from right to left. A root server tells it which servers handle `.com`. One of those tells it which servers handle `example.com`. One of those holds the domain's records, and gives the address. It's called an authoritative server, because its answers come from the records themselves, not from a cache. Each step can cost a round trip, so the answer is worth caching.
 
+Follow the numbers. The resolver comes back after each reply and asks the next server itself, so a name that nobody has cached costs four round trips.
+
+![The resolver asks each server itself, and all but the last only point to the next](../images/ch02-dns-lookup.png)
+
 Every answer carries a TTL in seconds. The browser, the operating system and the resolver all cache the answer that long. That's why a DNS change "takes time to propagate": old answers live on in caches until their TTL runs out.
 
 ## TCP: a reliable stream over an unreliable network
@@ -24,8 +28,14 @@ Every answer carries a TTL in seconds. The browser, the operating system and the
 Data crosses the network in packets, pieces of up to about 1,500 bytes that each travel on their own. The network can drop, duplicate and reorder them. TCP numbers every byte. The receiver acknowledges what arrived, the sender resends what goes unacknowledged, and your program gets an ordered stream. Three behaviors matter in practice:
 
 - **The handshake** costs one round trip before any data moves.
-- **Slow start.** The sender doesn't know how much the path can carry, so it starts low and finds out. A new connection may send only about 10 packets (roughly 14 KB) before waiting for acknowledgments. That limit is the congestion window, and it roughly doubles each round trip until packets start to get lost. So a 40 KB response takes two round trips on a new connection: 14 KB, then the rest. A warm connection, one already open and used, skips the ramp-up, which is one more reason reuse is fast. After a quiet spell, though, many servers start the ramp-up again, as Linux does by default.
 - **Head-of-line blocking.** One lost packet stalls every byte behind it on that connection until the resend arrives. The later packets may be there already, but TCP hands over bytes only in order, so they wait.
+- **Slow start.** The sender doesn't know how much the path can carry, so it starts low and finds out. A new connection may send only about 10 packets (roughly 14 KB) before waiting for acknowledgments. That limit is the congestion window, and it roughly doubles each round trip until packets start to get lost. So a 40 KB response takes two round trips on a new connection: 14 KB, then the rest. A warm connection, one already open and used, skips the ramp-up, which is one more reason reuse is fast. After a quiet spell, though, many servers start the ramp-up again, as Linux does by default.
+
+Try slow start yourself. The handshakes come first, and aren't counted here. Drag **Response** to 50 KB, and a third round trip appears. Then pick **Warm connection**, whose earlier responses have already raised the limit, and one round trip is enough.
+
+![Slow start: the limit doubles each round trip, so a new connection needs more of them](../images/ch02-slow-start.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#e33dd85e-4e7b).*
 
 ## TLS: privacy and proof of identity
 
@@ -51,7 +61,21 @@ Most certificate errors you'll meet are one of those three checks failing. Other
 | A lost packet stalls | That one connection | Every stream on the connection | Only the stream that lost it |
 | Setup on a new connection | 2 round trips (TCP, then TLS) | 2 round trips | 1 round trip |
 
-A stream is one request and its response, kept apart from the others on the same connection. UDP, the internet's other transport, sends single packets with no connection, no ordering and no resends. QUIC builds reliable streams on top of it, one per request, so a lost packet stalls only its own stream, and it merges the TLS handshake into its own, which saves a round trip. Domain sharding (spreading files over several hostnames to get more connections), sprite sheets and giant bundles were all workarounds for HTTP/1.1's one-request-at-a-time connections. HTTP/2 made most of them unnecessary. Sharding even hurts there, because it splits one warm connection into several cold ones.
+A stream is one request and its response, kept apart from the others on the same connection. UDP, the internet's other transport, sends single packets with no connection, no ordering and no resends. QUIC builds reliable streams on top of it, one per request, so a lost packet stalls only its own stream, and it merges the TLS handshake into its own, which saves a round trip.
+
+The table's last row counts round trips, and here they are. ClientHello and ServerHello are TLS's first two messages, and Finished is its last. Press **Next** to follow a new connection message by message. Then pick **New, HTTP/3** and **Already open**, and watch the handshakes disappear.
+
+![Each handshake costs a round trip before the request can leave](../images/ch02-handshakes.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#e33dd85e-4e7b).*
+
+Here is one lost packet, over HTTP/2 and over HTTP/3. Press **Play**, or choose which packet to lose, and compare what has arrived with what the browser has been handed.
+
+![HTTP/2 holds everything behind a lost packet; HTTP/3 holds only that file](../images/ch02-lost-packet.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#e33dd85e-4e7b).*
+
+Domain sharding (spreading files over several hostnames to get more connections), sprite sheets and giant bundles were all workarounds for HTTP/1.1's one-request-at-a-time connections. HTTP/2 made most of them unnecessary. Sharding even hurts there, because it splits one warm connection into several cold ones.
 
 ## Timeouts
 

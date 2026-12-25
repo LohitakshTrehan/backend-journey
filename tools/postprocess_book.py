@@ -8,6 +8,10 @@ Usage: python3 tools/postprocess_book.py EXPORTED.md book/part-1-behind-the-api/
   drawn from data rows (claude.Visualize) exports as "*Chart: <title> (...)*", handled the same way.
   A diagram missing from DIAGRAMS stays a placeholder and is reported: take a
   screenshot of the widget, save it under book/images/, and add it here.
+- A widget whose embed caption starts with "interactive" also gets a line under its image, with
+  a link to its tab in the living book, because the image can't be played with. The tab's id
+  comes from AGENTS.md's list ("Ch 2 `e33dd85e-4e7b`").
+- An uploaded picture exports as "*Image: <alt text>*". None is used yet, so it isn't handled.
 """
 import os
 import pathlib
@@ -18,6 +22,10 @@ import sys
 DIAGRAMS = {
     'A cross-stack design by week': 'roadmap.png',
     'A new connection costs': 'ch01-request-journey.png',
+    'The resolver asks each server itself': 'ch02-dns-lookup.png',
+    'Slow start: the limit doubles': 'ch02-slow-start.png',
+    'Each handshake costs a round trip': 'ch02-handshakes.png',
+    'HTTP/2 holds everything behind a lost packet': 'ch02-lost-packet.png',
     'Every request passes': 'ch03-request-pipeline.png',
     'Your server trades the code': 'ch06-sign-in-with-google.png',
     'Reads try Redis first': 'ch08-cache-aside.png',
@@ -100,6 +108,16 @@ def toggles(text):
     return '\n'.join(out)
 
 
+LIVING_BOOK = 'https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD'
+
+
+def live_link(dest, book):
+    """The living book's address, opened at this chapter's tab when AGENTS.md lists it."""
+    chapter = re.match(r'(\d+)-', dest.name)
+    tab = chapter and re.search(rf'\bCh {int(chapter.group(1))} `([0-9a-f]+-[0-9a-f]+)`', (book.parent / 'AGENTS.md').read_text())
+    return f'{LIVING_BOOK}#{tab.group(1)}' if tab else LIVING_BOOK
+
+
 def diagrams(text, dest):
     book = next(p for p in [dest.parent, *dest.parent.parents] if p.name == 'book')
 
@@ -108,7 +126,9 @@ def diagrams(text, dest):
         for prefix, image in DIAGRAMS.items():
             if title.startswith(prefix):
                 rel = os.path.relpath(book / 'images' / image, dest.parent)
-                return f'![{title.split(" (")[0]}]({rel})'
+                shown, _, caption = title.partition(' (')
+                line = f'\n\n*Interactive in the [living book]({live_link(dest, book)}).*' if caption.startswith('interactive') else ''
+                return f'![{shown}]({rel}){line}'
         print(f'warning: no image for diagram "{title}" in {dest}', file=sys.stderr)
         return m.group(0)
 

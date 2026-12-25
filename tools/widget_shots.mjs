@@ -13,7 +13,7 @@
 // STATES.json is a list of { "name": "...", "do": [ACTION, ...] }; each state starts from a fresh
 // page. An ACTION is { "click": "Button text" } (with "times": n), { "slide": [index, value] },
 // { "pick": [index, "value"] } for a <select>, { "wait": ms } or { "hover": "css selector" }.
-// Without STATES.json, only the first state is rendered. Prints each state's words and problems,
+// Without STATES.json, only the first state is rendered. WIDTH=342 renders a phone's column. Prints each state's words and problems,
 // and exits 1 if there are any.
 import { createRequire } from 'node:module';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -58,8 +58,9 @@ createRoot(document.getElementById('root')).render(<Widget/>);`,
   },
   bundle: true, write: false, jsx: 'automatic', define: { 'process.env.NODE_ENV': '"development"' }, logLevel: 'error',
 });
-const html = (tokens, bg) => `<!doctype html><style>:root{${css(tokens)}}body{margin:0;background:${bg};font-family:Inter,"DejaVu Sans",sans-serif}#root{width:672px}svg{display:block;width:100%}button:disabled{opacity:.45}</style><div id="root"></div><script>${bundle.outputFiles[0].text.replaceAll('</script', '<\\/script')}</script>`;
+const html = (tokens, bg) => `<!doctype html><style>:root{${css(tokens)}}body{margin:0;background:${bg};font-family:Inter,"DejaVu Sans",sans-serif}#root{width:${width}px}svg{display:block;width:100%}button:disabled{opacity:.45}</style><div id="root"></div><script>${bundle.outputFiles[0].text.replaceAll('</script', '<\\/script')}</script>`;
 
+const width = Number(process.env.WIDTH ?? 672); // the doc's column; WIDTH=342 is a phone's
 const states = [{ name: 'default', do: [] }, ...(statesFile ? JSON.parse(readFileSync(statesFile, 'utf8')) : [])];
 const browser = await chromium.launch();
 let bad = 0;
@@ -80,7 +81,7 @@ async function run({ theme, tokens, bg, state }) {
       if (a.hover) await page.locator(a.hover).first().hover();
     }
     await page.waitForTimeout(state.do.length ? 700 : 100); // transitions end
-    const found = await page.evaluate(() => {
+    const found = await page.evaluate((width) => {
       const problems = [];
       const svg = document.querySelector('svg');
       if (!svg) return { problems: ['no svg'], words: [] };
@@ -124,10 +125,10 @@ async function run({ theme, tokens, bg, state }) {
           }
         }
       }
-      if (document.getElementById('root').scrollWidth > 672) problems.push(`wider than the column: ${document.getElementById('root').scrollWidth}`);
+      if (document.getElementById('root').scrollWidth > width) problems.push(`wider than the column: ${document.getElementById('root').scrollWidth}`);
       for (const c of document.querySelectorAll('input, select')) if (!c.labels?.length && !c.getAttribute('aria-label')) problems.push('a control without a label');
       return { problems: [...new Set(problems)], words: texts.map((t) => t.words) };
-    });
+    }, width);
     const problems = [...errors, ...found.problems];
     await page.locator('#root').screenshot({ path: path.join(out, `${state.name}-${theme}.png`) });
     await page.close();
