@@ -18,7 +18,7 @@ A frontend engineer knows this shape from the event loop: callers put work in a 
 | --- | --- | --- | --- | --- | --- |
 | The logger's async appender | A finished line | One bounded queue, first in first out | Its own writer thread | The caller waits | A stop marker queued behind the last line, then a join |
 | Pub-sub | A message, for each subscriber of its topic | One mailbox per subscriber | A task on a shared executor, one per subscriber at a time | Never: mailboxes grow (a Hard problem bounds them) | The subscriber cancels; the executor belongs to the caller |
-| The scheduler | A task and when it's due | One priority queue, earliest due first | Its own worker threads, each waiting for the earliest task | Never: tasks wait for their time | `shutdown` lets due tasks finish; `shutdownNow` cancels them |
+| The scheduler | A task and when it's due | One priority queue, earliest due first | Its own worker threads, each waiting for the earliest task | Never: tasks wait for their time | `shutdown` runs one-shot tasks when due and cancels periodic ones; `shutdownNow` cancels what waits and interrupts what runs |
 
 ![Three of the four builds hand work to a queue that another thread empties](../images/ch60-queue-worker.png)
 
@@ -42,6 +42,12 @@ Chapter 27 compared the ways to limit a rate. They hold in one process too, with
 | Token bucket | A level and a time | Bursts up to the capacity, then the refill rate | Small; bursts are a feature for clients that batch | A full bucket allows a burst right after a quiet spell |
 
 The lab builds the token bucket and the sliding log (the factory calls it `slidingWindow`) behind one interface, `RateLimiter`, made by a factory, `RateLimiters`. Each keeps its state per key in a `ConcurrentHashMap`, and guards each key's state with that key's own lock. Two callers on one key wait for each other; callers on different keys never do.
+
+Set to the same 10 a second, the two still differ right after a burst. Move **The burst** from 0 to 10, and count what each lets through in the grey band. The marks are Chapter 27's.
+
+![Both limit to 10 a second, but the bucket lets a burst in on top](../images/ch60-burst-on-top.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#a0dd080a-425e).*
 
 **Exact arithmetic.** A token bucket refills continuously: 10 a second is a tenth of a token every 10 ms. Doubles drift, and a drifting limiter lets a request through that it shouldn't, or refuses one it should take. Keep tokens in billionths of a token, a `long`: a second at 10 a second adds 10 billion billionths, and a nanosecond adds 10. Then cap the refill before multiplying: idle nanoseconds times the rate overflows a `long` after about 106 days at 1,000 a second.
 
@@ -71,6 +77,12 @@ Periodic tasks come in two kinds, and interviewers ask for the difference:
 | Fixed rate | The previous run's due time plus the period | Late runs start at once, back to back, until the schedule catches up; runs never overlap | Work tied to the clock: a metric every minute, on the minute |
 | Fixed delay | The previous run's end plus the delay | The next run simply starts later | Work that must rest between runs: polling a slow service, retrying |
 
+Here every run takes 10 ms, except the first. Move **The first run**, and watch where the next ones start. Fixed delay is your `setTimeout` that sets the next one when it ends.
+
+![After a slow run, fixed rate catches up and fixed delay just moves on](../images/ch60-two-schedules.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#a0dd080a-425e).*
+
 ## Pub-sub in one process
 
 Chapters 26 and 32 sent events between processes through Redis Streams and Kafka, which store every event and let a consumer catch up. In-process pub-sub stores nothing: a message reaches whoever is subscribed when it's published, and is gone. Redis's own pub-sub works this way across processes, and it has to handle a slow subscriber too. Its documentation says that by default a pub-sub client's output buffer has a hard limit of 32 MB, and a soft one of 8 MB for 60 seconds, beyond which Redis closes the connection.
@@ -78,6 +90,12 @@ Chapters 26 and 32 sent events between processes through Redis Streams and Kafka
 The lab's broker gives each subscriber a mailbox, and runs its handler on an executor the caller provides. Three rules shape the design:
 
 - **One drain per subscriber at a time.** A subscriber's handler must never run on two threads at once, or its messages would arrive out of order. A flag, set with compare-and-set, says whether a task to drain this mailbox is queued or running. Publishing adds to the mailbox, and starts a drain only if the flag was clear. When a drain finds the mailbox empty, it clears the flag and then looks once more, because a message added in between saw the flag still set and started nothing. If a message is there, it starts a drain only through the same compare-and-set, since a publisher may already have started one.
+
+  In the picture, m1 and m2 are messages, and a drain is the task that empties this mailbox. Step through **It just stops** with **Back** and **Next**: each thread follows its rule, and by step 5 m2 is stranded. Then try **It looks once more**.
+
+  ![A message can land after the last look and before the flag is cleared](../images/ch60-stranded-message.png)
+
+  *Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#a0dd080a-425e).*
 - **One order per topic.** Two threads publishing to one topic at once must not leave two subscribers with different orders. Publishing holds the topic's lock while it adds the message to every subscriber's mailbox. Adding never waits for a handler, so the lock is held for microseconds.
 - **Cancel means stop.** Once `cancel` is called, no new handler call may start, and `cancel` returns only when a call in progress has ended. The reference sets a `volatile` flag first, then takes the lock that each handler call holds. Setting the flag inside the lock instead fails: a delivery thread that just finished a call can take the lock again first, and start one more.
 
