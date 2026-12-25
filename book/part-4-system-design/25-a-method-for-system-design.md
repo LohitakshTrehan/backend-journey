@@ -149,7 +149,7 @@ Each bar in the picture is one request, from its start to its answer. Slide **Ea
 | Postgres | 4 cores | 1.2 ms of CPU | about 3,300 a second |
 | The connection pool | 10 connections | the whole request at most: under 3 ms at the median. The law needs the mean, which slow requests push up | about 3,300 a second, or fewer |
 
-**Why nobody runs at 100%.** A ceiling is where the queue grows without end, but latency rises well before it. When requests arrive at random, the time a request waits grows like ρ / (1 − ρ) times its service time, where ρ is the busy share. At 50% busy, a request waits about as long as its own work takes; at 70%, 2.3 times as long; at 90%, 9 times; at 95%, 19 times. Queueing delays are why high percentiles fall apart first, and why a slow request holds up fast ones behind it (Ref: DDIA: chapter 1 page 15-16). This simple queueing model is approximate, but it's why capacity plans run servers at about 70% of their measured ceiling.
+**Why nobody runs at 100%.** A ceiling is where the queue grows without end, but latency rises well before it. When requests arrive at random, and their work varies at random too, the time a request waits grows like ρ / (1 − ρ) times its service time, where ρ is the busy share. At 50% busy, a request waits about as long as its own work takes; at 70%, 2.3 times as long; at 90%, 9 times; at 95%, 19 times. Queueing delays are why high percentiles fall apart first, and why a slow request holds up fast ones behind it (Ref: DDIA: chapter 1 page 15-16). This simple queueing model is approximate, but it's why capacity plans run servers at about 70% of their measured ceiling.
 
 Both servers in the picture are equally busy, and only one of them has a queue. Move **Busy** toward 95% and watch the grey, the time spent waiting. Then press **Draw again** for another 20 requests: one sample of 20 can wait far less than the formula says, or far more. **1,000 more draws** brings the average of them all close to the formula's.
 
@@ -344,7 +344,7 @@ By Little's law, 3,000 × 0.040 = 120 requests in progress at any moment. That's
 
 <details><summary>Answer</summary>
 
-Because latency rises long before a resource is 100% busy. With requests arriving at random, the time a request waits grows like ρ / (1 − ρ) times its service time: at 70% busy it waits about 2.3 times as long as its own work takes, at 90% about 9 times, and at 100% the queue grows without end. Running at about 70% keeps p99 within a few times its low-load value, and leaves room for a bad minute, a slow dependency, or a server lost in a deploy.
+Because latency rises long before a resource is 100% busy. With requests arriving at random, and their work varying at random too, the time a request waits grows like ρ / (1 − ρ) times its service time. At 70% busy, it waits about 2.3 times as long as its own work takes, at 90% about 9 times, and at 100% the queue grows without end. Running at about 70% keeps p99 within a few times its low-load value, and leaves room for a bad minute, a slow dependency, or a server lost in a deploy.
 
 </details>
 

@@ -20,7 +20,7 @@ Live sport makes the extreme case. Hotstar, then India's leading streaming servi
 
 Chapter 25's Little's law says that, in a stable system, requests in flight equal the arrival rate times the time each one spends inside. While a server keeps up, that's small. Once requests arrive faster than it can finish them, the system is no longer stable: the difference waits in a queue, and the queue grows every second the spike lasts. Every queued request is still in flight, so the number in flight grows with the queue, and each new request waits behind all the ones ahead, so latency grows too (Ref: DDIA: chapter 1 page 15-16). A busy system builds long queues very quickly, and a quiet one drains them easily (Ref: DDIA: chapter 8 page 282-284).
 
-The picture uses made-up round numbers, not the lab's: one copy that finishes 400 requests a second, with 100 a second arriving before and after the spike, evenly spaced. The blue line is the same copy with a limit, the first defense below: at most 16 requests at once, and the rest refused. Slide **The spike** from 400 to 500: a little over is all it takes.
+The picture uses made-up round numbers, not the lab's: one copy that can finish 400 requests a second, with 100 a second arriving before and after the spike, evenly spaced. The blue line is the same copy with a limit, the first defense below: at most 16 requests at once, and the rest refused. The picture starts at 500 a second. Slide **The spike** back to 400, and the queue is gone: a little over is all it takes.
 
 ![Past 400 a second, every second of the spike makes the next request slower](../images/ch28-spike-wait.png)
 
