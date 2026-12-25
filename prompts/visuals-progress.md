@@ -45,6 +45,7 @@ Every part is in scope, all seven, in reading order. Each part waits for its own
 
 - [x] Visuals built and checked: 33 (31 interactive, 2 static), and every older picture upgraded or fixed; two chapters a builder, each simulation against the lab's reference, a real program or a second model
 - [x] Fresh review done, four reviewers: 39 findings (one high), all fixed, the checks rerun
+- [x] Every sentence walked in every state, two reviewers: 22 findings (one high), all fixed
 - [x] Exported, images and `DIAGRAMS` added, quotes, gold phrases and style checked
 - [x] AGENTS.md widget ids, ERRATA row, committed per chapter and pushed
 
@@ -52,6 +53,7 @@ Every part is in scope, all seven, in reading order. Each part waits for its own
 
 - [x] Visuals built and checked: 45 (35 interactive, 9 static, 1 chart), and every older picture upgraded, corrected or cleaned up
 - [x] Fresh review done, seven reviewers: 51 findings (three high), all fixed, the checks rerun
+- [x] Every sentence walked in every state, three reviewers: 26 findings (one high), all fixed
 - [x] Exported, images and `DIAGRAMS` added, quotes, gold phrases and style checked
 - [x] AGENTS.md widget ids, ERRATA row, committed per chapter and pushed
 
