@@ -13,10 +13,10 @@ The session running `prompts/audit-part-3.md` ticks each item as it finishes, so
 - [x] Reviewers started: 20 alone, 21 alone, 22 with 23, and two clarity reviewers (20 with 21, 22 with 23)
 - [x] Chapter 20: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [x] Chapter 21: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
-- [ ] Chapter 22: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
-- [ ] Chapter 23: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
-- [ ] Group A clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
-- [ ] Group A rerun: every count as AGENTS.md lists, every Break it reproduced
+- [x] Chapter 22: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
+- [x] Chapter 23: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
+- [x] Group A clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
+- [x] Group A rerun: every count as AGENTS.md lists (Chapter 22 now 6, Chapter 23 now 14), every Break it reproduced (Chapter 22's 3 and 4 on Maelstrom by its reviewer only, since nothing they touch changed). Next: ask the owner about the allowance, then Group B
 
 ## Group B: Chapters 16, 19, 17 and 18
 
