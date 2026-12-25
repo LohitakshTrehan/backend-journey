@@ -99,6 +99,10 @@ ERRATA's "Not yet verified" section lists what needs the owner's Mac, such as th
 8. **Record it.** In ERRATA, a Corrections row per chapter marked "second Part IV audit", and at the end a section "Part IV, audited again on <date>", saying what ran and which chapters were done and which weren't. In AGENTS.md, update the labs' descriptions and the contract notes where the code changed, the counts if any changed, and the Progress section.
 9. **Commit each chapter as it's finished:** on a `claude/<topic>` branch, fast-forward `main`, push both, and push `reference-solutions` separately. End each commit message with the attribution lines from the session's system reminder. Never merge `reference-solutions` into `main`, and never commit a solution to `main`.
 
+## The pictures
+
+Chapters gained interactive pictures on 2026-12-25 (`prompts/visuals-plan-parts-3-7.md`; widget ids in AGENTS.md's tab list; the owner chose to build them before this audit). Each reviewer checks them with the chapter: every label, number and order of events against the text and the code, in every state, with `tools/widget_shots.mjs`. When a fix changes a fact a picture shows, change the picture in the same commit, and its image in `book/images/`.
+
 ## Standing rules (the owner's)
 
 - **No copyrighted extracts, no Google internals, no secrets,** and the owner's email nowhere, though the repo is private now. No DDIA text or extract is committed, and the PDF never is. Project Gutenberg's corpus is downloaded by script, never committed.
