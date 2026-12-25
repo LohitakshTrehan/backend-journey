@@ -26,8 +26,26 @@ type Charger interface {
 
 // StartTopUp records a top-up under our key, then asks the provider to charge the card, with the
 // same key. Calling it again with the key, after a timeout or a crash, charges the card once. The
-// money moves only when the provider's webhook says the charge succeeded.
+// money moves only when the provider's webhook says the charge succeeded. A top-up with no key, or of
+// a wallet that isn't in the provider account's currency, is refused before the card is charged.
 func StartTopUp(ctx context.Context, db *pgxpool.Pool, provider Charger, wallet string, amount int64, key string) (Payment, error) {
+	if key == "" {
+		return Payment{}, errors.New("a top-up needs a key")
+	}
+	// Post would refuse to credit a wallet in another currency, and by then the card is charged.
+	var sameCurrency bool
+	err := db.QueryRow(ctx, `
+		SELECT currency = (SELECT currency FROM accounts WHERE id = $2) FROM accounts WHERE id = $1`,
+		wallet, ProviderAccount).Scan(&sameCurrency)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Payment{}, fmt.Errorf("%w: %s", ErrUnknownAccount, wallet)
+	}
+	if err != nil {
+		return Payment{}, err
+	}
+	if !sameCurrency {
+		return Payment{}, fmt.Errorf("%w: %s", ErrCurrencyMismatch, wallet)
+	}
 	if _, err := db.Exec(ctx, `
 		INSERT INTO payments (key, wallet, amount) VALUES ($1, $2, $3) ON CONFLICT (key) DO NOTHING`,
 		key, wallet, amount); err != nil {
@@ -60,7 +78,9 @@ func StartTopUp(ctx context.Context, db *pgxpool.Pool, provider Charger, wallet 
 
 // HandleWebhook applies one event from the provider, once, in one transaction. Events can come
 // late, twice, or out of order: a repeat changes nothing, and an event that's older than the
-// payment's state is ignored. A refund that arrives before the success applies both.
+// payment's state is ignored. A refund that arrives before the success applies both. An event for
+// another charge than the payment's, or for another amount, returns ErrEventMismatch and records
+// nothing, so the provider sends it again, and a person can look into it.
 func HandleWebhook(ctx context.Context, db *pgxpool.Pool, ev Event) error {
 	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `INSERT INTO webhook_events (event_id, type) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
@@ -81,6 +101,12 @@ func HandleWebhook(ctx context.Context, db *pgxpool.Pool, ev Event) error {
 		}
 		if err != nil {
 			return err
+		}
+		// The key names the payment, not the charge: the provider may have made a second charge under
+		// it, and that one's refund isn't this one's. And a refund of part of the money is another
+		// amount, which this handler doesn't know how to post.
+		if (chargeID != nil && *chargeID != ev.ChargeID) || ev.Amount != p.Amount {
+			return fmt.Errorf("%w: event %s is for charge %s of %d, and payment %s is for %d", ErrEventMismatch, ev.ID, ev.ChargeID, ev.Amount, p.Key, p.Amount)
 		}
 		open := p.Status == "created" || p.Status == "pending"
 		status := p.Status

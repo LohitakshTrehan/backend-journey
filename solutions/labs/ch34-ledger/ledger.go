@@ -20,7 +20,8 @@ import (
 var schema string
 
 var (
-	// ErrInvalidPosting means a transfer has no key, fewer than two postings, or a posting of zero.
+	// ErrInvalidPosting means a transfer has no key, fewer than two postings, a posting of zero, or
+	// more money in all than an int64 holds.
 	ErrInvalidPosting = errors.New("invalid posting")
 	// ErrUnbalanced means a transfer's postings don't sum to zero.
 	ErrUnbalanced = errors.New("postings don't sum to zero")
@@ -34,6 +35,9 @@ var (
 	ErrKeyReused = errors.New("idempotency key reused with a different request")
 	// ErrUnknownPayment means a webhook names a payment we have no record of.
 	ErrUnknownPayment = errors.New("unknown payment")
+	// ErrEventMismatch means a webhook names one of our payments, but for another charge than the
+	// one we recorded, or for another amount.
+	ErrEventMismatch = errors.New("event doesn't match its payment")
 )
 
 // testHook lets the tests pause a transfer. Post calls testHook("updated") after it changes each

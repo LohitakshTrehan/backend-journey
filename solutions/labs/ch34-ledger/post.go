@@ -19,14 +19,19 @@ func Post(ctx context.Context, db Beginner, key string, postings []Posting) (Tra
 	if key == "" || len(postings) < 2 {
 		return Transfer{}, ErrInvalidPosting
 	}
-	var sum int64
+	var debits, credits int64
 	for _, p := range postings {
-		if p.Amount == 0 {
+		if p.Amount > 0 {
+			debits += p.Amount
+		} else {
+			credits -= p.Amount
+		}
+		// Go's integers wrap around: a sum too big for an int64 comes out negative.
+		if p.Amount == 0 || debits < 0 || credits < 0 {
 			return Transfer{}, ErrInvalidPosting
 		}
-		sum += p.Amount
 	}
-	if sum != 0 {
+	if debits != credits {
 		return Transfer{}, ErrUnbalanced
 	}
 	hash := requestHash(postings)

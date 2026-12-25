@@ -27,10 +27,11 @@ type Report struct {
 // finding the payment by our key (the line's reference) if we never learned its charge id. A line
 // repeated in the file, or settled in an earlier batch, is mismatched. A missed refund the wallet
 // can no longer cover is blocked: its line is recorded as settled, as the provider settled it, and
-// the rest of the file still posts. Then it posts the payout under the key "settlement:" and the
+// as blocked, and the rest of the file still posts. Then it posts the payout under the key "settlement:" and the
 // batch: the bank gets every line's net, the fees account every fee, the provider account is
 // cleared of the matched and recovered lines' gross, and the gross of every other line goes to the
-// suspense account to be looked into. Running it again for the same batch changes nothing.
+// suspense account to be looked into. Running it again for the same batch changes nothing: a line
+// that was blocked stays blocked, even if the wallet could cover it now.
 func Reconcile(ctx context.Context, db *pgxpool.Pool, s Settlement) (Report, error) {
 	r := Report{Batch: s.Batch}
 	if s.Batch == "" {
@@ -50,12 +51,14 @@ func Reconcile(ctx context.Context, db *pgxpool.Pool, s Settlement) (Report, err
 		}
 		// Then every account the file may change: the house accounts, and the wallets of the
 		// payments just locked. Each Post below then asks only for locks this transaction holds.
-		// COLLATE "C" sorts by bytes, as Post's slices.Sort does, whatever the database's locale.
+		// COLLATE "C" sorts by bytes, as Post's slices.Sort does, whatever the database's locale. FOR
+		// NO KEY UPDATE is the lock an UPDATE of a balance takes. FOR UPDATE would also stop every new
+		// payment of these wallets, because the foreign key check of its INSERT locks the wallet's row.
 		if _, err := tx.Exec(ctx, `
 			SELECT id FROM accounts
 			WHERE id = ANY($3) OR id IN (SELECT wallet FROM payments
 			  WHERE charge_id = ANY($1) OR (charge_id IS NULL AND key = ANY($2)))
-			ORDER BY id COLLATE "C" FOR UPDATE`, charges, refs,
+			ORDER BY id COLLATE "C" FOR NO KEY UPDATE`, charges, refs,
 			[]string{BankAccount, FeesAccount, ProviderAccount, SuspenseAccount}); err != nil {
 			return err
 		}
@@ -74,6 +77,10 @@ func Reconcile(ctx context.Context, db *pgxpool.Pool, s Settlement) (Report, err
 				if errors.Is(err, ErrInsufficientFunds) {
 					// Post ran in a savepoint of tx and undid only its own transfer. The line stays
 					// recorded: the provider did settle it in this batch.
+					if _, err := tx.Exec(ctx, `UPDATE settlement_lines SET blocked = true WHERE charge_id = $1 AND type = $2`,
+						l.ChargeID, l.Type); err != nil {
+						return err
+					}
 					r.Blocked = append(r.Blocked, l.ChargeID)
 					ok = false
 				} else if err != nil {
@@ -119,11 +126,11 @@ func reconcileLine(ctx context.Context, tx pgx.Tx, batch string, l Line, r *Repo
 	var p Payment
 	err := tx.QueryRow(ctx, `SELECT id, key, wallet, amount, status FROM payments WHERE charge_id = $1 FOR UPDATE`, l.ChargeID).
 		Scan(&p.ID, &p.Key, &p.Wallet, &p.Amount, &p.Status)
-	if errors.Is(err, pgx.ErrNoRows) {
-		// We may never have learned the charge id: find the payment by our key, and record it.
+	byKey := errors.Is(err, pgx.ErrNoRows)
+	if byKey {
+		// We may never have learned the charge id: find the payment by our key.
 		err = tx.QueryRow(ctx, `
-			UPDATE payments SET charge_id = $2 WHERE key = $1 AND charge_id IS NULL
-			RETURNING id, key, wallet, amount, status`, l.Reference, l.ChargeID).
+			SELECT id, key, wallet, amount, status FROM payments WHERE key = $1 AND charge_id IS NULL FOR UPDATE`, l.Reference).
 			Scan(&p.ID, &p.Key, &p.Wallet, &p.Amount, &p.Status)
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -141,11 +148,18 @@ func reconcileLine(ctx context.Context, tx pgx.Tx, batch string, l Line, r *Repo
 		r.Mismatched = append(r.Mismatched, l.ChargeID)
 		return false, nil
 	}
+	if byKey {
+		// The amount agrees too, so the line's charge is this payment's: now we know its id.
+		if _, err := tx.Exec(ctx, `UPDATE payments SET charge_id = $2 WHERE id = $1`, p.ID, l.ChargeID); err != nil {
+			return false, err
+		}
+	}
 	var seenIn string
+	var blocked bool
 	err = tx.QueryRow(ctx, `
 		INSERT INTO settlement_lines (batch, charge_id, type, gross, fee, net) VALUES ($1, $2, $3, $4, $5, $6)
 		ON CONFLICT (charge_id, type) DO UPDATE SET batch = settlement_lines.batch
-		RETURNING batch`, batch, l.ChargeID, l.Type, l.Gross, l.Fee, l.Net).Scan(&seenIn)
+		RETURNING batch, blocked`, batch, l.ChargeID, l.Type, l.Gross, l.Fee, l.Net).Scan(&seenIn, &blocked)
 	if err != nil {
 		return false, err
 	}
@@ -153,6 +167,11 @@ func reconcileLine(ctx context.Context, tx pgx.Tx, batch string, l Line, r *Repo
 		// Settled already, in another batch: paying it again is the provider's mistake.
 		r.Mismatched = append(r.Mismatched, l.ChargeID)
 		return false, nil
+	}
+	if blocked {
+		// This file ran before, and this line's money is in suspense. Taking it from the wallet now
+		// would change the payout already posted.
+		return false, ErrInsufficientFunds
 	}
 	open := p.Status == "created" || p.Status == "pending"
 	status := p.Status
