@@ -53,6 +53,12 @@ The obvious way to publish an event is to write to the database, then publish to
 
 Making both writes succeed or fail together is the atomic commit problem, and solving it across two different systems needs two-phase commit across them, which Chapter 23 explained (Ref: DDIA: chapter 11 page 453). Few brokers support that, and it costs extra disk syncs and network round trips (Ref: DDIA: chapter 9 page 360). The practical answer is to make the database the only thing the request writes to, and to get the event out of the database afterward.
 
+The picture kills the process at every place, for the two orders above and for this lab's way, **Outbox and a relay**. There, the app writes the event as a row in a table, the **outbox**, in the note's own transaction, and a separate process, the **relay**, publishes the rows. Press **Earlier** and **Later** to try every place to die. Only one of the three ways never loses or invents an event.
+
+![Two writes can be cut apart; one transaction can't](../images/ch26-dual-write.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#582c6aae-c7ca).*
+
 ## Four ways to get events out of a database
 
 Each of these writes the event, or something it can be built from, in the same transaction as the change. They differ in who writes it and who reads it:
@@ -99,6 +105,12 @@ Exactly-once delivery over a network isn't possible in general, but an exactly-o
 
 Events can also arrive out of order. When a consumer fails on one event and the broker redelivers it later, the events after it have already been handled (Ref: DDIA: chapter 11 page 445-446). The Redis bus in this lab does exactly that: event 2 fails, event 3 succeeds, and event 2 comes back after it: a consumer reads its own pending events again 10 seconds after a failure, and whenever it subscribes. So the history service keeps every version, ordered by event id, but changes a note's current tags only when the event is newer than the last one it applied. That comparison works because, for one note, outbox ids follow commit order: every write locks the note's row before it calls `recordEvent`, so a second write to the note waits for the first to commit before it takes an id. An older event that arrives late joins the history and changes nothing else. Parallel consumers reorder events too. Two copies of the history service in one Redis consumer group would each take the next entry as it came, so one note's events could be applied in either order; the same check keeps the current tags right. Kafka gives each partition to one consumer of the group, so one note's events stay in order.
 
+The picture starts with event 2 arriving last. Its outcome is "stale": older than the last event applied. Press **Start again**, which empties everything, then deliver the three in any order, and any of them twice.
+
+![However the events arrive, the history and the tags come out right](../images/ch26-late-event.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#582c6aae-c7ca).*
+
 ## Redis Streams or Kafka
 
 Both are logs: an append-only sequence of events that consumers read at their own pace, and that keeps events after they're read, so several consumer groups can each read all of them (Ref: DDIA: chapter 11 page 448-449). They differ in scale and in what they promise:
@@ -115,6 +127,10 @@ Both are logs: an append-only sequence of events that consumers read at their ow
 | Cons | Memory-bound; a consumer that falls too far behind loses trimmed events | Operating it is real work; a slow event blocks the rest of its partition (Ref: DDIA: chapter 11 page 449); one busy key, such as a note edited constantly, makes a hot partition (Chapter 20) |
 
 A Kafka consumer records an offset, the position in each partition it has handled up to, instead of acknowledging events one by one. That offset plays the role a log sequence number plays for a database replica, which is why a restarted consumer can resume where it left off (Ref: DDIA: chapter 11 page 449). It also means that when one event fails, the consumer can't skip it without losing its place: the lab's Kafka bus pauses that partition, and goes back to the failed event every 10 seconds until it works.
+
+Follow event 3 in the picture: in Redis it's handled before event 2, and in Kafka it can't be.
+
+![Redis works around a failed event; Kafka stops its partition](../images/ch26-failed-event.png)
 
 The Node client is a choice too. This lab uses KafkaJS, which is pure JavaScript with no dependencies and works with Kafka 4.1 in this book's tests. Its last release was in February 2023, though. Confluent's client, `@confluentinc/kafka-javascript`, is maintained and offers an API modeled on KafkaJS's, with some differences, but it's a native module, and its installer pulls in a version of `tar` that `npm audit` reports as vulnerable. For this lab, KafkaJS keeps the install simple; for a production service, Confluent's client is the safer long-term choice. Porting the bus is Hard problem 2.
 
@@ -140,6 +156,12 @@ Postgres writes every change to its write-ahead log before it changes the tables
 The slot's guarantee is also its danger. A reader that stops makes Postgres keep log without limit: in this lab, 1,000 note writes held back about 2 MB, so a relay stopped for a weekend at 100 writes a second would hold back tens of gigabytes. Watch `pg_replication_slots`, alert when a slot falls behind, set `max_slot_wal_keep_size` so Postgres gives up on a slot before the disk fills, and drop slots you no longer use.
 
 A reader that runs can hold log too. A slot moves only when its reader acknowledges a commit, and Postgres sends this relay only the transactions that insert into the outbox; since version 15, it skips the rest. So while nobody writes notes, the relay has nothing to acknowledge, and the slot holds every byte the server writes meanwhile: other tables, other databases, the history service's own writes. On a busy server, the alert for a slot that falls behind then fires with nothing pending, and `max_slot_wal_keep_size` could even invalidate a healthy relay's slot. The fix is a heartbeat. Every 10 seconds, this lab's relay writes a tiny logical message through its own slot, with `pg_logical_emit_message`. It arrives as a transaction with nothing to publish, and acknowledging it moves the slot. Debezium's `heartbeat.action.query` does the same job, usually with an insert into a small heartbeat table. Pros: the slot's confirmed position stays within about 10 seconds of the end of the log, so an alert on how far it's behind means something. Cons: the relay now writes even when nothing happens, one commit and about 120 bytes of log every 10 seconds; a longer interval writes less, but lets the slot hold more.
+
+In the picture, each piece is one write to the log, and the bookmark is the position the slot has confirmed. Press **Other tables write** a few times: no event waits, and the log still piles up. Then send a **Heartbeat**, which the lab's relay does by itself every 10 seconds.
+
+![A relay with nothing to send can still make Postgres keep its log](../images/ch26-slot-heartbeat.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#582c6aae-c7ca).*
 
 A slot only sees changes made after it was created. A new derived system therefore starts from a consistent snapshot of the data, taken at a known log position, and applies changes from that position on (Ref: DDIA: chapter 11 page 455). This lab sidesteps that: switching from the polling relay to CDC, start the CDC relay first, so its slot exists, and stop the poller once it has published everything older; any event both relays send is a duplicate that the history service ignores.
 
