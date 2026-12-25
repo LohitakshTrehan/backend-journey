@@ -37,6 +37,12 @@ A successful `write()` doesn't mean the data is on disk. The operating system co
 
 A process crash doesn't. The page cache belongs to the kernel, not to your program, so it survives `kill -9`. In this book's sandbox, a program wrote 100,000 keys and never fsynced the file that held them, and was killed with `kill -9`; a fresh `Open` found all 100,000, three runs out of three. That's Break it 4.
 
+The picture has five records, and two of them aren't on the disk yet. Its `fsync` button makes the kernel write them out now, as the next paragraph explains. Write more with **Put**, sync some with **fsync**, then compare **kill -9** with **Power cut**.
+
+![kill -9 loses nothing; a power cut loses what isn't on the disk yet](../images/ch16-power-cut.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#0bb0aa6c-51d7).*
+
 `fsync` makes the kernel write a file's data to the device, and waits until the device says it's stored. It, or a variant such as `fdatasync`, is the usual way to make a write survive a power cut, and it's slow. Measured with this lab's benchmarks, on the sandbox's virtual disk, whose fsync skips the drive's own cache, so expect slower fsyncs on a laptop:
 
 | How `Put` writes | Time per Put, approximate |
@@ -59,7 +65,15 @@ Every overwrite leaves a dead record behind, so the segments grow forever. Compa
 2. Rename it over the newest segment it replaces, and fsync the directory.
 3. Delete the older segments.
 
-A crash before step 2 leaves the old segments whole, and `Open` deletes the temporary file. A crash after step 2 leaves the compacted file plus some old segments, and the compacted file wins, because it's newer. That's also why compaction must keep tombstones. If it dropped them, a crash between steps 2 and 3 would leave an old segment that still holds a deleted key's value, and `Open` would bring the key back. The lab's crash test kills a copy of itself at each step to check exactly this. A killed process can't lose what the page cache holds, so the crash test can't check the fsyncs. Other tests record every fsync instead, and check that each one happens, in the right order. The lab's compaction also keeps every live value in memory while it works, and every tombstone. Bitcask's merge streams records instead, and real engines drop a tombstone once no older segment can still hold its key.
+A crash before step 2 leaves the old segments whole, and `Open` deletes the temporary file. A crash after step 2 leaves the compacted file plus some old segments, and the compacted file wins, because it's newer. That's also why compaction must keep tombstones. If it dropped them, a crash between steps 2 and 3 would leave an old segment that still holds a deleted key's value, and `Open` would bring the key back.
+
+The picture shows the files each crash leaves, for a deleted key named `gone`. Choose when the **Crash** comes, then switch **Tombstones** from **dropped** to **kept**.
+
+![Drop the tombstones, and one crash brings a deleted key back](../images/ch16-compaction-crash.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#0bb0aa6c-51d7).*
+
+The lab's crash test kills a copy of itself at each step to check exactly this. A killed process can't lose what the page cache holds, so the crash test can't check the fsyncs. Other tests record every fsync instead, and check that each one happens, in the right order. The lab's compaction also keeps every live value in memory while it works, and every tombstone. Bitcask's merge streams records instead, and real engines drop a tombstone once no older segment can still hold its key.
 
 ## LSM-trees: segments kept in order
 
@@ -70,6 +84,12 @@ Chapter 4 promised a return to SSTables. An SSTable, a sorted string table, is a
 - **Cheap merging.** Merging sorted segments works like the merge step of mergesort, reading each file once.
 
 Writes can't arrive sorted, so they first go into a memtable, a sorted structure in memory, often a skip list (a sorted linked list with extra express links that skip ahead), and also to a log on disk, for crash recovery. When the memtable is full, it's written out as a new SSTable, and its log is thrown away. A read checks the memtable, then the newest SSTable, then older ones. A Bloom filter per SSTable, a small structure that can say "this key is definitely not here", saves reading files for keys they don't hold. The filter is an array of bits. Adding a key sets the bits at a few positions given by hashes of the key; a lookup checks those bits, and if any is 0, the key was never added. If all are 1, the key is probably there: about 10 bits per key gives roughly 1% false positives (Ref: DDIA: chapter 3 page 76-79).
+
+In the picture, a letter is a key, and its number says which value it is. Follow **Get f** past the table that doesn't have it. Then press **Put the next key** until the memtable is full, and **Compact**.
+
+![A read stops at the first place that has the key](../images/ch16-lsm-read.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#0bb0aa6c-51d7).*
 
 This design is the log-structured merge-tree, or LSM-tree. LevelDB and RocksDB use it, and so do Cassandra, HBase, and Google's Bigtable, whose paper introduced the terms SSTable and memtable. Engines differ mostly in how they compact. LevelDB uses leveled compaction, the only kind it has, and RocksDB uses it by default; Cassandra and HBase default to size-tiered. RocksDB, Cassandra and HBase offer other strategies too. Size-tiered compaction merges several SSTables of similar size into one bigger one, so files grow in tiers: cheap on writes, but the biggest merge needs as much free disk again. Leveled compaction splits the keys into small SSTables in levels, each level about 10 times bigger than the one above, and moves data down a level at a time, so it compacts in small steps and uses less disk (Ref: DDIA: chapter 3 page 79).
 
@@ -102,6 +122,12 @@ SELECT pg_relation_size('t');
 | Then `VACUUM FULL` | 8 KB |
 
 The first 10,000 were heap-only tuple updates: with no index on the changed column, Postgres keeps the new version on the same page, and prunes old versions as it goes. Indexing the column stopped that. Each new version then needs its own index entry. Pruning can still free the data of an old version, but must keep its 4-byte slot, a dead line pointer, until VACUUM removes the index entries that point to it. A page holds at most 291 line pointers, used or dead, so about 9,900 dead ones filled 35 to 37 pages, though they take only about 40 KB. Plain VACUUM marks that space free for later rows, but gives it back to the file system only from empty pages at the very end of the table, and the one live row sat in the last page. `VACUUM FULL` rewrites the table, which is compaction, and locks it while it runs.
+
+The picture redoes that table by counting slots. Drag **Updates** with **n is indexed**, then with **n has no index**. Go back to the index, and try **VACUUM** and **VACUUM FULL**.
+
+![A page can run out of slots long before it runs out of space](../images/ch16-dead-slots.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#0bb0aa6c-51d7).*
 
 |  | Log and hash index | LSM-tree | B-tree |
 | --- | --- | --- | --- |
