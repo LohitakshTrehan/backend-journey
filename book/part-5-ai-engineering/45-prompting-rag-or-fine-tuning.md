@@ -45,6 +45,12 @@ Prompting is the first thing to try, because a prompt is free to change and to r
 
 **Structured output.** The server can hold the model's reply to a JSON schema. At each step of generation, it allows only the tokens that keep the output valid: after `{"tags": [`, only a quote or a closing bracket, then only the tags the schema's `enum` lists. This is constrained decoding, and it works on Chapter 40's sampling step: the tokens the schema forbids get a probability of 0 before one is drawn. OpenAI's API calls it `response_format`, and the servers that copy its API (Ollama's `/v1`, llama.cpp's server, vLLM) accept it; Gemini's API takes a response schema; Ollama's own API takes `format`. A schema guarantees the reply parses and has the right shape. It can't say "sorted" or "a real date", and it can't make the content right: a model forced into valid JSON can still put the wrong date in it. So the reply is still validated, as the form task's `validateNote` does.
 
+In the picture, a reply is about to name its first tag. `bills` can't be written, because it isn't on the user's list, but `health` can, and it's wrong. Press **Next** to see that, or **Back** twice to start from an empty reply.
+
+![A schema bans what breaks the shape, and lets through what's wrong](../images/ch45-schema.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#641c1c13-083a).*
+
 The lesson for the form task: try zero-shot, then few-shot, then a schema, and measure each. The experiment below does exactly that. Chapter 47 then ships the task as the notes app's suggestion feature: a title, tags and dates proposed for a note, for the user to accept.
 
 ## Long prompts: the whole document, every time
@@ -79,6 +85,12 @@ The ways to fine-tune differ in what they change:
 ![LoRA learns the change to W as two thin matrices, B times A](../images/ch45-lora.png)
 
 The input reaches the output two ways: through W as before, and through A and B, whose result is scaled and added. Only the thin path learns.
+
+How can so few numbers change 8 million? Each row of B·A is a mix of A's rows, and the rank is how many rows there are to mix. Try **Rank 1**, **Rank 2** and **Rank 3** on a toy W, with the scale left out.
+
+![Two thin matrices change every number, but not freely](../images/ch45-rank.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#641c1c13-083a).*
 
 **QLoRA** stores the frozen W in 4 bits while A and B train as 32-bit floats. On a Mac, MLX trains a LoRA on a 4-bit model this way: `mlx-community/gemma-3-1b-it-qat-4bit` is Gemma 3 1B quantized with quantization-aware training, which Google ran so that the 4-bit model loses little against the 16-bit one.
 
@@ -185,7 +197,11 @@ The knowledge task's results: Chapter 44's 53 questions answered each way, grade
 | Plain prompt | Gemma 4 E2B | 18% | 7% | 67% | 100% | 5.0 | 78 |
 | RAG | Gemma 4 E2B | 91% | 4% | 0% | 100% | 11.0 | 1,266 |
 
-What the rows say:
+The chart draws the Correct column. Compare the hollow dots first: fine-tuning alone didn't raise the score. Then follow each line to its blue dot.
+
+![Every model jumped when it had the sources](../images/ch45-sources.png)
+
+What the rows of the table say:
 
 - **The fine-tune learned the book's voice, not its facts.** Asked plainly, it answered in one confident sentence, with a number where the book has one. The number was usually wrong: a new TCP connection "can send up to 1,024 packets" (the book says about 10), and Cloud Run "waits 100 ms" (10 seconds). It got no more right than the base model: 2 of 45 against 6, a gap no bigger than the one called chance below. Its validation loss fell from 6.7 to 2.4 in the first 200 steps, and only to 2.3 in the next 800: the facts in the answers stayed hard to predict. What it did learn was a behavior, refusing a question the book doesn't cover (7 of 8, against the base model's 3), which the 55 refusals in its training set showed it (the other 5 of the 60 went to validation).
 - **Without sources, a small model guesses.** The base 1B refused few of the questions it couldn't answer, and guessed instead, naming the winner of a football final the book never mentions. E2B, a bigger model, mostly refused instead, two thirds of the answerable ones: honest, though it still got only 18% right.
