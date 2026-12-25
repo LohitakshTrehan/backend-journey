@@ -2,6 +2,8 @@
 
 The session running `prompts/audit-part-4.md` ticks each item as it finishes, so a later session can resume. Started on 2026-12-25. The owner uploaded the DDIA PDF and chose "All three groups", so nobody needs to ask about the allowance between them.
 
+Order of work (2026-12-25): the clarity reviews of all three groups ran first, beside Group A's technical reviews, because they barely use the CPU. Each reviewer's edits were checked, then put into the doc and `book/`. A technical reviewer reports, the main session decides and reproduces, the same reviewer fixes in staged copies, and the main session checks and commits. DDIA's page ranges were rechecked against the owner's PDF: 13 citations changed.
+
 ## Setup
 
 - [x] Postgres with `wal_level = logical`, Redis, Docker with Kafka and the SeaweedFS stack through mirrors, Go 1.27.5 and 1.25.0, `reference-solutions` worktree
@@ -15,19 +17,19 @@ The session running `prompts/audit-part-4.md` ticks each item as it finishes, so
 - [ ] Chapter 32: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 33: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 34: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
-- [ ] Group A clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
+- [x] Group A clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
 - [ ] Group A rerun: every count as AGENTS.md lists, every Break it reproduced
 
 ## Group B: Chapters 27, 28, 29, 35 and 36
 
-- [ ] Baseline, with the media opt-in for 36
+- [x] Baseline, with the media opt-in for 36 (starting states and the notes app's references; the Go references in their reviewers' runs)
 - [ ] Reviewers started: 27 with 28, 29 alone, 35 alone, 36 alone
 - [ ] Chapter 27: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 28: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 29: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 35: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 36: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
-- [ ] Group B clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
+- [x] Group B clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
 - [ ] Group B rerun: every count as AGENTS.md lists, every Break it reproduced
 
 ## Group C: Chapters 30, 37, 38, 25 and 39
