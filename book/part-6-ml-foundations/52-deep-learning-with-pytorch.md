@@ -53,6 +53,12 @@ out = (n + 2 * padding - k) // stride + 1
 
 A 32-by-32 image with a 3-by-3 kernel, padding 1 and stride 1 stays 32 by 32; with stride 2 it becomes 16 by 16. PyTorch's `conv2d`, like most libraries', doesn't flip the kernel, so it computes what mathematicians call cross-correlation. A learned kernel doesn't care either way.
 
+In the picture, one 3-by-3 kernel slides over a 6-by-6 input, with no bias. Press **Next** to move along a row. Then press **Padding 1** and go to the right edge of the output: the made-up zeros look like an edge there. **Stride 2** moves the kernel two pixels at a time, so the output is smaller. It can also miss things: with **Padding 1**, the false edge is gone, because the kernel never reaches the zeros on the right.
+
+![One small kernel, slid over the picture, finds the edge](../images/ch52-sliding-kernel.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#54b242ee-7a55).*
+
 | Choice | Example | Pros | Cons |
 | --- | --- | --- | --- |
 | Padding to keep the size ("same") | 3 by 3, padding 1 | Layers stack without the map shrinking; edge pixels count | The zeros are made up; edges see less real context |
@@ -87,7 +93,11 @@ The loops are about 350 times slower than im2col, which turns the work into one 
 
 ## Pooling, and the shape of the network
 
-A *max pool* of 2 by 2 keeps the largest of each 2-by-2 block, which halves the map's width and height. It keeps "the pattern is here somewhere" and drops exactly where. Each halving also lets the next 3-by-3 kernel see twice as far in the original image. By the last convolution, each unit depends on a 32-by-32 region: as much as the whole image.
+A *max pool* of 2 by 2 keeps the largest of each 2-by-2 block, which halves the map's width and height. It keeps "the pattern is here somewhere" and drops exactly where. Each halving also doubles the distance, in the original image, between the inputs of the next 3-by-3 kernel. By the last convolution, each unit depends on a 32-by-32 region: as wide as the whole image.
+
+Here is that growth in the lab's network, through its six convolutions and the two pools between them. After each pool, a kernel's inputs lie twice as far apart, so it adds twice as many pixels to the view. Without the pools, six 3-by-3 kernels would reach only 13 pixels. The last bar is as wide as the image but not centered on it: the layer has 8 units across, so none sits exactly in the middle. This one hangs two pixels off the left edge, and misses the last two on the right.
+
+![Two pools stretch six small kernels to a 32-pixel view](../images/ch52-layer-views.png)
 
 The lab's `SmallCNN` has three stages, each of two 3-by-3 convolutions and a pool, doubling the channels as the map halves:
 
@@ -108,7 +118,15 @@ Most weights sit in the last stage, where the channels are many. The end average
 
 *Dropout* sets each unit to 0 with probability p during training, and scales the rest by 1 / (1 - p). No unit can rely on one particular other unit being there, which works like training many smaller networks at once. The lab's network drops 20% of the 128 averaged features before the last layer.
 
-Both behave differently in training and in use. `model.train()` makes batch norm use the batch's own statistics and update its running averages, and turns dropout on; `model.eval()` makes batch norm use the running averages and turns dropout off. Forget `model.eval()` before scoring, and an image's answer depends on which other images share its batch, and every scored batch quietly rewrites the running averages. The evalmode experiment scored the trained CNN on the test set:
+Both behave differently in training and in use. `model.train()` makes batch norm use the batch's own statistics and update its running averages, and turns dropout on; `model.eval()` makes batch norm use the running averages and turns dropout off. Forget `model.eval()` before scoring, and an image's answer depends on which other images share its batch, and every scored batch quietly rewrites the running averages.
+
+The picture puts one image in two batches of four. In **Training mode**, switch between **Dark neighbors** and **Bright neighbors**: the image stays the same, and its number doesn't. Then press **Evaluation mode**. Each view starts again from the same trained model, with a running mean of 2. (A real channel has many numbers per image, one for each position, and batch norm averages over all of them.)
+
+![In training mode, an image's number depends on its neighbors](../images/ch52-batch-norm.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#54b242ee-7a55).*
+
+The evalmode experiment scored the trained CNN on the test set:
 
 | How the model was run | Batch size | Test accuracy |
 | --- | --- | --- |
@@ -171,6 +189,10 @@ lr = final + (peak - final) * (1 + cos(pi * progress)) / 2             # after; 
 | Step decay | 0.1, then ÷10 at 50% and 75% of training | The classic ResNet recipe; easy to reason about | Two more settings; the drops jolt training |
 | Warmup, then cosine | 1 epoch up to 0.1, then down to 0 | Smooth; one setting beyond the peak; the common default for CNNs and transformers (Chapter 53) | You must know the run's length in advance |
 | One-cycle | Up to a high peak over about 30% of the run, then far down, with momentum moving the other way | Trains fast in few epochs | More settings; peaks need a range test (Hard problem 4) |
+
+The picture shows four schedules over the lab's 15 epochs: a constant rate, step decay, and the cosine without and with its warmup. In the last, the first epoch is the warmup, and the curve after it is half a cosine wave.
+
+![Every schedule that ended low beat the one that stayed high](../images/ch52-four-schedules.png)
 
 The schedules experiment trained the same network four ways:
 

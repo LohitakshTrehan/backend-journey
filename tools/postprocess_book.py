@@ -187,7 +187,7 @@ DIAGRAMS = {
     'Strategy cuts the code by kind; a sealed switch cuts it by operation': 'ch56-two-cuts.png',
     'Delivered at once, b reaches the second listener before a does': 'ch56-event-order.png',
     'The same three layers, and only one order is right': 'ch56-layer-order.png',
-    'One small kernel, slid over every patch': 'ch52-sliding-kernel.png',
+    'One small kernel, slid over the picture': 'ch52-sliding-kernel.png',
     'Two pools stretch six small kernels': 'ch52-layer-views.png',
     "In training mode, an image's number depends on its neighbors": 'ch52-batch-norm.png',
     'Every schedule that ended low beat': 'ch52-four-schedules.png',
