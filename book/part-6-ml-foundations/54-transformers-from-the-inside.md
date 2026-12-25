@@ -238,7 +238,7 @@ Gemma 3 also normalizes more: RMSNorm, a cheaper layer norm, before and after ea
 
 ## In production
 
-- **The KV cache is the serving bottleneck.** Its memory grows with every user's context, so servers page it in blocks (vLLM's PagedAttention), share it between requests with the same prefix (Chapter 40's cached input tokens), and choose models with fewer key-value heads.
+- **The KV cache is the serving bottleneck.** Its memory grows with every user's context, so servers page it in blocks (vLLM's PagedAttention; Chapter 48 builds one), share it between requests with the same prefix (Chapter 40's cached input tokens), and choose models with fewer key-value heads.
 - **The tokenizer is part of the model.** A model served with a different tokenizer, or a different version of one, reads garbage. Ship them together and test the pair, as the lab's ports are tested against Chapter 40's output.
 - **Long contexts cost in two ways.** Attention's work grows with the square of the context, and the cache with its length, so a prompt twice as long costs more than twice as much to *prefill*, the pass that reads the prompt before the first new token.
 - **Training runs spike.** Large runs see sudden jumps in loss; gradient clipping (this chapter), warmup and checkpoints (Chapter 53) are the standard defenses, and teams restart from the last good checkpoint with the offending batches skipped.

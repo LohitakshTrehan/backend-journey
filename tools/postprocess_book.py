@@ -152,6 +152,11 @@ DIAGRAMS = {
     'Hold back a bracket until': 'ch47-held-bracket.png',
     'The check compares words and numbers': 'ch47-grounding-check.png',
     'An open breaker turns a 30-second': 'ch47-hung-model.png',
+    'A fixed batch waits for its longest answer': 'ch48-batching.png',
+    'The weights are paid for once': 'ch48-memory.png',
+    'A long prompt read whole freezes everyone': 'ch48-chunks.png',
+    'Copy a model that fits on one GPU': 'ch48-split.png',
+    'A million people are up to 133,000 answers at once': 'ch48-million.png',
     'The best threshold is the one': 'ch51-best-threshold.png',
     'Each new tree is fitted to the errors': 'ch51-boosting.png',
     'k-means always stops': 'ch51-k-means.png',
@@ -420,6 +425,7 @@ LINKS = {
             ('45 \u00b7 Prompting, RAG or fine-tuning?', '45-prompting-rag-or-fine-tuning.md'),
             ('46 \u00b7 Tool use and agents', '46-tool-use-and-agents.md'),
             ('47 \u00b7 Shipping AI features', '47-shipping-ai-features.md'),
+            ('48 \u00b7 Serving models at scale', '48-serving-models-at-scale.md'),
         ]
     ],
     'part-6-ml-foundations/README.md': [

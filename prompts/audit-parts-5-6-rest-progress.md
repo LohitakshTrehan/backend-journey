@@ -1,4 +1,4 @@
-# Progress: second audit of Parts V and VI, the other ten chapters
+# Progress: second audit of Parts V and VI, the other eleven chapters
 
 The session running `prompts/audit-parts-5-6-rest.md` ticks each item as it finishes, so a later session can resume. Nothing has started yet.
 
@@ -6,13 +6,14 @@ The session running `prompts/audit-parts-5-6-rest.md` ticks each item as it fini
 
 - [ ] Postgres, Docker with pgvector, Python 3.12 with PyTorch's CPU wheel and torchvision, `reference-solutions` worktree
 
-## Group A: Chapters 42, 44 and 45
+## Group A: Chapters 42, 44, 45 and 48
 
 - [ ] Baseline: starting states, step counts and references; the notes-app suite serially and at `--test-concurrency=7` with `VECTOR_TESTS=1`
-- [ ] Reviewers started: 42 alone, 44 with 45
+- [ ] Reviewers started: 42 alone, 44 with 45, 48 alone
 - [ ] Chapter 42: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 44: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 45: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
+- [ ] Chapter 48 (its first audit): sources, numbers, Break its, Hard problem answers and pictures checked; findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Group A clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
 - [ ] Group A rerun: every count as AGENTS.md lists, every Break it reproduced
 

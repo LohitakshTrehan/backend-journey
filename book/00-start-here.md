@@ -104,6 +104,7 @@ The Lab column names many things you haven't met yet. That's expected: each chap
 | 45 | V | Prompting, RAG or fine-tuning? | Compare a prompt, a long prompt, RAG and a LoRA fine-tune on two tasks: answering from the book, and turning a note into JSON | DDIA ch. 12, page 490-494; AlgoMaster AI Engineering: What is RAG?, Anatomy of an Effective Prompt | Not started |
 | 46 | V | Tool use and agents | An agent that calls your notes API, and an MCP server for the same tools | DDIA ch. 7, page 242-246, ch. 12, page 516-520; AlgoMaster AI Engineering: What are AI Agents?, What is MCP? | Not started |
 | 47 | V | Shipping AI features | Guardrails, grounding, fallbacks, a staged rollout and streaming UX; pitch one for your product | DDIA ch. 12, page 536-543; AlgoMaster AI Engineering: Structured Output from LLMs, Defending Against Prompt Injection | Not started |
+| 48 | V | Serving models at scale | A model server's scheduler on simulated time: fixed, then continuous batching, with the KV cache in blocks; then the GPUs a million people need | DDIA ch. 1, page 13-17; AlgoMaster AI Engineering: Self-Hosting LLMs with vLLM and Ollama, LLM Latency Optimization Techniques | Not started |
 | 49 | VI, optional | Just enough math for ML: gradients, least squares and softmax | Gradients by hand, checked numerically; least squares in closed form and by batch, mini-batch and stochastic gradient descent; softmax and cross-entropy, in NumPy | 3Blue1Brown, Essence of linear algebra; AlgoMaster Python: NumPy Basics; AlgoMaster animations: Gradient Descent | Not started |
 | 50 | VI, optional | The ML workflow: data, features and evaluation | A spam classifier: TF-IDF and logistic regression from scratch, then scikit-learn, judged by precision and recall, with planted leaks to find | [Google ML Crash Course](https://developers.google.com/machine-learning/crash-course); AlgoMaster ML System Design: Offline Model Evaluation and Data Leakage, ML Metrics | Not started |
 | 51 | VI, optional | Classic models: regression, trees and boosting | A decision tree and gradient boosting from scratch on California house prices, against scikit-learn; k-means from scratch | Google's Decision Forests course; AlgoMaster ML System Design: Common ML Algorithms and When to Use Each, Ensembles | Not started |
@@ -192,6 +193,7 @@ Find your chapter here before you start it. **Install first** lists what's new, 
 | 42 to 44 | Nothing new | Postgres, Redis, Docker and Ollama | The chapter before |
 | 45 | Python 3.12 and uv | Postgres, Redis, Docker and Ollama | Chapter 44 |
 | 46 and 47 | Nothing new | Postgres, Redis, Docker and Ollama | The chapter before |
+| 48 | Nothing new | Ollama, for its last step | Alone |
 | 49 to 55 | Python 3.12 and uv, if you skipped Chapter 45 | Nothing | Alone |
 | 56 to 61 | Maven, and Java 21 if you skipped Chapter 22 | Nothing | Alone |
 

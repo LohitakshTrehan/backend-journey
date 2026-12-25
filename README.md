@@ -9,7 +9,7 @@ My path from frontend engineer to owning features across the whole stack: backen
 
 ```
 book/            the book, one Markdown file per chapter, plus its diagrams
-labs/            standalone labs, one folder per chapter (Chapters 1, 2, 14, 16 to 25, 29 to 31, 33 to 35, 37, 39, 40 and 49 to 61)
+labs/            standalone labs, one folder per chapter (Chapters 1, 2, 14, 16 to 25, 29 to 31, 33 to 35, 37, 39, 40 and 48 to 61)
 notes-app/       the app that grows from Chapter 3 on: Parts I and II, Chapter 15 (in Go) and Chapters 26 to 28, 32, 35, 36, 38 and 41 to 47
 starters/        files to add to notes-app when you reach Chapters 4 to 13, 15, 26 to 28, 32, 35, 36, 38 and 41 to 47
 notes/           your write-ups (ch01.md, ch02.md, ...) and your L6 work log
@@ -41,7 +41,7 @@ The first time, do [Start here](book/00-start-here.md)'s Lab setup and Working t
 
 ## Progress
 
-All 60 chapters are written: tick a chapter's box when you finish it. [Start here](book/00-start-here.md) lists them with their weeks.
+All 61 chapters are written: tick a chapter's box when you finish it. [Start here](book/00-start-here.md) lists them with their weeks.
 
 ## Part I progress
 
@@ -104,6 +104,7 @@ All 60 chapters are written: tick a chapter's box when you finish it. [Start her
 - [ ] 45 · Prompting, RAG or fine-tuning? Five ways on the book's questions, and a LoRA fine-tune distilled from a bigger model
 - [ ] 46 · Tool use and agents: an agent loop with approval, an injection test, agent evals and an MCP server
 - [ ] 47 · Shipping AI features: redaction, grounding, fallbacks, a kill switch, spans, the browser, and the pitch
+- [ ] 48 · Serving models at scale: a model server's scheduler with continuous batching, its cache in blocks, and the GPUs a million people need
 
 ## Part VI progress (optional)
 

@@ -35,7 +35,7 @@ Move **Prompt** and only the grey part grows; move **Answer** and only the blue 
 
 *Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#6fbb8937-cf1b).*
 
-So that the model doesn't redo the whole prompt for each new token, it keeps the intermediate results of every token it has read so far: the *KV cache*. It grows with every token in the window, so a long context costs memory as well as time.
+So that the model doesn't redo the whole prompt for each new token, it keeps the intermediate results of every token it has read so far: the *KV cache*. It grows with every token in the window, so a long context costs memory as well as time. Chapter 48 works out how many people's caches fit on one GPU.
 
 ## Tokens
 

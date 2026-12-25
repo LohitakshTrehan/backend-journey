@@ -1,6 +1,6 @@
 # Plan: a new Chapter 48, "Serving models at scale"
 
-**Status: approved by the owner on 2026-12-25, and being carried out in the order of section 6.** The owner asked for the draft after a search of the book: it has nothing on batching requests for a model, on splitting one model across GPUs, or on a model serving a million users.
+**Status: approved by the owner and carried out on 2026-12-25.** Three things came out differently: the lab has its own `check.mjs`, because Chapter 25's knows only a web server's arithmetic; `createCache` comes half written, to keep the week to 8 to 10 hours; and `plan` takes an `efficiency`, because the arithmetic alone is a floor. The chapter, ERRATA and AGENTS.md hold what was built; the rest of this file is the plan as approved. The owner asked for the draft after a search of the book: it has nothing on batching requests for a model, on splitting one model across GPUs, or on a model serving a million users.
 
 ## 1. What changes, in short
 
