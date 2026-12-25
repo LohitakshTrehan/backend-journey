@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import WebSocket from 'ws';
 import { backoffDelay } from './backoff.mjs';
+import { isBody } from './rules.mjs';
 
 // A chat client that survives a lost connection. It keeps every message it sent until the server
 // acks it, and sends them again after it reconnects; the server stores a repeat once. It hands
@@ -157,9 +158,13 @@ export function createChatClient({
     const socket = new WebSocket(url);
     ws = socket;
     socket.on('open', () => {
-      attempt = 0;
       syncing.clear(); // syncs sent on the old connection will never be answered
-      heartbeat = setInterval(() => write({ type: 'heartbeat' }), heartbeatMs);
+      heartbeat = setInterval(() => {
+        // Only a connection that has lasted this long ends the backoff. A server that accepts each
+        // connection and closes it at once would otherwise be tried again after baseMs, forever.
+        attempt = 0;
+        write({ type: 'heartbeat' });
+      }, heartbeatMs);
       onOpen();
       for (const { frame } of presenceWaiters.values()) write(frame); // nor will presence requests
       opened();
@@ -181,13 +186,19 @@ export function createChatClient({
   return {
     stats,
     ready: () => ready,
-    // Starts tracking a conversation from afterSeq (0: its whole history) and catches up.
+    // Starts tracking a conversation from afterSeq (0: its whole history) and catches up. A message may
+    // have come before the join: a position never moves back, or onMessage would get messages twice.
     join(conversationId, afterSeq = 0) {
-      lastSeq.set(conversationId, afterSeq);
+      lastSeq.set(conversationId, Math.max(afterSeq, lastSeq.get(conversationId) ?? 0));
       requestSync(conversationId);
     },
-    // Sends a message; resolves with { seq, clientMsgId } when the server has stored it.
+    // Sends a message; resolves with { seq, clientMsgId } when the server has stored it. A body the
+    // server would refuse is refused here: one too long for a frame would make the server close the
+    // connection, and sent again on every new one, it would close them all.
     send(conversationId, body) {
+      if (!isBody(body)) {
+        return Promise.reject(Object.assign(new Error('a message is 1 to 4,000 characters, with no NUL'), { code: 'bad_message' }));
+      }
       const clientMsgId = randomUUID();
       const frame = { type: 'send', conversationId, clientMsgId, body };
       return new Promise((resolve, reject) => {

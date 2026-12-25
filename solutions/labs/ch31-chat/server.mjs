@@ -4,7 +4,15 @@ import { pathToFileURL } from 'node:url';
 import pg from 'pg';
 import { createClient } from 'redis';
 import { WebSocketServer } from 'ws';
+import { isBody, isClientMsgId } from './rules.mjs';
 import { createStore, migrate } from './store.mjs';
+
+// What one connection may make this server hold in memory.
+const MAX_UNSENT = 1024 * 1024; // bytes of frames written to a socket that haven't left yet
+const MAX_WAITING = 100; // frames received and not yet handled
+// A sync's page. The longest message is about 24 KB as JSON (4,000 characters, each written as six,
+// such as \u0001), so a page is at most 600 KB, which leaves room under MAX_UNSENT for live messages.
+const SYNC_PAGE = 25;
 
 // A chat server: clients hold a WebSocket open to it, and it holds two Redis connections, one to
 // publish and one to listen. Every server listens to every conversation's channel and passes each
@@ -25,8 +33,10 @@ export async function startServer({
   log = () => {},
 } = {}) {
   const store = createStore(pool);
-  const pub = createClient({ url: redisUrl });
-  const sub = pub.duplicate();
+  // While Redis is down, a command to pub fails at once, instead of waiting for Redis to come back:
+  // the sender hears of the error, and the frames behind it aren't held up.
+  const pub = createClient({ url: redisUrl, disableOfflineQueue: true });
+  const sub = createClient({ url: redisUrl });
   pub.on('error', (err) => log(`redis: ${err.message}`));
   sub.on('error', (err) => log(`redis: ${err.message}`));
   await Promise.all([pub.connect(), sub.connect()]);
@@ -38,8 +48,20 @@ export async function startServer({
   const channel = (conversationId) => `${prefix}conversation:${conversationId}`;
   const presenceKey = (userId) => `${prefix}presence:${userId}`;
 
-  function sendFrame(ws, frame) {
-    if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(frame));
+  // Sends a frame if the socket is open. ws.send never waits: what the network can't take yet stays in
+  // this server's memory. So a client that reads too slowly, or not at all, is cut off once MAX_UNSENT
+  // bytes wait for it. It loses nothing: it reconnects, and syncs from the last seq it has. done, if
+  // given, is called once the frame has left for the network, or never will.
+  function sendFrame(ws, frame, done) {
+    if (ws.readyState !== ws.OPEN) {
+      done?.();
+    } else if (ws.bufferedAmount > MAX_UNSENT) {
+      log(`socket: ${ws.bufferedAmount} bytes unsent: dropping a client that reads too slowly`);
+      ws.terminate();
+      done?.();
+    } else {
+      ws.send(JSON.stringify(frame), () => done?.());
+    }
   }
 
   // An error frame for a request that failed, naming that request so the client knows which one.
@@ -72,18 +94,20 @@ export async function startServer({
     }
   }
 
-  // Sends the messages after afterSeq, in order, then a synced frame with the last seq sent.
+  // Sends the messages after afterSeq, in order, then a synced frame with the last seq sent. A history
+  // can be far bigger than MAX_UNSENT, so each page waits until the one before it has left.
   async function onSync(ws, userId, { conversationId, afterSeq = 0 }) {
     if (!(await store.isMember(conversationId, userId))) {
       sendFrame(ws, { type: 'error', code: 'not_a_member', conversationId });
       return;
     }
     let seq = afterSeq;
-    for (;;) {
-      const page = await store.since(conversationId, seq, 500);
-      for (const message of page) sendFrame(ws, { type: 'message', ...message });
+    while (ws.readyState === ws.OPEN) {
+      const page = await store.since(conversationId, seq, SYNC_PAGE);
+      await Promise.all(page.map((message) => new Promise((left) => sendFrame(ws, { type: 'message', ...message }, left))));
       if (page.length) seq = page.at(-1).seq;
-      if (page.length < 500) break;
+      if (page.length < SYNC_PAGE) break;
+      ws.lastSeen = Date.now(); // it took a page, so it's there, even if its heartbeats wait behind a pause
     }
     sendFrame(ws, { type: 'synced', conversationId, seq });
   }
@@ -103,7 +127,7 @@ export async function startServer({
   async function handle(ws, userId, frame) {
     switch (frame.type) {
       case 'send':
-        if (typeof frame.clientMsgId !== 'string' || typeof frame.body !== 'string' || !frame.body || frame.body.length > 4000) {
+        if (!isClientMsgId(frame.clientMsgId) || !isBody(frame.body)) {
           sendFrame(ws, errorFor(frame, 'bad_message'));
           return;
         }
@@ -140,11 +164,15 @@ export async function startServer({
   const wss = new WebSocketServer({ server: httpServer, maxPayload: 64 * 1024 });
 
   wss.on('connection', (ws, req) => {
+    // First of all: an 'error' event nobody listens for ends the whole server, and even a socket that's
+    // refused below can still send a bad frame.
+    ws.on('error', (err) => log(`socket: ${err.message}`));
     // A stand-in for real sign-in: Chapter 6's session cookie would arrive with this request. With
     // cookies, also refuse an upgrade whose Origin header isn't your own site's, in the HTTP
     // server's 'upgrade' event (ws's noServer option): WebSockets aren't covered by CORS, so another
     // page could otherwise open a socket as its visitor.
-    const userId = new URL(req.url, 'http://chat').searchParams.get('user');
+    // Not new URL(req.url, ...), which throws on a path such as '//', and a throw here ends the server.
+    const userId = new URLSearchParams(req.url.split('?')[1]).get('user');
     if (!userId) {
       ws.close(1008, 'say who you are: ?user=<id>');
       return;
@@ -152,7 +180,9 @@ export async function startServer({
     if (!local.has(userId)) local.set(userId, new Set());
     local.get(userId).add(ws);
     ws.lastSeen = Date.now();
+    ws.waiting = 0; // frames received and not yet handled
     ws.queue = onHeartbeat(userId).catch((err) => log(`heartbeat: ${err.message}`));
+    ws.syncs = Promise.resolve();
     ws.on('message', (data) => {
       ws.lastSeen = Date.now();
       let frame = null;
@@ -168,15 +198,24 @@ export async function startServer({
         return;
       }
       // One connection's frames are handled one at a time, in the order they came, so a sender's
-      // messages are stored in the order they were sent.
-      ws.queue = ws.queue.then(() =>
-        handle(ws, userId, frame).catch((err) => {
+      // messages are stored in the order they were sent. Syncs have a line of their own: one waits for
+      // a slow phone to read, and the messages and heartbeats that phone sends mustn't wait behind it.
+      const line = frame.type === 'sync' ? 'syncs' : 'queue';
+      ws[line] = ws[line]
+        .then(() => handle(ws, userId, frame))
+        .catch((err) => {
           log(`${frame.type}: ${err.message}`);
           sendFrame(ws, errorFor(frame, 'internal'));
-        }),
-      );
+        })
+        .then(() => {
+          ws.waiting -= 1;
+          if (ws.isPaused && ws.waiting <= MAX_WAITING / 2) ws.resume();
+        });
+      // A client can send faster than Postgres stores. Past MAX_WAITING frames the server stops reading
+      // its socket, and TCP makes the client wait, until half of them are handled.
+      ws.waiting += 1;
+      if (ws.waiting >= MAX_WAITING) ws.pause();
     });
-    ws.on('error', (err) => log(`socket: ${err.message}`));
     ws.on('close', () => {
       local.get(userId)?.delete(ws);
       if (!local.get(userId)?.size) local.delete(userId);
@@ -213,7 +252,9 @@ export async function startServer({
       clearInterval(sweep);
       for (const ws of wss.clients) ws.terminate();
       await new Promise((resolve) => wss.close(resolve));
-      await new Promise((resolve) => httpServer.close(resolve));
+      const closed = new Promise((resolve) => httpServer.close(resolve));
+      httpServer.closeAllConnections(); // close() waits for one that never sent a request: browsers keep spare ones
+      await closed;
       await sub.close().catch(() => {});
       await pub.close().catch(() => {});
     },
