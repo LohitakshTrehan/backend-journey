@@ -1,0 +1,77 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A schema bans what breaks the shape, and lets through what's wrong · Chapter 45</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const TAGS = ["work", "health", "family", "finance", "travel", "home", "errands", "learning", "ideas", "urgent"];
+const RIGHT = ["finance", "urgent"];
+const OPEN = '{"title": "Pay the electricity bill", "tags": [';
+const STEPS = [
+  { so: "", right: ["{"], wrong: [], banned: ["```json", "Here is", "Sure"], picked: "" },
+  { so: OPEN, right: ['"'], wrong: ["]"], banned: ["bills", "{", "none"], picked: "" },
+  { so: `${OPEN}"`, right: RIGHT, wrong: TAGS.filter((t) => !RIGHT.includes(t)), banned: ["bills", "money", "electricity"], picked: "" },
+  { so: `${OPEN}"`, right: RIGHT, wrong: TAGS.filter((t) => !RIGHT.includes(t)), banned: ["bills", "money", "electricity"], picked: "health" }
+];
+const wide = (w) => Math.max(40, w.length * 7.9 + 18);
+const place = (words) => words.reduce((out, w) => {
+  const last = out.at(-1), x = last ? last.x + last.w + 8 : 24;
+  return [...out, { word: w, x, w: wide(w) }];
+}, []);
+const BookWidget = () => {
+  const [step, setStep] = useState(2);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", bad = "var(--cds-chart-status-critical)", tint = "var(--cds-chart-reference-tint)";
+  const s = STEPS.at(step), end = STEPS.length - 1;
+  const chips = (words, y, kind) => place(words).map(({ word, x, w }) => {
+    const hit = word === s.picked;
+    return /* @__PURE__ */ bookElement("g", { key: word }, /* @__PURE__ */ bookElement("rect", { x, y, width: w, height: "32", rx: "8", fill: hit ? bad : kind === "right" ? accent : kind === "banned" ? tint : "none", fillOpacity: hit || kind === "right" ? 0.14 : 1, stroke: hit ? bad : kind === "right" ? accent : edge, strokeWidth: hit || kind === "right" ? 2 : 1.25 }), /* @__PURE__ */ bookElement("text", { x: x + w / 2, y: y + 21, textAnchor: "middle", fontFamily: "monospace", textDecoration: kind === "banned" ? "line-through" : "none", fill: kind === "banned" ? quiet : ink }, word));
+  });
+  const btn = (off) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: "1px solid var(--cds-chart-axis)", background: "transparent", color: ink, cursor: "pointer", opacity: off ? 0.45 : 1 });
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 348", role: "img", "aria-label": "A schema bans what breaks the shape, and lets through what is wrong", fontSize: "13" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "A schema bans what breaks the shape, and lets through what's wrong"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "Choices for the next piece of the reply. Struck out: the schema gives it a chance of 0."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "note" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "note", x: "24", y: "86", fontWeight: "600", fill: ink }, "The note"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "note-text", x: "128", y: "86", fill: ink }, "Pay the electricity bill tomorrow!! urgent")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "reply" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "reply", x: "24", y: "112", fontWeight: "600", fill: ink }, "Reply so far"), s.so === "" && /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "empty", x: "128", y: "112", fill: quiet }, "nothing yet"), /* @__PURE__ */ bookElement("text", { x: "128", y: "112", fontFamily: "monospace", fill: ink }, s.so, /* @__PURE__ */ bookElement("tspan", { fill: bad, fontWeight: "600" }, s.picked))), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "right" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "right", x: "24", y: "148", fill: ink }, "Allowed, and right for this note"), chips(s.right, 157, "right")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "wrong" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "wrong", x: "24", y: "215", fill: ink }, "Allowed, and wrong for this note"), chips(s.wrong, 224, "wrong"), s.wrong.length === 0 && /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "no-wrong", x: "24", y: "244", fill: quiet }, "nothing here")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "banned" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "banned", x: "24", y: "282", fill: ink }, "Banned by the schema, with everything else"), chips(s.banned, 291, "banned"))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, step === 0 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "is-0" }, "The reply can only open a JSON object"), step === 1 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "is-1" }, "In the list of tags: a quote, or the end of the list"), step === 2 && /* @__PURE__ */ bookElement("span", null, `${s.right.length + s.wrong.length} tags are allowed, and ${s.right.length} of them are right`), step === 3 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "is-3" }, "health: allowed by the schema, and wrong")), /* @__PURE__ */ bookElement("div", { style: { display: "flex", gap: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", style: btn(step === 0), disabled: step === 0, onClick: () => setStep((n) => Math.max(0, n - 1)) }, "Back"), /* @__PURE__ */ bookElement("button", { type: "button", style: btn(step === end), disabled: step === end, onClick: () => setStep((n) => Math.min(end, n + 1)) }, "Next")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, step === 0 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-0" }, "Without a schema, every zero-shot model in the lab opened with a Markdown fence. With this one, a fence can't be written."), step === 1 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-1" }, "The title is written, and the list of tags is open. Closing it at once would be allowed: the schema doesn't say a note needs a tag."), step === 2 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-2" }, "The schema knows the user's list, so bills can't be written. It knows nothing of the note. Drawn as whole words: a real token can be shorter."), step === 3 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-3" }, "Say the model picks it: the JSON stays valid. In the lab, gemma3:1b held to this schema wrote valid JSON for 99% of the notes, and the right tags for none."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

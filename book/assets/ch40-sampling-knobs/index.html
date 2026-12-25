@@ -1,0 +1,91 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Top-k and top-p cut the list; temperature reshapes what's left · Chapter 40</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const DOOR = [["small", -1.17484], ["familiar", -2.3133], ["beautiful", -2.51039], ["woman", -2.51104], ["large", -2.51719], ["man", -2.60107], ["figure", -2.83376], ["strange", -3.27132], ["stranger", -4.07482], ["young", -4.39751]];
+const CUP = [["coffee", -0.14227], ["tea", -2.10138], ["hot", -5.46104], ["black", -6.04061], ["instant", -6.83612], ["strong", -6.92214], ["lukewarm", -7.91008], ["herbal", -8.2675], ["steaming", -8.47592], ["chamomile", -9.40162]];
+const shares = (scores, t) => {
+  const e = scores.map((s) => Math.exp((s - scores.at(0)) / t)), all = e.reduce((a, b) => a + b, 0);
+  return e.map((x) => x / all);
+};
+const cutP = (probs, p) => {
+  let sum = 0, n = 0;
+  for (const x of probs) {
+    sum += x;
+    n += 1;
+    if (sum >= p) break;
+  }
+  return p >= 1 ? probs.length : n;
+};
+const draw = (list, t, k, p) => {
+  const byK = list.slice(0, k).map((w) => w.at(1)), n = cutP(shares(byK, 1), p), left = byK.slice(0, n), chance = t === 0 ? left.map((s, i) => i === 0 ? 1 : 0) : shares(left, t);
+  return list.map((w, i) => ({ word: w.at(0), own: Math.exp(w.at(1)), chance: i < n ? chance.at(i) : 0, cut: i >= k ? "k" : i >= n ? "p" : "" }));
+};
+const total = (list, k, i) => {
+  const own = list.slice(0, k).map((w) => Math.exp(w.at(1))), add = (xs) => xs.reduce((a, b) => a + b, 0);
+  return i >= k - 1 ? 1 : add(own.slice(0, i + 1)) / add(own);
+};
+const others = (list) => 1 - list.reduce((a, w) => a + Math.exp(w.at(1)), 0);
+const pct = (x) => x === 1 ? "100%" : x >= 0.9995 ? "over 99.9%" : x < 5e-4 ? "under 0.1%" : `${(x * 100).toFixed(1)}%`;
+const BookWidget = () => {
+  const [open, setOpen] = useState(true);
+  const [t, setT] = useState(1);
+  const [k, setK] = useState(10);
+  const [p, setP] = useState(0.9);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)";
+  const list = open ? DOOR : CUP, rows = draw(list, t, k, p), left = rows.filter((r) => r.cut === "").length, first = rows.at(0), X = 118, W = 470, rest = others(list);
+  const btn = (o) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: o ? "2px solid var(--cds-chart-categorical-1)" : "1px solid var(--cds-chart-axis)", background: o ? "color-mix(in srgb, var(--cds-chart-categorical-1) 12%, transparent)" : "transparent", color: ink, cursor: "pointer" });
+  const lab = (off) => ({ display: "flex", alignItems: "center", gap: 10, whiteSpace: "nowrap", opacity: off ? 0.45 : 1 });
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 394", role: "img", "aria-label": "Top-k and top-p cut the list; temperature reshapes what is left", fontSize: "13" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "Top-k and top-p cut the list; temperature reshapes what's left"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "Outline: the probability Gemma 4 E2B gave each next token. Blue: its chance of being drawn."), open ? /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "door", x: "24", y: "84", fontWeight: "600", fill: ink }, "She opened the door and saw a ...") : /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "cup", x: "24", y: "84", fontWeight: "600", fill: ink }, "She poured herself a cup of ..."), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "adds", x: "736", y: "84", textAnchor: "end", fontSize: "12", fill: quiet }, "Top-p adds up shares of what top-k left"), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "tokens" }, rows.map((r, i) => {
+    const y = 98 + i * 25, own = r.own * W, bar = r.chance * W, out = r.cut !== "" || r.chance === 0;
+    return /* @__PURE__ */ bookElement("g", { key: r.word }, /* @__PURE__ */ bookElement("text", { x: X - 10, y: y + 14, textAnchor: "end", fill: out ? quiet : ink }, r.word), !out && /* @__PURE__ */ bookElement("rect", { x: X, y, width: Math.max(1.5, bar), height: "19", rx: "2", fill: accent, fillOpacity: "0.75" }), /* @__PURE__ */ bookElement("rect", { x: X, y, width: Math.max(1.5, own), height: "19", rx: "2", fill: "none", stroke: quiet, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("text", { x: X + Math.max(own, bar) + 10, y: y + 14, fill: out ? quiet : ink }, r.cut === "k" ? "cut by top-k" : r.cut === "p" ? "cut by top-p" : r.chance === 0 ? "never" : pct(r.chance)), i < left && /* @__PURE__ */ bookElement("text", { x: "736", y: y + 14, textAnchor: "end", fontSize: "12", fontWeight: i === left - 1 ? 600 : 400, fill: i === left - 1 ? ink : quiet }, i === left - 1 ? `stops at ${pct(total(list, k, i))}` : pct(total(list, k, i))));
+  }), /* @__PURE__ */ bookElement("path", { d: `M${X} 92V379`, stroke: edge, strokeWidth: "1.25" })), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "others" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "others", x: "108", y: "368", textAnchor: "end", fill: quiet }, "all others"), /* @__PURE__ */ bookElement("rect", { x: X, y: "354", width: Math.max(1.5, rest * W), height: "19", rx: "2", fill: "none", stroke: quiet, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("text", { x: X + Math.max(1.5, rest * W) + 10, y: "368", fill: quiet }, `${pct(rest)} together, cut by top-k`))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, t === 0 ? `Always "${first.word}"` : left === 1 ? `Only "${first.word}" is left, so it is always drawn` : `${left} tokens can be drawn, "${first.word}" ${pct(first.chance)} of the time`), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": open, style: btn(open), onClick: () => setOpen(true) }, "Saw a ..."), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": !open, style: btn(!open), onClick: () => setOpen(false) }, "A cup of ...")), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: "6px 22px", fontSize: 13, marginTop: 10 } }, /* @__PURE__ */ bookElement("label", { style: lab(false) }, `Top-k: ${k}`, /* @__PURE__ */ bookElement("input", { type: "range", min: "1", max: "10", step: "1", value: k, onChange: (e) => setK(Number(e.target.value)), style: { width: 130 } })), /* @__PURE__ */ bookElement("label", { style: lab(k === 1) }, `Top-p: ${p.toFixed(2)}`, /* @__PURE__ */ bookElement("input", { type: "range", min: "0.05", max: "1", step: "0.05", value: p, disabled: k === 1, onChange: (e) => setP(Number(e.target.value)), style: { width: 130 } })), /* @__PURE__ */ bookElement("label", { style: lab(left === 1) }, `Temperature: ${t.toFixed(1)}`, /* @__PURE__ */ bookElement("input", { type: "range", min: "0", max: "2", step: "0.1", value: t, disabled: left === 1, onChange: (e) => setT(Number(e.target.value)), style: { width: 130 } }))), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, k === 1 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-k1" }, "Top-k left one token, so top-p has nothing to cut, and temperature has nothing to reshape."), k > 1 && left === 1 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-one" }, "One token is left, so temperature has nothing to reshape."), left > 1 && t === 0 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-zero" }, "Temperature 0 makes no draw. It takes the likeliest token, however close the next one is."), left > 1 && t > 0 && t < 1 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-low" }, "Below 1, temperature widens the gaps, so the likeliest token gains and the others lose."), left > 1 && t === 1 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-1" }, "At 1, the tokens that are left keep their proportions, and share out what the cut ones had."), left > 1 && t > 1 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-high" }, "Above 1, temperature narrows the gaps, so less likely tokens gain. A token that was cut stays cut."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

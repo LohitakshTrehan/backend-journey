@@ -53,7 +53,7 @@ Here is one sentence, streamed. Press **From the start**, then **Next**: the pla
 
 ![Hold back a bracket until you know what it is](../images/ch47-held-bracket.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#df683d98-434f).*
+*[Click here to play with this interaction](../assets/ch47-held-bracket/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#df683d98-434f).*
 
 Redaction covers the chat model. With `EMBED_PROVIDER=gemini`, Chapter 42's embeddings send every note and question to Google as well, unredacted, which is one more reason the lab keeps embeddings local.
 
@@ -87,7 +87,7 @@ Here is the check on one sentence at a time, against one source. The first one p
 
 ![The check compares words and numbers; it doesn't read](../images/ch47-grounding-check.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#df683d98-434f).*
+*[Click here to play with this interaction](../assets/ch47-grounding-check/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#df683d98-434f).*
 
 An answer with any unsupported sentence is replaced by a refusal: "I couldn't find an answer your notes support." A warning under a wrong answer is weak: people tend to read the answer and skip the warning.
 

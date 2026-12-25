@@ -1,0 +1,74 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Being in both lists can beat being first in one · Chapter 42</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const WORDS = ["A", "B", "C", "D", "E"], OTHERS = ["F", "G", "H", "I"];
+const meaningList = (place) => place > 5 ? OTHERS : [...OTHERS.slice(0, place - 1), "C", ...OTHERS.slice(place - 1)];
+const fuse = (lists, k) => [...new Set(lists.flat())].map((id) => {
+  const ranks = lists.map((l) => l.indexOf(id) + 1), parts = ranks.map((r) => r > 0 ? 1 / (k + r) : 0);
+  return { id, ranks, parts, score: parts.at(0) + parts.at(1), best: Math.min(...ranks.filter((r) => r > 0)) };
+}).sort((a, b) => b.score - a.score || a.best - b.best || (a.id < b.id ? -1 : 1));
+const sum = (e, k) => e.ranks.filter((r) => r > 0).map((r) => `1/${k + r}`).join(" + ");
+const says = (e, k) => `${sum(e, k)} = ${e.score.toFixed(4)}`;
+const BookWidget = () => {
+  const [k, setK] = useState(60);
+  const [place, setPlace] = useState(5);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)";
+  const right = meaningList(place), fused = fuse([WORDS, right], k), full = 2 / (k + 1), c = fused.find((e) => e.id === "C"), lead = fused.at(0), a = fused.find((e) => e.id === "A");
+  const Y = (i) => 104 + i * 28, W = 236, cAt = fused.indexOf(c);
+  const item = (id, i, x) => /* @__PURE__ */ bookElement("g", { key: id }, /* @__PURE__ */ bookElement("rect", { x, y: Y(i), width: "92", height: "24", rx: "6", fill: id === "C" ? accent : "none", fillOpacity: "0.14", stroke: id === "C" ? accent : edge, strokeWidth: id === "C" ? 2 : 1.25 }), /* @__PURE__ */ bookElement("text", { x: x + 12, y: Y(i) + 17, fill: quiet }, i + 1), /* @__PURE__ */ bookElement("text", { x: x + 46, y: Y(i) + 17, textAnchor: "middle", fontWeight: "600", fill: ink }, id));
+  const bar = (e, i) => {
+    const hot = e.id === "C", w0 = e.parts.at(0) / full * W, w1 = e.parts.at(1) / full * W, tone = hot ? accent : quiet;
+    return /* @__PURE__ */ bookElement("g", { key: e.id }, /* @__PURE__ */ bookElement("text", { x: "242", y: Y(i) + 17, textAnchor: "middle", fontWeight: "600", fill: ink }, e.id), w0 > 0 && /* @__PURE__ */ bookElement("rect", { x: "258", y: Y(i) + 3, width: w0, height: "18", rx: "2", fill: tone, fillOpacity: hot ? 1 : 0.7 }), w1 > 0 && /* @__PURE__ */ bookElement("rect", { x: 258 + w0, y: Y(i) + 3, width: w1, height: "18", rx: "2", fill: tone, fillOpacity: hot ? 0.45 : 0.3 }), /* @__PURE__ */ bookElement("text", { x: 266 + w0 + w1, y: Y(i) + 17, fontSize: "12", fill: ink }, e.score.toFixed(4)));
+  };
+  const btn = (on) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: on ? "2px solid var(--cds-chart-categorical-1)" : "1px solid var(--cds-chart-axis)", background: on ? "color-mix(in srgb, var(--cds-chart-categorical-1) 12%, transparent)" : "transparent", color: ink, cursor: "pointer" });
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 384", role: "img", "aria-label": "Being in both lists can beat being first in one", fontSize: "13" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "Being in both lists can beat being first in one"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "Each place in a list gives 1 / (k + rank). Only ranks count, never the searches' own scores."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "links", fill: "none", stroke: accent, strokeWidth: "1.5" }, /* @__PURE__ */ bookElement("path", { d: `M116 ${Y(2) + 12}C180 ${Y(2) + 12} 170 ${Y(cAt) + 12} 230 ${Y(cAt) + 12}` }), place < 6 && /* @__PURE__ */ bookElement("path", { d: `M644 ${Y(place - 1) + 12}C600 ${Y(place - 1) + 12} 620 ${Y(cAt) + 12} 566 ${Y(cAt) + 12}H${316 + c.score / full * W}` })), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "bm25" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "bm25-name", x: "24", y: "90", fontWeight: "600", fill: ink }, "BM25"), WORDS.map((id, i) => item(id, i, 24))), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "meaning" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "meaning-name", x: "736", y: "90", textAnchor: "end", fontWeight: "600", fill: ink }, "By meaning"), right.map((id, i) => item(id, i, 644)), place > 5 && /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "missing", x: "690", y: Y(4) + 17, textAnchor: "middle", fontSize: "12", fill: quiet }, "C isn't found")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "fused" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "fused-name", x: "236", y: "90", fontWeight: "600", fill: ink }, "Fused, best first"), fused.map(bar)), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "key", x: "236", y: "372", fontSize: "12", fill: quiet }, "Dark part: from BM25. Light part: from the other list.")), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, lead.id === "C" ? `C leads with ${says(c, k)}; A, first in one list, has ${says(a, k)}` : `A and F tie for first with ${says(a, k)}; C has ${says(c, k)}`), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "k-name" }, "k:"), [0, 2, 10, 60].map((v) => /* @__PURE__ */ bookElement("button", { key: v, type: "button", "aria-pressed": v === k, style: btn(v === k), onClick: () => setK(v) }, v)), /* @__PURE__ */ bookElement("label", { style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "4px 12px", whiteSpace: "nowrap", marginLeft: 12 } }, `C's place by meaning: ${place > 5 ? "not found" : place}`, /* @__PURE__ */ bookElement("input", { type: "range", min: "1", max: "6", step: "1", value: place, onChange: (e) => setPlace(Number(e.target.value)), style: { width: 150 } }))), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, place > 5 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-missing" }, "C has one part now, like everyone else, so the fused list takes the two lists' firsts, then their seconds, then their thirds."), place < 6 && lead.id === "C" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-both" }, "C is the only one in both lists, so it's the only one with two parts, and here they add up to more than a first place alone."), place < 6 && lead.id !== "C" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-first" }, "With k at 0, a first place is worth a whole 1, twice a second place. C's two parts don't reach it."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

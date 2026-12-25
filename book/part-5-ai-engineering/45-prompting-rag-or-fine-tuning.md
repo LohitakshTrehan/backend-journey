@@ -49,7 +49,7 @@ In the picture, a reply is about to name its first tag. `bills` can't be written
 
 ![A schema bans what breaks the shape, and lets through what's wrong](../images/ch45-schema.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#641c1c13-083a).*
+*[Click here to play with this interaction](../assets/ch45-schema/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#641c1c13-083a).*
 
 The lesson for the form task: try zero-shot, then few-shot, then a schema, and measure each. The experiment below does exactly that. Chapter 47 then ships the task as the notes app's suggestion feature: a title, tags and dates proposed for a note, for the user to accept.
 
@@ -90,7 +90,7 @@ How can so few numbers change 8 million? Each row of B·A is a mix of A's rows, 
 
 ![Two thin matrices change every number, but not freely](../images/ch45-rank.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#641c1c13-083a).*
+*[Click here to play with this interaction](../assets/ch45-rank/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#641c1c13-083a).*
 
 **QLoRA** stores the frozen W in 4 bits while A and B train as 32-bit floats. On a Mac, MLX trains a LoRA on a 4-bit model this way: `mlx-community/gemma-3-1b-it-qat-4bit` is Gemma 3 1B quantized with quantization-aware training, which Google ran so that the 4-bit model loses little against the 16-bit one.
 

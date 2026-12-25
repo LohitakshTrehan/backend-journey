@@ -1,0 +1,65 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Copy a model that fits on one GPU; split one that is too big · Chapter 48</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const holds = (way, gpu, layer) => way === "copies" ? { from: 0, part: 1 } : way === "split" ? { from: gpu / 4, part: 0.25 } : gpu === layer ? { from: 0, part: 1 } : { from: 0, part: 0 };
+const busy = (way, gpu) => way === "copies" ? "ABCD".charAt(gpu) : way === "split" ? "A" : "DCBA".charAt(gpu);
+const BookWidget = () => {
+  const [way, setWay] = useState("split");
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", tint = "var(--cds-chart-reference-tint)";
+  const all = [0, 1, 2, 3], W = 139, X = (i) => 84 + i * 171, c = (i) => X(i) + W / 2, L = (r) => 152 + r * 30;
+  const btn = (o) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: o ? "2px solid var(--cds-chart-categorical-1)" : "1px solid var(--cds-chart-axis)", background: o ? "color-mix(in srgb, var(--cds-chart-categorical-1) 12%, transparent)" : "transparent", color: ink, cursor: "pointer" });
+  const box = (i) => /* @__PURE__ */ bookElement("g", null, /* @__PURE__ */ bookElement("rect", { x: X(i), y: "116", width: W, height: "194", rx: "8", fill: "none", stroke: edge, strokeWidth: "1.25" }), all.map((r) => {
+    const h = holds(way, i, r);
+    return /* @__PURE__ */ bookElement("g", { key: r }, /* @__PURE__ */ bookElement("rect", { x: X(i) + 12, y: L(r), width: W - 24, height: "22", rx: "4", fill: "none", stroke: edge, strokeWidth: "1", strokeDasharray: h.part === 1 ? "none" : "3 4" }), h.part > 0 && /* @__PURE__ */ bookElement("rect", { x: X(i) + 12 + h.from * (W - 24), y: L(r), width: h.part * (W - 24), height: "22", rx: "4", fill: accent, fillOpacity: "0.16", stroke: accent, strokeWidth: "2" }));
+  }), /* @__PURE__ */ bookElement("rect", { x: X(i) + 12, y: "274", width: W - 24, height: "26", rx: "6", fill: tint }), /* @__PURE__ */ bookElement("text", { x: c(i), y: "291", textAnchor: "middle", fontWeight: "600", fill: ink }, `batch ${busy(way, i)}`));
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 364", role: "img", "aria-label": "Copy a model that fits on one GPU; split one that is too big", fontSize: "13" }, /* @__PURE__ */ bookElement("defs", null, /* @__PURE__ */ bookElement("marker", { id: "split-arrow", viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "6", markerHeight: "6", orient: "auto-start-reverse" }, /* @__PURE__ */ bookElement("path", { d: "M0 0L10 5L0 10z", fill: quiet }))), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "Copy a model that fits on one GPU; split one that is too big"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "One small model, of four layers, on four GPUs. Blue is the part of the weights that a GPU holds."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "arrivals" }, way === "copies" && all.map((i) => /* @__PURE__ */ bookElement("g", { key: i }, /* @__PURE__ */ bookElement("text", { x: c(i), y: "82", textAnchor: "middle", fill: ink }, `batch ${busy(way, i)}`), /* @__PURE__ */ bookElement("path", { d: `M${c(i)} 90V114`, fill: "none", stroke: quiet, strokeWidth: "1.5", markerEnd: "url(#split-arrow)" }))), way === "split" && /* @__PURE__ */ bookElement("g", null, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "in-split", x: "410", y: "82", textAnchor: "middle", fill: ink }, "batch A, to all four at once"), /* @__PURE__ */ bookElement("path", { d: `M410 89V98M${c(0)} 98H${c(3)}`, fill: "none", stroke: quiet, strokeWidth: "1.5" }), all.map((i) => /* @__PURE__ */ bookElement("path", { key: i, d: `M${c(i)} 98V114`, fill: "none", stroke: quiet, strokeWidth: "1.5", markerEnd: "url(#split-arrow)" }))), way === "layers" && /* @__PURE__ */ bookElement("g", null, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "in-layers", x: c(0), y: "82", textAnchor: "middle", fill: ink }, "next: batch A again, for another token"), /* @__PURE__ */ bookElement("path", { d: `M${c(0)} 90V114`, fill: "none", stroke: quiet, strokeWidth: "1.5", markerEnd: "url(#split-arrow)" }))), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "gpu-1" }, box(0), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "g1", x: c(0), y: "139", textAnchor: "middle", fontWeight: "600", fill: ink }, "GPU 1")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "gpu-2" }, box(1), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "g2", x: c(1), y: "139", textAnchor: "middle", fontWeight: "600", fill: ink }, "GPU 2")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "gpu-3" }, box(2), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "g3", x: c(2), y: "139", textAnchor: "middle", fontWeight: "600", fill: ink }, "GPU 3")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "gpu-4" }, box(3), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "g4", x: c(3), y: "139", textAnchor: "middle", fontWeight: "600", fill: ink }, "GPU 4")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "rows", fontSize: "12" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "l1", x: "24", y: "167", fill: quiet }, "layer 1"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "l2", x: "24", y: "197", fill: quiet }, "layer 2"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "l3", x: "24", y: "227", fill: quiet }, "layer 3"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "l4", x: "24", y: "257", fill: quiet }, "layer 4"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "now", x: "24", y: "291", fill: quiet }, "works on")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "between" }, way === "split" && [0, 1, 2].map((i) => all.map((r) => /* @__PURE__ */ bookElement("path", { key: `${i}${r}`, d: `M${X(i) + W + 3} ${L(r) + 11}H${X(i + 1) - 3}`, fill: "none", stroke: quiet, strokeWidth: "1.5", markerStart: "url(#split-arrow)", markerEnd: "url(#split-arrow)" }))), way === "layers" && [0, 1, 2].map((i) => /* @__PURE__ */ bookElement("path", { key: i, d: `M${X(i) + W - 11} ${L(i) + 11}H${X(i) + W + 16}V${L(i + 1) + 11}H${X(i + 1) + 10}`, fill: "none", stroke: quiet, strokeWidth: "1.5", markerEnd: "url(#split-arrow)" })), way === "copies" && /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "cross-copies", x: "84", y: "344", fill: ink }, "Nothing crosses between the GPUs. Each works alone, on a batch of its own."), way === "split" && /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "cross-split", x: "84", y: "344", fill: ink }, "Results cross inside every layer, both ways. All four GPUs work on the same pass."), way === "layers" && /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "cross-layers", x: "84", y: "344", fill: ink }, "Each GPU hands its result to the next. Four batches are inside, each at its own layer."))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, way === "copies" ? "Four times the people, if the model fits on one GPU" : way === "split" ? "Room for a bigger model, and one answer can be faster" : "Room for a bigger model, but one answer gets no faster"), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": way === "copies", style: btn(way === "copies"), onClick: () => setWay("copies") }, "Four copies"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": way === "split", style: btn(way === "split"), onClick: () => setWay("split") }, "Split every layer"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": way === "layers", style: btn(way === "layers"), onClick: () => setWay("layers") }, "Divide the layers")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 63, marginTop: 12 } }, way === "copies" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-copies" }, "The weights are stored four times, once for each copy, and each copy has a cache of its own."), way === "split" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-split" }, "A pass can be faster, because each GPU fetches only a quarter of the weights. But they wait for each other's results many times a pass, so they need very fast links."), way === "layers" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-layers" }, "Every token still visits every layer in turn. All four GPUs are busy here because there are four batches; with fewer, some would sit idle."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

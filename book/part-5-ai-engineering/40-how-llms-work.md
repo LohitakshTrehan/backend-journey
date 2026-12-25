@@ -33,7 +33,7 @@ Move **Prompt** and only the grey part grows; move **Answer** and only the blue 
 
 ![One pass reads the prompt; then every token of the answer is a pass](../images/ch40-read-write.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#6fbb8937-cf1b).*
+*[Click here to play with this interaction](../assets/ch40-read-write/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#6fbb8937-cf1b).*
 
 So that the model doesn't redo the whole prompt for each new token, it keeps the intermediate results of every token it has read so far: the *KV cache*. It grows with every token in the window, so a long context costs memory as well as time. Chapter 48 works out how many people's caches fit on one GPU.
 
@@ -55,7 +55,7 @@ Six words are enough to watch it learn. Press **Back** and **Next merge**, and w
 
 ![Common pieces become one token, one merge at a time](../images/ch40-merges.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#6fbb8937-cf1b).*
+*[Click here to play with this interaction](../assets/ch40-merges/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#6fbb8937-cf1b).*
 
 Vocabularies differ a lot, so token counts don't transfer between model families:
 
@@ -128,7 +128,7 @@ Try them on a real model's scores. On December 25, 2026, Gemma 4 E2B was sent th
 
 ![Top-k and top-p cut the list; temperature reshapes what's left](../images/ch40-sampling-knobs.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#6fbb8937-cf1b).*
+*[Click here to play with this interaction](../assets/ch40-sampling-knobs/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#6fbb8937-cf1b).*
 
 Engines apply these in different orders, and the order changes the result. llama.cpp, the engine Ollama runs this chapter's models on, applies top-k and top-p first and temperature last, so temperature reshapes only the tokens that survived. Hugging Face's transformers library applies temperature first, so a high temperature lets more tokens into the top-p set. The lab follows llama.cpp, and Ollama's server log confirms the order, printing each request's chain as `top-k -> ?typical -> top-p -> ?min-p -> ?xtc -> temp-ext`.
 

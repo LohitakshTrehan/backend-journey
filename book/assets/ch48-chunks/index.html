@@ -1,0 +1,84 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A long prompt read whole freezes everyone; read in parts, it only slows them · Chapter 48</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const READ = 335e10, OPS = 99e13, WEIGHTS = 803e7, WEIGHT_BYTES = 1606e7, KV = 131072;
+const PEOPLE = 64, HISTORY = 2e3, LONG = 5e4, SENT = 200, END = 1600;
+const passMs = (tokens, cached) => 1e3 * (cached * KV / READ + Math.max(WEIGHT_BYTES / READ, 2 * WEIGHTS * tokens / OPS));
+const run = (limit) => {
+  const passes = [];
+  let clock = 0, read = 0, wrote = 0;
+  while (clock < END) {
+    const part = clock >= SENT ? Math.min(limit - PEOPLE, LONG - read) : 0, joined = read === LONG;
+    const cached = PEOPLE * (HISTORY - 1 + passes.length) + read + (joined ? wrote - 1 : 0);
+    const ms = passMs(PEOPLE + (joined ? 1 : part), cached);
+    passes.push({ start: clock, ms, end: clock + ms, part });
+    clock += ms;
+    read += part;
+    if (read === LONG) wrote += 1;
+  }
+  return passes;
+};
+const facts = (passes) => {
+  const reading = passes.filter((p) => p.part > 0), first = reading.at(-1).end;
+  return { reading, first, wait: first - SENT, longest: Math.max(...passes.map((p) => p.ms)), usual: reading.map((p) => p.ms).sort((a, b) => a - b).at(Math.floor(reading.length / 2)) };
+};
+const num = (n) => Math.round(n).toLocaleString("en-US");
+const BookWidget = () => {
+  const [limit, setLimit] = useState(0);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", bad = "var(--cds-chart-status-critical)", tint = "var(--cds-chart-reference-tint)";
+  const passes = run(limit === 0 ? Infinity : limit), f = facts(passes), whole = limit === 0, from = f.reading.at(0).start;
+  const X = (t) => 96 + t * 0.4, shown = passes.filter((p) => p.end <= END), mid = (X(from) + X(f.first)) / 2;
+  const ticks = (list, y, h) => list.map((p) => `M${X(p.end).toFixed(2)} ${y}v${h}`).join("");
+  const lane = (y) => /* @__PURE__ */ bookElement("g", null, /* @__PURE__ */ bookElement("path", { d: ticks(shown, y, 20), fill: "none", stroke: accent, strokeWidth: "1.5" }), /* @__PURE__ */ bookElement("path", { d: `M96 ${y + 22}H736`, stroke: "var(--cds-chart-grid)" }));
+  const btn = (o) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: o ? "2px solid var(--cds-chart-categorical-1)" : "1px solid var(--cds-chart-axis)", background: o ? "color-mix(in srgb, var(--cds-chart-categorical-1) 12%, transparent)" : "transparent", color: ink, cursor: "pointer" });
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 336", role: "img", "aria-label": "A long prompt read whole freezes everyone; read in parts, it only slows them", fontSize: "13" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "A long prompt read whole freezes everyone; read in parts, it only slows them"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "One GPU; time is to scale. A blue mark is one token written. Grey is the long prompt being read, a line for each pass."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "writers" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "writers", x: "24", y: "78", fontWeight: "600", fill: ink }, "Three of 64 people whose answers are being written"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "writers-have", x: "736", y: "78", textAnchor: "end", fill: quiet }, "each with 2,000 tokens so far"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "p1", x: "24", y: "128", fontSize: "12", fill: quiet }, "person 1"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "p2", x: "24", y: "156", fontSize: "12", fill: quiet }, "person 2"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "p3", x: "24", y: "184", fontSize: "12", fill: quiet }, "person 3"), whole && /* @__PURE__ */ bookElement("rect", { x: X(from), y: "110", width: X(f.first) - X(from), height: "82", fill: bad, fillOpacity: "0.08" }), lane(114), lane(142), lane(170), whole ? /* @__PURE__ */ bookElement("text", { x: mid, y: "157", textAnchor: "middle", fontWeight: "600", fill: bad }, `nothing for ${(f.longest / 1e3).toFixed(1)} s`) : /* @__PURE__ */ bookElement("g", null, /* @__PURE__ */ bookElement("path", { d: `M${X(from)} 110v-5H${X(f.first)}v5`, fill: "none", stroke: quiet, strokeWidth: "1.5" }), /* @__PURE__ */ bookElement("text", { x: mid, y: "98", textAnchor: "middle", fill: ink }, `slower: a token about every ${num(f.usual)} ms`))), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "long-prompt" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "long", x: "24", y: "226", fontWeight: "600", fill: ink }, "One person who sends a prompt of 50,000 tokens"), /* @__PURE__ */ bookElement("rect", { x: X(from), y: "236", width: X(f.first) - X(from), height: "24", fill: tint, stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("path", { d: ticks(f.reading.slice(0, -1), 236, 24), fill: "none", stroke: quiet, strokeWidth: "1" }), /* @__PURE__ */ bookElement("path", { d: ticks(shown.filter((p) => p.end >= f.first), 238, 20), fill: "none", stroke: accent, strokeWidth: "1.5" }), /* @__PURE__ */ bookElement("path", { d: `M96 262H736`, stroke: "var(--cds-chart-grid)" }), /* @__PURE__ */ bookElement("path", { d: `M${X(SENT)} 232V268`, stroke: ink, strokeWidth: "1.5" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "sent", x: X(SENT), y: "282", textAnchor: "middle", fill: ink }, "sent at 200 ms"), /* @__PURE__ */ bookElement("path", { d: `M${X(f.first)} 232V268`, stroke: ink, strokeWidth: "1.5" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "first-token", x: X(f.first), y: "282", textAnchor: "middle", fill: ink }, "first token")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "time", fontSize: "12" }, /* @__PURE__ */ bookElement("path", { d: "M96 296H736", stroke: edge, strokeWidth: "1.25" }), [0, 200, 400, 600, 800, 1e3, 1200, 1400, 1600].map((t) => /* @__PURE__ */ bookElement("g", { key: t }, /* @__PURE__ */ bookElement("path", { d: `M${X(t)} 292V296`, stroke: edge, strokeWidth: "1.25" }), t % 400 === 0 && /* @__PURE__ */ bookElement("text", { x: X(t), y: "312", textAnchor: t === 0 ? "start" : t === END ? "end" : "middle", fill: quiet }, t === 0 ? "0" : `${num(t)} ms`))))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, `Longest gap: ${num(f.longest)} ms. The long prompt's first token: ${num(f.wait)} ms after it was sent.`), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": limit === 0, style: btn(limit === 0), onClick: () => setLimit(0) }, "Read it whole"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": limit === 4096, style: btn(limit === 4096), onClick: () => setLimit(4096) }, "In parts of 4,096"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": limit === 1024, style: btn(limit === 1024), onClick: () => setLimit(1024) }, "In parts of 1,024")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 63, marginTop: 12 } }, limit === 0 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-whole" }, "One pass reads the whole prompt, and all 64 people wait for that pass to end. The one who sent it gets the earliest first token of the three ways."), limit !== 0 && /* @__PURE__ */ bookElement("span", null, `A pass works on at most ${num(limit)} tokens. The 64 people go first, one token each, and the prompt gets what is left, so reading it takes ${f.reading.length} passes. `), limit === 4096 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-4096" }, "Nobody freezes, and its first token comes a little later than when it is read whole."), limit === 1024 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-1024" }, "Of the three ways, this one has the smallest gaps, and the latest first token for the long prompt."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

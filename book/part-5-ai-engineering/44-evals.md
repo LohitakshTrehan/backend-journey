@@ -75,7 +75,7 @@ The picture opens on the table's last column, two gold passages at ranks 1 and 7
 
 ![One ranked list, three scores: the cut, the first hit, the whole order](../images/ch44-three-scores.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#cf28fc8d-4d23).*
+*[Click here to play with this interaction](../assets/ch44-three-scores/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#cf28fc8d-4d23).*
 
 An off-topic question has nothing to find, so all three measures return `null` for it, and the means leave it out. Its score is whether the pipeline refused: either no evidence passed `minScore`, or the judge says the answer refused, in whatever words. Answerable questions are counted the same way, so a rise in refusals shows up too.
 
@@ -119,7 +119,7 @@ The picture draws the worked example. Then press **A judge that always says yes*
 
 ![Kappa counts only the agreement chance doesn't explain](../images/ch44-kappa.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#cf28fc8d-4d23).*
+*[Click here to play with this interaction](../assets/ch44-kappa/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#cf28fc8d-4d23).*
 
 How much kappa is enough has no law. A common rough guide (Landis and Koch, 1977) calls 0.41 to 0.60 moderate and 0.61 to 0.80 substantial agreement. For a judge that gates releases, aim for substantial, and read the confusion matrix too: a table that counts how often each of your grades met each of the judge's. A judge that calls your "no" answers "partly" is lenient in a way kappa only hints at. Plain kappa also counts every disagreement alike, though "yes" against "partly" is closer than "yes" against "no": *weighted kappa* gives near misses partial credit, or you can fold "partly" into "no" and compute kappa on two grades.
 

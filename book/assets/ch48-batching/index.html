@@ -1,0 +1,117 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A fixed batch waits for its longest answer; a continuous one lets the next in at once · Chapter 48</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const VARY = [3, 8, 2, 4, 6, 2], SAME = [4, 4, 4, 4, 4, 4], SLOTS = 3;
+const letter = (i) => "ABCDEFGHIJKLMNOPQRSTUVWXYZ".charAt(i);
+const fixed = (lens) => {
+  const cols = [];
+  for (let from = 0; from < lens.length; from += SLOTS) {
+    const longest = Math.max(...lens.slice(from, from + SLOTS));
+    for (let pass = 0; pass < longest; pass += 1) cols.push(Array.from({ length: SLOTS }, (_, r) => from + r < lens.length && pass < lens.at(from + r) ? { i: from + r, first: pass === 0 } : null));
+  }
+  return cols;
+};
+const continuous = (lens) => {
+  const cols = [];
+  let slots = Array.from({ length: SLOTS }, () => null), next = 0, todo = lens.reduce((a, b) => a + b, 0);
+  while (todo > 0) {
+    slots = slots.map((s) => {
+      if (s !== null && s.left > 0) return { ...s, first: false };
+      if (next === lens.length) return null;
+      next += 1;
+      return { i: next - 1, left: lens.at(next - 1), first: true };
+    });
+    cols.push(slots.map((s) => s === null ? null : { i: s.i, first: s.first }));
+    todo -= slots.filter((s) => s !== null).length;
+    slots = slots.map((s) => s === null ? null : { ...s, left: s.left - 1 });
+  }
+  return cols;
+};
+const holes = (cols) => cols.flat().filter((c) => c === null).length;
+const and = (list) => list.length < 2 ? list.join("") : `${list.slice(0, -1).join(", ")} and ${list.at(-1)}`;
+const names = (cells) => and(cells.map((c) => letter(c.i)));
+const finished = (cols, lens, step) => lens.filter((n, i) => cols.slice(0, step).flat().filter((c) => c !== null && c.i === i).length === n).length;
+const waiting = (cols, lens, step) => {
+  const seen = cols.slice(0, step).flat().filter((c) => c !== null).map((c) => c.i), left = lens.map((_, i) => i).filter((i) => !seen.includes(i));
+  return left.length === 0 ? "nobody is waiting" : `waiting: ${left.map(letter).join(", ")}`;
+};
+const sayFixed = (cols, k) => {
+  const on = cols.at(k).filter((c) => c !== null);
+  if (on.every((c) => c.first)) return `Fixed takes ${names(on)}, and they all start together.`;
+  let from = k;
+  while (cols.at(from).some((c) => c !== null && !c.first)) from -= 1;
+  const gone = cols.at(from).filter((c) => c !== null && !on.some((o) => o.i === c.i));
+  return gone.length === 0 ? `Fixed: ${names(on)} write a token each.` : gone.length === 1 ? `Fixed: ${names(gone)} has finished, and its slot stays empty.` : `Fixed: ${names(gone)} have finished, and their slots stay empty.`;
+};
+const sayContinuous = (cols, k) => {
+  if (k >= cols.length) return `Continuous finished everything in ${cols.length} passes.`;
+  const col = cols.at(k), joined = col.map((c, r) => ({ c, r })).filter((x) => x.c !== null && x.c.first);
+  if (joined.length > 0) return `Continuous: ${and(joined.map((x) => `${letter(x.c.i)} takes ${letter(cols.at(k - 1).at(x.r).i)}'s slot`))}, in the very next pass.`;
+  const on = col.filter((c) => c !== null);
+  return on.length < SLOTS ? `Continuous: ${on.length === SLOTS - 1 ? "a slot is" : "two slots are"} empty, but only because nobody is waiting.` : `Continuous: ${names(on)} write a token each.`;
+};
+const BookWidget = () => {
+  const [vary, setVary] = useState(true);
+  const [step, setStep] = useState(14);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", tint = "var(--cds-chart-reference-tint)";
+  const lens = vary ? VARY : SAME, F = fixed(lens), C = continuous(lens), last = Math.max(F.length, C.length);
+  const X = (k) => 70 + k * 45, hole = F.findIndex((col) => col.includes(null)), row = hole < 0 ? 0 : F.at(hole).indexOf(null);
+  const grid = (cols, y) => cols.map((col, k) => /* @__PURE__ */ bookElement("g", { key: k, opacity: step > k ? 1 : 0.25 }, col.map((c, r) => /* @__PURE__ */ bookElement("g", { key: r }, /* @__PURE__ */ bookElement("rect", { x: X(k), y: y + r * 34, width: "43", height: "30", rx: "6", fill: c === null ? tint : c.first ? accent : "none", fillOpacity: c !== null && c.first ? 0.16 : 1, stroke: c === null ? "none" : c.first ? accent : edge, strokeWidth: c !== null && c.first ? 2 : 1.25 }), c !== null && /* @__PURE__ */ bookElement("text", { x: X(k) + 21.5, y: y + r * 34 + 20, textAnchor: "middle", fontWeight: c.first ? 600 : 400, fill: ink }, letter(c.i))))));
+  const btn = (o, off) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: o ? "2px solid var(--cds-chart-categorical-1)" : "1px solid var(--cds-chart-axis)", background: o ? "color-mix(in srgb, var(--cds-chart-categorical-1) 12%, transparent)" : "transparent", color: ink, cursor: "pointer", opacity: off ? 0.45 : 1 });
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 392", role: "img", "aria-label": "A fixed batch waits for its longest answer; a continuous one lets the next in at once", fontSize: "13" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "A fixed batch waits for its longest answer; a continuous one lets the next in at once"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "Six requests, A to F, wait at the start for three slots. A column is one pass, and each letter is one token written."), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle-2", x: "24", y: "68", fill: quiet }, "Blue also reads its prompt: a longer pass in the lab, but every pass is drawn the same here."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "fixed" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "fixed", x: "24", y: "102", fontWeight: "600", fill: ink }, "Fixed"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "fixed-how", x: "68", y: "102", fill: quiet }, "takes three, and the next three when all of those are done"), step < last && /* @__PURE__ */ bookElement("text", { x: "736", y: "102", textAnchor: "end", fill: ink }, waiting(F, lens, step)), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "f1", x: "24", y: "134", fontSize: "12", fill: quiet }, "slot 1"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "f2", x: "24", y: "168", fontSize: "12", fill: quiet }, "slot 2"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "f3", x: "24", y: "202", fontSize: "12", fill: quiet }, "slot 3"), grid(F, 114), hole >= 0 && /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "empty", x: X(hole) + 21.5, y: 114 + row * 34 + 19, textAnchor: "middle", fontSize: "12", fill: ink, opacity: step > hole ? 1 : 0.25 }, "empty"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "fixed-done", x: X(F.length) + 4, y: "168", fontSize: "12", fill: ink, opacity: step >= F.length ? 1 : 0.25 }, "done")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "continuous" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "continuous", x: "24", y: "248", fontWeight: "600", fill: ink }, "Continuous"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "continuous-how", x: "106", y: "248", fill: quiet }, "decides again before every pass"), step < last && /* @__PURE__ */ bookElement("text", { x: "736", y: "248", textAnchor: "end", fill: ink }, waiting(C, lens, step)), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "c1", x: "24", y: "280", fontSize: "12", fill: quiet }, "slot 1"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "c2", x: "24", y: "314", fontSize: "12", fill: quiet }, "slot 2"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "c3", x: "24", y: "348", fontSize: "12", fill: quiet }, "slot 3"), grid(C, 260), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "continuous-done", x: X(C.length) + 4, y: "314", fontSize: "12", fill: ink, opacity: step >= C.length ? 1 : 0.25 }, "done")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "passes", fontSize: "12" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "pass", x: "24", y: "378", fill: quiet }, "pass"), Array.from({ length: last }, (_, k) => /* @__PURE__ */ bookElement("text", { key: k, x: X(k) + 21.5, y: "378", textAnchor: "middle", fontWeight: k === step - 1 && step < last ? 600 : 400, fill: k === step - 1 && step < last ? ink : quiet }, k + 1)))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, step === last ? `Fixed: ${F.length} passes, ${holes(F)} empty squares. Continuous: ${C.length} passes, ${holes(C)} empty.` : step === 0 ? "Before the first pass, all six are waiting" : `After ${step} ${step === 1 ? "pass" : "passes"}: fixed has finished ${finished(F, lens, step)} of 6 answers, continuous ${finished(C, lens, step)}`), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": vary, style: btn(vary, false), onClick: () => {
+    setVary(true);
+    setStep(fixed(VARY).length);
+  } }, "Lengths vary"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": !vary, style: btn(!vary, false), onClick: () => {
+    setVary(false);
+    setStep(fixed(SAME).length);
+  } }, "All the same length")), /* @__PURE__ */ bookElement("div", { style: { display: "flex", gap: 8, marginTop: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", disabled: step === 0, style: btn(false, step === 0), onClick: () => setStep(0) }, "Start again"), /* @__PURE__ */ bookElement("button", { type: "button", disabled: step === 0, style: btn(false, step === 0), onClick: () => setStep((n) => Math.max(0, n - 1)) }, "Back"), /* @__PURE__ */ bookElement("button", { type: "button", disabled: step === last, style: btn(false, step === last), onClick: () => setStep((n) => Math.min(last, n + 1)) }, "Next")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, step === last && vary && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-vary" }, "Fixed keeps a finished answer's slot empty until the longest one ends. Continuous fills it in the next pass, and has an empty one only when nobody is left waiting."), step === last && !vary && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-same" }, "When every answer is equally long, the three in a batch finish together, so no slot is ever empty, and the two servers do the same work."), step === 0 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-start" }, "Both servers have the same six requests, oldest first, and the same three slots."), step === 1 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-first" }, "Both take A, B and C, read their prompts, and write a first token for each."), step > 1 && step < last && /* @__PURE__ */ bookElement("span", null, `${sayFixed(F, step - 1)} ${sayContinuous(C, step - 1)}`))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

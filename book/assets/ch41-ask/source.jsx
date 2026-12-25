@@ -1,0 +1,46 @@
+const CASES = [
+{ id: 'ok', button: 'It answers', on: ['browser', 'reserve', 'open', 'stream', 'settle'], gets: '200, a token event for each piece, then done', charged: 'the tokens the model counted' },
+{ id: 'busy', button: 'Busy, then it answers', on: ['browser', 'reserve', 'open', 'retry', 'stream', 'settle'], gets: '200, a token event for each piece, then done, a little later', charged: 'the try that answered; a refused try is free' },
+{ id: 'budget', button: 'Over budget', on: ['browser', 'reserve', 'refused'], gets: '429, budget_exceeded, with a Retry-After', charged: 'nothing' },
+{ id: 'slow', button: 'Too slow three times', on: ['browser', 'reserve', 'open', 'retry', 'failed', 'settle'], gets: '504, model_timeout', charged: 'the prompt three times, estimated' },
+{ id: 'missing', button: 'Model not installed', on: ['browser', 'reserve', 'open', 'failed', 'settle'], gets: '502, model_error', charged: 'nothing' },
+{ id: 'stall', button: 'It stalls partway', on: ['browser', 'reserve', 'open', 'stream', 'settle'], gets: '200, some of the words, then an error event, model_stalled', charged: 'the prompt and the words sent, estimated' }];
+export default () => {
+const [id, setId] = useState('ok');
+const W = 156, H = 72, rowA = 150, rowB = 298, c1 = 102, c2 = 286, c3 = 470, c4 = 654, ya = rowA - H / 2, yb = rowB - H / 2;
+const ink = 'var(--cds-text-primary)', quiet = 'var(--cds-text-secondary)', edge = 'var(--cds-chart-axis)', accent = 'var(--cds-chart-categorical-1)';
+const now = CASES.find(c => c.id === id), on = name => now.on.includes(name), took = (a, b) => on(a) && on(b);
+const box = (cx, cy, name) => <rect x={cx - W / 2} y={cy - H / 2} width={W} height={H} rx='8' fill={on(name) ? accent : 'none'} fillOpacity={on(name) ? 0.12 : 1} stroke={on(name) ? accent : edge} strokeWidth={on(name) ? 2 : 1.25}/>;
+const arrow = (d, hot) => <path d={d} stroke={hot ? accent : quiet} strokeWidth={hot ? 2.5 : 1.5} markerEnd={hot ? 'url(#ask-arrow-on)' : 'url(#ask-arrow)'}/>;
+const btn = o => ({ font: 'inherit', fontSize: 13, padding: '6px 10px', borderRadius: 8, border: o ? '2px solid var(--cds-chart-categorical-1)' : '1px solid var(--cds-chart-axis)', background: o ? 'color-mix(in srgb, var(--cds-chart-categorical-1) 12%, transparent)' : 'transparent', color: ink, cursor: 'pointer' });
+return <div>
+<svg viewBox='0 0 760 356' role='img' aria-label='No retry once a token has reached the browser' fontSize='13'>
+<defs><marker id='ask-arrow' viewBox='0 0 10 10' refX='9' refY='5' markerWidth='6' markerHeight='6' orient='auto-start-reverse'><path d='M0 0L10 5L0 10z' fill={quiet}/></marker><marker id='ask-arrow-on' viewBox='0 0 10 10' refX='9' refY='5' markerWidth='4.5' markerHeight='4.5' orient='auto-start-reverse'><path d='M0 0L10 5L0 10z' fill={accent}/></marker></defs>
+<text data-claude-text-id='title' x='24' y='30' fontSize='15' fontWeight='600' fill={ink}>No retry once a token has reached the browser</text>
+<text data-claude-text-id='subtitle' x='24' y='50' fill={quiet}>One question to a model. Blue is the path it takes: pick how the call goes.</text>
+<g data-claude-anchor='connectors' fill='none'>{arrow(`M${c1 + W / 2} ${rowA}H${c2 - W / 2 - 1}`, took('browser', 'reserve'))}{arrow(`M${c2 + W / 2} ${rowA}H${c3 - W / 2 - 1}`, took('reserve', 'open'))}{arrow(`M${c3 + W / 2} ${rowA}H${c4 - W / 2 - 1}`, took('open', 'stream'))}{arrow(`M${c3 + 40} ${ya}V${ya - 18}H${c3 - 40}V${ya - 1}`, on('retry'))}{arrow(`M${c2} ${rowA + H / 2}V${yb - 1}`, took('reserve', 'refused'))}{arrow(`M${c3} ${rowA + H / 2}V${yb - 1}`, took('open', 'failed'))}{arrow(`M${c4} ${rowA + H / 2}V${yb - 1}`, took('stream', 'settle'))}{arrow(`M${c3 + W / 2} ${rowB}H${c4 - W / 2 - 1}`, took('failed', 'settle'))}</g>
+<text data-claude-text-id='retry' x={c3} y={ya - 26} textAnchor='middle' fontSize='12' fill={quiet}>retry, twice at most: 429, 500, 502 to 504, a timeout, a broken stream</text>
+<text data-claude-text-id='over-budget' x={c2 + 10} y={(rowA + rowB) / 2 + 4} fontSize='12' fill={quiet}>over budget</text><text data-claude-text-id='gave-up' x={c3 + 10} y={(rowA + rowB) / 2 + 4} fontSize='12' fill={quiet}>gave up</text><text data-claude-text-id='ended' x={c4 - 10} y={(rowA + rowB) / 2 - 4} textAnchor='end' fontSize='12' fill={quiet}>done, error</text><text data-claude-text-id='ended-2' x={c4 - 10} y={(rowA + rowB) / 2 + 12} textAnchor='end' fontSize='12' fill={quiet}>or browser left</text>
+<g data-claude-anchor='box-browser'>{box(c1, rowA, 'browser')}<text data-claude-text-id='browser' x={c1} y={ya + 24} textAnchor='middle' fontWeight='600' fill={ink}>Browser</text><text data-claude-text-id='browser-1' x={c1} y={ya + 44} textAnchor='middle' fontSize='12' fill={ink}>POST /notes/:id/ask</text><text data-claude-text-id='browser-2' x={c1} y={ya + 60} textAnchor='middle' fontSize='12' fill={ink}>with a question</text></g>
+<g data-claude-anchor='box-reserve'>{box(c2, rowA, 'reserve')}<text data-claude-text-id='reserve' x={c2} y={ya + 24} textAnchor='middle' fontWeight='600' fill={ink}>Reserve</text><text data-claude-text-id='reserve-1' x={c2} y={ya + 44} textAnchor='middle' fontSize='12' fill={ink}>the worst case from</text><text data-claude-text-id='reserve-2' x={c2} y={ya + 60} textAnchor='middle' fontSize='12' fill={ink}>today's budget</text></g>
+<g data-claude-anchor='box-open'>{box(c3, rowA, 'open')}<text data-claude-text-id='open' x={c3} y={ya + 24} textAnchor='middle' fontWeight='600' fill={ink}>Open the stream</text><text data-claude-text-id='open-1' x={c3} y={ya + 44} textAnchor='middle' fontSize='12' fill={ink}>breaker, then a</text><text data-claude-text-id='open-2' x={c3} y={ya + 60} textAnchor='middle' fontSize='12' fill={ink}>first-token deadline</text></g>
+<g data-claude-anchor='box-stream'>{box(c4, rowA, 'stream')}<text data-claude-text-id='stream' x={c4} y={ya + 24} textAnchor='middle' fontWeight='600' fill={ink}>Stream tokens</text><text data-claude-text-id='stream-1' x={c4} y={ya + 44} textAnchor='middle' fontSize='12' fill={ink}>a token event each,</text><text data-claude-text-id='stream-2' x={c4} y={ya + 60} textAnchor='middle' fontSize='12' fill={ink}>an idle deadline</text></g>
+<g data-claude-anchor='box-429'>{box(c2, rowB, 'refused')}<text data-claude-text-id='refused' x={c2} y={yb + 24} textAnchor='middle' fontWeight='600' fill={ink}>429</text><text data-claude-text-id='refused-1' x={c2} y={yb + 44} textAnchor='middle' fontSize='12' fill={ink}>budget_exceeded,</text><text data-claude-text-id='refused-2' x={c2} y={yb + 60} textAnchor='middle' fontSize='12' fill={ink}>until midnight UTC</text></g>
+<g data-claude-anchor='box-503'>{box(c3, rowB, 'failed')}<text data-claude-text-id='failed' x={c3} y={yb + 24} textAnchor='middle' fontWeight='600' fill={ink}>502, 503 or 504</text><text data-claude-text-id='failed-1' x={c3} y={yb + 44} textAnchor='middle' fontSize='12' fill={ink}>no token was sent,</text><text data-claude-text-id='failed-2' x={c3} y={yb + 60} textAnchor='middle' fontSize='12' fill={ink}>so a plain status</text></g>
+<g data-claude-anchor='box-settle'>{box(c4, rowB, 'settle')}<text data-claude-text-id='settle' x={c4} y={yb + 24} textAnchor='middle' fontWeight='600' fill={ink}>Settle</text><text data-claude-text-id='settle-1' x={c4} y={yb + 44} textAnchor='middle' fontSize='12' fill={ink}>the real cost, or an</text><text data-claude-text-id='settle-2' x={c4} y={yb + 60} textAnchor='middle' fontSize='12' fill={ink}>estimate if cut short</text></g>
+</svg>
+<div style={{ padding: '4px 21px 8px', color: ink, fontSize: 14, lineHeight: 1.45 }}>
+<div aria-live='polite' style={{ fontSize: 15, fontWeight: 600 }}>{`The browser gets: ${now.gets}`}</div>
+<div aria-live='polite' style={{ fontSize: 15, fontWeight: 600, marginBottom: 12 }}>{`Charged: ${now.charged}`}</div>
+<div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, fontSize: 13 }}>{CASES.map(c => <button key={c.id} type='button' aria-pressed={c.id === id} style={btn(c.id === id)} onClick={() => setId(c.id)}>{c.button}</button>)}</div>
+<div aria-live='polite' style={{ minHeight: 42, marginTop: 12 }}>
+{id === 'ok' && <span data-claude-text-id='say-ok'>The most the call could cost was held before it began. Now the real cost takes its place.</span>}
+{id === 'busy' && <span data-claude-text-id='say-busy'>The model refused the first try with a 429 that asked for 1 second. Nothing had reached the browser yet, so the route could wait and ask again, unseen.</span>}
+{id === 'budget' && <span data-claude-text-id='say-budget'>The most this call could cost doesn't fit in what's left today, so the model is never called.</span>}
+{id === 'slow' && <span data-claude-text-id='say-slow'>Each try had 10 seconds to bring its first token. The model may have read the prompt every time, so every try is charged for it.</span>}
+{id === 'missing' && <span data-claude-text-id='say-missing'>Ollama answers 404. The same request would fail the same way, so it isn't sent again. The 404 itself goes to the log, not to the browser.</span>}
+{id === 'stall' && <span data-claude-text-id='say-stall'>Nothing more came for 15 seconds. The 200 went out with the first words, so the error can only be an event, and there's no retry.</span>}
+</div>
+</div>
+</div>;
+};

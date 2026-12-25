@@ -59,7 +59,7 @@ Move **Model calls** down to 2, then back up to 7, with the same example numbers
 
 ![The model remembers nothing between calls, so each one sends it all again](../images/ch46-run-tokens.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#6a7ee185-424c).*
+*[Click here to play with this interaction](../assets/ch46-run-tokens/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#6a7ee185-424c).*
 
 There's more than one way to organize the work:
 
@@ -92,7 +92,7 @@ Here is that row, just after tab A and then tab B approved. Let **The server die
 
 ![An approval goes through only if the run is still what you saw](../images/ch46-two-approvals.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#6a7ee185-424c).*
+*[Click here to play with this interaction](../assets/ch46-two-approvals/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#6a7ee185-424c).*
 
 `tag_note` has a smaller race of its own. It reads the note's tags, changes the list, and writes the whole list back, so a tag the user changes in another tab between the read and the write is lost. The fix is the same compare-and-set: an optional precondition on the store's `update` (the `updatedAt` it read), as Chapter 26 gave the store an optional `outbox`, and a retry when the note changed. The lab leaves this race, a few milliseconds wide, in one user's own notes, and `update_note` has the same small gap between its check and its write.
 
@@ -113,7 +113,7 @@ Follow a door code through that attack. Then switch off **A way out**, and look 
 
 ![It takes all three to steal the door code](../images/ch46-lethal-trifecta.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#6a7ee185-424c).*
+*[Click here to play with this interaction](../assets/ch46-lethal-trifecta/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#6a7ee185-424c).*
 
 The defenses, from weakest to strongest, with Chapter 47's screening beside the weak ones:
 
@@ -204,7 +204,7 @@ This is what the two sides send, up to the first search. Choose **2026-07-28**, 
 
 ![The host starts your server, and they talk in lines of JSON](../images/ch46-mcp-messages.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#6a7ee185-424c).*
+*[Click here to play with this interaction](../assets/ch46-mcp-messages/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#6a7ee185-424c).*
 
 The tools work the same in both:
 

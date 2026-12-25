@@ -8,7 +8,7 @@ This is the notes app at the end of Chapter 47. An *embedding* is a list of numb
 
 ![The path of a question, and the chapter that adds each part](../images/part-5-map.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#c299ceb3-62ab).*
+*[Click here to play with this interaction](../assets/part-5-map/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#c299ceb3-62ab).*
 
 | Chapter | Estimated hours | Week |
 | --- | --- | --- |

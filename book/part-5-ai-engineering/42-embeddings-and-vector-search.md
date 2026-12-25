@@ -53,7 +53,7 @@ In the picture, each vector has two numbers instead of 768, and the query and te
 
 ![Direction is the meaning; length can mislead](../images/ch42-three-measures.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#7040ee48-48d5).*
+*[Click here to play with this interaction](../assets/ch42-three-measures/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#7040ee48-48d5).*
 
 ## Storing vectors
 
@@ -99,7 +99,7 @@ The picture shows why the list needs room. It holds 18 vectors of two numbers ea
 
 ![A short list gets stuck; a longer one finds the way around](../images/ch42-ef-search.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#7040ee48-48d5).*
+*[Click here to play with this interaction](../assets/ch42-ef-search/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#7040ee48-48d5).*
 
 Accuracy here is *recall@10*: of the true ten nearest, from an exact search, how many the index found. Measured with the lab's benchmark on this book's cloud machine:
 
@@ -167,7 +167,7 @@ In the picture, both searches found C, and neither put it first. Set **k** to 0:
 
 ![Being in both lists can beat being first in one](../images/ch42-rank-fusion.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#7040ee48-48d5).*
+*[Click here to play with this interaction](../assets/ch42-rank-fusion/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#7040ee48-48d5).*
 
 ## What the lab builds
 

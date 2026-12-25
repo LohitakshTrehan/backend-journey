@@ -1,0 +1,73 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The weights are paid for once; every conversation pays for its own cache · Chapter 48</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const GPU = 8e10, USE = 0.9, LAYERS = 32, NUMBERS = 128, BYTES = 2;
+const TOKENS = [500, 1e3, 2e3, 4e3, 8e3, 16e3, 32e3];
+const perToken = (heads) => 2 * LAYERS * heads * NUMBERS * BYTES;
+const weights = (bits) => 1606e7 * bits / 16;
+const cacheTokens = (bits, heads) => Math.floor((GPU * USE - weights(bits)) / perToken(heads));
+const people = (bits, heads, tokens) => Math.floor(cacheTokens(bits, heads) / tokens);
+const size = (b) => b < 1e9 ? `${Math.round(b / 1e6)} MB` : b < 1e10 ? `${(b / 1e9).toFixed(2)} GB` : `${(b / 1e9).toFixed(1)} GB`;
+const num = (n) => n.toLocaleString("en-US");
+const BookWidget = () => {
+  const [s, setS] = useState({ bits: 16, heads: 8, at: 4, last: "none", was: 0, from: 0 });
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", tint = "var(--cds-chart-reference-tint)";
+  const tokens = TOKENS.at(s.at), fit = people(s.bits, s.heads, tokens), each = tokens * perToken(s.heads);
+  const X = (b) => 24 + b / 1e9 * 8.9, x1 = X(8e9), x2 = X(8e9 + weights(s.bits)), w = each / 1e9 * 8.9, x3 = x2 + fit * w, over = GPU * USE - weights(s.bits) - fit * each;
+  const set = (key, value) => {
+    if (s.bits === value || s.heads === value) return;
+    setS((p) => ({ ...p, bits: key === "bits" ? value : p.bits, heads: key === "heads" ? value : p.heads, last: key, was: people(p.bits, p.heads, TOKENS.at(p.at)), from: 0 }));
+  };
+  const slide = (at) => setS((p) => ({ ...p, at, last: "tokens", was: people(p.bits, p.heads, TOKENS.at(p.at)), from: TOKENS.at(p.at) }));
+  const btn = (o) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: o ? "2px solid var(--cds-chart-categorical-1)" : "1px solid var(--cds-chart-axis)", background: o ? "color-mix(in srgb, var(--cds-chart-categorical-1) 12%, transparent)" : "transparent", color: ink, cursor: "pointer" });
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 268", role: "img", "aria-label": "The weights are paid for once; every conversation pays for its own cache", fontSize: "13" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "The weights are paid for once; every conversation pays for its own cache"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "An H100's 80 GB, to scale, with a model of 8 billion weights. Each blue slice is one person's conversation."), /* @__PURE__ */ bookElement("rect", { x: "24", y: "104", width: "712", height: "76", fill: "none", stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "conversations" }, /* @__PURE__ */ bookElement("text", { x: x2, y: "92", fontWeight: "600", fill: ink }, `${num(fit)} conversations, ${size(each)} each`), /* @__PURE__ */ bookElement("rect", { x: x2, y: "104", width: fit * w, height: "76", fill: accent, fillOpacity: "0.16", stroke: accent, strokeWidth: "2" }), w >= 3 && /* @__PURE__ */ bookElement("path", { d: Array.from({ length: fit - 1 }, (_, i) => `M${(x2 + (i + 1) * w).toFixed(2)} 104V180`).join(""), fill: "none", stroke: accent, strokeWidth: "1" }), w < 3 && /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "too-thin", x: (x2 + x3) / 2, y: "146", textAnchor: "middle", fill: ink }, "slices too thin to draw")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "kept-back" }, /* @__PURE__ */ bookElement("rect", { x: "24", y: "104", width: x1 - 24, height: "76", fill: tint, stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("path", { d: "M24.6 180V190", stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "kept", x: "24", y: "204", fill: ink }, "kept back"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "kept-size", x: "24", y: "221", fontSize: "12", fill: quiet }, "8 GB")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "weights" }, /* @__PURE__ */ bookElement("rect", { x: x1, y: "104", width: x2 - x1, height: "76", fill: "none", stroke: quiet, strokeWidth: "1.5" }), /* @__PURE__ */ bookElement("path", { d: `M${x1} 180V190`, stroke: quiet, strokeWidth: "1.5" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "weights", x: x1, y: "204", fill: ink }, "weights, once"), /* @__PURE__ */ bookElement("text", { x: x1, y: "221", fontSize: "12", fill: quiet }, `${Math.round(weights(s.bits) / 1e9)} GB`)), over > 5e8 && /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "left-over" }, /* @__PURE__ */ bookElement("text", { x: "736", y: "204", textAnchor: "end", fill: ink }, `${size(over)} left over`), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "left-why", x: "736", y: "221", textAnchor: "end", fontSize: "12", fill: quiet }, "too little for one more")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "scale" }, /* @__PURE__ */ bookElement("path", { d: "M24 236H736", stroke: edge, strokeWidth: "1.25" }), [0, 20, 40, 60, 80].map((g) => /* @__PURE__ */ bookElement("g", { key: g }, /* @__PURE__ */ bookElement("path", { d: `M${X(g * 1e9)} 232V236`, stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("text", { x: X(g * 1e9), y: "252", textAnchor: g === 0 ? "start" : g === 80 ? "end" : "middle", fontSize: "12", fill: quiet }, g === 0 ? "0" : `${g} GB`))))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, `${num(fit)} people fit, with ${num(tokens)} tokens each`), /* @__PURE__ */ bookElement("label", { style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "4px 12px", fontSize: 13, whiteSpace: "nowrap", marginBottom: 10 } }, `Tokens in each conversation: ${num(tokens)}`, /* @__PURE__ */ bookElement("input", { type: "range", min: "0", max: "6", step: "1", value: s.at, onChange: (e) => slide(Number(e.target.value)), style: { width: 220 } })), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": s.bits === 16, style: btn(s.bits === 16), onClick: () => set("bits", 16) }, "16-bit weights"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": s.bits === 4, style: { ...btn(s.bits === 4), marginRight: 12 }, onClick: () => set("bits", 4) }, "4-bit weights"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": s.heads === 8, style: btn(s.heads === 8), onClick: () => set("heads", 8) }, "8 key-value heads"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": s.heads === 32, style: btn(s.heads === 32), onClick: () => set("heads", 32) }, "32 key-value heads")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, /* @__PURE__ */ bookElement("span", null, `Each conversation takes ${size(each)}: ${num(tokens)} tokens, at ${perToken(s.heads) / 1024} KiB a token. `), s.last === "none" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-none" }, "The weights take the same 16 GB for one person or for all 53."), s.last === "tokens" && /* @__PURE__ */ bookElement("span", null, `Before, at ${num(s.from)} tokens each, ${num(s.was)} people fit.`), s.last === "bits" && /* @__PURE__ */ bookElement("span", null, s.bits === 4 ? `Smaller weights give 12 GB back, once: ${num(s.was)} fit before.` : `Bigger weights take 12 GB more, once: ${num(s.was)} fit before.`), s.last === "heads" && /* @__PURE__ */ bookElement("span", null, s.heads === 32 ? `That's 4 times as much as with the 8 that Llama 3.1 8B keeps, when ${num(s.was)} fit.` : `That's a quarter of what 32 key-value heads need, when ${num(s.was)} fit.`))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

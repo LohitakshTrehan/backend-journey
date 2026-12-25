@@ -1,0 +1,73 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A running call holds the most it could cost · Chapter 41</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const BUDGET = 3e3, HOLD = 926, COST = 67;
+const start = () => ({ done: 0, held: 0, lost: 0, refused: 0, last: "start" });
+const sum = (s) => s.done * COST + (s.held + s.lost) * HOLD;
+const fits = (s) => sum(s) + HOLD <= BUDGET;
+const ask = (s) => fits(s) ? { ...s, held: s.held + 1, last: "ask" } : { ...s, refused: s.refused + 1, last: "refused" };
+const end = (s) => s.held > 0 ? { ...s, held: s.held - 1, done: s.done + 1, last: "end" } : s;
+const crash = (s) => s.held > 0 ? { ...s, held: 0, lost: s.lost + s.held, last: "crash" } : s;
+const first = () => ask(ask(ask(ask(end(ask(start()))))));
+const num = (n) => n.toLocaleString("en-US");
+const BookWidget = () => {
+  const [s, setS] = useState(first);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", bad = "var(--cds-chart-status-critical)", tint = "var(--cds-chart-reference-tint)";
+  const K = 0.1813, X = (n) => 24 + n * K, B = 712 / HOLD, spent = s.done * COST, total = sum(s), ok = fits(s), zero = total === 0 && s.refused === 0;
+  const run = [...Array.from({ length: s.lost }, () => "lost"), ...Array.from({ length: s.held }, () => "held")];
+  const cell = (x, w, y, h, hot) => /* @__PURE__ */ bookElement("rect", { x, y, width: w, height: h, fill: hot ? accent : tint, fillOpacity: hot ? 0.14 : 1, stroke: hot ? accent : edge, strokeWidth: hot ? 2 : 1.25 });
+  const btn = (off) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: "1px solid var(--cds-chart-axis)", background: "transparent", color: ink, cursor: "pointer", opacity: off ? 0.45 : 1 });
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 334", role: "img", "aria-label": "A running call holds the most it could cost", fontSize: "13" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "A running call holds the most it could cost"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "Blue is held, grey is spent, in micro-dollars. Every question here is Step 6's."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "one-call" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "most", x: "24", y: "84", fontWeight: "600", fill: ink }, "One question, drawn larger: the most it could cost, 926"), [0, 1, 2].map((i) => /* @__PURE__ */ bookElement("g", { key: i }, cell(24 + i * 108.5 * B, 108.5 * B, 96, 40, true), /* @__PURE__ */ bookElement("text", { x: 24 + (i + 0.5) * 108.5 * B, y: "113", textAnchor: "middle", fontSize: "12", fill: ink }, "prompt"), /* @__PURE__ */ bookElement("text", { x: 24 + (i + 0.5) * 108.5 * B, y: "129", textAnchor: "middle", fontSize: "12", fill: ink }, `try ${i + 1}`))), cell(24 + 325.5 * B, 600 * B, 96, 40, true), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "longest", x: 24 + 625.5 * B, y: "121", textAnchor: "middle", fontSize: "12", fill: ink }, "the longest answer allowed, 400 tokens"), cell(24, COST * B, 148, 24, false), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "real", x: 36 + COST * B, y: "165", fill: ink }, "what it did cost, 67: one try, a prompt of 134 tokens, not the 434 held for, and an answer of 22")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "day" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "day", x: "24", y: "214", fontWeight: "600", fill: ink }, "One user's day: the budget is 3,000"), /* @__PURE__ */ bookElement("rect", { x: "24", y: "238", width: X(BUDGET) - 24, height: "44", fill: "none", stroke: edge, strokeWidth: "1.25" }), Array.from({ length: s.done }, (_, i) => /* @__PURE__ */ bookElement("g", { key: i }, cell(X(i * COST), COST * K, 238, 44, false))), run.map((r, i) => {
+    const x = X(spent + i * HOLD);
+    return /* @__PURE__ */ bookElement("g", { key: i }, /* @__PURE__ */ bookElement("rect", { x, y: "238", width: HOLD * K, height: "44", fill: r === "lost" ? bad : accent, fillOpacity: "0.14", stroke: r === "lost" ? bad : accent, strokeWidth: "2" }), /* @__PURE__ */ bookElement("text", { x: x + HOLD * K / 2, y: "265", textAnchor: "middle", fill: ink }, r === "lost" ? "926, never settled" : "926 held"));
+  }), /* @__PURE__ */ bookElement("rect", { x: X(total), y: "238", width: HOLD * K, height: "44", fill: "none", stroke: ok ? quiet : bad, strokeWidth: "1.5", strokeDasharray: "5 4" }), /* @__PURE__ */ bookElement("text", { x: ok ? X(total + HOLD / 2) : 736, y: ok ? 265 : 304, textAnchor: ok ? "middle" : "end", fill: ink }, ok ? "the next fits" : `the next, 926 more, doesn't fit`), /* @__PURE__ */ bookElement("path", { d: `M${X(BUDGET)} 228V286`, stroke: ink, strokeWidth: "2.5" }), /* @__PURE__ */ bookElement("text", { x: X(BUDGET), y: "222", textAnchor: "middle", fontWeight: "600", fill: ink }, "3,000"), spent > 0 && /* @__PURE__ */ bookElement("text", { x: "24", y: "304", fill: ink }, `${num(spent)} spent`))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, `${num(spent)} spent${s.lost > 0 ? `, ${num(s.held * HOLD)} held and ${num(s.lost * HOLD)} never settled` : ` and ${num(s.held * HOLD)} held`}: ${num(total)} of 3,000. Refused: ${s.refused}`), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", style: btn(false), onClick: () => setS(ask) }, "Ask"), /* @__PURE__ */ bookElement("button", { type: "button", disabled: s.held === 0, style: btn(s.held === 0), onClick: () => setS(end) }, "An answer ends"), /* @__PURE__ */ bookElement("button", { type: "button", disabled: s.held === 0, style: btn(s.held === 0), onClick: () => setS(crash) }, "The server crashes"), /* @__PURE__ */ bookElement("button", { type: "button", disabled: zero, style: btn(zero), onClick: () => setS(start()) }, "Start again")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, s.last === "start" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-start" }, "Nothing is held or spent yet. Ask a few questions at once."), s.last === "ask" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-ask" }, "Nobody knows yet how long the answer will be, so the most it could cost is set aside."), s.last === "end" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-end" }, "The hold of 926 became the real cost, 67. The other 859 are free again."), s.last === "crash" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-crash" }, "Nobody can say what those calls used. After 15 minutes, the user's next question settles each at all 926, so the space doesn't come back today."), s.last === "refused" && s.held > 0 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-refused" }, "The route answers 429. What's only held can come back, so there may be room again when an answer ends."), s.last === "refused" && s.held === 0 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-full" }, "The route answers 429, and nothing is running that could free some room. The budget starts again at midnight UTC."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

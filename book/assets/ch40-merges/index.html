@@ -1,0 +1,93 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Common pieces become one token, one merge at a time · Chapter 40</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const WORDS = ["the", " cache", " caches", " the", " cached", " cat"], NEW = " teacher";
+const start = (word) => [...word].map((c) => ({ id: c.charCodeAt(0), s: c }));
+const join = (tokens, m) => tokens.reduce((out, t) => {
+  const last = out.at(-1);
+  return last && last.id === m.left.id && t.id === m.right.id ? [...out.slice(0, -1), { id: m.id, s: last.s + t.s }] : [...out, t];
+}, []);
+const pairsOf = (words) => words.flatMap((w) => w.slice(1).map((right, i) => ({ left: w.at(i), right }))).reduce((out, p) => {
+  const same = (q) => q.left.id === p.left.id && q.right.id === p.right.id;
+  return out.some(same) ? out.map((q) => same(q) ? { ...q, n: q.n + 1 } : q) : [...out, { ...p, n: 1 }];
+}, []).sort((a, b) => b.n - a.n || a.left.id - b.left.id || a.right.id - b.right.id);
+const states = () => {
+  let words = WORDS.map(start), fresh = start(NEW), merges = [];
+  const all = [{ words, fresh, merges, pairs: pairsOf(words) }];
+  while (all.at(-1).pairs.at(0).n > 1) {
+    const best = all.at(-1).pairs.at(0), m = { left: best.left, right: best.right, n: best.n, id: 256 + merges.length };
+    words = words.map((w) => join(w, m));
+    fresh = join(fresh, m);
+    merges = [...merges, m];
+    all.push({ words, fresh, merges, pairs: pairsOf(words) });
+  }
+  return all;
+};
+const ALL = states(), LAST = ALL.length - 1;
+const dot = (s) => s.replaceAll(" ", "·");
+const count = (words) => words.reduce((n, w) => n + w.length, 0);
+const BookWidget = () => {
+  const [step, setStep] = useState(5);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)";
+  const now = ALL.at(step), C = 27, newest = 255 + step;
+  const word = (tokens, x, y, key) => {
+    let at = 0;
+    return /* @__PURE__ */ bookElement("g", { key }, tokens.map((t, i) => {
+      const x0 = x + at * C, w = t.s.length * C - 3, hot = t.id === newest && step > 0;
+      at += t.s.length;
+      return /* @__PURE__ */ bookElement("g", { key: i }, /* @__PURE__ */ bookElement("rect", { x: x0, y, width: w, height: "32", rx: "6", fill: hot ? accent : "none", fillOpacity: "0.14", stroke: hot ? accent : edge, strokeWidth: hot ? 2 : 1.25 }), /* @__PURE__ */ bookElement("text", { x: x0 + w / 2, y: y + 21, textAnchor: "middle", fontSize: "14", fill: ink }, dot(t.s)));
+    }));
+  };
+  const xOf = (from, i) => 24 + WORDS.slice(from, i).reduce((n, w) => n + w.length * C + 10, 0);
+  const btn = (off) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: "1px solid var(--cds-chart-axis)", background: "transparent", color: ink, cursor: "pointer", opacity: off ? 0.45 : 1 });
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 374", role: "img", "aria-label": "Common pieces become one token, one merge at a time", fontSize: "13" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "Common pieces become one token, one merge at a time"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "Each box is a token. A dot is the space before a word. Blue is the newest merge."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "text" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "text-label", x: "24", y: "86", fontWeight: "600", fill: ink }, "The text it learns from"), now.words.map((w, i) => i < 3 ? word(w, xOf(0, i), 98, i) : word(w, xOf(3, i), 140, i))), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "new-word" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "new-label", x: "24", y: "206", fontWeight: "600", fill: ink }, "A word it never saw, cut with the same merges"), word(now.fresh, 24, 218, "new")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "pairs" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "pairs-label", x: "536", y: "86", fontWeight: "600", fill: ink }, "Most frequent pairs now"), now.pairs.slice(0, 3).map((p, i) => /* @__PURE__ */ bookElement("g", { key: i }, /* @__PURE__ */ bookElement("text", { x: "536", y: 118 + i * 28, fontSize: "14", fontWeight: i === 0 && p.n > 1 ? 600 : 400, fill: p.n > 1 ? ink : quiet }, `${dot(p.left.s)} + ${dot(p.right.s)}`), /* @__PURE__ */ bookElement("text", { x: "736", y: 118 + i * 28, textAnchor: "end", fontWeight: i === 0 && p.n > 1 ? 600 : 400, fill: p.n > 1 ? ink : quiet }, p.n === 1 ? "once" : p.n === 2 ? "twice" : `${p.n} times`))), step === LAST && /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "stops", x: "536", y: "206", fill: ink }, "No pair occurs twice: it stops.")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "merges" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "merges-label", x: "24", y: "286", fontWeight: "600", fill: ink }, "The merges, in the order they were learned"), ALL.at(LAST).merges.map((m, i) => /* @__PURE__ */ bookElement("g", { key: i, opacity: step > i ? 1 : 0.25 }, /* @__PURE__ */ bookElement("rect", { x: 24 + i * 119.6, y: "298", width: "114", height: "50", rx: "8", fill: step === i + 1 ? accent : "none", fillOpacity: "0.14", stroke: step === i + 1 ? accent : edge, strokeWidth: step === i + 1 ? 2 : 1.25 }), /* @__PURE__ */ bookElement("text", { x: 24 + i * 119.6 + 57, y: "319", textAnchor: "middle", fontWeight: "600", fill: ink }, dot(m.left.s + m.right.s)), /* @__PURE__ */ bookElement("text", { x: 24 + i * 119.6 + 57, y: "338", textAnchor: "middle", fontSize: "12", fill: quiet }, `${dot(m.left.s)} + ${dot(m.right.s)}`))))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, `${step === 0 ? "No merges" : step === 1 ? "1 merge" : `${step} merges`}: the text's 31 bytes are ${count(now.words)} tokens, and the new word's 8 are ${now.fresh.length}`), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", disabled: step === 0, style: btn(step === 0), onClick: () => setStep((n) => Math.max(0, n - 1)) }, "Back"), /* @__PURE__ */ bookElement("button", { type: "button", disabled: step === LAST, style: btn(step === LAST), onClick: () => setStep((n) => Math.min(LAST, n + 1)) }, "Next merge")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, step === 0 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-0" }, "It starts from single bytes, so any text can be cut into tokens, but every token is tiny. The pair h+e occurs most, so it merges first."), step === 1 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-1" }, "Every h followed by an e became one token, in the new word too. Now ·+c and c+a tie at 4. The lab takes the pair whose left token has the smaller id: a space is 32, c is 99."), step === 2 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-2" }, "The new token can merge again: ·c+a is now the most frequent pair, and c+a on its own is gone."), step === 3 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-3" }, "Four words now start with ·ca. Next, c+he and ·ca+c tie at 3. The smaller left id decides again: c is 99, and ·ca, the third new token, is 258."), step === 4 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-4" }, "The text taught it che, and the new word has one too. Only one pair still occurs three times."), step === 5 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-5" }, "The space and the five letters of cache are one token now. The pair t+he still occurs twice, so one merge is left."), step === 6 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-6" }, "A new word replays these six merges in this order. In ·teacher only the first and the fourth find a pair, so it falls back to six smaller pieces."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

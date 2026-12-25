@@ -67,7 +67,7 @@ The same six requests go to a fixed server and to a continuous one. Each server 
 
 ![A fixed batch waits for its longest answer; a continuous one lets the next in at once](../images/ch48-batching.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#9a1ca13e-02ae).*
+*[Click here to play with this interaction](../assets/ch48-batching/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#9a1ca13e-02ae).*
 
 The lab runs all three on the same thousand requests, 15 a second, with prompts of 100 to 2,000 tokens and answers of 20 to 800:
 
@@ -93,7 +93,7 @@ The bar is one GPU's memory: 8 GB kept back for the working buffers, then the we
 
 ![The weights are paid for once; every conversation pays for its own cache](../images/ch48-memory.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#9a1ca13e-02ae).*
+*[Click here to play with this interaction](../assets/ch48-memory/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#9a1ca13e-02ae).*
 
 There's a second lesson in those 56 GB. Each pass fetches the caches of everyone in it. When the memory is full, that takes 17 ms, and the weights another 4.8. So a full GPU can't write faster than about 47 tokens a second for each person, whether it holds 200 middling conversations or 13 long ones.
 
@@ -140,7 +140,7 @@ Here 64 people share a GPU, each with an answer being written, when somebody sen
 
 ![A long prompt read whole freezes everyone; read in parts, it only slows them](../images/ch48-chunks.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#9a1ca13e-02ae).*
+*[Click here to play with this interaction](../assets/ch48-chunks/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#9a1ca13e-02ae).*
 
 *Chunked prefill* gives each pass a limit on its tokens. The people who are writing go first, one token each, and what's left of the limit goes to the prompt, so a long one is read over many passes. It comes from a paper called [Sarathi-Serve](https://arxiv.org/abs/2403.02310), and vLLM does it by default. In the lab, one prompt in 20 is 50,000 tokens long:
 
@@ -172,7 +172,7 @@ Here are three ways to use the same four GPUs. The picture opens on **Split ever
 
 ![Copy a model that fits on one GPU; split one that is too big](../images/ch48-split.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#9a1ca13e-02ae).*
+*[Click here to play with this interaction](../assets/ch48-split/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#9a1ca13e-02ae).*
 
 | Way | How it works | Use it when | Costs |
 | --- | --- | --- | --- |

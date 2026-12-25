@@ -1,0 +1,72 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The network cuts bytes, not characters · Chapter 41</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const LOST = String.fromCharCode(65533);
+const BYTES = [104, 195, 169, 108, 108, 111, 32, 119, 195, 182, 114, 108, 100, 32, 240, 159, 154, 128];
+const TEXT = [{ s: "h", n: 1 }, { s: "é", n: 2 }, { s: "l", n: 1 }, { s: "l", n: 1 }, { s: "o", n: 1 }, { s: "·", n: 1 }, { s: "w", n: 1 }, { s: "ö", n: 2 }, { s: "r", n: 1 }, { s: "l", n: 1 }, { s: "d", n: 1 }, { s: "·", n: 1 }, { s: "🚀", n: 4 }].reduce((out, c) => [...out, { ...c, from: out.length === 0 ? 0 : out.at(-1).from + out.at(-1).n }], []);
+const chunkOf = (i, size) => Math.floor(i / size) + 1;
+const isCut = (c, size) => chunkOf(c.from, size) !== chunkOf(c.from + c.n - 1, size);
+const alone = (c, size) => {
+  if (!isCut(c, size)) return [{ s: c.s, from: c.from, n: c.n, bad: false }];
+  const head = Math.min(size - c.from % size, c.n);
+  return [{ s: LOST, from: c.from, n: head, bad: true }, ...Array.from({ length: c.n - head }, (_, i) => ({ s: LOST, from: c.from + head + i, n: 1, bad: true }))];
+};
+const hex = (b) => b.toString(16).padStart(2, "0");
+const BookWidget = () => {
+  const [size, setSize] = useState(3);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", bad = "var(--cds-chart-status-critical)";
+  const C = 39.5, X = (i) => 24 + i * C, cut = TEXT.filter((c) => isCut(c, size)), ends = Array.from({ length: Math.ceil(BYTES.length / size) - 1 }, (_, i) => (i + 1) * size), chunks = Array.from({ length: ends.length + 1 }, (_, i) => ({ from: i * size, to: Math.min(BYTES.length, (i + 1) * size) }));
+  const box = (c, y, h, tone, key) => /* @__PURE__ */ bookElement("g", { key }, /* @__PURE__ */ bookElement("rect", { x: X(c.from) + 2, y, width: c.n * C - 4, height: h, rx: "6", fill: tone || "none", fillOpacity: "0.12", stroke: tone || edge, strokeWidth: tone ? 2 : 1.25 }), /* @__PURE__ */ bookElement("text", { x: X(c.from) + c.n * C / 2, y: y + h / 2 + 5, textAnchor: "middle", fontSize: "15", fill: ink }, c.s));
+  const walls = (y1, y2, skip) => ends.filter((e) => !skip || !cut.some((c) => e > c.from && e < c.from + c.n)).map((e) => /* @__PURE__ */ bookElement("path", { key: e, d: `M${X(e)} ${y1}V${y2}`, stroke: ink, strokeWidth: "3" }));
+  const names = cut.map((c) => c.s);
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 366", role: "img", "aria-label": "The network cuts bytes, not characters", fontSize: "13" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "The network cuts bytes, not characters"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "Each cell is one byte. A thick line is the end of a chunk, and a dot is a space."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "sent" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "sent", x: "24", y: "84", fontWeight: "600", fill: ink }, "What was sent: the characters, and their bytes in UTF-8"), TEXT.map((c, i) => box(c, 96, 30, "", i)), BYTES.map((b, i) => /* @__PURE__ */ bookElement("text", { key: i, x: X(i) + C / 2, y: "145", textAnchor: "middle", fill: quiet }, hex(b))), walls(129, 153, false), chunks.map((c, i) => /* @__PURE__ */ bookElement("text", { key: i, x: (X(c.from) + X(c.to)) / 2, y: "170", textAnchor: "middle", fontSize: "12", fill: quiet }, size > 2 ? `chunk ${i + 1}` : `${i + 1}`))), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "alone" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "alone", x: "24", y: "204", fontWeight: "600", fill: ink }, "Each chunk decoded alone"), TEXT.flatMap((c) => alone(c, size)).map((c, i) => box(c, 216, 30, c.bad ? bad : "", i)), walls(212, 250, false), cut.map((c) => /* @__PURE__ */ bookElement("text", { key: c.from, x: X(c.from) + c.n * C / 2, y: "264", textAnchor: "middle", fontSize: "12", fill: ink }, "cut"))), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "together" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "together", x: "24", y: "290", fontWeight: "600", fill: ink }, "One decoder for the whole stream, which keeps unfinished bytes"), TEXT.map((c, i) => box(c, 302, 30, isCut(c, size) ? accent : "", i)), walls(298, 336, true), cut.map((c) => /* @__PURE__ */ bookElement("text", { key: c.from, x: X(c.from) + c.n * C / 2, y: "350", textAnchor: "middle", fontSize: "12", fill: ink }, `kept until chunk ${chunkOf(c.from + c.n - 1, size)}`)))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, cut.length === 0 ? "No character was cut, by luck" : cut.length === 1 ? `1 character cut: ${names.at(0)}` : `${cut.length} characters cut: ${names.slice(0, -1).join(", ")} and ${names.at(-1)}`), /* @__PURE__ */ bookElement("label", { style: { display: "flex", alignItems: "center", gap: 12, fontSize: 13, whiteSpace: "nowrap" } }, `Chunk size: ${size} ${size === 1 ? "byte" : "bytes"}`, /* @__PURE__ */ bookElement("input", { type: "range", min: "1", max: "9", step: "1", value: size, onChange: (e) => setSize(Number(e.target.value)), style: { width: 220 } })), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, cut.length === 0 ? /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-none" }, "Every cut fell between two characters, so both ways give the same text. A test that sends chunks like these passes, and the bug stays.") : /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-cut" }, "Part of a character means nothing alone, so it becomes a replacement character, or several. Kept until the rest arrives, it comes out whole."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

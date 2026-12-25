@@ -1,0 +1,99 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A short list gets stuck; a longer one finds the way around · Chapter 42</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const AT = [[653, 158], [522, 256], [343, 186], [471, 95], [632, 230], [593, 38], [207, 165], [269, 220], [352, 88], [413, 25], [259, 59], [77, 249], [450, 198], [158, 97], [577, 114], [193, 23], [670, 49], [77, 55]];
+const LINKS = [[4, 14, 16], [12, 4], [7, 8], [9, 12], [0, 1], [14, 16], [7, 13, 11], [2, 6], [2, 9, 10], [3, 8], [8, 15], [6, 13], [1, 3], [6, 11, 15, 17], [0, 5], [10, 13, 17], [5, 0], [13, 15]];
+const QUERY = [499, 201], ENTRY = 11;
+const away = (i) => Math.hypot(AT.at(i).at(0) - QUERY.at(0), AT.at(i).at(1) - QUERY.at(1));
+const byNear = (list) => [...list].sort((a, b) => away(a) - away(b));
+const TRUE3 = byNear(AT.map((_, i) => i)).slice(0, 3);
+const searchLayer = (ef) => {
+  let visit = [ENTRY], list = [ENTRY];
+  const trace = [{ id: ENTRY, from: null, list: [ENTRY] }];
+  while (visit.length > 0) {
+    visit = byNear(visit);
+    const c = visit.at(0);
+    visit = visit.slice(1);
+    if (list.length >= ef && away(c) > away(list.at(-1))) break;
+    for (const e of LINKS.at(c)) {
+      if (trace.some((t) => t.id === e)) continue;
+      if (list.length < ef || away(e) < away(list.at(-1))) {
+        visit = [...visit, e];
+        list = byNear([...list, e]).slice(0, ef);
+      }
+      trace.push({ id: e, from: c, list });
+    }
+  }
+  return trace;
+};
+const BookWidget = () => {
+  const [ef, setEf] = useState(1);
+  const [back, setBack] = useState(0);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", page = "var(--cds-surface-1)";
+  const trace = searchLayer(ef), n = trace.length - back, done = back === 0, seen = trace.slice(0, n), list = seen.at(-1).list, hits = TRUE3.filter((i) => list.includes(i)).length;
+  const X = (i) => AT.at(i).at(0) + 34, Y = (i) => AT.at(i).at(1) + 62;
+  const span = (i, j) => {
+    const dx = X(j) - X(i), dy = Y(j) - Y(i), f = 14 / Math.hypot(dx, dy);
+    return `M${X(i) + dx * f} ${Y(i) + dy * f}L${X(j) - dx * f} ${Y(j) - dy * f}`;
+  };
+  const pairs = LINKS.flatMap((l, i) => l.filter((j) => j > i).map((j) => ({ i, j })));
+  const used = (i, j) => seen.some((t) => t.id === i && t.from === j || t.id === j && t.from === i);
+  const dot = (i) => {
+    const at = seen.findIndex((t) => t.id === i), kept = list.includes(i);
+    return /* @__PURE__ */ bookElement("g", { key: i }, TRUE3.includes(i) && /* @__PURE__ */ bookElement("circle", { cx: X(i), cy: Y(i), r: "19", fill: "none", stroke: ink, strokeWidth: "1.5" }), /* @__PURE__ */ bookElement("circle", { cx: X(i), cy: Y(i), r: "13", fill: at < 0 ? "none" : accent, fillOpacity: kept ? 1 : 0.16, stroke: at < 0 ? edge : accent, strokeWidth: at < 0 ? 1.25 : 2 }), at >= 0 && /* @__PURE__ */ bookElement("text", { x: X(i), y: Y(i) + 4.5, textAnchor: "middle", fontSize: "12", fontWeight: "600", fill: kept ? page : ink }, at + 1));
+  };
+  const btn = (off) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: "1px solid var(--cds-chart-axis)", background: "transparent", color: ink, cursor: "pointer", opacity: off ? 0.45 : 1 });
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 366", role: "img", "aria-label": "A short list gets stuck; a longer one finds the way around", fontSize: "13" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "A short list gets stuck; a longer one finds the way around"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "18 linked vectors. Numbered: compared, in order. Filled: in the list now. Ringed: the true three nearest."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "links" }, pairs.map((p) => /* @__PURE__ */ bookElement("path", { key: `${p.i}-${p.j}`, d: span(p.i, p.j), stroke: used(p.i, p.j) ? accent : edge, strokeWidth: used(p.i, p.j) ? 2 : 1.25 }))), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "vectors" }, AT.map((_, i) => dot(i))), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "query" }, /* @__PURE__ */ bookElement("path", { d: "M533 254l9 9l-9 9l-9 -9z", fill: ink }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "query-label", x: "548", y: "267", fontWeight: "600", fill: ink }, "the query")), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "enter", x: "111", y: "343", textAnchor: "middle", fontSize: "12", fill: quiet }, "the search enters here")), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, done ? `ef_search ${ef}: ${hits} of the true 3 found, ${n} of ${AT.length} vectors compared` : `ef_search ${ef}: ${n} of ${AT.length} vectors compared so far`), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12, fontSize: 13 } }, /* @__PURE__ */ bookElement("label", { style: { display: "flex", alignItems: "center", gap: 12, whiteSpace: "nowrap" } }, `ef_search: ${ef}`, /* @__PURE__ */ bookElement("input", { type: "range", min: "1", max: "6", step: "1", value: ef, onChange: (e) => {
+    setEf(Number(e.target.value));
+    setBack(0);
+  }, style: { width: 180 } })), /* @__PURE__ */ bookElement("button", { type: "button", disabled: n === 1, style: btn(n === 1), onClick: () => setBack((b) => Math.min(trace.length - 1, b + 1)) }, "Back"), /* @__PURE__ */ bookElement("button", { type: "button", disabled: done, style: btn(done), onClick: () => setBack((b) => Math.max(0, b - 1)) }, "Next")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 63, marginTop: 12 } }, !done && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-step" }, "A vector joins the list if there's room, or if it's nearer the query than the worst one there, which then leaves. The search goes on from the nearest one it hasn't followed yet."), done && ef === 1 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-1" }, "With a list of one, the search follows the best vector so far. Every neighbor of vector 5 is farther from the query, so it stops, on the wrong side of a gap."), done && ef === 2 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-2" }, "Room for a second lets the search look past vector 6 too. But 7 and 8 are farther than both, so neither joins, and it stops."), done && ef === 3 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-3" }, "Now vector 7 fits in the list, although it's farther from the query than 5 and 6. Its neighbor is 9, on the other side of the gap, and that leads to the true three."), done && ef > 3 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-more" }, "A list of three had already found them all, in 12 comparisons. Extra room only makes the search look further before it stops."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

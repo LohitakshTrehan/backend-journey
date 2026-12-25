@@ -102,7 +102,7 @@ Move **Chunk size**: which characters break depends only on where the cuts fall.
 
 ![The network cuts bytes, not characters](../images/ch41-cut-bytes.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#45be3bb3-9b3b).*
+*[Click here to play with this interaction](../assets/ch41-cut-bytes/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#45be3bb3-9b3b).*
 
 One rule follows from streaming. Once the first byte of the answer has gone out, the status was 200, and it can't change. So an error before the first token is a plain HTTP status, such as 503 with `Retry-After`, and an error after it is an `event: error` inside the stream. That's why the route waits for the model's first token before it sends anything. Either way, the browser gets a message of the route's own, such as `the model took too long`. The error itself, which can name a host or a database user, goes to the log.
 
@@ -126,7 +126,7 @@ Pick how the call goes. **Too slow three times** and **It stalls partway** are t
 
 ![No retry once a token has reached the browser](../images/ch41-ask.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#45be3bb3-9b3b).*
+*[Click here to play with this interaction](../assets/ch41-ask/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#45be3bb3-9b3b).*
 
 ## Canceling
 
@@ -162,7 +162,7 @@ Here is that question, and one user's day of such questions, with a budget of 3,
 
 ![A running call holds the most it could cost](../images/ch41-budget-hold.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#45be3bb3-9b3b).*
+*[Click here to play with this interaction](../assets/ch41-budget-hold/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#45be3bb3-9b3b).*
 
 Two requests from one user at once are Chapter 33's oversell again: both read "spent 0" and both reserve. So `reserve` locks the user's row in `ai_budgets` with `FOR UPDATE` before it reads, and the second request waits until the first has reserved. Budgets reset at midnight UTC, and a refusal is a 429 whose `Retry-After` counts the seconds until then. If the server crashes between the two steps, or a deploy stops it mid-answer, the reservation is never settled. So a user's next `reserve` first settles any of theirs older than 15 minutes, as failed, at all it had reserved: nobody can say what that call used, and the budget errs toward refusing rather than overspending.
 

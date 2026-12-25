@@ -56,7 +56,7 @@ The picture cuts a section of 450 words, with one sentence of 40 words marked. S
 
 ![With a 40-word overlap, some chunk holds all of a 40-word sentence](../images/ch43-chunk-overlap.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#d5487e0b-10ab).*
+*[Click here to play with this interaction](../assets/ch43-chunk-overlap/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#d5487e0b-10ab).*
 
 The lab combines two. It cuts Markdown by heading, and cuts any section longer than 200 words into fixed-size windows with an overlap of 40. Each chunk's title is its heading path, such as "42 · Embeddings and vector search: meaning as numbers, HNSW and hybrid search › Lab › Step 3: exact and approximate", which tells both BM25 and the embedding what the chunk is about, and tells the reader where a citation points. Headings inside fenced code aren't headings: a `#` line in a shell block is a comment. Sizes count words, runs of characters between spaces, and Chinese, Japanese and Thai don't put spaces between words: there, a whole section can count as one. The browser's and Node's `Intl.Segmenter` finds the words in such text. The lab's corpus is English, so it keeps to spaces, and its ingest cuts any chunk too long for a note into pieces rather than lose the end.
 
@@ -124,7 +124,7 @@ The picture has all eleven questions' best scores, each question named by a word
 
 ![Too low lets in what the book can't answer; too high refuses what it can](../images/ch43-min-score.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#d5487e0b-10ab).*
+*[Click here to play with this interaction](../assets/ch43-min-score/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#d5487e0b-10ab).*
 
 ## The prompt: numbered sources, as data
 
