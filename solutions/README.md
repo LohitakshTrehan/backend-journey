@@ -40,7 +40,7 @@ Working solutions for every lab. The learner sees one chapter at a time with `no
 | `earlier-versions/ch03-*` | `app.mjs`, `server.mjs` and `package.json` at the end of Chapter 3. |
 | `earlier-versions/ch04-app.mjs` | The app at the end of Chapter 4, before Chapter 5's static files. |
 | `earlier-versions/ch05-*`, `ch05/` | The app, Postgres store, memory store and config at the end of Chapter 5, for checking Chapter 6's starting state. A folder such as `ch05/` holds files that aren't in the app's root: `test/ch03.test.mjs`, before Chapter 6 replaced it. Copies of `notes-app/` files on `main` (`ch03-server.mjs`, `ch03-package.json`, `ch05-store-memory.mjs` and that test) must change when those do. |
-| `earlier-versions/ch35-package.json` | `package.json` at the end of Chapters 26 to 35, before Chapter 36's three packages. |
+| `earlier-versions/ch35-app.mjs`, `ch35-package.json` | `app.mjs` at the end of Chapters 28 to 35, before Chapter 36's `attachments` option, and `package.json` at the end of Chapters 26 to 35, before its three packages. |
 | `earlier-versions/ch06-app.mjs` | The app at the end of Chapter 6, before Chapter 7's security changes, for checking Chapter 7's starting state |
 | `earlier-versions/ch07-*`, `ch08-*`, `ch09-*` | `app.mjs`, `config.mjs`, `server.mjs`, `store-pg.mjs` and `package.json` at the end of Chapters 7, 8 and 9, plus `ch09-auth.mjs` (before Chapter 10's `userForToken`). |
 | `earlier-versions/ch10-*` | `app.mjs`, `config.mjs`, `server.mjs`, `worker.mjs`, `queue.mjs` and `package.json` at the end of Chapter 10, before Chapter 11's telemetry. |
