@@ -1,0 +1,12 @@
+[project]
+name = "ch50-workflow"
+version = "0.1.0"
+description = "Chapter 50: a spam classifier from scratch and with scikit-learn, evaluated without leaks"
+requires-python = ">=3.12"
+dependencies = ["numpy==2.5.5", "scikit-learn==1.10.0", "scipy==1.18.1"]
+
+[dependency-groups]
+dev = ["pytest==9.2.0"]
+
+[tool.pytest.ini_options]
+addopts = "-q"
