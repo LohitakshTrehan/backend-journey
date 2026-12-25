@@ -44,6 +44,10 @@ You've used strategies as functions: the comparator you pass to `Array.prototype
 
 The last row is the opposite trade. Strategy makes adding a variant cheap and adding an operation expensive; a sealed type with `switch` makes adding an operation cheap and a variant expensive. Results rarely gain a kind, and many places read them, so `Result` is sealed. Channels gain kinds, and one place uses them, so they're a strategy.
 
+The picture cuts the same six cases both ways, as if `Channel` could be written either way: three kinds, each with a `send` and a `name`. Look at what a new row costs on each side, then a new column. The picture leaves out two small costs of a new kind: the line that picks a strategy class on the left, and the record that declares a sealed kind on the right.
+
+![Strategy cuts the code by kind; a sealed switch cuts it by operation](../images/ch56-two-cuts.png)
+
 ## Factory: who creates the channel
 
 Callers get a channel from `Channels.email(gateway)`, a **static factory method**, rather than `new EmailChannel(gateway)`. The factory can return any class that implements `Channel`, so the concrete classes stay package-private and can be renamed, split or cached without touching a caller. Joshua Bloch's *Effective Java* opens with this advice.
@@ -74,6 +78,12 @@ The pattern is easy to sketch and hard to get exactly right, because four decisi
 
 The recursion choice is the subtle one. If a listener publishes while it's being told about event `a`, recursion delivers the new event `b` to every listener before the rest of them hear `a`. Then the second listener hears `b` before `a`: two listeners see the same events in different orders. Break it 1 shows the exact failure.
 
+Compare **Deliver at once** with **Queue it**, and watch the second listener. The bus's column reads like a flame chart turned on its side: "delivers b" beside "delivers a" is a call made inside it. With **Queue it**, the grey "b waits" isn't a call: b is only waiting in the queue. **Back** and **Next** go one step at a time.
+
+![Delivered at once, b reaches the second listener before a does](../images/ch56-event-order.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#784532e0-a7ef).*
+
 The pattern's costs are real. Control flow disappears: reading the password code, you can't see that an SMS goes out. A listener nobody closes keeps its objects alive, a leak known as the lapsed listener. And observers called synchronously run on the publisher's time, so a slow listener slows every publish; Chapter 57 builds the thread pool that would let them run elsewhere.
 
 ## Decorator: one behavior per wrapper
@@ -89,6 +99,12 @@ The alternative is inheritance: an `EmailWithRetries`, an `SmsWithRetriesAndQuie
 | Quiet hours, rate limit, retry, channel | Nothing: a held message takes no token, and a retry takes no second token |
 
 The last row is the order the builder uses. A lab test fails for each of the wrong orders, which is the point of testing a composition, not just its parts.
+
+Try the table's three orders, each named from the outside in, on two messages. **Arrives at 23:00** lands in quiet hours, which end at 07:00, and something outside the notifier sends it again at 08:00. **The first try fails** meets a provider that fails once. This user may get only one message a day. Each wrong order looks fine on one of the two, so a single test can miss it.
+
+![The same three layers, and only one order is right](../images/ch56-layer-order.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#784532e0-a7ef).*
 
 ## Builder: making the order impossible to get wrong
 
@@ -119,11 +135,11 @@ Some patterns are mostly warnings now. A **singleton**, a class with one global 
 
 The test is always the same: name the change the pattern makes cheap, and check that change is likely. A strategy for a step with one implementation, or a factory that only calls `new`, makes nothing cheaper; it just adds a hop.
 
-![A message passes through each decorator from the outside in, then its channel](../images/ch56-chain.png)
-
 ## What the lab builds
 
-The lab builds the system in the diagram above, in four steps, then gives you the follow-up an interviewer would. Channels and their factory first, then the event bus, then the decorators and the builder that composes them, then the rules that turn events into messages. Step 5 hands you a new test file, as an interviewer hands you a new requirement, and asks for two new classes and no edits.
+The lab builds the system in the diagram below, in four steps, then gives you the follow-up an interviewer would. Channels and their factory first, then the event bus, then the decorators and the builder that composes them, then the rules that turn events into messages. Step 5 hands you a new test file, as an interviewer hands you a new requirement, and asks for two new classes and no edits.
+
+![A message passes through each decorator from the outside in, then its channel](../images/ch56-chain.png)
 
 ## Read alongside
 
