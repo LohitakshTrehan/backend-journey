@@ -1,0 +1,72 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A fifth node: hash mod N moves 16 of 20 keys, fixed slots move 4 · Chapter 20</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const VALUES = Array.from({ length: 20 }, (_, h) => h);
+const dealt = VALUES.map((slot) => slot % 4);
+const grown = [1, 2, 3, 4].reduce((own) => {
+  const held = (k) => own.filter((o) => o === k).length, from = [0, 1, 2, 3].reduce((a, b) => held(b) > held(a) ? b : a), slot = own.indexOf(from);
+  return own.map((o, s) => s === slot ? 4 : o);
+}, dealt);
+const ownerOf = (scheme, nodes, h) => scheme === "mod" ? h % nodes : nodes === 5 ? grown.at(h) : dealt.at(h);
+const movedOf = (scheme) => VALUES.filter((h) => ownerOf(scheme, 4, h) !== ownerOf(scheme, 5, h));
+const BookWidget = () => {
+  const [scheme, setScheme] = useState("mod");
+  const [nodes, setNodes] = useState(5);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)";
+  const moved = nodes === 5 ? movedOf(scheme) : [], mod = scheme === "mod";
+  const box = (h) => {
+    const x = 24 + h % 10 * 71.6, y = h < 10 ? 76 : 164, hot = moved.includes(h);
+    return /* @__PURE__ */ bookElement("g", { key: h }, /* @__PURE__ */ bookElement("rect", { x, y, width: "64", height: "50", rx: "8", fill: hot ? accent : "none", fillOpacity: "0.12", stroke: hot ? accent : edge, strokeWidth: hot ? 2 : 1.25 }), /* @__PURE__ */ bookElement("text", { x: x + 32, y: y + 21, textAnchor: "middle", fill: ink }, h), /* @__PURE__ */ bookElement("text", { x: x + 32, y: y + 40, textAnchor: "middle", fontWeight: "600", fill: ink }, `n${ownerOf(scheme, nodes, h)}`), hot && /* @__PURE__ */ bookElement("text", { x: x + 32, y: y + 67, textAnchor: "middle", fontSize: "12", fill: quiet }, `was n${ownerOf(scheme, 4, h)}`));
+  };
+  const btn = (on) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: on ? "2px solid var(--cds-chart-categorical-1)" : "1px solid var(--cds-chart-axis)", background: on ? "color-mix(in srgb, var(--cds-chart-categorical-1) 12%, transparent)" : "transparent", color: ink, cursor: "pointer" });
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 252", role: "img", "aria-label": "A fifth node: hash mod N moves 16 of 20 keys, fixed slots move 4", fontSize: "13" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "A fifth node: hash mod N moves 16 of 20 keys, fixed slots move 4"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "Twenty keys, whose hashes are 0 to 19. Under each hash is the node that holds it. Blue: it just moved."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "keys" }, VALUES.map(box))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, nodes === 5 ? `${moved.length} of 20 keys changed node: ${moved.length * 5}%` : `4 nodes, with ${VALUES.filter((h) => ownerOf(scheme, 4, h) === 0).length} keys each`), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": mod, style: btn(mod), onClick: () => setScheme("mod") }, "hash mod N"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": !mod, style: { font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: !mod ? "2px solid var(--cds-chart-categorical-1)" : "1px solid var(--cds-chart-axis)", background: !mod ? "color-mix(in srgb, var(--cds-chart-categorical-1) 12%, transparent)" : "transparent", color: ink, cursor: "pointer", marginRight: 16 }, onClick: () => setScheme("slots") }, "20 fixed slots"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": nodes === 4, style: btn(nodes === 4), onClick: () => setNodes(4) }, "4 nodes"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": nodes === 5, style: btn(nodes === 5), onClick: () => setNodes(5) }, "5 nodes")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, mod && nodes === 4 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-mod-4" }, "The hash picks the node directly. Take hash 7: 7 mod 4 is 3, so it lives on n3."), mod && nodes === 5 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-mod-5" }, "Take hash 7: 7 mod 4 is 3, but 7 mod 5 is 2, so it moves from n3 to n2. Only 0 to 3 give the same answer both times."), !mod && nodes === 4 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-slots-4" }, "The hash picks a slot, and a table says which node holds it. Hash 7 is in slot 7, which was dealt to n3."), !mod && nodes === 5 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-slots-5" }, "Hash 7 is still in slot 7, and slot 7 is still on n3. n4 took one whole slot from each node, and nothing else moved."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

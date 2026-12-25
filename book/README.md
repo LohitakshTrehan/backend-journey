@@ -4,6 +4,12 @@ Backend, distributed systems, system design and AI, for a frontend engineer head
 
 This folder is a Markdown snapshot of the living book at https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD. Edit and comment there. Claude re-exports this folder after each change. Status dropdowns appear here as plain text, and links between tabs as relative links.
 
+A picture you can play with has a line under it that opens its page, `assets/<picture>/index.html`. The pages work offline, with nothing to install, but only from a clone, because GitHub shows their code instead. Double-click the file, or on a Mac:
+
+```bash
+open book/assets/ch20-ring/index.html
+```
+
 ## Contents
 
 - [Start here](00-start-here.md): how the book works, the roadmap, timelines, every chapter, lab setup and companions

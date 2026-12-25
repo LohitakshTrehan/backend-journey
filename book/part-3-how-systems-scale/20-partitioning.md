@@ -37,7 +37,7 @@ The picture is the lab's own ring, and its bars count the same 100,000 keys as t
 
 ![One point per node gives n1 most of the ring; many points even it out](../images/ch20-ring.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#06afa76c-4f28).*
+*[Click here to play with this interaction](../assets/ch20-ring/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#06afa76c-4f28).*
 
 Many points per node matter as much as the ring. With one point each, the gaps between points are uneven, and so is the load. The lab's `cmd/moves` placed 100,000 keys on four nodes, then added a fifth:
 
@@ -60,7 +60,7 @@ Go from **4 nodes** to **5 nodes** with **hash mod N**, then with **20 fixed slo
 
 ![A fifth node: hash mod N moves 16 of 20 keys, fixed slots move 4](../images/ch20-fixed-slots.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#06afa76c-4f28).*
+*[Click here to play with this interaction](../assets/ch20-fixed-slots/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#06afa76c-4f28).*
 
 **Dynamic partitioning.** Key-range databases split a partition in two when it grows past a size limit, and merge small neighbors, much as a B-tree splits a page with no room left into two half-full ones. HBase splits a region when it outgrows a size limit, up to 10 GB by default (Ref: DDIA: chapter 6 page 212). MongoDB did the same for years; today it [splits a range](https://www.mongodb.com/docs/manual/core/sharding-balancer-administration/) only when it has to move part of it to another shard. The number of partitions then follows the data, but an empty database starts with one partition, so every write goes to one node until the first split. If you know roughly how your keys will be spread, you can pre-split: create an HBase table with its boundaries already chosen, and it starts with many partitions on many nodes.
 
@@ -93,7 +93,7 @@ Compare **Find go** and **Save note-003** under each index: the work moves from 
 
 ![The index decides who pays: the search or the save](../images/ch20-tag-index.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#06afa76c-4f28).*
+*[Click here to play with this interaction](../assets/ch20-tag-index/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#06afa76c-4f28).*
 
 Scatter/gather is the same pattern as a `Promise.all` over many fetches: the query is as slow as its slowest partition, so one slow node slows every query. That effect is called tail latency amplification, and it grows with the number of partitions. Chapter 8 worked it out for a page: if each call has a 1% chance of being slow, 100 calls at once include a slow one 63% of the time (Ref: DDIA: chapter 6 page 207). A global index answers from one partition, but a write must now update several partitions, which would need a transaction across nodes, a distributed transaction, to stay atomic; Chapter 23 explains why that's costly. So global indexes are usually updated asynchronously: the write is confirmed first, and the index catches up a moment later. A search just after a write can miss it. DynamoDB states its global indexes update within a fraction of a second in normal circumstances (Ref: DDIA: chapter 6 page 209). The lab's `Put` updates the global index on other shards outside the note's own transaction, though while that transaction still holds the note's row lock. As Chapter 4 said, Postgres locks a row that a transaction changes until the transaction ends, and any other write to that row waits. So two writes to one note can't interleave, and leave one's tags on the note and the other's in the index. A new note has no row to lock yet, so `Put` creates its row first and locks that; Chapter 21 shows why rows that don't exist yet are the hard case. A crash, or an error from one tag's shard, can still leave the global index wrong until something repairs it, because rows already written on other shards don't roll back with the note. So `Put` writes the new tags' rows before it deletes the old ones. What can be left over is an extra row, which a reader can check against the note, and never a note missing from its own tag.
 
@@ -117,7 +117,7 @@ The picture opens at step 3, when a reader has the answer and no question. Switc
 
 ![Two logs share no order, so an answer can show up before its question](../images/ch20-two-logs.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#06afa76c-4f28).*
+*[Click here to play with this interaction](../assets/ch20-two-logs/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#06afa76c-4f28).*
 
 ## Read alongside
 

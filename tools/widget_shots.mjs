@@ -18,6 +18,7 @@
 import { createRequire } from 'node:module';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { DARK, LIGHT, css, tokensIn } from './widget_theme.mjs';
 
 const [file, out, statesFile] = process.argv.slice(2);
 if (!file || !out || !process.env.WIDGET_LIBS) {
@@ -29,22 +30,8 @@ const esbuild = libs('esbuild');
 const { chromium } = createRequire(import.meta.url)('playwright');
 mkdirSync(out, { recursive: true });
 
-// The light values are sampled from the doc's screenshots (2026-12-25); the dark ones approximate its dark page.
-const LIGHT = {
-  'text-primary': '#191919', 'text-secondary': '#515151', 'surface-1': '#ffffff', 'on-primary': '#ffffff',
-  'chart-axis': '#c3c2b7', 'chart-grid': 'rgba(0,0,0,.1)', 'chart-reference': '#8a8980', 'chart-muted': '#c3c2b7',
-  'chart-reference-tint': 'rgba(0,0,0,.07)', 'chart-categorical-1': '#2a78d6', 'chart-categorical-2': '#f47230',
-  'chart-categorical-3': '#00b894', 'chart-status-good': '#0aac23', 'chart-status-warning': '#fbb315', 'chart-status-critical': '#dc3c3d',
-};
-const DARK = {
-  ...LIGHT, 'text-primary': '#efefef', 'text-secondary': '#b0b0ac', 'surface-1': '#1f1f1e', 'on-primary': '#191919',
-  'chart-axis': '#5c5b55', 'chart-grid': 'rgba(255,255,255,.12)', 'chart-reference': '#8a8980', 'chart-muted': '#5c5b55',
-  'chart-reference-tint': 'rgba(255,255,255,.08)', 'chart-categorical-1': '#338ced',
-};
-const css = (t) => Object.entries(t).map(([k, v]) => `--cds-${k}:${v}`).join(';');
-
 const code = readFileSync(file, 'utf8');
-const used = [...new Set([...code.matchAll(/--cds-([\w-]+)/g)].map((m) => m[1]))].filter((t) => !(t in LIGHT));
+const used = tokensIn(code).filter((t) => !(t in LIGHT));
 if (used.length) console.log(`tokens this tool doesn't know (add them): ${used.join(', ')}`);
 const literals = [...new Set([...code.matchAll(/#[0-9a-fA-F]{6}\b|#[0-9a-fA-F]{3}\b|rgba?\(/g)].map((m) => m[0]))];
 const bundle = await esbuild.build({

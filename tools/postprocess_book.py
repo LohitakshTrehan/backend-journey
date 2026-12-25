@@ -8,9 +8,11 @@ Usage: python3 tools/postprocess_book.py EXPORTED.md book/part-1-behind-the-api/
   drawn from data rows (claude.Visualize) exports as "*Chart: <title> (...)*", handled the same way.
   A diagram missing from DIAGRAMS stays a placeholder and is reported: take a
   screenshot of the widget, save it under book/images/, and add it here.
-- A widget whose embed caption starts with "interactive" also gets a line under its image, with
-  a link to its tab in the living book, because the image can't be played with. The tab's id
-  comes from AGENTS.md's list ("Ch 2 `e33dd85e-4e7b`").
+- A widget whose embed caption starts with "interactive" also gets a line under its image, because
+  the image can't be played with: a link to its page, book/assets/<image's name>/index.html, which
+  tools/widget_pages.mjs builds, and one to its tab in the living book. The tab's id comes from
+  AGENTS.md's list ("Ch 2 `e33dd85e-4e7b`"). A picture without a page keeps the living book's link
+  alone, with a warning.
 - An uploaded picture exports as "*Image: <alt text>*": add the start of its alt text to PICTURES below.
 """
 import os
@@ -294,6 +296,7 @@ def toggles(text):
     return '\n'.join(out)
 
 
+REPO = pathlib.Path(__file__).resolve().parent.parent
 LIVING_BOOK = 'https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD'
 
 
@@ -305,6 +308,17 @@ def live_link(dest, book):
     return f'{LIVING_BOOK}#{tab.group(1)}' if tab else LIVING_BOOK
 
 
+def play_line(image, dest, book):
+    """The line under an interactive picture: its page in book/assets/ (tools/widget_pages.mjs builds
+    it, from the widget's code), and the living book. Build the page before exporting its tab."""
+    page = book / 'assets' / pathlib.Path(image).stem / 'index.html'
+    if not (REPO / page.relative_to(book.parent)).exists():
+        print(f'warning: {image} is interactive and has no page: see tools/widget_pages.mjs', file=sys.stderr)
+        return f'*Interactive in the [living book]({live_link(dest, book)}).*'
+    return (f'*[Click here to play with this interaction]({os.path.relpath(page, dest.parent)}) (open it from your clone: '
+            f'GitHub shows only its code), or use the [living book]({live_link(dest, book)}).*')
+
+
 def diagrams(text, dest):
     book = next(p for p in [dest.parent, *dest.parent.parents] if p.name == 'book')
 
@@ -314,7 +328,7 @@ def diagrams(text, dest):
             if title.startswith(prefix):
                 rel = os.path.relpath(book / 'images' / image, dest.parent)
                 shown, _, caption = title.partition(' (')
-                line = f'\n\n{indent}*Interactive in the [living book]({live_link(dest, book)}).*' if caption.startswith('interactive') else ''
+                line = f'\n\n{indent}{play_line(image, dest, book)}' if caption.startswith('interactive') else ''
                 return f'{indent}![{shown}]({rel}){line}'
         print(f'warning: no image for diagram "{title}" in {dest}', file=sys.stderr)
         return m.group(0)

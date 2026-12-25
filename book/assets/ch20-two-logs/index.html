@@ -1,0 +1,71 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Two logs share no order, so an answer can show up before its question · Chapter 20</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const LAST = 4;
+const logsAt = (key, step) => key === "message" ? { a: { leader: step >= 1 ? ["Q"] : [], follower: step >= 4 ? ["Q"] : [] }, b: { leader: step >= 2 ? ["A"] : [], follower: step >= 3 ? ["A"] : [] } } : { a: { leader: step >= 2 ? ["Q", "A"] : step >= 1 ? ["Q"] : [], follower: step >= 4 ? ["Q", "A"] : step >= 3 ? ["Q"] : [] }, b: { leader: [], follower: [] } };
+const readerSees = (key, step) => {
+  const logs = logsAt(key, step), all = [...logs.a.follower, ...logs.b.follower];
+  return { q: all.includes("Q"), a: all.includes("A") };
+};
+const BookWidget = () => {
+  const [step, setStep] = useState(3);
+  const [key, setKey] = useState("message");
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", line = "var(--cds-text-secondary)", accent = "var(--cds-chart-categorical-1)", bad = "var(--cds-chart-status-critical)";
+  const logs = logsAt(key, step), sees = readerSees(key, step), byMessage = key === "message", odd = sees.a && !sees.q, W = 124, H = 38;
+  const words = (e) => e === "Q" ? "When do we ship?" : "On Friday.";
+  const slot = (x, y, e, hot) => /* @__PURE__ */ bookElement("g", null, /* @__PURE__ */ bookElement("rect", { x, y, width: W, height: H, rx: "8", fill: hot ? accent : "none", fillOpacity: "0.12", stroke: hot ? accent : edge, strokeWidth: hot ? 2 : 1.25, strokeDasharray: e ? "none" : "4 4" }), e && /* @__PURE__ */ bookElement("text", { x: x + W / 2, y: y + 24, textAnchor: "middle", fontSize: "12", fill: ink }, words(e)));
+  const fresh = (now, before, i) => now.length > before.length && i === now.length - 1;
+  const was = logsAt(key, step - 1), full = logsAt(key, LAST);
+  const part = (x, log, old, whole) => /* @__PURE__ */ bookElement("g", null, whole.leader.map((_, i) => /* @__PURE__ */ bookElement("g", { key: i }, slot(x + 76 + i * 134, 108, log.leader.at(i), fresh(log.leader, old.leader, i)), slot(x + 76 + i * 134, 182, log.follower.at(i), fresh(log.follower, old.follower, i)), log.leader.length > i && /* @__PURE__ */ bookElement("path", { d: `M${x + 76 + i * 134 + W / 2} ${108 + H}V180`, fill: "none", stroke: line, strokeWidth: "1.5", strokeDasharray: log.follower.length > i ? "none" : "4 4", markerEnd: "url(#order-arrow)" }))));
+  const btn = (on, off) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: on ? "2px solid var(--cds-chart-categorical-1)" : "1px solid var(--cds-chart-axis)", background: on ? "color-mix(in srgb, var(--cds-chart-categorical-1) 12%, transparent)" : "transparent", color: ink, cursor: off ? "default" : "pointer", opacity: off ? 0.45 : 1 });
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 334", role: "img", "aria-label": "Two logs share no order, so an answer can show up before its question", fontSize: "13" }, /* @__PURE__ */ bookElement("defs", null, /* @__PURE__ */ bookElement("marker", { id: "order-arrow", viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "6", markerHeight: "6", orient: "auto-start-reverse" }, /* @__PURE__ */ bookElement("path", { d: "M0 0L10 5L0 10z", fill: line }))), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "Two logs share no order, so an answer can show up before its question"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "Each follower copies its own leader's log, in order. A dashed arrow is a copy still on its way."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "partition-a" }, /* @__PURE__ */ bookElement("rect", { x: "24", y: "70", width: "348", height: "164", rx: "8", fill: "none", stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "a", x: "38", y: "93", fontWeight: "600", fill: ink }, "Partition A"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "a-leader", x: "38", y: "131", fontSize: "12", fill: quiet }, "leader"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "a-follower", x: "38", y: "205", fontSize: "12", fill: quiet }, "follower"), part(24, logs.a, was.a, full.a)), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "partition-b" }, /* @__PURE__ */ bookElement("rect", { x: "388", y: "70", width: "348", height: "164", rx: "8", fill: "none", stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "b", x: "402", y: "93", fontWeight: "600", fill: ink }, "Partition B"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "b-leader", x: "402", y: "131", fontSize: "12", fill: quiet }, "leader"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "b-follower", x: "402", y: "205", fontSize: "12", fill: quiet }, "follower"), part(388, logs.b, was.b, full.b), !byMessage && /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "b-none", x: "464", y: "168", fontSize: "12", fill: quiet }, "gets nothing from this conversation")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "reader" }, /* @__PURE__ */ bookElement("rect", { x: "24", y: "254", width: "712", height: "56", rx: "8", fill: odd ? bad : "none", fillOpacity: "0.12", stroke: odd ? bad : edge, strokeWidth: odd ? 2 : 1.25 }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "reader", x: "38", y: "287", fontWeight: "600", fill: ink }, "A reader of both followers sees"), sees.q && /* @__PURE__ */ bookElement("text", { x: "300", y: "287", fill: ink }, '"When do we ship?"'), sees.a && /* @__PURE__ */ bookElement("text", { x: sees.q ? 432 : 300, y: "287", fill: ink }, '"On Friday."'), !sees.q && !sees.a && /* @__PURE__ */ bookElement("text", { x: "300", y: "287", fill: quiet }, "nothing yet"), odd && /* @__PURE__ */ bookElement("text", { x: "394", y: "287", fontWeight: "600", fill: ink }, "with no question"))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, `${step}. ${step === 1 ? "The question is written" : step === 2 ? "The answer is written, a moment later" : odd ? "The reader sees an answer to nothing" : sees.a ? "The reader sees both" : "The reader sees the question first"}`), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", disabled: step === 1, style: btn(false, step === 1), onClick: () => setStep((s) => Math.max(1, s - 1)) }, "Back"), /* @__PURE__ */ bookElement("button", { type: "button", disabled: step === LAST, style: btn(false, step === LAST), onClick: () => setStep((s) => Math.min(LAST, s + 1)) }, "Next")), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, fontSize: 13, marginTop: 8 } }, /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": byMessage, style: btn(byMessage, false), onClick: () => setKey("message") }, "Key: the message"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": !byMessage, style: btn(!byMessage, false), onClick: () => setKey("conversation") }, "Key: the conversation")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, byMessage && step === 1 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-m1" }, "Its key is its own ID, which happens to belong to partition A."), byMessage && step === 2 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-m2" }, "The answer has another ID, and this one belongs to partition B. Its log knows nothing of A's."), byMessage && step === 3 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-m3" }, "B's follower is up to date, and A's is still behind. Neither has done anything wrong."), byMessage && step === 4 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-m4" }, "A's follower has caught up too. If it had been the faster one, nobody would have noticed."), !byMessage && step === 1 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-c1" }, "Its key is the conversation's ID, which belongs to partition A."), !byMessage && step === 2 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-c2" }, "The answer has the same key, so it goes into the same log, after the question."), !byMessage && step === 3 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-c3" }, "The follower copies the log in order, so the question arrives before the answer."), !byMessage && step === 4 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-c4" }, "However late the follower is, it never shows this answer without its question."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

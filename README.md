@@ -8,7 +8,7 @@ My path from frontend engineer to owning features across the whole stack: backen
 ## Layout
 
 ```
-book/            the book, one Markdown file per chapter, plus its diagrams
+book/            the book, one Markdown file per chapter, plus its diagrams (images/) and the ones you can play with (assets/)
 labs/            standalone labs, one folder per chapter (Chapters 1, 2, 14, 16 to 25, 29 to 31, 33 to 35, 37, 39, 40 and 48 to 61)
 notes-app/       the app that grows from Chapter 3 on: Parts I and II, Chapter 15 (in Go) and Chapters 26 to 28, 32, 35, 36, 38 and 41 to 47
 starters/        files to add to notes-app when you reach Chapters 4 to 13, 15, 26 to 28, 32, 35, 36, 38 and 41 to 47
