@@ -1,5 +1,7 @@
 # Plan: the visuals of Parts I and II
 
+**All 44 are built** (2026-12-25). Two kinds changed on the way: 13.1 (where `SIGTERM` stops) is static, because its three trees teach it side by side, and Part II's map is interactive, so the app grows a chapter at a time. The widget ids are in `AGENTS.md`'s tab list.
+
 Written 2026-12-25, from two reading reviews. Each row's number points to its full spec: steps, controls, first frame, facts with line numbers, placement, the sentence beside it, and what would spoil the lab or a Check. Part I's specs are in [visuals-report-part-1.md](visuals-report-part-1.md), Part II's in [visuals-report-part-2.md](visuals-report-part-2.md). Line numbers are the book's on 2026-12-25, before any visual went in.
 
 Rank: 3 = a learner would have stalled without it, 2 = clearly faster with it. Size: S (a shape), M (a stepper or slider), L (a simulation with real logic).
@@ -8,7 +10,7 @@ Rank: 3 = a learner would have stalled without it, 2 = clearly faster with it. S
 
 | | Interactive | Static | Image | All |
 | --- | --- | --- | --- | --- |
-| Part I | 13 (3 built in the pilot) | 5 (1 built in the pilot) | 0 | 18 |
+| Part I | 13 | 5 | 0 | 18 |
 | Part II | 19 | 6 | 1 | 26 |
 | Both | 32 | 11 | 1 | 44 |
 
@@ -23,10 +25,10 @@ Order: Part I by chapter (1, 3, 4, 5, then what's left of 2 and the part page), 
 | 1.1 | Lab Part A, "Each number counts from the start of the request" | Static | One bar cut into stages, with curl's five timers above it and DevTools' labels below | Ch 1; curl's man page; Chrome's network reference | 2 | S |
 | 1.2 | "Where the time goes", "One request's time also says little on its own" | Interactive | A slider for how many of 1,000 requests are slow; the average drifts, p99 jumps | Ch 1's own example (980 at 50 ms, 20 at 2 s) | 2 | M |
 | 1.3 | Lab Part B, "Frameworks hide the fact that HTTP/1.1 is just text" | Static | A request and a response as raw text, every line end visible | Ch 1; RFC 9112 section 2.1 | 2 | S |
-| 2.2 | HTTP versions table, last row | Interactive | **Built.** The handshakes message by message, for a new, an HTTP/3 and an open connection | RFC 9293, 8446, 9000; timed on a 100 ms link | 3 | M |
-| 2.1 | "A stream is one request and its response" | Interactive, animated | **Built.** One lost packet over HTTP/2 and HTTP/3: arrived against handed over | RFC 9114 section 1.1, 9000 section 2.2 | 3 | M |
-| 2.4 | "Slow start" | Interactive | **Built.** Packets per round trip, with sliders for the response and the connection's age | RFC 6928; measured on a 100 ms link | 2 | M |
-| 2.5 | "When no cache has the answer" | Static | **Built.** The resolver asks a root, a .com and an example.com server in turn | RFC 1034 section 5.3.3 | 2 | S |
+| 2.2 | HTTP versions table, last row | Interactive | The handshakes message by message, for a new, an HTTP/3 and an open connection | RFC 9293, 8446, 9000; timed on a 100 ms link | 3 | M |
+| 2.1 | "A stream is one request and its response" | Interactive, animated | One lost packet over HTTP/2 and HTTP/3: arrived against handed over | RFC 9114 section 1.1, 9000 section 2.2 | 3 | M |
+| 2.4 | "Slow start" | Interactive | Packets per round trip, with sliders for the response and the connection's age | RFC 6928; measured on a 100 ms link | 2 | M |
+| 2.5 | "When no cache has the answer" | Static | The resolver asks a root, a .com and an example.com server in turn | RFC 1034 section 5.3.3 | 2 | S |
 | 2.3 | TLS, "In TLS 1.3 the two sides agree on keys first" | Interactive | Both sides make the same key from public values, in toy numbers, and what the wire shows | RFC 8446 sections 2, 4.2.8 and 4.4.3 | 2 | M |
 | 3.1 | "Retries matter because a network call isn't a function call" | Interactive | The request or the reply is lost: the client sees the same thing, the server doesn't | Ch 3's table and store; RFC 9110 section 9.2.2 | 2 | M |
 | 3.2 | Errors, "That's middleware with four parameters" | Interactive, in the existing picture | Pick a request and see which functions it meets | `app.mjs`'s TODOs and tests | 2 | M |
@@ -65,12 +67,12 @@ Left out: 1.4 (the table's "if 1 ns were 1 second" column does it better), 2.6 (
 | 11.4 | Step 6, "**A trace:** open Explore" | Image | A real Grafana trace, as the learner will see it | A run in the sandbox | 2 | M |
 | 12.1 | "Say a server answers every request in 10 ms" | Interactive | One freeze, seen by a closed and an open load test | Ch 12, after its fix | 3 | M |
 | 12.2 | "The `Seq Scan` read every tag link" | Interactive | What Postgres reads for one page, before and after each fix | Ch 12's plan, counts and times | 3 | M |
-| 13.1 | PID 1 and signals, the table | Interactive | Where `SIGTERM` stops, for three ways to write `CMD` | Ch 13's measurements; `pid_namespaces(7)` | 3 | M |
+| 13.1 | PID 1 and signals, the table | Static | Where `SIGTERM` stops, for three ways to write `CMD` | Ch 13's measurements; `pid_namespaces(7)` | 3 | M |
 | 13.2 | "A Dockerfile is a list of steps" | Interactive | Which layers rebuild when a line of code changes | Ch 13's sizes and times | 2 | M |
 | 13.3 | "A running container is an ordinary Linux process" | Static | Containers share a kernel; on a Mac it's the virtual machine's | Ch 13 | 2 | S |
 | 14.1 | "Take a handler that makes one Postgres query" | Interactive | One thread's timeline: waiting overlaps, working doesn't | Ch 14 and its `event-loop-demo.mjs` | 3 | M |
 | 14.2 | "An LRU cache keeps the most recently used" | Interactive | The cache's order as you use it, and the holes in `Map` | Ch 14's text and measurement | 2 | M |
-| Map | The part page | Static | The app at the end of Chapter 13, each part marked with the chapter that adds it | The chapters | 2 | S |
+| Map | The part page | Interactive | The app at the end of Chapter 13, each part marked with the chapter that adds it | The chapters | 2 | S |
 
 Left out: 9.3 (the table before it says it), 12.3 (one clear bullet), 14.3 (the fix to Chapter 14's picture covers most of it).
 

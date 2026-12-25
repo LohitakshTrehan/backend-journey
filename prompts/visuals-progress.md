@@ -28,10 +28,10 @@ Every part is in scope, all seven, in reading order. Each part waits for its own
 
 ## Part II: Chapters 6 to 14
 
-- [ ] Visuals built and checked
-- [ ] Fresh review done, findings fixed
-- [ ] Exported and checked
-- [ ] Recorded, committed, pushed
+- [x] Visuals built and checked: 26 (19 interactive, 6 static, one screenshot), and six older pictures fixed; every simulation against Postgres, Redis, Prometheus, Docker, Chromium, Node or the reference code, every state in light and dark, every first state at phone width
+- [x] Fresh review done, two reviewers: 34 findings (five high), all fixed, and the checks rerun
+- [x] Exported, images and `DIAGRAMS` added, quotes, gold phrases and style checked
+- [x] AGENTS.md widget ids, ERRATA row, committed per chapter and pushed
 
 ## Part III: Chapters 15 to 24
 
@@ -70,4 +70,5 @@ Every part is in scope, all seven, in reading order. Each part waits for its own
 
 ## Finish
 
-- [ ] Report to the owner: counts per part and kind, old visuals fixed, what couldn't be checked
+- [x] Report to the owner for Parts I and II (2026-12-25)
+- [ ] Report to the owner for Parts III to VII: counts per part and kind, old visuals fixed, what couldn't be checked
