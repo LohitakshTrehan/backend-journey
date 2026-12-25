@@ -18,7 +18,7 @@ Order of work (2026-12-25): the clarity reviews of all three groups ran first, b
 - [x] Chapter 33: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [x] Chapter 34: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [x] Group A clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
-- [ ] Group A rerun: every count as AGENTS.md lists, every Break it reproduced
+- [x] Group A rerun: every count as AGENTS.md lists, every Break it reproduced
 
 ## Group B: Chapters 27, 28, 29, 35 and 36
 
@@ -30,7 +30,7 @@ Order of work (2026-12-25): the clarity reviews of all three groups ran first, b
 - [x] Chapter 35: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 36: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [x] Group B clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
-- [ ] Group B rerun: every count as AGENTS.md lists, every Break it reproduced
+- [ ] Group B rerun: done for 27, 28, 29 and 35; 36's Break its wait for its review
 
 ## Group C: Chapters 30, 37, 38, 25 and 39
 
@@ -42,10 +42,19 @@ Order of work (2026-12-25): the clarity reviews of all three groups ran first, b
 - [x] Chapter 25: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 39: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [x] Group C clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
-- [ ] Group C rerun: every count as AGENTS.md lists, every Break it reproduced
+- [ ] Group C rerun: done for 30, 37 and 25; 38's and 39's Break its wait for their review
 
 ## Wrap-up
 
-- [ ] ERRATA section "Part IV, audited again on <date>", naming the chapters done and not done
-- [ ] AGENTS.md labs' descriptions, contract notes, counts and Progress updated
+- [x] ERRATA section "Part IV, audited again on 2026-12-25", naming the chapters done and not done: add 36, 38 and 39 to it when they're done
+- [x] AGENTS.md labs' descriptions, contract notes, counts and Progress updated, for every chapter but 36, 38 and 39
 - [ ] Report to the owner, with the clarity counts per chapter and any decisions to ask
+
+## Where to go on
+
+Left: a fresh technical review of 36 alone and of 38 with 39, then their fixes, as "How to run it" in `prompts/audit-part-4.md` says. Their clarity edits are done. What the next session should know:
+
+- **36** needs the media stack (`compose.media.yaml`) and `MEDIA_TESTS=1`; without it, 10 of its 12 tests are skipped.
+- **38**'s opt-in test needs `PROMTOOL`. It passes with the reference and fails in the starting state, on Prometheus 3.17.0's promtool.
+- **39**'s worked design and its checker's comment were already corrected for Chapter 25's new rule: `check` reads the first json block that holds `inputs`.
+- The reviewers read ERRATA's rows first, those marked "clarity only" included.
