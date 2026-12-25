@@ -35,7 +35,7 @@ The game day cut the network path to Postgres, standing in for a failover, a net
 
 Time to detect: 0:32
 
-The page fired 32 seconds after the start: the app exports its metrics every 10 seconds, a rate needs two samples of the new error counter, and Prometheus evaluates the rule every 15 seconds. The page kept firing after recovery, through its 6-hour and 30-minute clause, as designed; the alert doesn't say so, and an engineer could take it for an outage still going on.
+The page fired 32 seconds after the start: the app exports its metrics every 10 seconds, a rate needs two samples of the new error counter, and Prometheus evaluates the rule every 15 seconds. The page kept firing after recovery, for as long as the outage stayed in its 30-minute window. Its 6-hour and 30-minute clause held it on, because the app had seen only minutes of traffic, so those 6 hours held little but the outage. After six hours of steady traffic, a 90-second outage stays under that clause, and the page stops about 5 minutes after recovery. An outage of more than about two minutes holds it on for about 30 minutes, whatever came before. The alert says none of this, and an engineer could take it for an outage still going on.
 
 ## Resolution
 
