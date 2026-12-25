@@ -13,16 +13,16 @@
 # stale reads are easy to see. Each replica has a replication slot on the primary, named after it.
 #
 # Settings, from the environment:
-#   CLUSTER_DIR  the cluster's folder (default: ./cluster)
+#   CLUSTER_DIR  the cluster's folder (default: cluster, beside this script)
 #   PORT         the primary's port (default 5433); the replicas take the next two
 #   PGBIN        the folder of Postgres's programs, such as initdb and pg_ctl (default: what
 #                pg_config --bindir says, or else Homebrew's postgresql@16)
 set -euo pipefail
 
-DIR=${CLUSTER_DIR:-$PWD/cluster}
+DIR=${CLUSTER_DIR:-$(cd "$(dirname "$0")" && pwd)/cluster}
 PORT=${PORT:-5433}
 if [ -z "${PGBIN:-}" ]; then
-  if command -v pg_config >/dev/null; then
+  if command -v pg_config >/dev/null && [ -x "$(pg_config --bindir)/initdb" ]; then
     PGBIN=$(pg_config --bindir)
   elif command -v brew >/dev/null && [ -x "$(brew --prefix postgresql@16)/bin/initdb" ]; then
     PGBIN=$(brew --prefix postgresql@16)/bin
@@ -46,7 +46,11 @@ running() { "$PGBIN/pg_ctl" -D "$DIR/$1" status >/dev/null 2>&1; }
 start() {
   port_of "$1" >/dev/null
   if running "$1"; then return; fi
-  "$PGBIN/pg_ctl" -D "$DIR/$1" -l "$DIR/$1.log" -w start >/dev/null
+  if ! "$PGBIN/pg_ctl" -D "$DIR/$1" -l "$DIR/$1.log" -w start >/dev/null; then
+    echo "$1 didn't start. The end of $DIR/$1.log says why:" >&2
+    tail -n 6 "$DIR/$1.log" >&2
+    exit 1
+  fi
   echo "$1 started on port $(port_of "$1")"
 }
 
@@ -59,34 +63,48 @@ stop() {
 
 psql_primary() { "$PGBIN/psql" -h 127.0.0.1 -p "$PORT" -U postgres -d postgres -Atc "$1"; }
 
-create() {
+# Each server is made in a folder with a temporary name, and gets its own name once it is complete, so
+# an up that failed half way can simply be run again.
+create_primary() {
   mkdir -p "$DIR"
-  "$PGBIN/initdb" -D "$DIR/primary" -U postgres -A trust >/dev/null
+  local new
+  new=$(mktemp -d "$DIR/unfinished.XXXXXX")
+  "$PGBIN/initdb" -D "$new" -U postgres -A trust >/dev/null
   # Later settings win, so these lines override the defaults above them.
-  cat >>"$DIR/primary/postgresql.conf" <<EOF
+  cat >>"$new/postgresql.conf" <<EOF
 port = $PORT
 listen_addresses = '127.0.0.1'
 unix_socket_directories = ''
 cluster_name = 'primary'
 EOF
-  start primary
-  for r in replica1 replica2; do
-    # A copy of the primary's files, a slot that keeps WAL for this replica, and -R: the settings that
-    # make it a standby, which streams from the primary.
-    "$PGBIN/pg_basebackup" -h 127.0.0.1 -p "$PORT" -U postgres -D "$DIR/$r" -R -X stream -C -S "$r"
-    cat >>"$DIR/$r/postgresql.conf" <<EOF
-port = $(port_of "$r")
-cluster_name = '$r'
+  mv "$new" "$DIR/primary"
+}
+
+create_replica() {
+  local new
+  new=$(mktemp -d "$DIR/unfinished.XXXXXX")
+  # A copy that was interrupted leaves its slot behind.
+  psql_primary "SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE slot_name = '$1'" >/dev/null
+  # A copy of the primary's files, a slot that keeps WAL for this replica, and -R: the settings that
+  # make it a standby, which streams from the primary.
+  "$PGBIN/pg_basebackup" -h 127.0.0.1 -p "$PORT" -U postgres -D "$new" -R -X stream -C -S "$1"
+  cat >>"$new/postgresql.conf" <<EOF
+port = $(port_of "$1")
+cluster_name = '$1'
 EOF
-  done
-  echo "recovery_min_apply_delay = '2s'" >>"$DIR/replica2/postgresql.conf"
+  if [ "$1" = replica2 ]; then echo "recovery_min_apply_delay = '2s'" >>"$new/postgresql.conf"; fi
+  mv "$new" "$DIR/$1"
 }
 
 up() {
-  [ -d "$DIR/primary" ] || create
-  for s in primary replica1 replica2; do start "$s"; done
+  [ -d "$DIR/primary" ] || create_primary
+  start primary
+  for r in replica1 replica2; do
+    [ -d "$DIR/$r" ] || create_replica "$r"
+    start "$r"
+  done
   for _ in $(seq 1 50); do
-    if [ "$(psql_primary "SELECT count(*) FROM pg_stat_replication WHERE state = 'streaming'")" = 2 ]; then
+    if [ "$(psql_primary "SELECT count(*) FROM pg_stat_replication WHERE state = 'streaming' AND application_name IN ('replica1', 'replica2')")" = 2 ]; then
       echo "both replicas are streaming"
       return
     fi

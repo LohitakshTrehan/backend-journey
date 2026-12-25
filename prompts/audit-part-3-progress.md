@@ -33,11 +33,11 @@ Notes for whoever starts it (2026-12-25):
 - [x] Baseline, with MongoDB and Cassandra up for 17 and a cluster for 19: the starters failed 12, 11, 14 and 11, and every reference passed with Go 1.27.5 (`-race`, `-count=3`) and 1.25.0
 - [x] Reviewers started: 16, 19, 17 and 18, each alone, and two for clarity (16 with 17, 18 with 19)
 - [x] Chapter 16: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
-- [ ] Chapter 19: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
+- [x] Chapter 19: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [x] Chapter 17: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [x] Chapter 18: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
-- [ ] Group B clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
-- [ ] Group B rerun: every count as AGENTS.md lists, every Break it reproduced
+- [x] Group B clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
+- [x] Group B rerun: every count as AGENTS.md lists (Chapter 17 now 12), every Break it reproduced (Chapter 17's third by its reviewer only). Next: ask the owner about the allowance, then Group C
 
 ## Group C: Chapters 15 and 24
 
@@ -50,7 +50,7 @@ Notes for whoever starts it (2026-12-25):
 
 ## Across the part
 
-- [ ] DDIA page ranges of Chapters 15 to 24 rechecked against the PDF by the range rule (done 2026-12-25), changes in doc and `book/` with each chapter: 17 (30-36 to 30-35), 18 (120-122 to 120-121), 20 (209-210 to 209), 21 (223-228 to 223-227), 23 (329-330 to 329, 358-360 to 358-359, 367-368 to 368, 369-370 to 369). Every Read alongside range was right
+- [x] DDIA page ranges of Chapters 15 to 24 rechecked against the PDF by the range rule (done 2026-12-25), changes in doc and `book/` with each chapter: 17 (30-36 to 30-35), 18 (120-122 to 120-121), 20 (209-210 to 209), 21 (223-228 to 223-227), 23 (329-330 to 329, 358-360 to 358-359, 367-368 to 368, 369-370 to 369). Every Read alongside range was right
 
 ## Wrap-up
 

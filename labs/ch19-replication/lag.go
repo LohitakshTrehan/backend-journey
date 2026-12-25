@@ -20,11 +20,12 @@ type ReplicaLag struct {
 var errNotWritten = errors.New("not written yet")
 
 // Lag returns every connected replica's lag, from the primary's pg_stat_replication view, sorted by
-// name.
+// name. A connection that replays nothing, such as pg_basebackup's, has no replay_lsn, and isn't listed.
 //
 // TODO: one query. pg_stat_replication has a row per replica: application_name, state, replay_lsn and
 // replay_lag, an interval that is NULL when there's nothing recent to time. pg_wal_lsn_diff(a, b)
-// subtracts two LSNs, and pg_current_wal_lsn() is how far the primary has written.
+// subtracts two LSNs, and pg_current_wal_lsn() is how far the primary has written. Leave out a row
+// whose replay_lsn is NULL.
 func Lag(ctx context.Context, primary *pgxpool.Pool) ([]ReplicaLag, error) {
 	return nil, errNotWritten
 }

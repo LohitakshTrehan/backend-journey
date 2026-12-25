@@ -2,8 +2,9 @@ package replication
 
 import (
 	"context"
-	"errors"
+	"encoding/binary"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"strings"
@@ -11,6 +12,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgproto3"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -29,8 +32,18 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	code := m.Run()
-	for _, p := range []*pgxpool.Pool{primary, replica1, replica2} {
-		p.Close()
+	// Close waits for every connection to come back, so one that a read never released would hold it
+	// for ever. The servers end them when the process exits.
+	closed := make(chan struct{})
+	go func() {
+		for _, p := range []*pgxpool.Pool{primary, replica1, replica2} {
+			p.Close()
+		}
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
 	}
 	if admin, err := pgx.Connect(context.Background(), envOr("PRIMARY_URL", defaultPrimary)); err == nil {
 		admin.Exec(context.Background(), "DROP DATABASE IF EXISTS "+db+" WITH (FORCE)")
@@ -41,21 +54,45 @@ func TestMain(m *testing.M) {
 
 const defaultPrimary = "postgres://postgres@127.0.0.1:5433/postgres"
 
-// testContext gives a test 30 seconds. A read that never gives its connection back to the pool then
-// fails with a deadline, instead of waiting until go test gives up after 10 minutes.
+// testContext gives a test 30 seconds, and checks at its end that every connection went back to its
+// pool. If one didn't, the next test gets a new pool, so that it doesn't wait for it.
 func testContext(t *testing.T) context.Context {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	t.Cleanup(cancel)
+	t.Cleanup(func() {
+		cancel()
+		for _, p := range []**pgxpool.Pool{&primary, &replica1, &replica2} {
+			if lost(*p) == 0 {
+				continue
+			}
+			t.Errorf("a connection never went back to its pool: release the one Read takes, whatever happens")
+			fresh, err := pgxpool.NewWithConfig(context.Background(), (*p).Config())
+			must(t, "pgxpool.NewWithConfig", err)
+			*p = fresh
+		}
+	})
 	return ctx
 }
 
-// mustRead fails the test if a read failed, and says what a deadline usually means.
+// lost returns how many of p's connections are still out after a second.
+func lost(p *pgxpool.Pool) int32 {
+	for range 100 {
+		if p.Stat().AcquiredConns() == 0 {
+			return 0
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return p.Stat().AcquiredConns()
+}
+
+// mustRead fails the test if a read failed, or kept a connection.
 func mustRead(t *testing.T, err error) {
 	t.Helper()
-	if errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("Read: %v. The test's 30 seconds ran out: does every connection Read takes go back to its pool?", err)
-	}
 	must(t, "Read", err)
+	for _, p := range []*pgxpool.Pool{primary, replica1, replica2} {
+		if lost(p) > 0 {
+			t.Fatal("Read returned, and a connection it took hasn't gone back to its pool: release it")
+		}
+	}
 }
 
 func envOr(key, def string) string {
@@ -180,7 +217,8 @@ func port(t *testing.T, ctx context.Context, q Querier) string {
 
 func ports(t *testing.T) (primaryPort, replica1Port, replica2Port string) {
 	t.Helper()
-	ctx := t.Context()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
 	var ps [3]string
 	for i, p := range []*pgxpool.Pool{primary, replica1, replica2} {
 		must(t, "SHOW port", p.QueryRow(ctx, `SELECT current_setting('port')`).Scan(&ps[i]))
@@ -203,4 +241,101 @@ func waitFor(t *testing.T, what string, limit time.Duration, f func() bool) {
 func hasNote(ctx context.Context, p *pgxpool.Pool, id string) bool {
 	var n int
 	return p.QueryRow(ctx, `SELECT count(*) FROM notes WHERE id = $1`, id).Scan(&n) == nil && n == 1
+}
+
+// tracedPool is a pool of its own on the same server as p, whose queries report to tr.
+func tracedPool(t *testing.T, p *pgxpool.Pool, tr pgx.QueryTracer) *pgxpool.Pool {
+	t.Helper()
+	cfg := p.Config()
+	cfg.ConnConfig.Tracer = tr
+	traced, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	must(t, "pgxpool.NewWithConfig", err)
+	t.Cleanup(func() { go traced.Close() })
+	return traced
+}
+
+// onQueryEnd is a tracer that calls itself after each query, with the query's SQL.
+type onQueryEnd func(sql string)
+
+type sqlKey struct{}
+
+func (f onQueryEnd) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
+	return context.WithValue(ctx, sqlKey{}, d.SQL)
+}
+
+func (f onQueryEnd) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryEndData) {
+	sql, _ := ctx.Value(sqlKey{}).(string)
+	f(sql)
+}
+
+// within runs f, and fails the test if it hasn't returned after limit. what says what it means.
+func within(t *testing.T, limit time.Duration, what string, f func()) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() { defer close(done); f() }()
+	select {
+	case <-done:
+	case <-time.After(limit):
+		t.Fatalf("still running after %v: %s", limit, what)
+	}
+}
+
+// fakeStandby connects to p's server as a replica named name does, and asks for the WAL from at on. If
+// it reports, it says that it has replayed up to at. It never reads the WAL it is sent.
+func fakeStandby(t *testing.T, p *pgxpool.Pool, name string, at LSN, reports bool) {
+	t.Helper()
+	cfg := p.Config().ConnConfig.Config.Copy()
+	cfg.RuntimeParams["replication"] = "true"
+	cfg.RuntimeParams["application_name"] = name
+	ctx := testContext(t)
+	c, err := pgconn.ConnectConfig(ctx, cfg)
+	must(t, "connect as "+name, err)
+	t.Cleanup(func() {
+		c.Conn().Close()
+		waitFor(t, "the server to forget "+name, 10*time.Second, func() bool {
+			var n int
+			return p.QueryRow(context.Background(), `SELECT count(*) FROM pg_stat_replication WHERE application_name = $1`, name).Scan(&n) == nil && n == 0
+		})
+	})
+	c.Frontend().Send(&pgproto3.Query{String: "START_REPLICATION PHYSICAL " + at.String()})
+	must(t, "START_REPLICATION", c.Frontend().Flush())
+	if msg, err := c.ReceiveMessage(ctx); err != nil {
+		t.Fatalf("START_REPLICATION: %v", err)
+	} else if _, ok := msg.(*pgproto3.CopyBothResponse); !ok {
+		t.Fatalf("START_REPLICATION: got %#v", msg)
+	}
+	if !reports {
+		return
+	}
+	// A standby status update: written, flushed and replayed up to at, then the time, and no reply wanted.
+	// The second one in a row makes the primary forget any lag it measured.
+	b := []byte{'r'}
+	for _, n := range []uint64{uint64(at), uint64(at), uint64(at), 0} {
+		b = binary.BigEndian.AppendUint64(b, n)
+	}
+	for range 2 {
+		c.Frontend().Send(&pgproto3.CopyData{Data: append(b, 0)})
+	}
+	must(t, "standby status update", c.Frontend().Flush())
+}
+
+// downPool is a pool of a server that isn't there.
+func downPool(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	p, err := pgxpool.New(t.Context(), "postgres://postgres@127.0.0.1:1/postgres?connect_timeout=1")
+	must(t, "pgxpool.New", err)
+	t.Cleanup(p.Close)
+	return p
+}
+
+// silentPool is a pool of a server that accepts connections and never says a word, as a hung one does.
+func silentPool(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	must(t, "net.Listen", err)
+	t.Cleanup(func() { l.Close() })
+	p, err := pgxpool.New(t.Context(), fmt.Sprintf("postgres://postgres@%s/postgres?connect_timeout=5&sslmode=disable", l.Addr()))
+	must(t, "pgxpool.New", err)
+	t.Cleanup(func() { go p.Close() })
+	return p
 }
