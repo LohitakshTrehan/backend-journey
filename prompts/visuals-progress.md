@@ -57,10 +57,10 @@ Every part is in scope, all seven, in reading order. Each part waits for its own
 
 ## Part V: Chapters 40 to 47
 
-- [ ] Visuals built and checked
-- [ ] Fresh review done, findings fixed
-- [ ] Exported and checked
-- [ ] Recorded, committed, pushed
+- [x] Visuals built and checked: 26 (22 interactive, 4 static), and every older picture upgraded or cleaned up
+- [x] Fresh review done, four reviewers: 50 findings (five high), all fixed, the checks rerun
+- [x] Exported, images and `DIAGRAMS` added, quotes, gold phrases and style checked
+- [x] AGENTS.md widget ids, ERRATA row, committed per chapter and pushed
 
 ## Part VI: Chapters 48 to 54
 
