@@ -64,6 +64,12 @@ DIAGRAMS = {
     'The query adds the copies first': 'ch11-p99-query.png',
     'The closed test goes quiet': 'ch12-freeze.png',
     'What Postgres reads': 'ch12-reads.png',
+    'SIGTERM goes to process 1': 'ch13-pid-1.png',
+    'A changed layer rebuilds': 'ch13-layers.png',
+    'Containers share one kernel': 'ch13-kernel.png',
+    'The same hashes': 'ch14-hashes.png',
+    'The list knows its oldest': 'ch14-lru.png',
+    'One app, and the chapter': 'part-2-map.png',
     'Reads try Redis first': 'ch08-cache-aside.png',
     'A job is acknowledged only after': 'ch09-job-lifecycle.png',
     'Only the request that claims the key': 'ch10-idempotency-keys.png',
@@ -148,9 +154,10 @@ LIVING_BOOK = 'https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD'
 
 
 def live_link(dest, book):
-    """The living book's address, opened at this chapter's tab when AGENTS.md lists it."""
-    chapter = re.match(r'(\d+)-', dest.name)
-    tab = chapter and re.search(rf'\bCh {int(chapter.group(1))} `([0-9a-f]+-[0-9a-f]+)`', (book.parent / 'AGENTS.md').read_text())
+    """The living book's address, opened at this chapter's or part's tab when AGENTS.md lists it."""
+    chapter, part = re.match(r'(\d+)-', dest.name), re.match(r'part-(\d)-', dest.parent.name)
+    name = f'Ch {int(chapter.group(1))}' if chapter else f"Part {['I', 'II', 'III', 'IV', 'V', 'VI', 'VII'][int(part.group(1)) - 1]}" if part else None
+    tab = name and re.search(rf'\b{name} `([0-9a-f]+-[0-9a-f]+)`', (book.parent / 'AGENTS.md').read_text())
     return f'{LIVING_BOOK}#{tab.group(1)}' if tab else LIVING_BOOK
 
 

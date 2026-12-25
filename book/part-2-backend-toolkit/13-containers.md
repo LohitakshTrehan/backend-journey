@@ -16,9 +16,19 @@ A running container is an ordinary Linux process with a private view of the mach
 
 A container isn't a virtual machine, which imitates a whole computer and boots an operating system of its own. The **kernel** is the core of an operating system, the part that runs processes and talks to the hardware. Every container shares the kernel of its host, the machine it runs on, so there's nothing to boot, and it starts in about a second. A Mac has no Linux kernel to share. So Colima or Docker Desktop runs one small Linux virtual machine, and your containers run inside it.
 
+Look for the kernel in each of these. Containers share one, and on a Mac it's the virtual machine's.
+
+![Containers share one kernel; on a Mac it belongs to a virtual machine](../images/ch13-kernel.png)
+
 ## Images and layers
 
 A Dockerfile is a list of steps for building an image, and each step that changes files makes a **layer**, which holds just the files it added or changed. An image is its layers stacked in order, as a branch is its commits. In the lab's image, the layer from `npm ci` is 69 MB, and the one with your code is under half a megabyte. Docker caches layers, and reuses one as long as that step and everything before it are unchanged. So order matters: copy `package.json` and `package-lock.json`, run `npm ci`, and only then copy your code. A code change then reuses the dependency layer. In this lab's sandbox, a rebuild after a one-line change took 0.36 seconds in that order, and 7.2 seconds with the code copied first, because every rebuild ran `npm ci` again.
+
+Here are both orders after that one-line change. Count what rebuilds, then try **Add a dependency**.
+
+![A changed layer rebuilds, and so does every layer on top of it](../images/ch13-layers.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#5345c507-42ce).*
 
 The first step names a **base image** to start from. `node:22-slim` comes from Docker Hub, a public registry, which is to images what npm is to packages. The part after the colon is its tag, which picks a version: here Node 22 on a small Debian Linux.
 
@@ -54,6 +64,10 @@ PID is short for process id, and the first process in a container gets number 1.
 | `["node", "server.mjs"]`, the exec form | Node | 0.19 s, exit code 0, after a graceful shutdown |
 | `node server.mjs`, the shell form | `/bin/sh -c node server.mjs` | 10.2 s, exit code 137: Docker gave up and killed it |
 | `["npm", "start"]` | npm, which runs a shell, which runs Node | 0.7 s, exit code 1, and Node never saw SIGTERM |
+
+Follow the signal down each of these three containers, and find the last process it reaches. The paragraphs below say why it stops there.
+
+![SIGTERM goes to process 1, and only one of these gets it to Node](../images/ch13-pid-1.png)
 
 An exit code of 0 means success. One above 128 usually means that a signal ended the process: 137 is 128 + 9, and 9 is SIGKILL's number.
 
