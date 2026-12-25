@@ -35,7 +35,7 @@ Four patterns contain them, and each answers one question:
 
 Every call over a network needs a timeout, because the network can't tell you whether an answer is coming. A request that got no answer may have been lost, may be queued, or may have been processed with the answer lost (Ref: DDIA: chapter 8 page 278-279). No timeout is right for every case (Ref: DDIA: chapter 8 page 281): too long, and callers pile up; too short, and you give up on calls that would have succeeded, and retry them, adding load.
 
-A good start is the dependency's own latency, measured over a long period: pick a percentile you can afford to give up on, such as the 99.9th, and wait somewhat longer than that (Ref: DDIA: chapter 8 page 284). Chapter 8's cache waits 50 ms for Redis, which normally answers in under 1 ms. Three ways to set timeouts:
+A good start is the dependency's own latency, measured over a long period. A short timeout notices a failure sooner, and a long one gives up on fewer calls that were only slow (Ref: DDIA: chapter 8 page 284). So pick a percentile you can afford to give up on, such as the 99.9th, and wait somewhat longer than that. Chapter 8's cache waits 50 ms for Redis, which normally answers in under 1 ms. Three ways to set timeouts:
 
 **A fixed timeout per call.** Example: the cache's 50 ms for every Redis command.
 
@@ -45,9 +45,9 @@ A good start is the dependency's own latency, measured over a long period: pick 
 **A deadline that travels with the request.** Example: a request arrives with 2 seconds to live. It spends 300 ms, then calls the next service with 1.7 seconds left. gRPC sends the caller's deadline with each call that has one (by default, a call has none), and a server that hands its incoming context to its own calls passes the deadline on.
 
 - Pros: no work continues after the user has given up.
-- Cons: every service must pass it on, and clocks or headers must agree on what it means.
+- Cons: every service must pass it on, in a form the next one reads the same way. A time of day fails when two machines' clocks disagree (Chapter 22), so gRPC sends the time that's left, such as 1.7 seconds.
 
-**An adaptive timeout,** from latency you measured. Example: TCP's retransmission timeout follows the round trips it sees (Ref: DDIA: chapter 8 page 284).
+**An adaptive timeout,** from latency you measured. Example: TCP resends a packet that isn't acknowledged in time (Chapter 2), and sets that time from the round trips it has seen (Ref: DDIA: chapter 8 page 284).
 
 - Pros: follows the dependency as it changes.
 - Cons: a dependency that slows down gradually teaches it to wait longer and longer.
@@ -86,12 +86,12 @@ Retry only what can succeed the second time and is safe to repeat: a timeout or 
 - Pros: simple, and bounds the damage of one request.
 - Cons: when everything fails, load still multiplies by the number of attempts, at every layer.
 
-**A budget per client, as a ratio.** Example: the SRE book's rule that retries stay below 10% of a client's requests, or Finagle's default of about 20% plus 10 retries a second. The lab's `createRetryBudget` counts first attempts over a sliding window, allows retries up to `ratio` of them plus a floor of `minPerSecond`, and refuses the rest.
+**A budget per client, as a ratio.** Example: the SRE book's rule that retries stay below 10% of a client's requests, or the default of Finagle, Twitter's open-source library for calls between services: about 20%, plus 10 retries a second. The lab's `createRetryBudget` counts first attempts over a sliding window, allows retries up to `ratio` of them plus a floor of `minPerSecond`, and refuses the rest.
 
-- Pros: when a dependency fails completely, retries add about 10% to its load, plus the floor, not 200%; when it fails now and then, every failure can still be retried.
+- Pros: when a dependency fails completely, retries add about 10% to its load, plus the floor, not the 200% that two retries per request would; when it fails now and then, every failure can still be retried.
 - Cons: the window and the counts are more state to keep, and a quiet client needs the floor.
 
-**A token bucket for retries.** Example: gRPC's retry throttling. Each failure takes a token and each success adds a fraction of one, and retries stop while half the tokens or fewer remain.
+**A token bucket for retries.** Example: gRPC's retry throttling. Each failure takes a token and each success adds a fraction of one, and retries stop while half the tokens or fewer remain. With 10 tokens and a tenth back per success, the settings in gRPC's design document, 5 failures in a row stop the retries. From then on, each new failure takes ten successes to make up for.
 
 - Pros: one number of state, and it recovers as successes return.
 - Cons: harder to reason about as a share of traffic.
@@ -149,7 +149,7 @@ Follow the red arrows, and see which one can lead back in. Errors that the work 
 
 ![A refusal goes straight out, and a timeout may be tried again](../images/ch38-nested-patterns.png)
 
-The game day measured the breaker on the notes app's cache. With Redis made 300 ms slow, every read waited out the cache's 50 ms timeout twice, once to get and once to set, and the median read went from 3 ms to 104 ms. With the breaker in front of Redis, the median stayed at 3 to 4 ms. In each 10-second report after the breaker opened, the 99th percentile was 53 to 54 ms: each copy sent one probe every 5 seconds, and each probe waited out its timeout. A run the day before, on a busier machine, gave 7 ms, 109 ms and 57 to 60 ms: the numbers move with the machine, and the shape doesn't.
+The game day measured the breaker on the notes app's cache. With Redis made 300 ms slow, every read waited out the cache's 50 ms timeout twice, once to get and once to set, and the median read went from 3 ms to 104 ms. With the breaker in front of Redis, the median stayed at 3 to 4 ms. In each 10-second report after the breaker opened, the 99th percentile was 53 to 54 ms: each of the three copies sent one probe every 5 seconds, and each probe waited out its 50 ms timeout. That's about 6 slow reads among a report's 400, or 1.5%, so the slowest 1% are all probes. A run the day before, on a busier machine, gave 7 ms, 109 ms and 57 to 60 ms: the numbers move with the machine, and the shape doesn't.
 
 ## SLIs, SLOs and error budgets
 
@@ -157,11 +157,11 @@ Chapter 25 promised an SLO for the notes app. Three terms first:
 
 - A **service level indicator** (SLI) is a measurement of how users are served, best written as a ratio of good events to all events. Example: the proportion of API requests answered without a 5xx.
 - A **service level objective** (SLO) is a target for an SLI over a period. Example: 99.9% over a rolling 30 days (Ref: DDIA: chapter 1 page 15).
-- The **error budget** is what the objective leaves over: 0.1% of requests may fail. At Chapter 25's 220 million requests a day (10 million daily users, each reading 20 times and writing twice), that's 6.6 million failed requests in 30 days, or 43 minutes and 12 seconds of a total outage.
+- The **error budget** is what the objective leaves over: 0.1% of requests may fail. At Chapter 25's 220 million requests a day (10 million daily users, each reading 20 times and writing twice), that's 6.6 million failed requests in 30 days. As time, 30 days are 43,200 minutes, so 0.1% is 43.2 minutes: 43 minutes and 12 seconds of a total outage.
 
 The budget turns reliability into a number both sides of an argument can use. While budget remains, the team ships features and takes risks, such as a database migration. When it's spent, releases stop except for fixes, until it recovers. 100% is the wrong target. The SRE book notes that each step closer to it can cost up to 100 times more than the step before, and that a user on a phone that works 99% of the time can't tell 99.99% from 99.999%.
 
-The notes app's SLO lives in `slo/notes-app.md`: availability at 99.9%, and 99% of `GET /notes/:id` within 250 ms, chosen because 250 ms is a bucket boundary of Chapter 11's histogram. Two ways to count:
+The notes app's SLO lives in `slo/notes-app.md`: availability at 99.9%, and 99% of `GET /notes/:id` within 250 ms, chosen because 250 ms is a bucket boundary of Chapter 11's histogram. A histogram counts how many requests took at most each boundary's time, so only a limit on a boundary can be counted exactly. Two ways to count:
 
 **Count requests,** the lab's. Example: 99.9% of requests in 30 days get no 5xx.
 
@@ -173,7 +173,7 @@ The notes app's SLO lives in `slo/notes-app.md`: availability at 99.9%, and 99% 
 - Pros: easy to explain as time, and every window counts the same.
 - Cons: a window just over the threshold counts as fully bad, and the result depends on the window's length.
 
-Where you measure matters too. The app's own metrics, the lab's choice, miss requests that never reached the app, such as nginx being down. A load balancer's logs catch those, and a prober that calls the app from outside catches DNS and network failures as well (Hard problem 4). The app's metrics also count a request the client gave up on as good: it got no status, and most such requests come from people who navigated away, which is no failure of the app. So a Postgres that hangs, the kind of slow dependency this chapter began with, makes no 5xx at all, and the page never fires (Step 10 measures it). The latency SLI (Hard problem 2) misses that hang too: the requests are stuck in sign-in, before Express picks their route, so they carry no `http.route` label. What turns a hang into errors the SLO counts is the app's own deadline on Postgres, this chapter's first pattern; a prober from outside sees it too.
+Where you measure matters too. The app's own metrics, the lab's choice, miss requests that never reached the app, such as nginx being down. A load balancer's logs catch those, and a *prober* catches DNS and network failures as well: a small program, outside the app, that sends it a request every few seconds and records whether it worked (Hard problem 4). The app's metrics also count a request the client gave up on as good: it got no status, and most such requests come from people who navigated away, which is no failure of the app. So a Postgres that hangs, the kind of slow dependency this chapter began with, makes no 5xx at all, and the page never fires (Step 10 measures it). The latency SLI (Hard problem 2) misses that hang too: each request is stuck in its sign-in check, which looks up the session in Postgres before Express picks the route, so it carries no `http.route` label. What turns a hang into errors the SLO counts is the app's own deadline on Postgres, this chapter's first pattern; a prober from outside sees it too.
 
 A health check is the app measuring itself, and it has a choice of its own. **A shallow check,** the notes app's: `/health` answers as long as the process serves HTTP, and asks no dependency. Example: Chapter 13's Compose health check, which marks a copy unhealthy when it stops answering.
 
@@ -189,14 +189,14 @@ So `/health` stays shallow, and the SLO, which leaves `/health` out, and a probe
 
 ## Alerting on the SLO
 
-An alert should page a person only when the SLO is at risk, and soon enough to save it. Four ways to write one, from Google's SRE workbook:
+An alert asks a person to act, in one of two ways. A *page* interrupts whoever is *on call*, the engineer whose turn it is to respond, at any hour. A *ticket* goes into a queue and waits for working hours. An alert should page only when the SLO is at risk, and soon enough to save it. Four ways to write one, from Google's SRE workbook, the SRE book's free companion:
 
 **Error rate above the SLO, over a short window.** Example: page when more than 0.1% of the last 10 minutes' requests failed.
 
 - Pros: fast.
-- Cons: pages on blips that cost almost no budget: at 0.2% for 10 minutes, a 30-day budget barely notices.
+- Cons: pages on blips that cost almost no budget: failing 0.2% of requests for 10 minutes spends less than 0.05% of a 30-day budget.
 
-**Burn rate over one window.** The burn rate is how fast errors spend the budget: the error rate divided by the rate the objective allows. A burn rate of 1 spends the whole budget in exactly 30 days. Example: page when the burn rate over the last hour is above 14.4, which spends 2% of the month's budget in that hour.
+**Burn rate over one window.** The burn rate is how fast errors spend the budget: the error rate divided by the rate the objective allows. A burn rate of 1 spends the whole budget in exactly 30 days, which is 720 hours. Example: page when the burn rate over the last hour is above 14.4, which spends 2% of the month's budget in that hour. The 2% is the choice, and 14.4 follows from it: an hour at a burn rate of 1 spends 1/720 of the budget, and 2% is 14.4 times as much.
 
 - Pros: pages only on what matters to the budget.
 - Cons: slow to stop: errors keep the hourly rate high until they leave the hour's window, up to an hour after they stop.
@@ -223,15 +223,17 @@ Slide the **Outage** and watch the two grey bars: the page needs both at once. T
 - Pros: a full outage pages in about a minute; a slow leak opens a ticket in a day or two; neither pages for blips.
 - Cons: five windows to compute, and the rules are hard to get right without tests.
 
-The arithmetic for a full outage: with 99.9%, the hourly error rate passes 14.4 × 0.1% = 1.44% after 0.864 minutes of every request failing, about 52 seconds. The lab names the three alerts `fast-burn`, `slow-burn` and `steady-burn`; in Prometheus, `NotesErrorBudgetBurn` joins the first two into one page, and `NotesErrorBudgetTicket` is the third. The lab's `createSloMonitor` computes these rates in code, tested on simulated time, and `deploy/slo-rules.yaml` writes the same rules for Prometheus, tested with `promtool test rules`.
+The budget each row spends is its burn rate times its long window's share of the 720 hours: 6 × 6 / 720 is 5%, and 1 × 72 / 720 is 10%. For a full outage, the first row's limit is an hourly error rate of 14.4 × 0.1% = 1.44%. Every request fails, so the rate passes that after 1.44% of the hour's 60 minutes: 0.864 minutes, about 52 seconds. The lab names the three alerts `fast-burn`, `slow-burn` and `steady-burn`; in Prometheus, `NotesErrorBudgetBurn` joins the first two into one page, and `NotesErrorBudgetTicket` is the third. The lab's `createSloMonitor` computes these rates in code, tested on simulated time, and `deploy/slo-rules.yaml` writes the same rules for Prometheus. They're tested with promtool, Prometheus's command-line tool, whose `test rules` command runs rules on made-up metrics.
 
-Prometheus reads rules from a YAML file of groups, and evaluates each group's rules in order, every evaluation interval. A *recording rule* (`record:`) runs a query and stores its result as a new series under the rule's name, such as `notes:http_errors:ratio_rate5m`, so alerts read a ready number instead of recomputing it. An *alerting rule* (`alert:`) runs its `expr`, and fires one alert for each series the query returns; a comparison such as `> 0.0144` keeps only the series above it. PromQL's `and` keeps each series on its left that has a series with the same labels on its right, and `or` keeps the left side's series and adds those on the right whose labels the left doesn't have. Each ratio here is a `sum` with no labels left, so the two sides always match. promtool's tests write a counter's samples as `a+bxn`: start at `a`, then `n` more samples, each `b` higher. So `0+600x480` is 481 samples, from 0 up to 288,000, and `18000x120` is 121 samples of 18,000.
+Prometheus reads rules from a YAML file of groups, and evaluates each group's rules in order, every evaluation interval. A *recording rule* (`record:`) runs a query and stores its result as a new series under the rule's name, such as `notes:http_errors:ratio_rate5m`, so alerts read a ready number instead of recomputing it. An *alerting rule* (`alert:`) runs its `expr`, and fires one alert for each series the query returns; a comparison such as `> 0.0144` keeps only the series above it. An alert also has `labels`, such as its severity, which decide who hears about it, and `annotations`, text for the person who reads it. PromQL's `and` keeps each series on its left that has a series with the same labels on its right, and `or` keeps the left side's series and adds those on the right whose labels the left doesn't have. Each ratio here is a `sum` with no labels left, so the two sides always match. promtool's tests write a counter's samples as `a+bxn`: start at `a`, then `n` more samples, each `b` higher. So `0+600x480` is 481 samples, from 0 up to 288,000, and `18000x120` is 121 samples of 18,000.
+
+Prometheus itself only marks an alert as firing. In production, a second program, [Alertmanager](https://prometheus.io/docs/alerting/latest/alertmanager/), turns firing alerts into pages and tickets. In the lab nobody's phone rings: `gameday.mjs` asks Prometheus which alerts are firing, and prints them.
 
 ## Game days
 
 A *game day* breaks part of the system on purpose, at a planned time, to learn how it fails and whether the alerts and the people respond. It starts with a hypothesis, such as "if Redis gets slow, reads stay fast because the breaker opens", a limit on the damage, and a way to stop at once. Three ways to break things:
 
-**A fault-injecting proxy,** the lab's. Example: toxiproxy between the app and Redis, adding 300 ms to every reply, or refusing every connection to Postgres.
+**A fault-injecting proxy,** the lab's. Example: toxiproxy, Shopify's open-source proxy for testing failures. The app connects to it in place of Redis and Postgres, and it passes the bytes on. Calls to its HTTP API then add 300 ms to every Redis reply, or refuse every connection to Postgres. It calls a fault it adds to a connection, such as the delay, a *toxic*.
 
 - Pros: precise and repeatable, and it needs no change to the app.
 - Cons: only breaks the network paths you routed through it.
@@ -243,16 +245,18 @@ A *game day* breaks part of the system on purpose, at a planned time, to learn h
 
 **A rehearsal on paper.** Example: a tabletop exercise, where the team talks through "the primary database is gone: what do we do?"
 
-- Pros: costs an hour and no risk, and finds missing runbooks and access.
+- Pros: costs an hour and no risk, and finds missing access and missing *runbooks*, the written steps for handling a known problem. (Google's SRE books call them playbooks.)
 - Cons: tests what people think happens, not what does.
 
-The lab's second game day cut the app off from Postgres for 90 seconds. Every API request failed, quickly, at about 3 ms each, so nothing piled up. Prometheus fired the page 21 seconds after the cut, and 32 seconds in a run the day before. That's sooner than the 52 seconds above, because `gameday.mjs` sends only a minute of steady traffic first: the hour held little else, and the errors soon passed 1.44% of it. With steady traffic all hour, delays would add to the 52 seconds: the app's metrics arrive every 10 seconds, the new error counter needs two samples to compute a rate from, and the rule is evaluated every 15 seconds. The page went on firing for 30 minutes after recovery, held on by its 6-hour and 30-minute clause, as designed: it let go once the outage left its 30-minute window, as the promtool tests check.
+The lab's second game day cut the app off from Postgres for 90 seconds. Every API request failed, quickly, at about 3 ms each, so nothing piled up. Prometheus fired the page 21 seconds after the cut, and 32 seconds in a run the day before. That's sooner than the 52 seconds above, because `gameday.mjs` sends only a minute of steady traffic first: the hour held little else, and the errors soon passed 1.44% of it. With steady traffic all hour, delays would add to the 52 seconds: the app's metrics arrive every 10 seconds, the new error counter needs two samples to compute a rate from, and the rule is evaluated every 15 seconds. The page went on firing for 30 minutes after recovery, held on by its 6-hour and 30-minute clause: it let go once the outage left its 30-minute window, as the promtool tests check. That clause held because this stack had seen only minutes of traffic, so its 6 hours contained little but the outage. After six hours of steady traffic, 90 seconds of failures are 0.42% of the window, under the clause's 0.6%. The page would then stop about 5 minutes after recovery, when the first clause lets go.
 
 ## Postmortems
 
 After an incident, the team writes down what happened, why, and what will change. Google's SRE book makes it *blameless*: it describes what the system allowed, never who was at fault. People who fear blame hide what they did, and the causes stay. "The deploy script let a config with no database host through" leads to a check in the script; "an engineer forgot the host" leads to nothing but a more careful engineer, until the next one.
 
-A postmortem has a summary, the impact in numbers, a timeline, root causes, the trigger, how it was detected and resolved, and action items, each with a type, an owner and a priority. It ends with lessons: what went well, what went wrong, and where you got lucky. The lab's `postmortems/check.mjs` checks the structure, that the timeline is in order and agrees with the stated time to detect and to mitigate, and the language. It can't check that the causes are right; a review by people who weren't there does that.
+A postmortem has a summary, the impact in numbers, a timeline, root causes, the trigger, how it was detected and resolved, and action items, each with a type, an owner and a priority. It ends with lessons: what went well, what went wrong, and where you got lucky.
+
+Some of those words are easy to mix up. The *trigger* is the event that set the outage off, and a *root cause* is what made it possible. In the example above, the deploy is the trigger, and the script that let the config through is a root cause. An outage is *mitigated* when users stop seeing it, and *resolved* when the system is back to normal, which can be hours later. An action item's type says what it's for: to prevent the next outage, to detect it sooner, or to mitigate it, so that it does less damage. The lab's `postmortems/check.mjs` checks the structure, that the timeline is in order and agrees with the stated time to detect and to mitigate, and the language. It can't check that the causes are right; a review by people who weren't there does that.
 
 ## What the lab builds
 
@@ -502,7 +506,7 @@ Keep a `Map` from each bucket's start to its counts. A `Map` remembers insertion
 
 </details>
 
-After this step, 19 of the 20 tests pass: the last is Step 10's. The outage test feeds three days of good traffic and ten minutes of total failure, minute by minute: the fast-burn page fires within 2 minutes and stops within 6 of recovery, while the hourly rate is still high. The slow-burn page stays on until the outage leaves its 30-minute window, about 30 minutes after recovery. The slow-burn test fails 0.2% of requests for 48 hours: no page, and a ticket at 36 hours. Then the errors stop, and the ticket stops about 3 hours later, when the last 6 hours burn below 1, although the last 3 days still burn above it.
+After this step, 19 of the 20 tests pass: the last is Step 10's. The outage test feeds three days of good traffic and ten minutes of total failure, minute by minute: the fast-burn page fires within 2 minutes and stops within 6 of recovery, while the hourly rate is still high. The slow-burn page stays on until the outage leaves its 30-minute window, about 30 minutes after recovery. The slow-burn test fails 0.2% of requests for 48 hours, a burn rate of 2. That never pages. It opens a ticket at 36 hours, when half of the 3-day window has burned at 2, which averages 1. Then the errors stop, and the ticket stops about 3 hours later, when half of the last 6 hours is clean and they burn below 1, although the last 3 days still burn above it.
 
 ### Step 8: the same alerts for Prometheus
 
@@ -540,7 +544,7 @@ node gameday.mjs postgres-down
 curl -s localhost:9090/api/v1/alerts
 ```
 
-Here, every read failed for 90 seconds, each in about 3 ms. The script's 10-second reports first showed the page firing 20 seconds after the cut, and Prometheus gave its `activeAt` as 21 seconds after it. A run the day before showed 40 and 32 seconds: how long it takes depends on where the cut falls between the app's metric exports, Prometheus's scrapes and the rule's evaluations. The page went on firing for a while after recovery: say in your postmortem why.
+Here, every read failed for 90 seconds, each in about 3 ms. The script's 10-second reports first showed the page firing 20 seconds after the cut, and Prometheus gave its `activeAt`, the time of the first evaluation that found the alert's condition true, as 21 seconds after it. A run the day before showed 40 and 32 seconds. How long it takes depends on where the cut falls between two of the app's metric exports, 10 seconds apart, and between two evaluations of the rule, 15 seconds apart. The page went on firing for a while after recovery: say in your postmortem why.
 
 Copy `postmortems/TEMPLATE.md` to `postmortems/<date>-postgres-down.md`, fill it in from the script's output and Prometheus's times, and check it:
 
@@ -574,7 +578,11 @@ export function postgresTimeouts(ms) {
 }
 ```
 
-Which of node-postgres's options does each wait need? The lesson's three kinds of database timeout say. `ClosingClient`, complete in the same file, handles what a client-side timeout leaves behind. node-postgres gives up on the caller's side only. The query was sent, so Postgres may still run it, or run it once the hang ends, and the connection waits for its answer before it sends anything else. So every later query on that connection waits out a deadline of its own, such as the store's `ROLLBACK` after a `BEGIN` that timed out. On a fake Postgres that never answered, the store's transaction failed after 400 ms, with a deadline of 200 ms. And a late `BEGIN` can leave a transaction open. Code that gives the client back with the error, as Chapter 4's `inTransaction` does, has the pool close it. A client released without the error goes back to the pool, and the next caller's statements run inside the stale transaction. A single statement, such as the `INSERT` of a new session at sign-in, reports its row, but nothing commits it: unless a later caller's `COMMIT` does, the connection's close rolls it back. That later caller gets Postgres's warning `there is already a transaction in progress` at its `BEGIN`; its `COMMIT` saves the stale writes with its own, and its `ROLLBACK` throws them all away. In a run on a real Postgres behind a proxy that held its answers, with an `inTransaction` that released without the error, an `INSERT` after the hang reported one row and left none. `ClosingClient` closes a connection the moment one of its queries times out, however it's given back: what was queued on it fails at once, Postgres rolls back what it held, and the pool opens a new one.
+Which of node-postgres's options does each wait need? The lesson's three kinds of database timeout say. `ClosingClient`, complete in the same file, handles what a client-side timeout leaves behind. node-postgres gives up on the caller's side only. The query was sent, so Postgres may still run it, or run it once the hang ends, and the connection waits for its answer before it sends anything else. So every later query on that connection waits out a deadline of its own, such as the store's `ROLLBACK` after a `BEGIN` that timed out. On a fake Postgres that never answered, the store's transaction failed after 400 ms, with a deadline of 200 ms: the `BEGIN` waited out one deadline, and the `ROLLBACK` a second.
+
+A late `BEGIN` can also leave a transaction open. Code that gives the client back with the error, as Chapter 4's `inTransaction` does, has the pool close it. A client released without the error goes back to the pool, and the next caller's statements run inside the stale transaction. A single statement, such as the `INSERT` of a new session at sign-in, reports its row, but nothing commits it: unless a later caller's `COMMIT` does, the connection's close rolls it back. That later caller gets Postgres's warning `there is already a transaction in progress` at its `BEGIN`; its `COMMIT` saves the stale writes with its own, and its `ROLLBACK` throws them all away. In a run on a real Postgres behind a proxy that held its answers, with an `inTransaction` that released without the error, an `INSERT` after the hang reported one row and left none.
+
+`ClosingClient` ends both problems. It closes a connection the moment one of its queries times out, however it's given back: what was queued on it fails at once, Postgres rolls back what it held, and the pool opens a new one.
 
 <details><summary>Hint 1: the options</summary>
 
@@ -662,11 +670,11 @@ It blames a person, so the fix it implies is "be more careful", which changes no
 
 ## Hard problems
 
-**1. Degrade instead of failing.** The postmortem's root cause: nothing works without Postgres, because every request reads its session there. Cache sessions in Redis, and while the store's breaker is open, serve notes from the cache read-only, with a `Warning` header, and refuse writes with a 503 at once. Done when the `postgres-down` game day shows reads of cached notes succeeding once the breaker has opened, writes failing in under 10 ms, and nothing returned that its owner shouldn't see.
+**1. Degrade instead of failing.** The postmortem's root cause: nothing works without Postgres, because every request reads its session there. Cache sessions in Redis, and while the store's breaker is open, serve notes from the cache read-only, with a header of your own, such as `X-Stale: true`, that lets the page say so, and refuse writes with a 503 at once. HTTP once had a `Warning` header for this. [RFC 9111](https://www.rfc-editor.org/rfc/rfc9111#section-5.5) dropped it, because few servers sent it and few programs showed it. Done when the `postgres-down` game day shows reads of cached notes succeeding once the breaker has opened, writes failing in under 10 ms, and nothing returned that its owner shouldn't see.
 
 <details><summary>Answer</summary>
 
-Two parts. Sessions: write each session to Redis as well as Postgres, with the same expiry, and read Redis first; a session deleted at logout is deleted in both, and a logout that can't delete the Redis copy must fail, or a revoked session keeps working during a Postgres outage. That delete must never sit behind the cache's breaker, which is why the lab's `guardRedis` sends every `del`. Notes: wrap the Postgres store in a breaker (`resilient` with a breaker whose `isFailure` counts only connection errors), and when it refuses, let the cache answer gets and refuse everything else. The owner check still runs on every cached read. The trade-off is staleness: a note changed seconds before the outage may show its old version, and the `Warning` header says so.
+Two parts. Sessions: write each session to Redis as well as Postgres, with the same expiry, and read Redis first; a session deleted at logout is deleted in both, and a logout that can't delete the Redis copy must fail, or a revoked session keeps working during a Postgres outage. That delete must never sit behind the cache's breaker, which is why the lab's `guardRedis` sends every `del`. Notes: wrap the Postgres store in a breaker (`resilient` with a breaker whose `isFailure` counts only connection errors), and when it refuses, let the cache answer gets and refuse everything else. The owner check still runs on every cached read. The trade-off is staleness: a note changed seconds before the outage may show its old version, and the header says so.
 
 </details>
 
@@ -678,7 +686,7 @@ The bad events are the requests slower than 250 ms: the count minus the 0.25 buc
 
 </details>
 
-**3. A query that's slow, not unanswered.** `DB_TIMEOUT_MS` gives up on the app's side only. A query that waits on a lock goes on waiting in Postgres after the app closed its connection, and keeps its server process. During `redis-slow`'s steady traffic, hold a lock from `psql` for two minutes (`BEGIN; LOCK TABLE sessions;`, then `ROLLBACK`), and count the server processes waiting, with `wait_event_type = 'Lock'` in `pg_stat_activity`. Then add a `statement_timeout` a little below the app's deadline, so Postgres ends the wait itself. Add it beside `postgresTimeouts` in `server.mjs`: Step 10's test checks that `postgresTimeouts` returns its three options and nothing else. Done when, during the lock, the waiting processes stay at or below the pools' total size, every request fails within a second, and the app recovers by itself when the lock is released.
+**3. A query that's slow, not unanswered.** `DB_TIMEOUT_MS` gives up on the app's side only. A query that waits on a lock goes on waiting in Postgres after the app closed its connection, and keeps its server process. During `redis-slow`'s steady traffic, hold a lock from `psql` for two minutes: `BEGIN; LOCK TABLE sessions;`, which blocks even reads of the table, then `ROLLBACK`. Meanwhile, count the server processes that wait for a lock. `pg_stat_activity` is Postgres's view with one row per server process: `SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'`. Then add a `statement_timeout` a little below the app's deadline, so Postgres ends the wait itself. Add it beside `postgresTimeouts` in `server.mjs`: Step 10's test checks that `postgresTimeouts` returns its three options and nothing else. Done when, during the lock, the waiting processes stay at or below the pools' total size, every request fails within a second, and the app recovers by itself when the lock is released.
 
 <details><summary>Answer</summary>
 
@@ -686,7 +694,7 @@ With the app's deadline alone, each request's query times out in the app, which 
 
 Two other settings end the wait too, and the same run tried each:
 - **`lock_timeout`**, such as 250 ms: Postgres cancels a statement that waits longer than that for any one lock. The 36 queries failed with `canceling statement due to lock timeout`, and no process was left waiting. It limits only the wait, never the work, which suits a migration: an `ALTER TABLE` that can't get its lock soon gives up, instead of making every later query queue behind it, yet may run for minutes once it has the lock. But in a request with a deadline, a statement that's slow for another reason, such as a scan of a big table, runs on after the app gave up. And the limit applies to each lock separately, so a statement that waits for several locks can wait several times as long.
-- **`client_connection_check_interval`** (Postgres 14 and later), such as 100 ms: while a query runs, its server process checks that often whether its client has closed the connection, and ends the query if so. The 36 queries failed at the app's deadline, and at most 6 processes waited at once, against 3 with `statement_timeout`. It ends every query the app gave up on, whatever it waits for, with no second deadline to keep below the app's. But each wait lasts the app's whole deadline and up to one interval more. It works only where the operating system reports a closed socket (Linux, macOS, illumos and the BSDs). A client that vanished without closing, such as a machine that lost power, is noticed only when TCP's keepalives give up. node-postgres has no option for it: set it for the app's role with `ALTER ROLE`, or in the pool's `options` as `-c client_connection_check_interval=100`.
+- **`client_connection_check_interval`** (Postgres 14 and later), such as 100 ms: while a query runs, its server process checks that often whether its client has closed the connection, and ends the query if so. The 36 queries failed at the app's deadline, and at most 6 processes waited at once, against 3 with `statement_timeout`. It ends every query the app gave up on, whatever it waits for, with no second deadline to keep below the app's. But each wait lasts the app's whole deadline and up to one interval more. It works only where the operating system reports a closed socket (Linux, macOS, illumos and the BSDs). A client that vanished without closing, such as a machine that lost power, is noticed only when TCP's keepalives give up. Those are small probes the operating system sends on a quiet connection, the first after two hours by default on Linux. The setting has no option in node-postgres: set it for the app's role with `ALTER ROLE`, or in the pool's `options` as `-c client_connection_check_interval=100`.
 
 The problem asks for `statement_timeout` because the app gives up at its deadline anyway. A statement still running after that is wasted, whatever it waits for, and a `statement_timeout` a little below the deadline ends every one of them, with Postgres's own error to log. Once it's set, `lock_timeout` adds something only at a lower value, and `client_connection_check_interval` is a good backstop for a statement allowed to run longer, such as a report whose client crashed while it ran.
 

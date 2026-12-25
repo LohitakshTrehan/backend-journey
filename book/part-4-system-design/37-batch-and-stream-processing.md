@@ -22,7 +22,9 @@ The shell already runs batch jobs. This pipeline counts words:
 cat books/*.txt | tr -cs 'A-Za-z' '\n' | tr A-Z a-z | sort | uniq -c | sort -rn | head
 ```
 
-Each tool reads its input, transforms it and writes it out, and `sort` brings equal words together so `uniq` can count them (Ref: DDIA: chapter 10 page 391-397). The input never changes while the job runs, so running it twice gives the same answer, and a failed run is simply run again.
+Each tool reads its input, transforms it and writes it out, and each `|` hands one tool's output to the next (Ref: DDIA: chapter 10 page 391-397). The first `tr` turns every run of characters that aren't letters into one line break, which leaves one word per line. The second makes the words lowercase. `sort` brings equal words together, because `uniq -c` counts only equal lines that are next to each other. Then `sort -rn` puts the biggest counts first, and `head` keeps ten lines.
+
+The input is *bounded*: it has an end, and all of it is there before the job starts. It never changes while the job runs, so running it twice gives the same answer, and a failed run is simply run again.
 
 MapReduce, Google's framework from 2004, runs the same shape on thousands of machines (Ref: DDIA: chapter 10 page 399-403). The programmer writes two functions; the framework does the rest:
 
@@ -41,7 +43,7 @@ The lab's word count over Chapter 35's twelve books shows where the work goes. 1
 
 On thousands of machines for an hour, something fails. At Google, a MapReduce task that ran for an hour had about a 5% chance of being stopped to make room for a higher-priority job, far more often than hardware failed (Ref: DDIA: chapter 10 page 417-418). Three ways to survive a dead worker:
 
-**Restart the whole job.** Example: most massively parallel (MPP) databases abort a query when a node fails, and run it again (Ref: DDIA: chapter 10 page 417).
+**Restart the whole job.** Example: a massively parallel processing (MPP) database, such as Amazon Redshift, splits one query over many machines. Most such databases abort the whole query when one machine fails, and it has to run again (Ref: DDIA: chapter 10 page 417).
 
 - Pros: simple, and fine for queries of seconds or minutes.
 - Cons: a job of hours that loses a machine every hour never finishes.
@@ -50,12 +52,12 @@ On thousands of machines for an hour, something fails. At Google, a MapReduce ta
 
 - Example: worker 0 dies after writing map task 3's files but before reporting; 10 seconds later, worker 2 runs map task 3 again.
 - Pros: a failure costs one task, not the job.
-- Cons: the coordinator can't tell a dead worker from a slow one, so a task may run twice at once. That's safe only if the functions are deterministic and each output appears whole or not at all.
+- Cons: the coordinator can't tell a dead worker from a slow one, so a task may run twice at once. That's safe only if the functions are deterministic, giving the same output for the same input every time, and each output appears whole or not at all.
 
 **Recompute from lineage,** Spark's way. Spark keeps intermediate data in memory, and records how each piece was computed from its inputs, so a lost piece is recomputed from them (Ref: DDIA: chapter 10 page 422).
 
-- Pros: no replicated writes to a distributed filesystem between steps: data passes in memory, or through local disk at a shuffle.
-- Cons: a long chain of steps can mean a long recomputation, so long jobs still checkpoint now and then.
+- Pros: less to write between steps. A chain of MapReduce jobs writes each job's whole output to a *distributed filesystem*, such as Chapter 24's GFS, which spreads files over many machines and keeps several copies of each piece. Spark passes data on in memory, or through local disk at a shuffle.
+- Cons: a long chain of steps can mean a long recomputation. So long jobs still *checkpoint* now and then: they save an intermediate result to disk, and a recomputation starts from there.
 
 Two details make re-running safe in the lab. A task's output is written to a temporary file and renamed into place, so a reader sees all of it or none: a rename within one filesystem is atomic. And the coordinator accepts the report of any attempt, since every attempt writes the same bytes, and ignores a report for a task already done. A slow worker that finishes after its task was handed out again simply writes the same file a second time.
 
@@ -63,7 +65,9 @@ A worker that's slow without being dead, a *straggler*, holds up the whole job, 
 
 ## Beyond MapReduce
 
-MapReduce writes every intermediate result to disk, and a job of ten steps is ten jobs, each starting from files. Dataflow engines such as Spark and Flink treat the whole job as one graph of operators, pass data between them in memory or through local disk rather than a distributed filesystem, and plan the work themselves (Ref: DDIA: chapter 10 page 419-423). Three ways to write a batch job today:
+MapReduce writes every intermediate result to disk, and a job of ten steps is ten jobs, each starting from files. Dataflow engines such as Spark and Flink treat the whole job as one graph of *operators*: steps such as reading, splitting, grouping and counting, each feeding the next. They pass data between operators in memory or through local disk rather than a distributed filesystem, and plan the work themselves (Ref: DDIA: chapter 10 page 419-423).
+
+Here are three ways to write a batch job today. A *data warehouse* is a database for analytics that holds copies of other systems' data, usually in columns, as Chapter 17's BigQuery does. (Snowflake, in the table, is another, and has nothing to do with Chapter 29's IDs.)
 
 |  | Hand-written MapReduce (the lab) | Spark | SQL in a warehouse (BigQuery, Snowflake) |
 | --- | --- | --- | --- |
@@ -71,7 +75,9 @@ MapReduce writes every intermediate result to disk, and a job of ten steps is te
 | Pros | You see every step: partitions, files, retries | Many steps in one plan, in memory; Python, Scala or SQL | No cluster to run; the planner picks the algorithm |
 | Cons | Every step is code and files; joins are hard | A cluster to run and tune; startup costs seconds | Less control over how it runs; you pay for the data scanned or the compute used |
 
-Spark ran the lab's word count and inverted index in 16 to 20 seconds each, against 0.3 to 2.2 seconds for the Go MapReduce, on 13 MB. Most of Spark's time, judging by the input's small size, was starting the JVM and its session; on terabytes, that fixed cost disappears, and its planner and memory win. Both engines produced exactly the same 38,275 words and counts.
+Spark ran the lab's word count and inverted index in 16 to 20 seconds each, against 0.3 to 2.2 seconds for the Go MapReduce, on 13 MB. Most of Spark's time, judging by the input's small size, was starting up. Spark is written in Scala, which runs on the Java virtual machine (JVM), as Java does, and each job starts one. On terabytes, those seconds no longer show. Spark spreads the work over many machines, plans all of a job's steps at once, and keeps data in memory between them. Both engines produced exactly the same 38,275 words and counts.
+
+Joins are hard by hand because the two sides sit in different files. Say you want each user's country beside their clicks. You'd map both files to pairs keyed by user ID, so that the shuffle brings one user's clicks and country to the same reduce task, and match them there in your own code (Ref: DDIA: chapter 10 page 404-405). In Spark or SQL, a join is one line, and the planner chooses how to run it.
 
 ## Streams: input that never ends
 
@@ -90,7 +96,7 @@ A stream processor runs all the time, reading events as they arrive from a log s
 
 ## Event time and processing time
 
-Every event has two times. Its *event time* is when it happened, recorded by whatever produced it. Its *processing time* is when the stream processor sees it. They differ by network delays, retries and queues, and by much more for a phone that was offline for an hour (Ref: DDIA: chapter 11 page 469-470).
+Every event has two times. Its *event time* is when it happened, recorded by whatever produced it. Its *processing time* is when the stream processor sees it. They differ by network delays, retries and queues, and by much more for a phone that was offline for an hour (Ref: DDIA: chapter 11 page 469-471).
 
 Counting by processing time is easy and wrong. If a consumer falls behind for a minute and catches up, a processing-time window sees a burst of events that happened over the minute before: a spike that never happened. Counting by event time gives the right answer, but raises a question a batch job never had: when have all of a window's events arrived?
 
@@ -107,11 +113,11 @@ In each row below, find the blue event and count the windows that hold it.
 
 ## Watermarks: when is a window done?
 
-A *watermark* is the processor's claim that no more events older than some time t will arrive. When the watermark reaches a window's end, the window fires: its count is emitted. The lab's watermark trails the newest event time seen by `MaxDelay`, a bound on how out of order events usually are.
+A *watermark* is the processor's claim that no more events older than some time t will arrive. When the watermark reaches a window's end, the window fires: its count is emitted. The lab's watermark trails the newest event time seen by `MaxDelay`: your guess at how late an event usually arrives. With a `MaxDelay` of 10 seconds, an event from 9:00:50 moves the watermark to 9:00:40.
 
 The choice of delay is a trade-off between waiting and being right. With a delay of 10 seconds, the 9:00 window fires when the first event from 9:01:10 or later arrives, and an event for 9:00 that arrives after that misses it. A longer delay is more complete and later; a shorter one is fresher and misses more.
 
-Late events still arrive. There are two things to do with one (Ref: DDIA: chapter 11 page 470-471):
+Late events still arrive. There are two things to do with one (Ref: DDIA: chapter 11 page 470):
 
 - **Drop it, and count it.** Example: the lab's `Dropped`. Pros: each window is emitted once, and simple consumers can trust it. Cons: the counts are low by the dropped events, so alert if that number grows.
 - **Publish a correction.** Example: the lab keeps each window open for `AllowedLateness` after the watermark reaches its end, and emits an update, with `Update` set, for each late event. Pros: the answer converges on the truth. Cons: consumers must accept updates, by upserting a window's count rather than appending it, and the processor holds every window's state for longer.
@@ -124,17 +130,19 @@ Here are ten clicks that arrive out of order, six of them from the 9:00 window. 
 
 The window's state has to go eventually, or memory grows forever. The lab forgets a window once the watermark is `AllowedLateness` past its end; an event for it after that is dropped.
 
-On the lab's stream of 100,000 clicks over almost three hours, with 2% of them 2 to 6 minutes late and 5% 5 to 59 seconds late, a 10-second delay and no allowed lateness dropped 3,724 events. A batch recompute, which waits for everything, counts all 100,000: the stream's counts plus its dropped events always add up to the batch's, which the tests check.
+On the lab's stream of 100,000 clicks over almost three hours, with 2% of them 2 to 6 minutes late and 5% 5 to 59 seconds late, a 10-second delay and no allowed lateness dropped 3,724 events. Almost all of the clicks that were minutes late were dropped, but only about a third of those that were seconds late. A click from 9:00:05 that arrives 40 seconds late still finds its window open, because the watermark hasn't reached 9:01. A batch recompute, which waits for everything, counts all 100,000: the stream's counts plus its dropped events always add up to the batch's, which the tests check.
 
 ## Fault tolerance in a stream
 
 A stream processor's state, the open windows' counts, lives in memory, and a crash loses it. Restarting from the beginning of the log is too slow when the log holds months. Three ways to recover:
 
-- **Microbatching,** Spark's default: cut the stream into small batches, and treat each as a small batch job (Ref: DDIA: chapter 11 page 477). Pros: batch's simple recovery. Cons: each batch must be planned and scheduled, which puts a floor under the latency: about 100 ms in Spark 4.3's documentation, and about a second in the older DStream API that DDIA describes. That older API windowed by processing time unless you carried state between batches yourself; Structured Streaming keeps event-time windows and watermarks across batches for you. Spark 4.1 added a real-time mode that keeps its tasks running and answers in milliseconds, for some kinds of query.
+- **Microbatching,** Spark's default: cut the stream into small batches, and treat each as a small batch job (Ref: DDIA: chapter 11 page 477). Pros: batch's simple recovery. Cons: each batch must be planned and scheduled, which puts a floor under the latency: about 100 ms in Spark 4.3's documentation, and about a second in the older DStream API that DDIA describes. That older API windowed by processing time unless you carried state between batches yourself. Spark's current streaming API, Structured Streaming, keeps event-time windows and watermarks across batches for you. Spark 4.1 added a real-time mode that keeps its tasks running and answers in milliseconds, for some kinds of query.
 - **Checkpoints,** Flink's way and the lab's: now and then, save every operator's state together with the log offset it reflects. After a crash, restore the state and read the log again from that offset (Ref: DDIA: chapter 11 page 477-479). Pros: low latency, and the state is exactly as if nothing failed. Cons: the events between the checkpoint and the crash are processed twice.
-- **Rebuild from a changelog.** Example: Kafka Streams writes every change to its state to a compacted Kafka topic, and replays that topic after a crash (Ref: DDIA: chapter 11 page 479). Pros: no snapshots to coordinate. Cons: every state change is written twice, and a large state takes long to replay.
+- **Rebuild from a changelog.** Example: Kafka Streams, Kafka's library for stream processing inside your own service, writes every change to its state to a Kafka topic, and replays that topic after a crash (Ref: DDIA: chapter 11 page 479). The topic is *compacted*: Kafka keeps at least the newest value for each key and drops older ones, as Chapter 16's compaction does. Pros: operators on different machines never have to save their states for the same point in the stream. Cons: every state change is written twice, once to the state and once to the topic, and a large state takes long to replay.
 
-Processing those events twice is harmless inside the engine: its state was restored from before them. It matters at the edge, where results leave. The lab's sink upserts each window's newest count, so a result emitted twice leaves the same row, and keeps each dropped event by its offset. That works because the Go processor's results are a function of the log's order: a replay emits the same results again. An appending sink would count twice; Kafka's transactions or Flink's two-phase commit sinks make the output and the offset commit together instead (Ref: DDIA: chapter 11 page 477-478).
+Processing those events twice is harmless inside the engine: its state was restored from before them. It matters at the edge, where results leave for a *sink*: the place a processor writes its output, such as a table, a file or another topic. The lab's sink upserts each window's newest count, so a result emitted twice leaves the same row, and keeps each dropped event by its offset. That works because the Go processor's results are a function of the log's order: a replay emits the same results again. An appending sink would count twice.
+
+The other way is to make the output and the offset commit together, so that after a crash either both are there or neither is (Ref: DDIA: chapter 11 page 477-478). Kafka can write a job's results and the offset it has read up to in one transaction. The results' readers must then ask for committed messages only, because by default they also get those of transactions that failed. Flink's sinks can use Chapter 23's two-phase commit: they prepare their output as part of a checkpoint, and commit it only once the whole checkpoint is complete.
 
 The picture shows the end of a replay: the same ten clicks, a checkpoint after four of them, and a crash after seven. Switch the sink from **Append** to **Upsert by window**, and look at its rows. Then press **Back** to see how the replay got there.
 
@@ -144,9 +152,11 @@ The picture shows the end of a replay: the same ten clicks, a checkpoint after f
 
 ## Three engines, one stream
 
-Week 3 sends the same clicks through Kafka to Flink, whose SQL job counts them in the same one-minute windows with the same 10-second watermark. On a stream with no late events, the Go processor, Flink and the batch recompute gave exactly the same 668 window counts. On the stream with late events they disagreed. The Go processor dropped 3,724 events, Flink only 197, and the batch none.
+Week 3 sends the same clicks through Kafka to Flink, whose SQL job counts them in the same one-minute windows with the same 10-second watermark. On a stream with no late events, the Go processor, Flink and the batch recompute gave exactly the same 668 window counts: one for each of four pages in each of 167 minutes. On the stream with late events they disagreed. The Go processor dropped 3,724 events, Flink only 197, and the batch none.
 
-Neither engine is wrong. The Go processor moves its watermark after every event. Flink moves it periodically, every 200 ms by default, and it read the backlog of three hours of clicks in seconds, so many events went by between two watermarks: many late events arrived while their windows were still open. Set to emit a watermark every millisecond, it dropped 2,723. A stream's answer depends on when its watermark moved, which depends on how fast it read (Ref: DDIA: chapter 11 page 470-471). Replaying the same log can give a different answer, which is one reason Flink's exactly-once sinks hold output back until a checkpoint commits (Ref: DDIA: chapter 11 page 477-478). Only the batch recompute, and a processor like the lab's that moves its watermark by the log alone, is a function of the data.
+Neither engine is wrong. A stream processor can never be sure it has received all of a window's events (Ref: DDIA: chapter 11 page 470), so each one decides when to stop waiting, by a rule of its own. The Go processor moves its watermark after every event. Flink moves it periodically, every 200 ms by default, and it read the backlog of almost three hours of clicks in seconds. So thousands of events went by between two watermarks, and many late ones arrived while their windows were still open. Set to emit a watermark every millisecond, it dropped 2,723.
+
+Flink's answer therefore depends on when its watermark moved, which depends on how fast it read, and replaying the same log can give another answer. A crash brings a second problem. Flink restores its own state, but it can't take back a result that has already left it, so the replay would send that output again. That's why its exactly-once sinks hold output back until a checkpoint commits (Ref: DDIA: chapter 11 page 477-478). Only the batch recompute, and a processor like the lab's that moves its watermark by the log alone, is a function of the data: the same clicks always give the same counts.
 
 Switch between **After every click (the lab)** and **After every five clicks**, and watch what happens to 9:00:40 and 9:00:30.
 
@@ -154,7 +164,7 @@ Switch between **After every click (the lab)** and **After every five clicks**, 
 
 *[Click here to play with this interaction](../assets/ch37-watermark-ticks/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#4e8010c0-e49e).*
 
-That's why many systems run both a stream job and a batch job. The *lambda architecture* runs a fast stream job for fresh, approximate answers, and a batch job later that replaces them with exact ones. The *kappa architecture* runs only the stream, and recomputes by replaying the log through a new version of the job (Ref: DDIA: chapter 12 page 497-498). Lambda's pros: exact answers in the end, and fresh ones now. Its cons: the same logic written twice, for two systems, which drift apart. Kappa's pros: one codebase. Its cons: the log must be kept long enough to replay, a replay takes time, and, as above, it can give another answer unless the replay runs with enough allowed lateness or in Flink's batch mode.
+That's why many systems run both a stream job and a batch job. The *lambda architecture* runs a fast stream job for fresh, approximate answers, and a batch job later that replaces them with exact ones. The *kappa architecture* runs only the stream, and recomputes by replaying the log through a new version of the job (Ref: DDIA: chapter 12 page 497-498). Lambda's pros: exact answers in the end, and fresh ones now. Its cons: the same logic written twice, for two systems, which drift apart. Kappa's pros: one codebase. Its cons: the log must be kept long enough to replay, a replay takes time, and, as above, it can give another answer unless the replay runs with enough allowed lateness, or in Flink's batch mode. That mode takes an input that ends, and closes the windows only once it has read all of it, so nothing is late.
 
 ## What the lab builds
 
@@ -174,7 +184,7 @@ That's why many systems run both a stream job and a batch job. The *lambda archi
 - **DDIA** chapter 10, "Reduce-Side Joins and Grouping", page 403-408, "Map-Side Joins", page 408-410, and "The Output of Batch Workflows", page 411-414; chapter 11, "Stream Joins", page 472-476.
 - **AlgoMaster** System Design: [Lambda Architecture](https://algomaster.io/learn/system-design/lambda-architecture) and [Kappa Architecture](https://algomaster.io/learn/system-design/kappa-architecture). Kafka: [Exactly-Once Semantics](https://algomaster.io/learn/kafka/exactly-once-semantics) and [Aggregations, Windows, and Joins](https://algomaster.io/learn/kafka/aggregations-windows-and-joins). System Design Interviews: [Design Ad Click Aggregator](https://algomaster.io/learn/system-design-interviews/design-ad-click-aggregator).
 - **Jordan has no life:** [WTF is Hadoop?](https://www.youtube.com/watch?v=ix88Zj0asjs), [The \*Right\* Way to do Batch Job Data Joins](https://www.youtube.com/watch?v=gqxbQTVgdkI), [Stop messing up your stream processing joins!](https://www.youtube.com/watch?v=oiPCC8G6ufg), [Kafka Replication - Can You Lose Messages??](https://www.youtube.com/watch?v=330elaZHWbE), [Kafka Transactions - \*Exactly\* Once Processing??](https://www.youtube.com/watch?v=nKLjz1INBMA) and [Design an Ad Click Aggregator](https://www.youtube.com/watch?v=6TroztUV3f8).
-- **Free:** Google's [The Dataflow Model](https://research.google/pubs/the-dataflow-model-a-practical-approach-to-balancing-correctness-latency-and-cost-in-massive-scale-unbounded-out-of-order-data-processing/) (VLDB 2015), the paper behind watermarks, triggers and Beam. The [RDD paper](https://www.usenix.org/system/files/conference/nsdi12/nsdi12-final138.pdf) (NSDI 2012), on Spark's lineage. [Lightweight Asynchronous Snapshots for Distributed Dataflows](https://arxiv.org/abs/1506.08603), on Flink's checkpoints. Flink's [Stateful Stream Processing](https://nightlies.apache.org/flink/flink-docs-release-2.3/docs/concepts/stateful-stream-processing/), [Windowing TVF](https://nightlies.apache.org/flink/flink-docs-release-2.3/docs/sql/reference/queries/window-tvf/), [Window Aggregation](https://nightlies.apache.org/flink/flink-docs-release-2.3/docs/sql/reference/queries/window-agg/) and [Kafka connector](https://nightlies.apache.org/flink/flink-docs-release-2.3/docs/connectors/table/kafka/) pages. Spark's [RDD Programming Guide](https://spark.apache.org/docs/4.3.0/rdd-programming-guide.html) and [Structured Streaming Programming Guide](https://spark.apache.org/docs/4.3.0/structured-streaming-programming-guide.html). MIT 6.5840's [Lab 1: MapReduce](https://pdos.csail.mit.edu/6.824/labs/lab-mr.html), another MapReduce in Go, with workers as processes and RPC: read it after yours, and compare.
+- **Free:** Google's [The Dataflow Model](https://research.google/pubs/the-dataflow-model-a-practical-approach-to-balancing-correctness-latency-and-cost-in-massive-scale-unbounded-out-of-order-data-processing/) (VLDB 2015), the paper behind watermarks, triggers (rules for when a window sends a result) and [Apache Beam](https://beam.apache.org/get-started/beam-overview/), which runs one program as a batch or a stream job on Flink, Spark or Google's Dataflow. The [RDD paper](https://www.usenix.org/system/files/conference/nsdi12/nsdi12-final138.pdf) (NSDI 2012), on Spark's lineage: a resilient distributed dataset (RDD) is its name for data split over many machines that it can recompute. [Lightweight Asynchronous Snapshots for Distributed Dataflows](https://arxiv.org/abs/1506.08603), on Flink's checkpoints. Flink's [Stateful Stream Processing](https://nightlies.apache.org/flink/flink-docs-release-2.3/docs/concepts/stateful-stream-processing/), [Windowing TVF](https://nightlies.apache.org/flink/flink-docs-release-2.3/docs/sql/reference/queries/window-tvf/), [Window Aggregation](https://nightlies.apache.org/flink/flink-docs-release-2.3/docs/sql/reference/queries/window-agg/) and [Kafka connector](https://nightlies.apache.org/flink/flink-docs-release-2.3/docs/connectors/table/kafka/) pages. Spark's [RDD Programming Guide](https://spark.apache.org/docs/4.3.0/rdd-programming-guide.html) and [Structured Streaming Programming Guide](https://spark.apache.org/docs/4.3.0/structured-streaming-programming-guide.html). MIT 6.5840's [Lab 1: MapReduce](https://pdos.csail.mit.edu/6.824/labs/lab-mr.html), another MapReduce in Go, with workers as processes and RPC: read it after yours, and compare.
 
 ## Lab
 
@@ -338,6 +348,8 @@ print(f"{counts.count()} words")
 spark.stop()
 ```
 
+`lines` is a table with one row per line of text, in a column called `value`. `split` cuts each line into an array of words, and `explode` turns that array into one row per word. None of this runs when Python reaches it: each call only adds a step to Spark's plan. The work starts at `write`, and again at the last `count()`, because those ask for a result. `spark-submit`, in the commands above, is the script that starts a Spark program, and the *session* is the program's connection to Spark.
+
 Spark took 16 to 20 seconds a job here, most of it, judging by the input's size, starting the JVM and the session. In your write-up, say how big the input would have to be before Spark wins, and why.
 
 ### Step 4: windows and watermarks
@@ -367,7 +379,7 @@ func (p *Processor) fire() {
 }
 ```
 
-For now, count every event in its window. The state's maps are keyed by `windowKey(w)`, so a window's `time.Time` compares by value. Move `MaxSeen` and the watermark, which never goes back, then fire. A window `[start, start + Size)` fires when the watermark reaches its end.
+For now, count every event in its window. The state's maps are keyed by `windowKey(w)`, a string, and not by the window itself. In Go, two `time.Time` values for the same instant can differ under `==`, because each also carries a time zone, so one window could end up under two keys. Move `MaxSeen` and the watermark, which never goes back, then fire. A window `[start, start + Size)` fires when the watermark reaches its end.
 
 <details><summary>Hint 1: the watermark</summary>
 
@@ -409,7 +421,7 @@ After this step, all 16 tests pass. `TestRestoreFromCheckpoint` crashes a proces
 
 ### Step 7: the same stream in Flink
 
-Week 3 compares engines. Make the stream, and count it with your processor and in batch:
+Week 3 compares engines, on a stream that `cmd/clicks` makes. `-late 2` makes 2% of its clicks arrive 2 to 6 minutes late, and `-stragglers 5` makes 5% arrive 5 to 59 seconds late. (Here a straggler is a late click. In week 1 it was a slow worker.) Make the stream, and count it with your processor and in batch:
 
 ```bash
 go run ./cmd/clicks -n 100000 -late 2 -stragglers 5
@@ -418,7 +430,12 @@ go run ./cmd/compare out/go-clicks.csv out/batch-clicks.csv
 
 It prints `100000 events, 09:00 to 11:46, in 50ms: 668 windows, 3724 events dropped as too late`, and the comparison finds 659 of the 668 windows lower in the stream than in the batch.
 
-Now start Kafka and Flink, load the stream into a topic, and run the same count in Flink SQL. Flink runs as its own user in its container, so let it write to `out/`:
+Now start Kafka and Flink, load the stream into a topic, and run the same count in Flink SQL. Flink is two kinds of process, each in a container of its own here. The *JobManager* takes a job, splits it into tasks and watches over them, as your coordinator does. *TaskManagers* are its workers. The commands below also use these:
+
+- `fetch-connector.sh` downloads Flink's Kafka connector, the code that lets it read a topic as a table.
+- `chmod` lets Flink write to `out/`, because it runs as its own user in its container.
+- `kafka-console-producer.sh` sends each line of a file as one event.
+- `sql-client.sh -f` runs a file of SQL.
 
 ```bash
 flink/fetch-connector.sh
@@ -472,10 +489,14 @@ FROM TABLE(TUMBLE(TABLE clicks, DESCRIPTOR(`time`), INTERVAL '1' MINUTE))
 GROUP BY window_start, window_end, `key`;
 ```
 
+A table in Flink SQL holds no rows itself: its `WITH` part says where they come from or go. `clicks` reads the Kafka topic, and `counts` writes CSV files. `WATERMARK FOR` names the column that holds the event time, and says how far the watermark trails it. `TUMBLE` returns each click with the start and end of its one-minute window added, and `DESCRIPTOR` names the time column to cut by. So the `GROUP BY` counts per window and page.
+
+The three `SET` lines come first. They ask for a streaming job rather than a batch one, and for one copy of each operator, so one reader sees the topic in order. `table.dml-sync` makes the client wait until the job has finished.
+
 Then run three experiments, and record each comparison in your write-up:
 
 1. Count what Flink dropped: 100,000 minus the sum of its counts. It was 197 here, against your processor's 3,724.
-2. Copy `clicks.sql` to `out/`, add `SET 'pipeline.auto-watermark-interval' = '1 ms';` after the other `SET` lines, change the sink's path, and run it with `-f /out/<name>.sql`. Flink now moves its watermark every millisecond, still after a few dozen events at this speed rather than hundreds: here it dropped 2,723, closer to your processor's 3,724.
+2. Copy `clicks.sql` to `out/`, add `SET 'pipeline.auto-watermark-interval' = '1 ms';` after the other `SET` lines, change the sink's path, and run it with `-f /out/<name>.sql`. Here it dropped 2,723, closer to your processor's 3,724. Flink now moves its watermark every millisecond, but at this speed many events still go by in one. Your processor's rule drops 2,708 of these clicks when its watermark moves only once in 200 events, and 183 when it moves once in 20,000, close to the default's 197.
 3. Make a stream with no late events, `go run ./cmd/clicks -late 0 -stragglers 0`, load it into a new topic, `clicks-clean`, and run a copy of the job that reads that topic and writes to a new path. All three counts should be `same answer`.
 
 Stop everything with `docker compose down` when you're done.
@@ -549,19 +570,19 @@ Keep the checkpoint in the same database as the results, and write both in one t
 
 </details>
 
-**4. Design drill: top K and a leaderboard.** Design "the 100 most-viewed videos in the last hour, the last day and all time" for a billion views a day, and a live game leaderboard for 10 million players. Done when your design says what the stream computes per window, what batch recomputes, where approximate counting (count-min sketch) is good enough, and how a player sees their own rank. Compare it with AlgoMaster's [Design Top K](https://algomaster.io/learn/system-design-interviews/design-top-k) and [Design Real-Time Gaming Leaderboard](https://algomaster.io/learn/system-design-interviews/design-leaderboard), and Jordan has no life's [17: Top K Leaderboard](https://www.youtube.com/watch?v=nQpkRONzEQI).
+**4. Design drill: top K and a leaderboard.** Design "the 100 most-viewed videos in the last hour, the last day and all time" for a billion views a day, and a live game leaderboard for 10 million players. Done when your design says what the stream computes per window, what batch recomputes, where approximate counting is good enough, and how a player sees their own rank. One way to count approximately is a [count-min sketch](https://algomaster.io/learn/system-design/count-min-sketch): a small, fixed table of counters that keys share, so a count may come out too high, but never too low. Compare it with AlgoMaster's [Design Top K](https://algomaster.io/learn/system-design-interviews/design-top-k) and [Design Real-Time Gaming Leaderboard](https://algomaster.io/learn/system-design-interviews/design-leaderboard), and Jordan has no life's [17: Top K Leaderboard](https://www.youtube.com/watch?v=nQpkRONzEQI).
 
 <details><summary>Answer</summary>
 
-For top K, partition the view stream by video, count per window in each partition, keep each partition's top K, and merge those lists: a video in the global top K is in its own partition's. Per-minute counts can be summed into hours and days. A count-min sketch bounds memory for the long tail at the cost of overcounting, and a nightly batch job gives exact numbers. A leaderboard is different: every score changes a rank, so keep a sorted set (Redis's, as in Chapter 30) sharded by score range, and answer "my rank" by summing the sizes of the shards above, plus the rank within its own.
+For top K, partition the view stream by video, count per window in each partition, keep each partition's top K, and merge those lists: a video in the global top K is in its own partition's. All of a video's views are in one partition, so if K videos beat it there, they beat it everywhere. Per-minute counts can be summed into hours and days. A count-min sketch bounds memory for the long tail, the many videos with few views each, at the cost of overcounting, and a nightly batch job gives exact numbers. A leaderboard is different: every score changes a rank, so keep a sorted set (Redis's, as in Chapter 30) sharded by score range, and answer "my rank" by summing the sizes of the shards above, plus the rank within its own.
 
 </details>
 
-**5. Design drill: a web crawler.** Design a crawler for a billion pages a month that is polite to each site. Done when your design covers the frontier queue partitioned by host, robots.txt, deduplication of URLs and of content, recrawl priority, and a batch job that builds Chapter 35's inverted index from what it fetched. Compare it with AlgoMaster's [Design a Web Crawler](https://algomaster.io/learn/system-design-interviews/design-web-crawler) and Jordan has no life's [8: Design a Web Crawler](https://www.youtube.com/watch?v=MdWvMX4J-Vc).
+**5. Design drill: a web crawler.** Design a crawler for a billion pages a month that is polite to each site. The *frontier* is a crawler's queue of URLs still to fetch, and robots.txt is the file in which a site says what crawlers may fetch ([RFC 9309](https://www.rfc-editor.org/rfc/rfc9309)). Done when your design covers the frontier queue partitioned by host, robots.txt, deduplication of URLs and of content, recrawl priority, and a batch job that builds Chapter 35's inverted index from what it fetched. Compare it with AlgoMaster's [Design a Web Crawler](https://algomaster.io/learn/system-design-interviews/design-web-crawler) and Jordan has no life's [8: Design a Web Crawler](https://www.youtube.com/watch?v=MdWvMX4J-Vc).
 
 <details><summary>Answer</summary>
 
-A billion pages a month is about 390 a second. Keep the frontier, the URLs still to fetch, partitioned by host, so one worker owns each host: it fetches robots.txt first and caches it, and spaces its requests by the site's crawl delay, or about a second. A set of URLs already seen, in a Bloom filter backed by a store, skips repeats; a hash of each page's content, or SimHash for near copies, skips duplicate pages. Recrawl a page sooner when it changed on the last visit and when many pages link to it. Write fetched pages to an object store, and let a batch job, this chapter's MapReduce at larger scale, build Chapter 35's inverted index from them: map each page to (term, URL) pairs, and reduce each term to its posting list.
+A billion pages a month is about 390 a second. Keep the frontier, the URLs still to fetch, partitioned by host, so one worker owns each host: it fetches robots.txt first and caches it, and spaces its requests by the site's crawl delay, or about a second. A set of URLs already seen skips repeats. A Bloom filter (Chapter 16) answers most checks from memory: its "no" is certain, and only a "maybe" has to be looked up in a store. A hash of each page's content skips exact copies. [SimHash](https://research.google/pubs/detecting-near-duplicates-for-web-crawling/) skips near copies: two pages that differ a little get hashes that differ in only a few bits. Recrawl a page sooner when it changed on the last visit and when many pages link to it. Write fetched pages to an object store, and let a batch job, this chapter's MapReduce at larger scale, build Chapter 35's inverted index from them: map each page to (term, URL) pairs, and reduce each term to its posting list.
 
 </details>
 
