@@ -1,0 +1,66 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>With w + r &gt; n, even the unluckiest read meets the new value · Chapter 19</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const COUNT = 5;
+const replicas = (w, r) => Array.from({ length: COUNT }, (_, i) => ({ i, fresh: i >= COUNT - w, asked: i < r }));
+const shared = (w, r) => replicas(w, r).filter((p) => p.fresh && p.asked).length;
+const nodes = (k) => k === 1 ? "1 replica" : `${k} replicas`;
+const spare = (w, r) => w === COUNT && r === COUNT ? "Writes and reads both need every replica up." : `Writes ${w === COUNT ? "need every replica up" : `go on with ${nodes(COUNT - w)} down`}, and reads ${r === COUNT ? "need every one up" : `${w === COUNT ? "go on " : ""}with ${COUNT - r} down`}.`;
+const BookWidget = () => {
+  const [w, setW] = useState(3);
+  const [r, setR] = useState(3);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", bad = "var(--cds-chart-status-critical)", tint = "var(--cds-chart-reference-tint)";
+  const X = (i) => 24 + i * 146, W = 128, meet = shared(w, r), ok = w + r > COUNT;
+  const look = (p) => p.asked && p.fresh ? { fill: accent, fillOpacity: 0.12, stroke: accent, strokeWidth: 2 } : p.asked && !ok ? { fill: bad, fillOpacity: 0.12, stroke: bad, strokeWidth: 2 } : { fill: p.asked ? tint : "none", stroke: edge, strokeWidth: 1.25 };
+  const slider = (label, value, set) => /* @__PURE__ */ bookElement("label", { style: { display: "flex", alignItems: "center", gap: 12, fontSize: 13, whiteSpace: "nowrap" } }, label, /* @__PURE__ */ bookElement("input", { type: "range", min: "1", max: "5", step: "1", value, onChange: (e) => set(Number(e.target.value)), style: { width: 160 } })), sliderCopy2_ = (label, value, set) => /* @__PURE__ */ bookElement("label", { style: { display: "flex", alignItems: "center", gap: 12, fontSize: 13, whiteSpace: "nowrap" } }, label, /* @__PURE__ */ bookElement("input", { type: "range", min: "1", max: "5", step: "1", value, onChange: (e) => set(Number(e.target.value)), style: { width: 160 } }));
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 236", role: "img", "aria-label": "With w + r > n, even the unluckiest read meets the new value", fontSize: "13" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "With w + r > n, even the unluckiest read meets the new value"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "Five replicas, so n = 5. This read starts with the replicas the write missed."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "write" }, /* @__PURE__ */ bookElement("text", { x: "736", y: "84", textAnchor: "end", fontWeight: "600", fill: ink }, w === 1 ? "w = 1: the write reached this one" : `w = ${w}: the write reached these`), /* @__PURE__ */ bookElement("path", { d: `M${X(COUNT - w)} 102v-8H736v8`, fill: "none", stroke: ink, strokeWidth: "1.5" })), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "replicas" }, replicas(w, r).map((p) => /* @__PURE__ */ bookElement("g", { key: p.i }, /* @__PURE__ */ bookElement("rect", { x: X(p.i), y: "110", width: W, height: "56", rx: "8", fill: look(p).fill, fillOpacity: look(p).fillOpacity, stroke: look(p).stroke, strokeWidth: look(p).strokeWidth }), /* @__PURE__ */ bookElement("text", { x: X(p.i) + W / 2, y: "133", textAnchor: "middle", fontWeight: p.fresh ? 600 : 400, fill: ink }, p.fresh ? "new value" : "old value"), /* @__PURE__ */ bookElement("text", { x: X(p.i) + W / 2, y: "152", textAnchor: "middle", fontSize: "12", fill: p.asked ? ink : quiet }, p.asked ? "asked" : "not asked")))), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "read" }, /* @__PURE__ */ bookElement("path", { d: `M24 174v8H${X(r - 1) + W}v-8`, fill: "none", stroke: ink, strokeWidth: "1.5" }), /* @__PURE__ */ bookElement("text", { x: "24", y: "202", fontWeight: "600", fill: ink }, r === 1 ? "r = 1: the read asks this one" : `r = ${r}: the read asks these`))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, ok ? `${w} + ${r} > ${COUNT}: every read meets the new value, in at least ${nodes(meet)}` : `${w} + ${r} isn't more than ${COUNT}: a read can miss the write`), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: "8px 28px" } }, slider(`w = ${w}`, w, setW), sliderCopy2_(`r = ${r}`, r, setR)), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, /* @__PURE__ */ bookElement("span", null, spare(w, r)), " ", !ok && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-miss" }, "A luckier read, sent to a different set of replicas, would have found the new value."), ok && r > meet && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-both" }, "Not every answer is new, so each value carries a version, and the reader keeps the newest."), ok && r === meet && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-all" }, "Every replica has the new value, so any answer will do."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

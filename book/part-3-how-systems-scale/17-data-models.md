@@ -89,7 +89,7 @@ The picture asks that table four questions: two name a tag, and two don't. Compa
 
 ![Name the partition, and the answer is the top of one list](../images/ch17-partition.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#1e0a5bb0-a09b).*
+*[Click here to play with this interaction](../assets/ch17-partition/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#1e0a5bb0-a09b).*
 
 Here is that partition again, beside the same notes in Postgres and MongoDB:
 

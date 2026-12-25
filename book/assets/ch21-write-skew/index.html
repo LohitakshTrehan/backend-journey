@@ -1,0 +1,73 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Both check, then both write: a snapshot alone lets both through · Chapter 21</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const WAYS = [
+  { id: "rr", button: "Repeatable Read", end: "0 on call: both COMMITs succeed, and nobody is left", steps: [{ at: 0, say: "counts 2 on call", n: 2 }, { at: 1, say: "counts 2 on call", n: 2 }, { at: 0, say: "goes off call", n: 2 }, { at: 1, say: "goes off call", n: 2 }, { at: 0, say: "COMMIT", n: 1 }, { at: 1, say: "COMMIT", n: 0, tone: "bad", lost: true }] },
+  { id: "ser", button: "Serializable", end: "1 on call: Bob is refused at COMMIT, and stays", steps: [{ at: 0, say: "counts 2 on call", n: 2 }, { at: 1, say: "counts 2 on call", n: 2 }, { at: 0, say: "goes off call", n: 2 }, { at: 1, say: "goes off call", n: 2 }, { at: 0, say: "COMMIT", n: 1 }, { at: 1, say: "COMMIT fails: 40001", n: 1, tone: "bad" }, { at: 1, say: "again: counts 1, so stays", n: 1, tone: "hot" }] },
+  { id: "lock", button: "Lock the rows first", end: "1 on call: Bob waits, counts 1, and stays", steps: [{ at: 0, say: "locks both rows, counts 2", n: 2 }, { at: 1, say: "asks for the locks: waits", until: 4, n: 2 }, { at: 0, say: "goes off call", n: 2 }, { at: 0, say: "COMMIT", n: 1 }, { at: 1, say: "goes on: counts 1, so stays", n: 1, tone: "hot" }] }
+];
+const onCall = (way, step) => step === 0 ? 2 : way.steps.at(step - 1).n;
+const BookWidget = () => {
+  const [id, setId] = useState("rr");
+  const [step, setStep] = useState(6);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", bad = "var(--cds-chart-status-critical)", tint = "var(--cds-chart-reference-tint)";
+  const way = WAYS.find((w) => w.id === id), last = way.steps.length, y0 = 96, rh = 42;
+  const rows = (s, i) => !s.until ? 1 : (step > i ? Math.min(step, s.until) : s.until) - i;
+  const btn = (o) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: o ? "2px solid var(--cds-chart-categorical-1)" : "1px solid var(--cds-chart-axis)", background: o ? "color-mix(in srgb, var(--cds-chart-categorical-1) 12%, transparent)" : "transparent", color: ink, cursor: "pointer" });
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 404", role: "img", "aria-label": "Both check, then both write: a snapshot alone lets both through", fontSize: "13" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "Both check, then both write: a snapshot alone lets both through"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "Alice and Bob each ask to go off call, and one must stay. Time runs down, and grey means waiting."), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "alice", x: "48", y: "84", fontWeight: "600", fill: ink }, "Alice's transaction"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "bob", x: "284", y: "84", fontWeight: "600", fill: ink }, "Bob's transaction"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "on-call", x: "560", y: "84", fontWeight: "600", fill: ink }, "On call, once committed"), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "steps" }, way.steps.map((s, i) => {
+    const y = y0 + i * rh, x = s.at === 1 ? 284 : 48, color = s.tone === "bad" ? bad : accent, changed = s.n !== onCall(way, i);
+    return /* @__PURE__ */ bookElement("g", { key: `${id}${i}`, opacity: step > i ? 1 : 0.25 }, /* @__PURE__ */ bookElement("text", { x: "24", y: y + 22, fontSize: "12", fill: quiet }, i + 1), /* @__PURE__ */ bookElement("rect", { x, y, width: "222", height: 34 + (rows(s, i) - 1) * rh, rx: "8", fill: s.tone ? color : s.until ? tint : "none", fillOpacity: s.tone ? 0.12 : 1, stroke: s.tone ? color : edge, strokeWidth: s.tone ? 2 : 1.25 }), /* @__PURE__ */ bookElement("text", { x: x + 14, y: y + 22, fontWeight: s.tone ? 600 : 400, fill: ink }, s.say), /* @__PURE__ */ bookElement("rect", { x: "560", y, width: "176", height: "34", rx: "8", fill: s.lost ? bad : "none", fillOpacity: "0.12", stroke: s.lost ? bad : edge, strokeWidth: s.lost ? 2 : 1.25 }), /* @__PURE__ */ bookElement("text", { x: "574", y: y + 22, fontWeight: changed ? 600 : 400, fill: changed ? ink : quiet }, s.n === 0 ? "0: nobody left" : s.n));
+  }))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, step === last ? way.end : `${step === 0 ? "At the start" : `After step ${step}`}: ${onCall(way, step)} on call`), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, fontSize: 13 } }, WAYS.map((w) => /* @__PURE__ */ bookElement("button", { key: w.id, type: "button", "aria-pressed": w.id === id, style: btn(w.id === id), onClick: () => {
+    setId(w.id);
+    setStep(w.steps.length);
+  } }, w.button)), /* @__PURE__ */ bookElement("button", { type: "button", style: { ...btn(false), marginLeft: 12, opacity: step === 0 ? 0.45 : 1 }, disabled: step === 0, onClick: () => setStep((n) => Math.max(0, n - 1)) }, "Back"), /* @__PURE__ */ bookElement("button", { type: "button", style: { ...btn(false), opacity: step === last ? 0.45 : 1 }, disabled: step === last, onClick: () => setStep((n) => Math.min(last, n + 1)) }, "Next")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, id === "rr" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-rr" }, "Each changes only their own row, so no lock makes anyone wait, and each snapshot really does show 2."), id === "ser" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-ser" }, "Nobody waits. Postgres notices that each read what the other then changed, and refuses the second COMMIT. Your code runs Bob's transaction again."), id === "lock" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-lock" }, "Both rows are locked before anyone counts, so Bob waits. By the time he counts, Alice is off call. This works at Read Committed."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

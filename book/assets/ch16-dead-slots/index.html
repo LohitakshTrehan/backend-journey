@@ -1,0 +1,71 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A page can run out of slots long before it runs out of space · Chapter 16</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const ROOM = 291, REUSED = 205;
+const pagesFor = (updates, indexed) => indexed ? Math.floor(updates / ROOM) + 1 : 1;
+const slotsIn = (updates, indexed) => Math.min(updates + 1, indexed ? ROOM : REUSED);
+const size = (pages) => `${pages} page${pages === 1 ? "" : "s"}, ${pages * 8} KB`;
+const BookWidget = () => {
+  const [s, setS] = useState({ updates: 1e4, indexed: true, cleaned: "" });
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", tint = "var(--cds-chart-reference-tint)";
+  const { updates, indexed, cleaned } = s, grown = pagesFor(updates, indexed), pages = cleaned === "full" ? 1 : grown, one = pages === 1;
+  const used = cleaned === "full" || cleaned !== "" && one ? 1 : cleaned !== "" ? 0 : slotsIn(updates, indexed), at = cleaned === "full" ? 0 : one ? slotsIn(updates, indexed) - 1 : -1;
+  const X = (i) => 24 + i % 7 * 42, Y = (i) => 84 + Math.floor(i / 7) * 42, PITCH = 360 / 97;
+  const strip = Array.from({ length: cleaned === "" ? Math.ceil(used / 97) : 0 }, (_, r) => ({ y: 100.5 + r * 9, to: 376 + Math.min(97, used - r * 97) * PITCH }));
+  const noVacuum = !indexed || updates === 0 || cleaned !== "", noFull = !indexed || updates === 0 || cleaned === "full" || cleaned !== "" && one;
+  const btn = (off, on) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: `${on ? 2 : 1}px solid ${on ? accent : edge}`, margin: on ? 0 : 1, background: "transparent", color: ink, cursor: "pointer", opacity: off ? 0.45 : 1 });
+  const row = { display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", fontSize: 13, marginBottom: 8 };
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 324", role: "img", "aria-label": "A page can run out of slots long before it runs out of space", fontSize: "13" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "A page can run out of slots long before it runs out of space"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "One row, updated again and again. Each version takes a 4-byte slot, and an 8 KB page has room for 291."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "table" }, Array.from({ length: grown }, (_, i) => {
+    const live = i === pages - 1, given = i >= pages;
+    return /* @__PURE__ */ bookElement("g", { key: i, opacity: given ? 0.6 : 1 }, /* @__PURE__ */ bookElement("rect", { x: X(i), y: Y(i), width: "36", height: "36", rx: "4", fill: live ? accent : given || cleaned !== "" ? "none" : tint, fillOpacity: live ? 0.16 : 1, stroke: live ? accent : edge, strokeWidth: live ? 2 : 1.25, strokeDasharray: given ? "3 4" : "none" }), live && /* @__PURE__ */ bookElement("text", { x: X(i) + 18, y: Y(i) + 22, textAnchor: "middle", fontSize: "12", fontWeight: "600", fill: ink }, "live"));
+  })), /* @__PURE__ */ bookElement("text", { x: "24", y: "310", fontSize: "12", fill: quiet }, cleaned === "full" && grown > 1 ? `The table's one page, and the ${grown - 1} it gave back` : "The table, one square for each page"), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "page" }, /* @__PURE__ */ bookElement("text", { x: "376", y: "84", fontWeight: "600", fill: ink }, one ? "Inside its only page" : "Inside any page but the last"), /* @__PURE__ */ bookElement("rect", { x: "376", y: "96", width: "360", height: "190", fill: "none", stroke: edge, strokeWidth: "1.25" }), strip.map((l) => /* @__PURE__ */ bookElement("path", { key: l.y, d: `M376 ${l.y}H${l.to.toFixed(2)}`, fill: "none", stroke: quiet, strokeWidth: "7", strokeDasharray: `${(PITCH - 1).toFixed(4)} 1` })), at >= 0 && /* @__PURE__ */ bookElement("path", { d: `M${(376 + at % 97 * PITCH).toFixed(2)} ${100.5 + Math.floor(at / 97) * 9}h${(PITCH - 1).toFixed(2)}`, fill: "none", stroke: accent, strokeWidth: "7" }), /* @__PURE__ */ bookElement("text", { x: "556", y: "172", textAnchor: "middle", fill: ink }, one && !indexed && updates >= REUSED ? "about 200 slots, used again and again" : one ? `${used} of 291 slots taken` : cleaned !== "" ? "no slots taken" : "291 dead slots: 1,164 bytes of 8,192"), !one && cleaned === "" && /* @__PURE__ */ bookElement("g", null, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "rest-1", x: "556", y: "202", textAnchor: "middle", fill: ink }, "The rest is empty, but a new version needs a slot,"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "rest-2", x: "556", y: "221", textAnchor: "middle", fill: ink }, "so it goes on the next page.")), !one && cleaned !== "" && /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "rest-free", x: "556", y: "202", textAnchor: "middle", fill: ink }, "All of it is free for later rows."), one && !indexed && updates >= REUSED && /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "rest-reused", x: "556", y: "202", textAnchor: "middle", fill: ink }, "Pruning an old version frees its slot at once."), one && cleaned !== "" && /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "rest-live", x: "556", y: "202", textAnchor: "middle", fill: ink }, "It belongs to the live row."))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, cleaned === "plain" && !one ? `Still ${size(pages)}: the live row is in the last one` : `${size(pages)}, for one live row`), /* @__PURE__ */ bookElement("label", { style: { display: "flex", alignItems: "center", gap: 12, fontSize: 13, whiteSpace: "nowrap", marginBottom: 12 } }, /* @__PURE__ */ bookElement("span", { style: { width: 110 } }, `Updates: ${updates.toLocaleString("en-US")}`), /* @__PURE__ */ bookElement("input", { type: "range", min: "0", max: "10000", step: "50", value: updates, onChange: (e) => setS({ updates: Number(e.target.value), indexed, cleaned: "" }), style: { width: 220 } })), /* @__PURE__ */ bookElement("div", { style: row }, /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": !indexed, style: btn(false, !indexed), onClick: () => setS((o) => o.indexed ? { ...o, indexed: false, cleaned: "" } : o) }, "n has no index"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": indexed, style: btn(false, indexed), onClick: () => setS((o) => o.indexed && o.cleaned === "" ? o : { ...o, indexed: true, cleaned: "" }) }, "n is indexed"), /* @__PURE__ */ bookElement("button", { type: "button", disabled: noVacuum, style: { ...btn(noVacuum, false), margin: "1px 1px 1px 17px" }, onClick: () => setS((o) => ({ ...o, cleaned: "plain" })) }, "VACUUM"), /* @__PURE__ */ bookElement("button", { type: "button", disabled: noFull, style: btn(noFull, false), onClick: () => setS((o) => ({ ...o, cleaned: "full" })) }, "VACUUM FULL")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, cleaned === "" && updates === 0 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-zero" }, "One row, one slot. Drag the slider to update it."), cleaned === "" && updates > 0 && !indexed && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-hot" }, "With no index on n, the new versions stay on the same page. Each time it's nearly full, Postgres prunes the old ones. In most runs, one page was enough."), cleaned === "" && updates > 0 && indexed && one && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-room" }, "Every version still has a slot on the first page."), cleaned === "" && indexed && !one && /* @__PURE__ */ bookElement("span", null, `The dead slots take about ${Math.round(updates * 4 / 1e3)} KB in all. The picture only counts slots: the measured table took 35 to 37 pages for 10,000 updates.`), cleaned === "plain" && !one && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-vacuum" }, "VACUUM cleared the dead slots. It gives back only empty pages at the very end of the table, and the last page isn't empty."), cleaned === "plain" && one && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-vacuum-one" }, "VACUUM cleared the dead slots, so later rows can use them."), cleaned === "full" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-full" }, "VACUUM FULL wrote the live row into a new file and dropped the old one, with the table locked meanwhile."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

@@ -46,7 +46,7 @@ In the picture, nodes A and B write the same key, and only A's clock is wrong. D
 
 ![A clock that runs fast can beat a write made later](../images/ch22-fast-clock.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#32828716-2a64).*
+*[Click here to play with this interaction](../assets/ch22-fast-clock/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#32828716-2a64).*
 
 A clock reading is really a range, plus or minus its uncertainty: not 10:00:00.010, but somewhere between 10:00:00.003 and 10:00:00.017. If two events' ranges overlap, the clocks can't say which came first. Spanner, Google's distributed SQL database, gets that range from an API called TrueTime. Before it lets anyone see a write, it waits until the write's timestamp is surely in the past, on every clock, which Chapter 24 covers (Ref: DDIA: chapter 8 page 293-295).
 
@@ -82,7 +82,7 @@ Efficiency is a second trade. Every message costs, and so does every hop. The pi
 
 ![Corner to corner on the grid takes 8 hops; through a hub, 2](../images/ch22-grid-star.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#32828716-2a64).*
+*[Click here to play with this interaction](../assets/ch22-grid-star/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#32828716-2a64).*
 
 The grid survives a broken link, because values have other ways around, but it pays with copies: 32 of its 56 messages bring a value the node already has. A star needs two hops at most, and its hub has to handle every value. A tree sits between them: each node talks only to its parent and its children. With four children each, 25 nodes are at most 5 hops apart, and no node has more than five neighbors, where the hub has 24. But one broken link cuts off a whole branch.
 

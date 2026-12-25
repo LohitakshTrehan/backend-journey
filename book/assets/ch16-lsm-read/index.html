@@ -1,0 +1,99 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A read stops at the first place that has the key · Chapter 16</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const FULL = 4;
+const sorted = (rows) => [...rows].sort((a, b) => a < b ? -1 : 1);
+const put = (s, r) => {
+  const mem = [...s.mem, r];
+  return mem.length < FULL ? { ...s, mem, last: "put", row: r } : { ...s, mem: [], made: s.made + 1, tables: [{ id: s.made + 1, rows: sorted(mem) }, ...s.tables], last: "flush", row: r };
+};
+const compact = (s) => {
+  const newest = /* @__PURE__ */ new Map();
+  [...s.tables].reverse().forEach((t) => t.rows.forEach((r) => newest.set(r.at(0), r)));
+  return { ...s, made: s.made + 1, tables: [{ id: s.made + 1, rows: sorted([...newest.values()]) }], last: "compact" };
+};
+const has = (rows, key) => rows.find((r) => r.at(0) === key);
+const get = (s, key) => {
+  let found = has(s.mem, key), read = 0, skipped = 0;
+  const tables = s.tables.map((t) => {
+    if (found) return { ...t, say: "unreached" };
+    const hit = has(t.rows, key);
+    if (!hit) {
+      skipped += 1;
+      return { ...t, say: "skipped" };
+    }
+    read += 1;
+    found = hit;
+    return { ...t, say: "read" };
+  });
+  return { tables, found, read, skipped, inMemory: Boolean(has(s.mem, key)) };
+};
+const opening = () => ["d1", "b1", "h1", "f1", "d2", "a1", "k1", "c1", "h2", "e1"].reduce(put, { mem: [], tables: [], made: 0, last: "get", row: "" });
+const COMING = ["c2", "f2", "b2", "k2"];
+const BookWidget = () => {
+  const [s, setS] = useState(() => ({ ...opening(), last: "get", key: "f", puts: 0 }));
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", tint = "var(--cds-chart-reference-tint)";
+  const g = get(s, s.key), Y = (i) => 70 + i * Math.min(99, 198 / s.tables.length);
+  const chips = (rows, y, mark) => rows.map((r, i) => {
+    const x = 376 + i * 45, on = r === mark;
+    return /* @__PURE__ */ bookElement("g", { key: r }, /* @__PURE__ */ bookElement("rect", { x, y: y + 9, width: "39", height: "28", rx: "8", fill: on ? accent : "none", fillOpacity: "0.16", stroke: on ? accent : edge, strokeWidth: on ? 2 : 1.25 }), /* @__PURE__ */ bookElement("text", { x: x + 19.5, y: y + 28, textAnchor: "middle", fontWeight: on ? 600 : 400, fill: ink }, r));
+  });
+  const frame = (y, look) => /* @__PURE__ */ bookElement("rect", { x: "24", y, width: "712", height: "46", rx: "8", fill: look === "hit" ? accent : look === "skipped" ? tint : "none", fillOpacity: look === "hit" ? 0.06 : 1, stroke: look === "hit" ? accent : edge, strokeWidth: look === "hit" ? 2 : 1.25 });
+  const down = (i) => /* @__PURE__ */ bookElement("path", { key: i, d: `M82 ${Y(i) + 46}V${Y(i + 1) - 3}`, fill: "none", stroke: quiet, strokeWidth: "1.5", markerEnd: "url(#lsm-arrow)" });
+  const asked = g.tables.filter((t) => t.say !== "unreached").length, noPut = s.puts === COMING.length, noMerge = s.tables.length < 2;
+  const btn = (off, on) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: `${on ? 2 : 1}px solid ${on ? accent : edge}`, margin: on ? 0 : 1, background: "transparent", color: ink, cursor: "pointer", opacity: off ? 0.45 : 1 });
+  const ask = (key) => setS((o) => ({ ...o, key, last: "get" }));
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 338", role: "img", "aria-label": "A read stops at the first place that has the key", fontSize: "13" }, /* @__PURE__ */ bookElement("defs", null, /* @__PURE__ */ bookElement("marker", { id: "lsm-arrow", viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "6", markerHeight: "6", orient: "auto-start-reverse" }, /* @__PURE__ */ bookElement("path", { d: "M0 0L10 5L0 10z", fill: quiet }))), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "A read stops at the first place that has the key"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "Newest at the top. d2 is the second value of d. This memtable is written out at four keys."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "memtable" }, frame(Y(0), g.inMemory ? "hit" : ""), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "mem-name", x: "40", y: Y(0) + 20, fontWeight: "600", fill: ink }, "Memtable"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "mem-where", x: "40", y: Y(0) + 37, fontSize: "12", fill: quiet }, "in memory"), /* @__PURE__ */ bookElement("text", { x: "164", y: Y(0) + 28, fontWeight: g.inMemory ? 600 : 400, fill: ink }, g.inMemory ? `${g.found} is here: stop` : `${s.key} is not here`), chips(sorted(s.mem), Y(0), g.inMemory ? g.found : ""), s.mem.length === 0 && /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "mem-empty", x: "376", y: Y(0) + 28, fill: quiet }, "empty"), /* @__PURE__ */ bookElement("text", { x: "724", y: Y(0) + 28, textAnchor: "end", fontSize: "12", fill: quiet }, `its log, on disk: ${s.mem.length > 0 ? s.mem.join(" ") : "empty"}`)), g.tables.map((t, i) => {
+    const y = Y(i + 1);
+    return /* @__PURE__ */ bookElement("g", { key: t.id, "data-claude-anchor": `table-${t.id}`, opacity: t.say === "unreached" ? 0.6 : 1 }, frame(y, t.say === "read" ? "hit" : t.say), /* @__PURE__ */ bookElement("text", { x: "40", y: y + 20, fontWeight: "600", fill: ink }, `Table ${t.id}`), /* @__PURE__ */ bookElement("text", { x: "40", y: y + 37, fontSize: "12", fill: quiet }, "on disk"), /* @__PURE__ */ bookElement("text", { x: "164", y: y + 20, fill: ink }, t.say === "read" ? "its filter: probably here" : t.say === "skipped" ? "its filter: not here" : "not asked"), t.say !== "unreached" && /* @__PURE__ */ bookElement("text", { x: "164", y: y + 37, fontSize: t.say === "read" ? 13 : 12, fontWeight: t.say === "read" ? 600 : 400, fill: t.say === "read" ? ink : quiet }, t.say === "read" ? `read it, ${g.found} is here: stop` : "skipped: the file isn't read"), chips(t.rows, y, t.say === "read" ? g.found : ""));
+  }), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "path" }, Array.from({ length: asked }, (_, i) => down(i)))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, `Get ${s.key}: ${g.found ?? "not found"}. ${g.read} file${g.read === 1 ? "" : "s"} read, ${g.skipped} skipped.`), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": s.key === "d", style: btn(false, s.key === "d"), onClick: () => ask("d") }, "Get d"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": s.key === "f", style: btn(false, s.key === "f"), onClick: () => ask("f") }, "Get f"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": s.key === "h", style: btn(false, s.key === "h"), onClick: () => ask("h") }, "Get h"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": s.key === "z", style: btn(false, s.key === "z"), onClick: () => ask("z") }, "Get z"), /* @__PURE__ */ bookElement("button", { type: "button", disabled: noPut, style: { ...btn(noPut, false), margin: "1px 1px 1px 17px" }, onClick: () => setS((o) => ({ ...put(o, COMING.at(o.puts)), puts: o.puts + 1 })) }, "Put the next key"), /* @__PURE__ */ bookElement("button", { type: "button", disabled: noMerge, style: btn(noMerge, false), onClick: () => setS(compact) }, "Compact")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, s.last === "get" && g.inMemory && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-memory" }, "The memtable is asked first, and it holds the newest value. No file is touched."), s.last === "get" && g.read > 0 && g.skipped > 0 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-skip" }, "The newest table's filter, kept in memory, said no, so its file wasn't read. The next table has the key."), s.last === "get" && g.read > 0 && g.skipped === 0 && s.tables.length > 1 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-first" }, "The first table asked has the key, so the read ends there. An older value further down is never seen."), s.last === "get" && g.read > 0 && s.tables.length === 1 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-only" }, "There's one table to ask, and it has the key."), s.last === "get" && !g.found && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-none" }, "Every filter said no, so no file was read. A real filter is wrong for about 1 missing key in 100, and that costs a useless read."), s.last === "put" && /* @__PURE__ */ bookElement("span", null, `${s.row} went into the memtable, and onto the end of its log.`), s.last === "flush" && /* @__PURE__ */ bookElement("span", null, `${s.row} was the fourth key, so the memtable was written out, sorted, as Table ${s.made}. Its log was thrown away.`), s.last === "compact" && /* @__PURE__ */ bookElement("span", null, `The tables were merged into Table ${s.made}, which keeps only the newest value of each key.`))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

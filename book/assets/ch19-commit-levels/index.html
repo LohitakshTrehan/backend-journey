@@ -1,0 +1,73 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Each level waits one stop further, if a synchronous standby is named · Chapter 19</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const LEVELS = ["off", "local", "remote_write", "on", "remote_apply"];
+const flagAt = (level, standby) => {
+  const i = LEVELS.indexOf(level);
+  return standby ? i : Math.min(i, 1);
+};
+const namesAt = (stop, standby) => {
+  const names = LEVELS.filter((l) => flagAt(l, standby) === stop);
+  return names.length > 2 ? [names.slice(0, 2).join(", ") + ",", names.slice(2).join(", ")] : [names.join(", ")];
+};
+const stopX = (i) => i < 2 ? 38 + i * 134 : 338 + (i - 2) * 135;
+const BookWidget = () => {
+  const [level, setLevel] = useState("on");
+  const [standby, setStandby] = useState(true);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", line = "var(--cds-text-secondary)", accent = "var(--cds-chart-categorical-1)";
+  const at = flagAt(level, standby), W = 114, mid = (i) => stopX(i) + W / 2;
+  const stop = (i) => /* @__PURE__ */ bookElement("g", { key: i }, /* @__PURE__ */ bookElement("rect", { x: stopX(i), y: "106", width: W, height: "52", rx: "8", fill: i <= at ? accent : "none", fillOpacity: "0.12", stroke: i <= at ? accent : edge, strokeWidth: i <= at ? 2 : 1.25, strokeDasharray: i <= at ? "none" : "4 4" }), namesAt(i, standby).map((t, k) => /* @__PURE__ */ bookElement("text", { key: k, x: mid(i), y: 180 + k * 16, textAnchor: "middle", fontSize: "12", fontWeight: i === at ? 600 : 400, fill: i === at ? ink : quiet }, t)));
+  const hop = (i) => /* @__PURE__ */ bookElement("path", { key: i, d: `M${stopX(i) + W} 132H${stopX(i + 1) - 2}`, fill: "none", stroke: line, strokeWidth: "1.5", strokeDasharray: i < at ? "none" : "4 3", markerEnd: "url(#sync-arrow)" });
+  const btn = (on) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: on ? "2px solid var(--cds-chart-categorical-1)" : "1px solid var(--cds-chart-axis)", background: on ? "color-mix(in srgb, var(--cds-chart-categorical-1) 12%, transparent)" : "transparent", color: ink, cursor: "pointer" });
+  const pick = (l) => /* @__PURE__ */ bookElement("button", { key: l, type: "button", "aria-pressed": level === l, style: btn(level === l), onClick: () => setLevel(l) }, l);
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 288", role: "img", "aria-label": "Each level waits one stop further, if a synchronous standby is named", fontSize: "13" }, /* @__PURE__ */ bookElement("defs", null, /* @__PURE__ */ bookElement("marker", { id: "sync-arrow", viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "6", markerHeight: "6", orient: "auto-start-reverse" }, /* @__PURE__ */ bookElement("path", { d: "M0 0L10 5L0 10z", fill: line }))), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "Each level waits one stop further, if a synchronous standby is named"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "The WAL's route. Blue: what COMMIT waits for before it returns. Dashed: what happens later."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "primary" }, /* @__PURE__ */ bookElement("rect", { x: "24", y: "72", width: "276", height: "138", rx: "8", fill: "none", stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "primary", x: "38", y: "94", fontWeight: "600", fill: ink }, "The primary")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "standby" }, /* @__PURE__ */ bookElement("rect", { x: "324", y: "72", width: "412", height: "138", rx: "8", fill: "none", stroke: edge, strokeWidth: "1.25" }), standby && /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "standby", x: "338", y: "94", fontWeight: "600", fill: ink }, "The synchronous standby"), !standby && /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "replicas", x: "338", y: "94", fontWeight: "600", fill: ink }, "A replica, which no commit waits for")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "stops" }, [0, 1, 2, 3, 4].map(stop), [0, 1, 2, 3].map(hop), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "stop-1", x: mid(0), y: "128", textAnchor: "middle", fontWeight: "600", fill: ink }, "In memory"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "stop-1-how", x: mid(0), y: "146", textAnchor: "middle", fontSize: "12", fill: ink }, "written"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "stop-2", x: mid(1), y: "128", textAnchor: "middle", fontWeight: "600", fill: ink }, "On its disk"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "stop-2-how", x: mid(1), y: "146", textAnchor: "middle", fontSize: "12", fill: ink }, "flushed"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "stop-3", x: mid(2), y: "128", textAnchor: "middle", fontWeight: "600", fill: ink }, "In its OS"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "stop-3-how", x: mid(2), y: "146", textAnchor: "middle", fontSize: "12", fill: ink }, "written"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "stop-4", x: mid(3), y: "128", textAnchor: "middle", fontWeight: "600", fill: ink }, "On its disk"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "stop-4-how", x: mid(3), y: "146", textAnchor: "middle", fontSize: "12", fill: ink }, "flushed"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "stop-5", x: mid(4), y: "128", textAnchor: "middle", fontWeight: "600", fill: ink }, "Queries see it"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "stop-5-how", x: mid(4), y: "146", textAnchor: "middle", fontSize: "12", fill: ink }, "applied")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "returns" }, /* @__PURE__ */ bookElement("path", { d: `M${mid(at)} 246V222`, fill: "none", stroke: accent, strokeWidth: "2" }), /* @__PURE__ */ bookElement("path", { d: `M${mid(at) - 6} 225L${mid(at)} 214L${mid(at) + 6} 225z`, fill: accent }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "returns", x: mid(at), y: "264", textAnchor: "middle", fontWeight: "600", fill: ink }, "COMMIT returns"))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, at === 0 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "dies-off" }, "If the primary dies right after: the last few commits can be lost"), at === 1 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "dies-local" }, "If the primary dies right after: what no replica had received is lost if one takes over"), at === 2 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "dies-write" }, "If the primary dies right after: safe, unless the standby's machine fails too"), at === 3 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "dies-on" }, "If the primary dies right after: safe on two disks"), at === 4 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "dies-apply" }, "If the primary dies right after: safe, and the standby's readers see the write")), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, fontSize: 13 } }, LEVELS.map(pick)), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, fontSize: 13, marginTop: 8 } }, /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": standby, style: btn(standby), onClick: () => setStandby(true) }, "A synchronous standby"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": !standby, style: btn(!standby), onClick: () => setStandby(false) }, "None named")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, level === "off" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-off" }, "COMMIT waits for no disk at all. The primary flushes the WAL a moment later, and the database stays consistent either way."), standby && level === "local" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-local" }, "COMMIT waits for the primary's own disk. The standby gets the WAL too, but nobody waits for it."), standby && level === "remote_write" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-write" }, "The standby's operating system has the WAL. It reaches the standby's disk a moment later."), standby && level === "on" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-on" }, "The default. The standby has the WAL on its disk before the primary answers."), standby && level === "remote_apply" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-apply" }, "The longest wait: the standby has replayed the commit too, so its queries already see the write."), !standby && level === "local" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-none-local" }, "With no standby to ask, this is as far as any commit waits. A replica gets the WAL on its own time."), !standby && level !== "off" && level !== "local" && /* @__PURE__ */ bookElement("span", null, `With no standby to ask, '${level}' waits no longer than 'local'.${level === "on" ? " This is how the lab's cluster runs." : ""}`))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

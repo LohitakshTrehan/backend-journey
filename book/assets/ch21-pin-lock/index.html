@@ -1,0 +1,89 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>With no pins yet, locking the pins stops nobody · Chapter 21</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const PLANS = { free: { limit: 1, have: 0 }, paid: { limit: 3, have: 2 } };
+const rowsLocked = (what, plan) => what === "user" ? { user: true, pins: 0 } : { user: false, pins: plan.have };
+const story = (what, plan) => {
+  const l = rowsLocked(what, plan), held = l.user || l.pins > 0, take = what === "user" ? "locks the user's row" : `locks the pins: ${l.pins} rows`, room = `counts ${plan.have}: room for one more`, has = (n) => ({ pins: n, locked: l });
+  return held ? [{ a: take, ...has(plan.have) }, { b: "asks for the same lock: waits", until: 4, ...has(plan.have) }, { a: room, ...has(plan.have) }, { a: "inserts a pin, commits", ...has(plan.have + 1) }, { b: `goes on, counts ${plan.have + 1}: refused`, tone: "hot", ...has(plan.have + 1) }] : [{ a: take, ...has(plan.have) }, { b: take, ...has(plan.have) }, { a: room, ...has(plan.have) }, { b: room, ...has(plan.have) }, { a: "inserts a pin, commits", b: "inserts a pin, commits", tone: "bad", ...has(plan.have + 2) }];
+};
+const BookWidget = () => {
+  const [what, setWhat] = useState("pins");
+  const [who, setWho] = useState("free");
+  const [step, setStep] = useState(5);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", bad = "var(--cds-chart-status-critical)", tint = "var(--cds-chart-reference-tint)";
+  const plan = Object.entries(PLANS).find(([k]) => k === who).at(1), steps = story(what, plan), now = step === 0 ? plan.have : steps.at(step - 1).pins, y0 = 96, rh = 44;
+  const rows = (s, i) => !s.until ? 1 : (step > i ? Math.min(step, s.until) : s.until) - i;
+  const box = (x, y, say, s, i) => {
+    const color = s.tone === "bad" ? bad : accent;
+    return /* @__PURE__ */ bookElement("g", null, /* @__PURE__ */ bookElement("rect", { x, y, width: "222", height: 36 + (rows(s, i) - 1) * rh, rx: "8", fill: s.tone ? color : s.until ? tint : "none", fillOpacity: s.tone ? 0.12 : 1, stroke: s.tone ? color : edge, strokeWidth: s.tone ? 2 : 1.25 }), /* @__PURE__ */ bookElement("text", { x: x + 14, y: y + 23, fontWeight: s.tone ? 600 : 400, fill: ink }, say));
+  };
+  const padlock = (x, y) => /* @__PURE__ */ bookElement("g", null, /* @__PURE__ */ bookElement("rect", { x: x - 6, y: y - 1, width: "12", height: "9", rx: "2", fill: ink }), /* @__PURE__ */ bookElement("path", { d: `M${x - 4} ${y - 1}v-3a4 4 0 0 1 8 0v3`, fill: "none", stroke: ink, strokeWidth: "1.75" }));
+  const row = (x, y, w, locked, over) => /* @__PURE__ */ bookElement("rect", { x, y, width: w, height: "36", rx: "8", fill: over ? bad : locked ? accent : "none", fillOpacity: "0.14", stroke: over ? bad : locked ? accent : edge, strokeWidth: over || locked ? 2 : 1.25 });
+  const btn = (o) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: o ? "2px solid var(--cds-chart-categorical-1)" : "1px solid var(--cds-chart-axis)", background: o ? "color-mix(in srgb, var(--cds-chart-categorical-1) 12%, transparent)" : "transparent", color: ink, cursor: "pointer" });
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 330", role: "img", "aria-label": "With no pins yet, locking the pins stops nobody", fontSize: "13" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "With no pins yet, locking the pins stops nobody"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "One user pins two notes at once. Time runs down, grey means waiting, and a padlock marks a locked row."), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "r1", x: "48", y: "84", fontWeight: "600", fill: ink }, "Request 1"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "r2", x: "284", y: "84", fontWeight: "600", fill: ink }, "Request 2"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "user", x: "536", y: "84", fontWeight: "600", fill: ink }, "User"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "pins", x: "634", y: "84", fontWeight: "600", fill: ink }, "Pins"), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "steps" }, steps.map((s, i) => {
+    const y = y0 + i * rh;
+    return /* @__PURE__ */ bookElement("g", { key: `${what}${who}${i}`, opacity: step > i ? 1 : 0.25 }, /* @__PURE__ */ bookElement("text", { x: "24", y: y + 23, fontSize: "12", fill: quiet }, i + 1), s.a && box(48, y, s.a, s, i), s.b && box(284, y, s.b, s, i), row(536, y, 86, s.locked.user, false), /* @__PURE__ */ bookElement("text", { x: s.locked.user ? 566 : 579, y: y + 23, textAnchor: s.locked.user ? "start" : "middle", fill: ink }, `limit ${plan.limit}`), s.locked.user && padlock(552, y + 17), s.pins === 0 && /* @__PURE__ */ bookElement("text", { x: "634", y: y + 23, fill: quiet }, "no rows"), Array.from({ length: s.pins }, (_, k) => /* @__PURE__ */ bookElement("g", { key: k }, row(634 + k * 36, y, 30, k < s.locked.pins, k >= plan.limit), k < s.locked.pins ? padlock(649 + k * 36, y + 17) : /* @__PURE__ */ bookElement("text", { x: 649 + k * 36, y: y + 22, textAnchor: "middle", fontSize: "12", fill: ink }, "pin"))));
+  }))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, `${step === 5 ? "" : step === 0 ? "At the start: " : `After step ${step}: `}${now} pinned; the limit is ${plan.limit}`), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": what === "pins", style: btn(what === "pins"), onClick: () => {
+    setWhat("pins");
+    setStep(5);
+  } }, "Lock the pins"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": what === "user", style: btn(what === "user"), onClick: () => {
+    setWhat("user");
+    setStep(5);
+  } }, "Lock the user's row"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": who === "free", style: { ...btn(who === "free"), marginLeft: 12 }, onClick: () => {
+    setWho("free");
+    setStep(5);
+  } }, "Free: none pinned"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": who === "paid", style: btn(who === "paid"), onClick: () => {
+    setWho("paid");
+    setStep(5);
+  } }, "Paid: two pinned")), /* @__PURE__ */ bookElement("div", { style: { display: "flex", gap: 8, marginTop: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", style: { ...btn(false), opacity: step === 0 ? 0.45 : 1 }, disabled: step === 0, onClick: () => setStep((n) => Math.max(0, n - 1)) }, "Back"), /* @__PURE__ */ bookElement("button", { type: "button", style: { ...btn(false), opacity: step === 5 ? 0.45 : 1 }, disabled: step === 5, onClick: () => setStep((n) => Math.min(5, n + 1)) }, "Next")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, what === "pins" && who === "free" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-none" }, "FOR UPDATE finds no pins, so it locks 0 rows, with no error. Nobody waits, and neither request sees the pin the other is about to insert."), what === "pins" && who === "paid" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-some" }, "The same lock works here, but only because there are pins to lock. Request 2 waits for them, then counts with a new query, which sees the new pin too."), what === "user" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-user" }, "Every user has a row, with or without pins, so there is always something to lock. Two requests for one user take turns."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,74 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>kill -9 loses nothing; a power cut loses what isn't on the disk yet · Chapter 16</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const MOST = 9;
+const opening = { made: 5, disk: 3, up: "running", last: "put" };
+const empty = { made: 0, disk: 0, up: "running", last: "none" };
+const after = (event, s) => event === "put" ? { ...s, made: s.made + 1, last: "put" } : event === "fsync" || event === "wait" ? { ...s, disk: s.made, last: event } : event === "kill" ? { ...s, up: "killed", last: "kill" } : { ...s, up: "off", last: "power" };
+const span = (from, to) => Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => from + i);
+const named = (from, to) => to - from > 2 ? `k${from} to k${to}` : to - from === 2 ? `k${from}, k${from + 1} and k${to}` : to - from === 1 ? `k${from} and k${to}` : `k${to}`;
+const found = (s) => s.up === "off" ? s.disk : s.made;
+const BookWidget = () => {
+  const [s, setS] = useState(opening);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", bad = "var(--cds-chart-status-critical)", tint = "var(--cds-chart-reference-tint)";
+  const risky = s.made - s.disk, running = s.up === "running", off = s.up === "off", which = named(s.disk + 1, s.made), many = `${s.made} record${s.made === 1 ? "" : "s"}`;
+  const chip = (n, i, bx, look) => {
+    const x = bx + 12 + i % 3 * 60, y = 146 + Math.floor(i / 3) * 36, col = look === "risky" ? accent : look === "lost" ? bad : edge;
+    return /* @__PURE__ */ bookElement("g", { key: n }, /* @__PURE__ */ bookElement("rect", { x, y, width: "54", height: "28", rx: "8", fill: look === "" ? "none" : col, fillOpacity: "0.14", stroke: col, strokeWidth: look === "" ? 1.25 : 2, strokeDasharray: look === "lost" ? "4 4" : "none" }), /* @__PURE__ */ bookElement("text", { x: x + 27, y: y + 19, textAnchor: "middle", fill: ink }, `k${n}`));
+  };
+  const box = (x, dead) => /* @__PURE__ */ bookElement("rect", { x, y: "84", width: "200", height: "176", rx: "8", fill: dead ? tint : "none", stroke: edge, strokeWidth: "1.25" });
+  const arrow = (d) => /* @__PURE__ */ bookElement("path", { d, fill: "none", stroke: quiet, strokeWidth: "1.5", markerEnd: "url(#durable-arrow)" });
+  const btn = (gone) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: "1px solid var(--cds-chart-axis)", background: "transparent", color: ink, cursor: "pointer", opacity: gone ? 0.45 : 1 });
+  const act = (event) => setS((o) => after(event, o));
+  const noPut = !running || s.made === MOST, noSync = !running || risky === 0, noWait = off || risky === 0, noKill = !running || s.made === 0, noPower = off || s.made === 0;
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 356", role: "img", "aria-label": "kill -9 loses nothing; a power cut loses what is not on the disk yet", fontSize: "13" }, /* @__PURE__ */ bookElement("defs", null, /* @__PURE__ */ bookElement("marker", { id: "durable-arrow", viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "6", markerHeight: "6", orient: "auto-start-reverse" }, /* @__PURE__ */ bookElement("path", { d: "M0 0L10 5L0 10z", fill: quiet }))), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "kill -9 loses nothing; a power cut loses what isn't on the disk yet"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "Put hands its record to the kernel with write(). Records in blue are in memory only, so far."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "program" }, box(24, !running), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "program-name", x: "36", y: "108", fontWeight: "600", fill: ink }, "Your program"), /* @__PURE__ */ bookElement("text", { x: "36", y: "128", fontSize: "12", fill: quiet }, running ? "its index: where each key is" : "gone, and its index with it"), running && span(1, s.made).map((n, i) => chip(n, i, 24, ""))), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "page-cache" }, box(280, off), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "cache-name", x: "292", y: "108", fontWeight: "600", fill: ink }, "Page cache"), /* @__PURE__ */ bookElement("text", { x: "292", y: "128", fontSize: "12", fill: quiet }, !off ? "the kernel's memory" : risky > 0 ? "gone, with what only it had" : "gone with the power"), off ? span(s.disk + 1, s.made).map((n, i) => chip(n, i, 280, "lost")) : span(1, s.made).map((n, i) => chip(n, i, 280, n > s.disk ? "risky" : ""))), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "disk" }, box(536, false), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "disk-name", x: "548", y: "108", fontWeight: "600", fill: ink }, "The disk"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "disk-note", x: "548", y: "128", fontSize: "12", fill: quiet }, "keeps its data without power"), span(1, s.disk).map((n, i) => chip(n, i, 536, ""))), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "ways", fontSize: "12" }, arrow("M224 172H278"), arrow("M480 172H534"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "write", x: "251", y: "162", textAnchor: "middle", fill: ink }, "write()"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "fsync", x: "507", y: "162", textAnchor: "middle", fill: ink }, "fsync,"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "or-time", x: "507", y: "190", textAnchor: "middle", fill: ink }, "or 35 s")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "reach", fill: "none", stroke: ink, strokeWidth: "1.5" }, /* @__PURE__ */ bookElement("path", { d: "M24 270V278H224V270" }), /* @__PURE__ */ bookElement("path", { d: "M24 304V312H480V304" })), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "reach-kill", x: "124", y: "296", textAnchor: "middle", fill: ink }, "kill -9 empties this"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "reach-power", x: "252", y: "330", textAnchor: "middle", fill: ink }, "a power cut empties both")), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, s.made === 0 ? "Nothing written yet" : running ? risky > 0 ? `kill -9 now loses 0 records. A power cut can lose ${risky}: ${which}.` : "kill -9 now loses 0 records, and so does a power cut" : found(s) === s.made ? `A fresh Open finds ${s.made === 1 ? "the one record" : s.made === 2 ? "both records" : `all ${many}`}` : `A fresh Open finds ${found(s)} of ${many}: ${which} ${risky > 1 ? "are" : "is"} gone`), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", disabled: noPut, style: btn(noPut), onClick: () => act("put") }, "Put"), /* @__PURE__ */ bookElement("button", { type: "button", disabled: noSync, style: btn(noSync), onClick: () => act("fsync") }, "fsync"), /* @__PURE__ */ bookElement("button", { type: "button", disabled: noWait, style: btn(noWait), onClick: () => act("wait") }, "Wait 35 s"), /* @__PURE__ */ bookElement("button", { type: "button", disabled: noKill, style: btn(noKill), onClick: () => act("kill") }, "kill -9"), /* @__PURE__ */ bookElement("button", { type: "button", disabled: noPower, style: btn(noPower), onClick: () => act("power") }, "Power cut"), /* @__PURE__ */ bookElement("button", { type: "button", disabled: s.last === "none", style: btn(s.last === "none"), onClick: () => setS(empty) }, "Start again")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, s.last === "none" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-none" }, "Write a few records with Put."), s.last === "put" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-put" }, "write() returned as soon as the page cache had the record. The disk gets it later."), s.last === "fsync" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-fsync" }, "fsync made the kernel send the file's data to the disk, and waited until the disk said it was stored."), s.last === "wait" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-wait" }, "Linux did it unasked: by default, a thread wakes every 5 seconds and writes out what is older than 30."), s.last === "kill" && risky > 0 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-kill" }, "Only your program died. The page cache is the kernel's, and it still holds every record. A power cut now could still lose what's in blue."), s.last === "kill" && risky === 0 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-kill-safe" }, "Only your program died. The page cache still holds every record, and so does the disk."), off && risky > 0 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-power" }, "The page cache was memory, so it went with the power. Only what had reached the disk is left."), off && risky === 0 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-power-safe" }, "The page cache went with the power, but every record was on the disk already."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

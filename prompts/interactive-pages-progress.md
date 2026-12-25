@@ -11,7 +11,7 @@ Each part: read its widgets, save, build, check, look at every sheet, write the 
 
 - [x] Part I and its page (13)
 - [x] Part II and its page (19)
-- [ ] Part III and its page (27 more)
+- [x] Part III and its page (27 more)
 - [ ] Part IV and its page (35)
 - [ ] Part V and its page (26)
 - [ ] Part VI and its page (20)

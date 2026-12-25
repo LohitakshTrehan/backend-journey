@@ -33,7 +33,7 @@ The picture runs `n++` once in each of two goroutines. Press **Start again**, th
 
 ![Two increments can add up to one, unless a lock keeps them apart](../images/ch15-two-increments.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#b8253e66-0510).*
+*[Click here to play with this interaction](../assets/ch15-two-increments/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#b8253e66-0510).*
 
 The **race detector** finds what you missed. Build or test with `-race`, and Go watches every memory access, then prints `WARNING: DATA RACE` with both goroutines' stacks when two touch the same memory without order, and at least one of them writes. It only sees races that happen during the run, so it needs tests that run goroutines at once.
 
@@ -56,7 +56,7 @@ This channel has three slots, and one request is waiting for one. Decide what ha
 
 ![The buffer is the limit: once it's full, the next request can only wait](../images/ch15-channel-slots.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#b8253e66-0510).*
+*[Click here to play with this interaction](../assets/ch15-channel-slots/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#b8253e66-0510).*
 
 ## Porting without surprises
 

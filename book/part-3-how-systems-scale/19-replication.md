@@ -43,7 +43,7 @@ The picture follows one commit's WAL, which the primary sends only after flushin
 
 ![Each level waits one stop further, if a synchronous standby is named](../images/ch19-commit-levels.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#bf054061-e109).*
+*[Click here to play with this interaction](../assets/ch19-commit-levels/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#bf054061-e109).*
 
 ## Replication lag
 
@@ -60,7 +60,7 @@ Here is that one small write, on the primary and on `replica2`. Drag **Time sinc
 
 ![About 100 bytes behind can mean 2 seconds old](../images/ch19-held-commit.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#bf054061-e109).*
+*[Click here to play with this interaction](../assets/ch19-held-commit/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#bf054061-e109).*
 
 If writes stop, every asynchronous replica catches up in the end, and all the copies agree. That promise, and nothing stronger, is called eventual consistency (Ref: DDIA: chapter 5 page 161-162). Nothing bounds how long it takes: usually a fraction of a second, but seconds or more under heavy writes or a network fault, as the table above shows. Lag shows up in an app in three ways, and each has a guarantee that rules it out. Reading your own writes promises that users always see what they submitted themselves, though not always what others did. Monotonic reads promise that one user's reads never go back in time. Consistent prefix reads promise that writes made in an order are read in that order (Ref: DDIA: chapter 5 page 161-167):
 
@@ -76,7 +76,7 @@ In the picture, you write note A, someone else writes note N, and you reload thr
 
 ![Remember both positions, and no reload goes backwards](../images/ch19-read-router.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#bf054061-e109).*
+*[Click here to play with this interaction](../assets/ch19-read-router/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#bf054061-e109).*
 
 ## Failover
 
@@ -105,7 +105,7 @@ In the picture, `n` is 5. Drag **w** or **r** down until the read misses the wri
 
 ![With w + r > n, even the unluckiest read meets the new value](../images/ch19-quorum-overlap.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#bf054061-e109).*
+*[Click here to play with this interaction](../assets/ch19-quorum-overlap/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#bf054061-e109).*
 
 Replicas that missed a write catch up by read repair, when a read finds a stale copy, and by anti-entropy, a background process that compares replicas (Ref: DDIA: chapter 5 page 178), often with Merkle trees. A Merkle tree is a tree of hashes in which each parent hashes its children, so two replicas compare their roots and descend only into the key ranges that differ. Even with `w + r > n`, a read can return an old value at the edges. Two writes can be concurrent, a write can succeed on fewer than `w` replicas without being rolled back, a read can run while a write is still spreading, or a sloppy quorum can let writes land outside the usual `n` nodes (Ref: DDIA: chapter 5 page 181-183). Two writes are concurrent when neither knew of the other when it was made, so no order says which should win (Ref: DDIA: chapter 5 page 186-187). Hard problem 2 has you see why `w + r > n` matters in the first place.
 

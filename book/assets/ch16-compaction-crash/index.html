@@ -1,0 +1,84 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Drop the tombstones, and one crash brings a deleted key back · Chapter 16</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const OLD = [{ key: "gone", value: "v1" }, { key: "other", value: "v1" }], NEW = [{ key: "other", value: "v2" }, { key: "gone", value: null }];
+const compact = (segments, keep) => {
+  const latest = /* @__PURE__ */ new Map();
+  segments.flat().forEach((r) => latest.set(r.key, r));
+  return [...latest.values()].filter((r) => keep || r.value !== null).sort((a, b) => a.key < b.key ? -1 : 1);
+};
+const open = (segments) => {
+  const index = /* @__PURE__ */ new Map();
+  segments.flat().forEach((r) => r.value === null ? index.delete(r.key) : index.set(r.key, r.value));
+  return index;
+};
+const files = (at, keep) => {
+  const small = compact([OLD, NEW], keep);
+  return { one: at === "deleted" ? null : OLD, two: at === "before" ? NEW : small, temp: at === "before" ? small : null };
+};
+const replayed = (f) => f.one ? [f.one, f.two] : [f.two];
+const BookWidget = () => {
+  const [at, setAt] = useState("renamed");
+  const [keep, setKeep] = useState(false);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", bad = "var(--cds-chart-status-critical)", tint = "var(--cds-chart-reference-tint)";
+  const f = files(at, keep), index = open(replayed(f)), back = index.has("gone");
+  const wins = (key, seg) => replayed(f).filter((x) => x.some((r) => r.key === key)).at(-1) === seg;
+  const chip = (r, i, y, seg) => {
+    const x = 226 + i * 116, dead = r.value === null, on = seg !== null && wins(r.key, seg), wrong = on && r.key === "gone" && !dead, col = wrong ? bad : on ? accent : edge;
+    return /* @__PURE__ */ bookElement("g", { key: r.key, opacity: seg === null ? 0.5 : 1 }, /* @__PURE__ */ bookElement("rect", { x, y: y + 13, width: "108", height: "34", rx: "8", fill: wrong ? bad : on ? accent : tint, fillOpacity: on ? 0.14 : 1, stroke: col, strokeWidth: on ? 2 : 1.25 }), /* @__PURE__ */ bookElement("text", { x: x + 54, y: y + 35, textAnchor: "middle", fill: ink }, dead ? "gone: deleted" : `${r.key} = ${r.value}`));
+  };
+  const file = (y, live) => /* @__PURE__ */ bookElement("rect", { x: "24", y, width: "440", height: "60", rx: "8", fill: "none", stroke: edge, strokeWidth: "1.25", strokeDasharray: live ? "none" : "4 4" });
+  const arrow = (y, n) => /* @__PURE__ */ bookElement("g", null, /* @__PURE__ */ bookElement("path", { d: `M464 ${y}H520`, fill: "none", stroke: quiet, strokeWidth: "1.5", markerEnd: "url(#crash-arrow)" }), /* @__PURE__ */ bookElement("text", { x: "490", y: y - 8, textAnchor: "middle", fontSize: "12", fill: quiet }, n));
+  const btn = (on) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: `${on ? 2 : 1}px solid ${on ? accent : edge}`, margin: on ? 0 : 1, background: "transparent", color: ink, cursor: "pointer" });
+  const line = { display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", fontSize: 13, marginBottom: 8 };
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 342", role: "img", "aria-label": "Drop the tombstones, and one crash brings a deleted key back", fontSize: "13" }, /* @__PURE__ */ bookElement("defs", null, /* @__PURE__ */ bookElement("marker", { id: "crash-arrow", viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "6", markerHeight: "6", orient: "auto-start-reverse" }, /* @__PURE__ */ bookElement("path", { d: "M0 0L10 5L0 10z", fill: quiet }))), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "Drop the tombstones, and one crash brings a deleted key back"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "Open replays the segments, oldest first. The last record of each key wins: it's outlined in color."), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "head-disk", x: "24", y: "86", fontWeight: "600", fill: ink }, "On the disk after the crash"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "head-index", x: "522", y: "86", fontWeight: "600", fill: ink }, "The index Open builds"), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "segment-1" }, file(98, f.one !== null), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "one-name", x: "40", y: "123", fontWeight: "600", fill: ink }, "000001.seg"), /* @__PURE__ */ bookElement("text", { x: "40", y: "143", fontSize: "12", fill: quiet }, f.one ? "the oldest segment" : "deleted"), f.one && f.one.map((r, i) => chip(r, i, 98, f.one))), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "segment-2" }, file(170, true), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "two-name", x: "40", y: "195", fontWeight: "600", fill: ink }, "000002.seg"), /* @__PURE__ */ bookElement("text", { x: "40", y: "215", fontSize: "12", fill: quiet }, f.temp ? "not replaced yet" : "the compacted file, renamed"), f.two.map((r, i) => chip(r, f.two.length === 1 ? 1 : i, 170, f.two)), !f.temp && !keep && /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "two-none", x: "280", y: "205", textAnchor: "middle", fontSize: "12", fill: ink }, "no tombstone")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "temporary" }, file(242, false), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "temp-name", x: "40", y: "267", fontWeight: "600", fill: f.temp ? ink : quiet }, "000002.seg.compact"), /* @__PURE__ */ bookElement("text", { x: "40", y: "287", fontSize: "12", fill: quiet }, f.temp ? "temporary: Open deletes it" : "renamed to 000002.seg"), f.temp && f.temp.map((r, i) => chip(r, f.temp.length === 1 ? 1 : i, 242, null)), f.temp && !keep && /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "temp-none", x: "280", y: "277", textAnchor: "middle", fontSize: "12", fill: quiet }, "no tombstone")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "index" }, f.one && arrow(128, "1st"), arrow(200, f.one ? "2nd" : "only"), /* @__PURE__ */ bookElement("rect", { x: "522", y: "98", width: "214", height: "204", rx: "8", fill: "none", stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("rect", { x: "538", y: "140", width: "182", height: "50", rx: "8", fill: back ? bad : "none", fillOpacity: "0.12", stroke: back ? bad : edge, strokeWidth: back ? 2 : 1.25, strokeDasharray: back ? "none" : "4 4" }), /* @__PURE__ */ bookElement("text", { x: "629", y: back ? 161 : 170, textAnchor: "middle", fontWeight: back ? 600 : 400, fill: back ? ink : quiet }, back ? `gone = ${index.get("gone")}` : "gone: not in the index"), back && /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "came-back", x: "629", y: "179", textAnchor: "middle", fontSize: "12", fill: ink }, "came back, though deleted"), /* @__PURE__ */ bookElement("rect", { x: "538", y: "210", width: "182", height: "50", rx: "8", fill: accent, fillOpacity: "0.14", stroke: accent, strokeWidth: "2" }), /* @__PURE__ */ bookElement("text", { x: "629", y: "240", textAnchor: "middle", fill: ink }, `other = ${index.get("other")}`)), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "newest", x: "24", y: "326", fontSize: "12", fill: quiet }, "The newest segment, 000003.seg, is empty here: a compaction first starts a new one, if it has to.")), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, back ? `Open finds gone = ${index.get("gone")}: a deleted key came back` : `Open finds only other = ${index.get("other")}, as it should`), /* @__PURE__ */ bookElement("div", { style: line }, /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "crash-label", style: { width: 84 } }, "Crash"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": at === "before", style: btn(at === "before"), onClick: () => setAt("before") }, "before the rename"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": at === "renamed", style: btn(at === "renamed"), onClick: () => setAt("renamed") }, "after the rename"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": at === "deleted", style: btn(at === "deleted"), onClick: () => setAt("deleted") }, "after the deletes")), /* @__PURE__ */ bookElement("div", { style: line }, /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "tomb-label", style: { width: 84 } }, "Tombstones"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": keep, style: btn(keep), onClick: () => setKeep(true) }, "kept"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": !keep, style: btn(!keep), onClick: () => setKeep(false) }, "dropped")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, at === "before" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-before" }, "The old segments are whole, so the crash cost nothing but the work. The compaction can run again."), back && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-back" }, "000001.seg outlived the crash with gone = v1, and nothing replayed after it says that gone was deleted."), at === "renamed" && keep && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-kept" }, "000001.seg outlived the crash with gone = v1, but the compacted file is replayed after it, and its tombstone deletes the key again."), at === "deleted" && keep && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-done-kept" }, "Only the compacted file is left. No older record of gone remains for the tombstone to override."), at === "deleted" && !keep && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-done-dropped" }, "Only the compacted file is left, so here the missing tombstone does no harm. One step earlier, it did."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

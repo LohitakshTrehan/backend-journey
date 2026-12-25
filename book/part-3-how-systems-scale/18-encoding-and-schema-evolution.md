@@ -61,7 +61,7 @@ A number above 127 needs more than one byte. Drag **Number** past 127 and past 1
 
 ![A varint spends one bit of each byte on 'more to come'](../images/ch18-varint.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#27c243af-1e6e).*
+*[Click here to play with this interaction](../assets/ch18-varint/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#27c243af-1e6e).*
 
 Two rules follow from the bytes. A name never travels, so renaming a field can't break a binary reader. A number is the only identity a field has, so changing it, or reusing a deleted one, makes old bytes mean something else (Ref: DDIA: chapter 4 page 120-122). JSON is different: in ProtoJSON the key of a field is its JSON name, by default its name in lowerCamelCase, so `tag_details` becomes `tagDetails`, unless `json_name` sets another.
 
@@ -69,7 +69,7 @@ Try **Rename** and **Renumber**: each breaks the reader that the other one spare
 
 ![Binary finds a field by its number, JSON by its name](../images/ch18-number-or-name.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#27c243af-1e6e).*
+*[Click here to play with this interaction](../assets/ch18-number-or-name/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#27c243af-1e6e).*
 
 ## Rules for changing a schema
 
@@ -104,7 +104,7 @@ Here is a note in Avro, read by code whose schema has other fields, in another o
 
 ![The writer's schema cuts the bytes; the reader's picks by name](../images/ch18-avro-schemas.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#27c243af-1e6e).*
+*[Click here to play with this interaction](../assets/ch18-avro-schemas/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#27c243af-1e6e).*
 
 The writer's schema has to reach the reader somehow. A file stores it once at the start. A Kafka topic usually stores a small schema id in each message, and a schema registry maps the id to the schema. Protobuf needs none of this, because each field carries its number and wire type, and that is the trade: a few bytes per field, against a registry to run.
 

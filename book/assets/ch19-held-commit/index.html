@@ -1,0 +1,63 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>About 100 bytes behind can mean 2 seconds old · Chapter 19</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const DELAY = 20;
+const seen = (tenths) => tenths >= DELAY;
+const secs = (tenths) => `${(tenths / 10).toFixed(1)} s`;
+const BookWidget = () => {
+  const [t, setT] = useState(12);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", line = "var(--cds-text-secondary)", accent = "var(--cds-chart-categorical-1)", tint = "var(--cds-chart-reference-tint)";
+  const done = seen(t), P = 94, R = 188, H = 52;
+  const rec = (x, y, hot) => /* @__PURE__ */ bookElement("rect", { x, y, width: "140", height: H, rx: "8", fill: hot ? accent : tint, fillOpacity: hot ? 0.12 : 1, stroke: hot ? accent : edge, strokeWidth: hot ? 2 : 1.25 });
+  const chip = (x, y, w, state) => /* @__PURE__ */ bookElement("rect", { x, y: y + 8, width: w, height: "36", rx: "8", fill: state === "new" ? accent : "none", fillOpacity: "0.12", stroke: state === "new" ? accent : edge, strokeWidth: state === "new" ? 2 : 1.25, strokeDasharray: state === "none" ? "4 4" : "none" });
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 288", role: "img", "aria-label": "About 100 bytes behind can mean 2 seconds old", fontSize: "13" }, /* @__PURE__ */ bookElement("defs", null, /* @__PURE__ */ bookElement("marker", { id: "held-arrow", viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "6", markerHeight: "6", orient: "auto-start-reverse" }, /* @__PURE__ */ bookElement("path", { d: "M0 0L10 5L0 10z", fill: line }))), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "About 100 bytes behind can mean 2 seconds old"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "One small write. replica2 replays its row at once, and holds its commit record for 2 seconds."), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "head-wal", x: "150", y: "82", fontSize: "12", fill: quiet }, "The WAL, two records"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "head-sees", x: "516", y: "82", fontSize: "12", fill: quiet }, "What a query sees"), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "primary" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "primary", x: "24", y: P + 23, fontWeight: "600", fill: ink }, "primary"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "primary-role", x: "24", y: P + 40, fontSize: "12", fill: quiet }, "takes the write"), rec(150, P, false), rec(302, P, false), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "p-row", x: "220", y: P + 23, textAnchor: "middle", fontWeight: "600", fill: ink }, "new row"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "p-commit", x: "372", y: P + 23, textAnchor: "middle", fontWeight: "600", fill: ink }, "commit"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "p-row-how", x: "220", y: P + 40, textAnchor: "middle", fontSize: "12", fill: ink }, "written"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "p-commit-how", x: "372", y: P + 40, textAnchor: "middle", fontSize: "12", fill: ink }, "written"), chip(516, P, 104, "old"), chip(632, P, 104, "old"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "p-old", x: "568", y: P + 31, textAnchor: "middle", fill: ink }, "older rows"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "p-new", x: "684", y: P + 31, textAnchor: "middle", fill: ink }, "new row")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "stream" }, /* @__PURE__ */ bookElement("path", { d: `M220 ${P + H}V${R - 2}`, fill: "none", stroke: line, strokeWidth: "1.5", markerEnd: "url(#held-arrow)" }), /* @__PURE__ */ bookElement("path", { d: `M372 ${P + H}V${R - 2}`, fill: "none", stroke: line, strokeWidth: "1.5", markerEnd: "url(#held-arrow)" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "stream", x: "384", y: P + H + 25, fontSize: "12", fill: quiet }, "both sent at once")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "replica2" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "replica2", x: "24", y: R + 23, fontWeight: "600", fill: ink }, "replica2"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "replica2-role", x: "24", y: R + 40, fontSize: "12", fill: quiet }, "2 seconds late"), rec(150, R, false), rec(302, R, !done), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "r-row", x: "220", y: R + 23, textAnchor: "middle", fontWeight: "600", fill: ink }, "new row"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "r-commit", x: "372", y: R + 23, textAnchor: "middle", fontWeight: "600", fill: ink }, "commit"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "r-row-how", x: "220", y: R + 40, textAnchor: "middle", fontSize: "12", fill: ink }, "replayed"), /* @__PURE__ */ bookElement("text", { x: "372", y: R + 40, textAnchor: "middle", fontSize: "12", fill: ink }, done ? "replayed" : `held, ${secs(DELAY - t)} to go`), /* @__PURE__ */ bookElement("path", { d: `M${done ? 450 : 296} ${R - 6}V${R + H + 8}`, fill: "none", stroke: ink, strokeWidth: "1.5" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "marker", x: done ? 450 : 296, y: R + H + 24, textAnchor: "middle", fontSize: "12", fill: ink }, "replayed to here"), chip(516, R, 104, "old"), chip(632, R, 104, done ? "new" : "none"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "r-old", x: "568", y: R + 31, textAnchor: "middle", fill: ink }, "older rows"), done && /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "r-new", x: "684", y: R + 31, textAnchor: "middle", fontWeight: "600", fill: ink }, "new row"), !done && /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "r-none", x: "684", y: R + 31, textAnchor: "middle", fill: quiet }, "not yet"))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, done ? "0 bytes behind, and up to date" : `The primary says about 100 bytes behind; the data is ${secs(t)} old`), /* @__PURE__ */ bookElement("label", { style: { display: "flex", alignItems: "center", gap: 12, fontSize: 13, whiteSpace: "nowrap" } }, `Time since the commit: ${secs(t)}`, /* @__PURE__ */ bookElement("input", { type: "range", min: "1", max: "30", step: "1", value: t, onChange: (e) => setT(Number(e.target.value)), style: { width: 220 } })), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, !done && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-held" }, "replica2 has the row, but no query there sees it until its commit is replayed. The primary still counts both records, because replica2's last report came before it replayed the row."), done && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-done" }, "Two seconds after the commit, replica2 replays its record, and the row appears."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

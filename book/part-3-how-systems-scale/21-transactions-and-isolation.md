@@ -22,7 +22,7 @@ Here is that report, with 102 as the ID of the transaction that puts carol on ca
 
 ![When the snapshot is taken decides whether a report agrees with itself](../images/ch21-versions.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#6606516c-3da8).*
+*[Click here to play with this interaction](../assets/ch21-versions/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#6606516c-3da8).*
 
 | Anomaly, in Postgres | Read Committed, the default | Repeatable Read, a snapshot | Serializable |
 | --- | --- | --- | --- |
@@ -60,7 +60,7 @@ Pick a fix and watch what B does: wait, fail or try again. Every way but **Repea
 
 ![Two likes at once: one way loses a like, and four ways keep both](../images/ch21-two-likes.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#6606516c-3da8).*
+*[Click here to play with this interaction](../assets/ch21-two-likes/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#6606516c-3da8).*
 
 Compare-and-set is what Chapter 3's Hard problem 1 did over HTTP: a client sends `If-Match` with the ETag it read, and the server answers `412 Precondition Failed` if the note changed since.
 
@@ -72,7 +72,7 @@ Compare **Serializable**, which refuses Bob at the end, with **Lock the rows fir
 
 ![Both check, then both write: a snapshot alone lets both through](../images/ch21-write-skew.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#6606516c-3da8).*
+*[Click here to play with this interaction](../assets/ch21-write-skew/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#6606516c-3da8).*
 
 The pattern always has three steps: a query checks a condition, the application decides from the result, and a write changes the condition, so that the earlier query would now answer differently. Booking a room twice, two players moving to one square, two sign-ups claiming one username and spending a balance twice all fit it (Ref: DDIA: chapter 7 page 249-250). When the check looks for rows that don't exist yet, such as "no booking overlaps this one", it's a phantom: a write in one transaction changes the result of a search in another (Ref: DDIA: chapter 7 page 250-251). The lab's phantom is a limit on pinned notes: one on the free plan, three on the paid one. A free user with nothing pinned pins two notes at once. Each request counts zero pins, decides there's room and inserts one, so the user ends with two. Neither count was wrong: the other pin didn't exist yet.
 
@@ -85,7 +85,7 @@ The fixes depend on whether there are rows to lock:
 
   ![With no pins yet, locking the pins stops nobody](../images/ch21-pin-lock.png)
 
-  *Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#6606516c-3da8).*
+  *[Click here to play with this interaction](../assets/ch21-pin-lock/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#6606516c-3da8).*
 - **A constraint can say it.** Two sign-ups claiming one username need neither: a unique index rejects the second (Ref: DDIA: chapter 7 page 250). Postgres can even refuse a booking that overlaps another, with an [exclusion constraint](https://www.postgresql.org/docs/16/rangetypes.html#RANGETYPES-CONSTRAINT).
 - **Anything.** Run at Serializable and retry when Postgres aborts a transaction. Every transaction that touches this data must do the same, because Postgres checks Serializable transactions only against each other. If Alice's runs at Serializable and Bob's at Read Committed, both commit, and nobody is on call. Locks have the same weakness: they stop only code that takes them too.
 

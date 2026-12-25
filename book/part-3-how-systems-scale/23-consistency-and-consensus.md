@@ -17,7 +17,7 @@ Each bar below is one operation. Change what **Bob got** and when **Bob asks**, 
 
 ![Once Alice has the final score, nobody who asks later may be told the old one](../images/ch23-linearizable.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#1f54da93-5635).*
+*[Click here to play with this interaction](../assets/ch23-linearizable/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#1f54da93-5635).*
 
 It isn't serializability, from Chapter 21, though the names sound alike:
 
@@ -71,7 +71,7 @@ The strip below is such a window of 32 states, with every add a 1. n2 is the nod
 
 ![seq-kv may give a node an old total, but never one older than its last](../images/ch23-stale-read.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#1f54da93-5635).*
+*[Click here to play with this interaction](../assets/ch23-stale-read/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#1f54da93-5635).*
 
 ## Order, causality and Lamport clocks
 
@@ -111,7 +111,7 @@ Below, two shards take part in one transaction. Compare Shard A's side of the tw
 
 ![After its yes, Shard A can't tell these two worlds apart on its own](../images/ch23-in-doubt.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#1f54da93-5635).*
+*[Click here to play with this interaction](../assets/ch23-in-doubt/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#1f54da93-5635).*
 
 In practice it's slow, too: the extra disk syncs and round trips made distributed transactions in MySQL more than ten times slower than single-node ones, by one report. When the coordinator's log is lost, in-doubt transactions can sit forever, holding locks, until an administrator decides them by hand, a heuristic decision that can break atomicity (Ref: DDIA: chapter 9 page 360-364). That's why Chapter 20's global index is updated outside the note's transaction: inside it, every note write would wait for 2PC across shards. Services that need to change two systems usually avoid 2PC as well. An outbox, from Chapter 9, saves the change and a message about it in one database's transaction, and delivers the message afterward. A saga is a chain of ordinary transactions, each with another that undoes it if a later step fails, such as canceling the hotel when the flight can't be booked. Neither blocks, but for a while others can see the work half done. Postgres can take part in 2PC, with `PREPARE TRANSACTION`, which Hard problem 3 uses.
 
@@ -145,7 +145,7 @@ Below, clients a, b and c all ask for the same lock, named job. Go **Back** to s
 
 ![Only an entry a majority stores becomes a grant](../images/ch23-raft-lock.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#1f54da93-5635).*
+*[Click here to play with this interaction](../assets/ch23-raft-lock/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#1f54da93-5635).*
 
 Consensus has limits (Ref: DDIA: chapter 9 page 369). Every decision waits for a majority to answer, as synchronous replication does. A majority means three nodes survive one failure, and five survive two; during a partition, the minority side stops. Most algorithms assume a fixed set of nodes. Changing it is harder: while some nodes count the old set and others the new one, two majorities might not share a node. And elections are triggered by timeouts, so a slow network can cause one election after another, during which nothing is decided. Cassandra's `IF NOT EXISTS`, from Chapter 17, runs a round of Paxos among the key's replicas before writing, which is why it costs extra round trips.
 

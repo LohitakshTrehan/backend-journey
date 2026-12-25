@@ -1,0 +1,93 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Remember both positions, and no reload goes backwards · Chapter 19</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const A = 256, N = 320, OLD = 192;
+const NAMES = ["replica2", "replica1", "primary"];
+const STEPS = [[OLD, OLD, A], [OLD, A, A], [OLD, N, N], [A, N, N]];
+const lsn = (n) => `0/${n.toString(16).toUpperCase()}`;
+const has = (n) => n >= N ? "A and N" : n >= A ? "A" : "no A yet";
+const needOf = (rule, wrote, seen) => rule === "any" ? 0 : rule === "write" ? wrote : Math.max(wrote, seen);
+const choose = (need, at) => {
+  const i = at.slice(0, 2).findIndex((p) => p >= need);
+  return i < 0 ? 2 : i;
+};
+const reloads = (rule, step) => {
+  let seen = 0;
+  return [1, 2, 3].filter((k) => k < step).map((k) => {
+    const at = STEPS.at(k), need = needOf(rule, A, seen), server = choose(need, at), got = at.at(server), before = seen;
+    seen = Math.max(seen, got);
+    return { k, need, before, server, got, noA: got < A, lost: got < N && before >= N };
+  });
+};
+const BookWidget = () => {
+  const [step, setStep] = useState(4);
+  const [rule, setRule] = useState("both");
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", line = "var(--cds-text-secondary)", accent = "var(--cds-chart-categorical-1)", bad = "var(--cds-chart-status-critical)";
+  const loose = rule === "any", pages = reloads(rule, step), now = pages.at(-1), used = step === 1 ? 2 : now.server, at = STEPS.at(step - 1), Y = (i) => 72 + i * 64, H = 52;
+  const seen = step === 1 || now.before === 0 ? "nothing yet" : lsn(now.before);
+  const asked = (i) => step > 1 && i < used;
+  const from = (i) => 116 + i * 28;
+  const arrow = (i) => {
+    const hot = i === used, b = Y(i) + 26, a = from(i);
+    return /* @__PURE__ */ bookElement("path", { key: i, d: `M270 ${a}H288C311 ${a} 311 ${b} 334 ${b}H${hot ? 466 : 468}`, fill: "none", stroke: hot ? accent : line, strokeWidth: hot ? 2 : 1.5, strokeDasharray: hot ? "none" : "4 4", opacity: hot || asked(i) ? 1 : 0.35, markerEnd: hot ? "url(#rr-arrow-used)" : "url(#rr-arrow)" });
+  };
+  const word = (i) => step === 1 ? i === 2 ? "INSERT A" : "no read yet" : i === used ? rule === "any" ? "answers first" : "far enough" : asked(i) ? "too far behind" : i === 2 ? loose ? "if none answers" : "only after maxWait" : "not asked";
+  const server = (i) => /* @__PURE__ */ bookElement("g", { key: i }, /* @__PURE__ */ bookElement("rect", { x: "470", y: Y(i), width: "266", height: H, rx: "8", fill: i === used ? accent : "none", fillOpacity: "0.12", stroke: i === used ? accent : edge, strokeWidth: i === used ? 2 : 1.25 }), /* @__PURE__ */ bookElement("text", { x: "484", y: Y(i) + 22, fontWeight: "600", fill: ink }, NAMES.at(i)), /* @__PURE__ */ bookElement("text", { x: "484", y: Y(i) + 40, fontSize: "12", fill: ink }, `${i === 2 ? "at" : "replayed to"} ${lsn(at.at(i))}: ${has(at.at(i))}`), /* @__PURE__ */ bookElement("text", { x: "462", y: Y(i) + 18, textAnchor: "end", fontSize: "12", fontWeight: i === used ? 600 : 400, fill: i === used || asked(i) ? ink : quiet }, word(i)));
+  const said = (p) => p.noA ? "empty: your A is missing" : p.lost ? "only A: N is gone" : has(p.got);
+  const ending = (p) => p.noA ? "your A is missing" : p.lost ? "the N you saw is gone" : `see ${has(p.got)}`;
+  const card = (k) => {
+    const p = pages.find((q) => q.k === k), x = 24 + (k - 1) * 242, cur = p && k === step - 1, wrong = p && (p.noA || p.lost);
+    return /* @__PURE__ */ bookElement("g", { key: k }, /* @__PURE__ */ bookElement("rect", { x, y: "296", width: "228", height: H, rx: "8", fill: wrong ? bad : cur ? accent : "none", fillOpacity: "0.12", stroke: wrong ? bad : cur ? accent : edge, strokeWidth: cur ? 2 : 1.25, strokeDasharray: p ? "none" : "4 4" }), /* @__PURE__ */ bookElement("text", { x: x + 14, y: "318", fontSize: "12", fill: p ? ink : quiet }, `reload ${k}`), p && /* @__PURE__ */ bookElement("text", { x: x + 14, y: "336", fontWeight: "600", fill: ink }, said(p)));
+  };
+  const btn = (on, off) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: on ? "2px solid var(--cds-chart-categorical-1)" : "1px solid var(--cds-chart-axis)", background: on ? "color-mix(in srgb, var(--cds-chart-categorical-1) 12%, transparent)" : "transparent", color: ink, cursor: off ? "default" : "pointer", opacity: off ? 0.45 : 1 });
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 372", role: "img", "aria-label": "Remember both positions, and no reload goes backwards", fontSize: "13" }, /* @__PURE__ */ bookElement("defs", null, /* @__PURE__ */ bookElement("marker", { id: "rr-arrow", viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "6", markerHeight: "6", orient: "auto-start-reverse" }, /* @__PURE__ */ bookElement("path", { d: "M0 0L10 5L0 10z", fill: line })), /* @__PURE__ */ bookElement("marker", { id: "rr-arrow-used", viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "5", markerHeight: "5", orient: "auto-start-reverse" }, /* @__PURE__ */ bookElement("path", { d: "M0 0L10 5L0 10z", fill: accent }))), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "Remember both positions, and no reload goes backwards"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "A read asks replica2 first, which runs 2 seconds late. Red: a note that should be there isn't."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "session" }, /* @__PURE__ */ bookElement("rect", { x: "24", y: "92", width: "246", height: "104", rx: "8", fill: "none", stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "s-name", x: "38", y: "116", fontWeight: "600", fill: ink }, "Your session"), /* @__PURE__ */ bookElement("text", { x: "38", y: "136", fontSize: "12", fill: loose ? quiet : ink }, loose ? "last write: not kept" : `last write: ${lsn(A)}`), /* @__PURE__ */ bookElement("text", { x: "38", y: "154", fontSize: "12", fill: rule === "both" ? ink : quiet }, rule === "both" ? `last seen: ${seen}` : "last seen: not kept"), /* @__PURE__ */ bookElement("text", { x: "38", y: "180", fontWeight: "600", fill: ink }, loose ? "A read may go anywhere" : `A read needs ${lsn(step === 1 ? A : now.need)}`)), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "servers" }, [0, 1, 2].map(server)), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "arrows" }, [0, 1, 2].map(arrow)), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "pages" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "pages", x: "24", y: "284", fontWeight: "600", fill: ink }, "What your page shows"), [1, 2, 3].map(card))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, step === 1 ? "1. You write A on the primary" : `${step}. ${step === 2 ? "You reload at once" : step === 3 ? "Someone writes N, you reload" : "replica2 reaches A, you reload"}, and ${ending(now)}`), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", disabled: step === 1, style: btn(false, step === 1), onClick: () => setStep((s) => Math.max(1, s - 1)) }, "Back"), /* @__PURE__ */ bookElement("button", { type: "button", disabled: step === 4, style: btn(false, step === 4), onClick: () => setStep((s) => Math.min(4, s + 1)) }, "Next")), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, fontSize: 13, marginTop: 8 } }, /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": rule === "any", style: btn(rule === "any", false), onClick: () => setRule("any") }, "Any replica"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": rule === "write", style: btn(rule === "write", false), onClick: () => setRule("write") }, "Last write"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": rule === "both", style: btn(rule === "both", false), onClick: () => setRule("both") }, "Last write and last seen")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, step === 1 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-1" }, "It commits at 0/100. replica1 will have it within milliseconds, and replica2 in 2 seconds."), step === 2 && rule === "any" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-2-any" }, "replica2 answers, and nobody checks how far it has got. Your own note isn't there."), step === 2 && rule !== "any" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-2" }, "replica2 hasn't reached your write, so the read goes on to replica1, which has."), step === 3 && rule === "any" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-3-any" }, "N commits at 0/140. replica2 still has neither note."), step === 3 && rule === "write" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-3-write" }, "N commits at 0/140, and replica1 has it already, so you see it. The session doesn't remember that."), step === 3 && rule === "both" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-3-both" }, "N commits at 0/140, and replica1 has it already, so you see it. The session then remembers 0/140."), step === 4 && rule === "any" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-4-any" }, "Two seconds after your write, replica2 has it at last. It will have N a little later."), step === 4 && rule === "write" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-4-write" }, "replica2 has your write now, so it may answer. It doesn't have N, which you saw one reload ago."), step === 4 && rule === "both" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-4-both" }, "replica2 has your write now, but not everything you've seen, so replica1 answers again."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

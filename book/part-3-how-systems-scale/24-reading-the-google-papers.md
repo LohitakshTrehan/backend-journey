@@ -68,7 +68,7 @@ Here is that rule on one cart, copied to two replicas, X and Y. One clock covers
 
 ![If neither clock covers the other, both carts are kept](../images/ch24-vector-clocks.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#ef75a046-fb5a).*
+*[Click here to play with this interaction](../assets/ch24-vector-clocks/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#ef75a046-fb5a).*
 
 Cassandra and Riak followed its design. Amazon's DynamoDB, despite the name, "shared most of the name of the previous Dynamo system but little of its architecture": each partition's replicas use Multi-Paxos, with a leader.
 
@@ -86,7 +86,7 @@ In the picture, s1 and s2 are the two commit timestamps. Choose **Don't wait** t
 
 ![Commit wait makes a later transaction get a larger timestamp](../images/ch24-commit-wait.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#ef75a046-fb5a).*
+*[Click here to play with this interaction](../assets/ch24-commit-wait/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#ef75a046-fb5a).*
 
 A read-only transaction takes s = `TT.now().latest` too, and runs without locks on any replica that has applied every write up to s. Spanner's timestamps are then consistent with causality, which Lamport clocks gave Chapter 23 only by passing counters along (Ref: DDIA: chapter 9 page 345-346). What it gave up: every commit waits, and keeping that wait short takes special hardware in every data center.
 

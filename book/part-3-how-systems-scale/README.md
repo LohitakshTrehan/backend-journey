@@ -6,7 +6,7 @@ The chapters look at one data system from ten sides. Go **Back** to Chapter 15, 
 
 ![One data system, and the chapter that explains each part](../images/part-3-map.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#374d736b-1f38).*
+*[Click here to play with this interaction](../assets/part-3-map/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#374d736b-1f38).*
 
 | Chapter | Estimated hours | Week |
 | --- | --- | --- |

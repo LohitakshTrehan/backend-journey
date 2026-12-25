@@ -1,0 +1,76 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The buffer is the limit: once it's full, the next request can only wait · Chapter 15</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const SLOTS = 3, LINE = 8;
+const empty = { next: 1, inside: [], waiting: [], refused: [], left: [], done: [], last: "none", who: [] };
+const arrive = (s) => s.inside.length < SLOTS ? { ...s, next: s.next + 1, inside: [...s.inside, s.next], last: "in", who: [s.next] } : { ...s, next: s.next + 1, waiting: [...s.waiting, s.next], last: "wait", who: [s.next] };
+const finish = (s) => ({ ...s, inside: [...s.inside.slice(1), ...s.waiting.slice(0, 1)], waiting: s.waiting.slice(1), done: [...s.done, s.inside.at(0)], last: s.waiting.length > 0 ? "swap" : "free", who: [s.inside.at(0), s.waiting.at(0)] });
+const pass = (s) => ({ ...s, waiting: [], refused: [...s.refused, ...s.waiting], last: "refused", who: s.waiting });
+const hangUp = (s) => ({ ...s, waiting: s.waiting.slice(1), left: [...s.left, s.waiting.at(0)], last: "left", who: [s.waiting.at(0)] });
+const opening = () => arrive(pass(arrive(finish(arrive(arrive(arrive(arrive(empty))))))));
+const names = (list) => list.length === 0 ? "none" : `${list.length > 3 ? "… " : ""}${list.slice(-3).join(", ")}`;
+const BookWidget = () => {
+  const [s, setS] = useState(opening);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", bad = "var(--cds-chart-status-critical)", tint = "var(--cds-chart-reference-tint)";
+  const idle = s.waiting.length === 0, full = s.inside.length === SLOTS, crowd = s.waiting.length === LINE;
+  const btn = (off) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: "1px solid var(--cds-chart-axis)", background: "transparent", color: ink, cursor: "pointer", opacity: off ? 0.45 : 1 });
+  const area = (x, y, w, h) => /* @__PURE__ */ bookElement("rect", { x, y, width: w, height: h, rx: "8", fill: "none", stroke: edge, strokeWidth: "1.25" });
+  const arrow = (d) => /* @__PURE__ */ bookElement("path", { d, fill: "none", stroke: quiet, strokeWidth: "1.5", markerEnd: "url(#slots-arrow)" });
+  const who = s.who.at(0);
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 324", role: "img", "aria-label": "The buffer is the limit: once it is full, the next request can only wait", fontSize: "13" }, /* @__PURE__ */ bookElement("defs", null, /* @__PURE__ */ bookElement("marker", { id: "slots-arrow", viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "6", markerHeight: "6", orient: "auto-start-reverse" }, /* @__PURE__ */ bookElement("path", { d: "M0 0L10 5L0 10z", fill: quiet }))), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "The buffer is the limit: once it's full, the next request can only wait"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "A limit of 3, so a channel with a buffer of 3. Each number is a request."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "waiting" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "waiting-head", x: "24", y: "88", fontWeight: "600", fill: ink }, "Waiting to send"), area(24, 100, 232, 100), idle && /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "waiting-none", x: "140", y: "154", textAnchor: "middle", fill: quiet }, "nobody"), s.waiting.map((n, i) => {
+    const x = 35 + i % 4 * 54, y = 109 + Math.floor(i / 4) * 44;
+    return /* @__PURE__ */ bookElement("g", { key: n }, /* @__PURE__ */ bookElement("rect", { x, y, width: "48", height: "36", rx: "8", fill: tint, stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("text", { x: x + 24, y: y + 23, textAnchor: "middle", fill: ink }, n));
+  })), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "channel" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "channel-head", x: "306", y: "88", fontWeight: "600", fill: ink }, "The channel: 3 slots"), area(306, 100, 232, 100), [0, 1, 2].map((i) => {
+    const n = s.inside.at(i), used = i < s.inside.length, x = 318 + i * 72;
+    return /* @__PURE__ */ bookElement("g", { key: i }, /* @__PURE__ */ bookElement("rect", { x, y: "118", width: "64", height: "64", rx: "8", fill: used ? accent : "none", fillOpacity: "0.14", stroke: used ? accent : edge, strokeWidth: used ? 2 : 1.25, strokeDasharray: used ? "none" : "4 4" }), /* @__PURE__ */ bookElement("text", { x: x + 32, y: "155", textAnchor: "middle", fontWeight: used ? 600 : 400, fill: used ? ink : quiet }, used ? n : "free"));
+  })), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "finished" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "done-head", x: "588", y: "88", fontWeight: "600", fill: ink }, "Finished"), area(588, 100, 148, 100), /* @__PURE__ */ bookElement("text", { x: "662", y: "154", textAnchor: "middle", fill: s.done.length > 0 ? ink : quiet }, names(s.done))), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "refused" }, /* @__PURE__ */ bookElement("rect", { x: "24", y: "244", width: "110", height: "56", rx: "8", fill: s.refused.length > 0 ? bad : "none", fillOpacity: "0.12", stroke: s.refused.length > 0 ? bad : edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "refused-head", x: "79", y: "267", textAnchor: "middle", fontWeight: "600", fill: ink }, "503"), /* @__PURE__ */ bookElement("text", { x: "79", y: "287", textAnchor: "middle", fontSize: "12", fill: s.refused.length > 0 ? ink : quiet }, names(s.refused))), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "left" }, area(146, 244, 110, 56), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "left-head", x: "201", y: "267", textAnchor: "middle", fontWeight: "600", fill: ink }, "gone"), /* @__PURE__ */ bookElement("text", { x: "201", y: "287", textAnchor: "middle", fontSize: "12", fill: s.left.length > 0 ? ink : quiet }, names(s.left))), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "arrows" }, arrow("M256 150H304"), arrow("M538 150H586"), arrow("M79 200V242"), arrow("M201 200V242"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "send", x: "280", y: "140", textAnchor: "middle", fontSize: "12", fill: quiet }, "send"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "receive", x: "562", y: "140", textAnchor: "middle", fontSize: "12", fill: quiet }, "receive"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "after-100", x: "87", y: "225", fontSize: "12", fill: quiet }, "100 ms"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "hangs-up", x: "209", y: "225", fontSize: "12", fill: quiet }, "hangs up")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "note" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "note-1", x: "306", y: "267", fill: ink }, "The messages are empty: each one only fills a slot."), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "note-2", x: "306", y: "287", fill: ink }, "How many are in the channel is all that counts."))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, `${s.inside.length} in flight, ${s.waiting.length} waiting, ${s.refused.length} refused`), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", disabled: crowd, style: btn(crowd), onClick: () => setS(arrive) }, "One arrives"), /* @__PURE__ */ bookElement("button", { type: "button", disabled: s.inside.length === 0, style: btn(s.inside.length === 0), onClick: () => setS(finish) }, "One finishes"), /* @__PURE__ */ bookElement("button", { type: "button", disabled: idle, style: btn(idle), onClick: () => setS(pass) }, "100 ms pass"), /* @__PURE__ */ bookElement("button", { type: "button", disabled: idle, style: btn(idle), onClick: () => setS(hangUp) }, "One hangs up"), /* @__PURE__ */ bookElement("button", { type: "button", disabled: s.next === 1, style: btn(s.next === 1), onClick: () => setS(empty) }, "Start again")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, s.last === "none" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-none" }, "Three slots, all free. Let some requests arrive."), s.last === "in" && /* @__PURE__ */ bookElement("span", null, `Request ${who} found a free slot, so its send went through at once.${full ? " The channel is full now." : ""}`), s.last === "wait" && /* @__PURE__ */ bookElement("span", null, `The channel is full, so request ${who}'s send can't go through yet. It waits, for 100 ms at most.`), s.last === "swap" && /* @__PURE__ */ bookElement("span", null, `Request ${who} finished, and its receive took one message out. Request ${s.who.at(1)}, first in line, got the slot.`), s.last === "free" && /* @__PURE__ */ bookElement("span", null, `Request ${who} finished, and its receive took one message out. That slot is free now.`), s.last === "refused" && /* @__PURE__ */ bookElement("span", null, `Nobody finished for 100 ms, so request${s.who.length > 1 ? `s ${s.who.slice(0, -1).join(", ")} and ${s.who.at(-1)}` : ` ${s.who.at(0)}`} got a 503 with Retry-After: 1.`), s.last === "left" && /* @__PURE__ */ bookElement("span", null, `Request ${who}'s client gave up while it waited, so the request left the line without a slot.`))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

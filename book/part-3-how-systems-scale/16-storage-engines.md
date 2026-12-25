@@ -41,7 +41,7 @@ The picture has five records, and two of them aren't on the disk yet. Its `fsync
 
 ![kill -9 loses nothing; a power cut loses what isn't on the disk yet](../images/ch16-power-cut.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#0bb0aa6c-51d7).*
+*[Click here to play with this interaction](../assets/ch16-power-cut/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#0bb0aa6c-51d7).*
 
 `fsync` makes the kernel write a file's data to the device, and waits until the device says it's stored. It, or a variant such as `fdatasync`, is the usual way to make a write survive a power cut, and it's slow. Measured with this lab's benchmarks, on the sandbox's virtual disk, whose fsync skips the drive's own cache, so expect slower fsyncs on a laptop:
 
@@ -71,7 +71,7 @@ The picture shows the files each crash leaves, for a deleted key named `gone`. C
 
 ![Drop the tombstones, and one crash brings a deleted key back](../images/ch16-compaction-crash.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#0bb0aa6c-51d7).*
+*[Click here to play with this interaction](../assets/ch16-compaction-crash/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#0bb0aa6c-51d7).*
 
 The lab's crash test kills a copy of itself at each step to check exactly this. A killed process can't lose what the page cache holds, so the crash test can't check the fsyncs. Other tests record every fsync instead, and check that each one happens, in the right order. The lab's compaction also keeps every live value in memory while it works, and every tombstone. Bitcask's merge streams records instead, and real engines drop a tombstone once no older segment can still hold its key.
 
@@ -89,7 +89,7 @@ In the picture, a letter is a key, and its number says which value it is. Follow
 
 ![A read stops at the first place that has the key](../images/ch16-lsm-read.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#0bb0aa6c-51d7).*
+*[Click here to play with this interaction](../assets/ch16-lsm-read/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#0bb0aa6c-51d7).*
 
 This design is the log-structured merge-tree, or LSM-tree. LevelDB and RocksDB use it, and so do Cassandra, HBase, and Google's Bigtable, whose paper introduced the terms SSTable and memtable. Engines differ mostly in how they compact. LevelDB uses leveled compaction, the only kind it has, and RocksDB uses it by default; Cassandra and HBase default to size-tiered. RocksDB, Cassandra and HBase offer other strategies too. Size-tiered compaction merges several SSTables of similar size into one bigger one, so files grow in tiers: cheap on writes, but the biggest merge needs as much free disk again. Leveled compaction splits the keys into small SSTables in levels, each level about 10 times bigger than the one above, and moves data down a level at a time, so it compacts in small steps and uses less disk (Ref: DDIA: chapter 3 page 79).
 
@@ -127,7 +127,7 @@ The picture redoes that table by counting slots. Drag **Updates** with **n is in
 
 ![A page can run out of slots long before it runs out of space](../images/ch16-dead-slots.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#0bb0aa6c-51d7).*
+*[Click here to play with this interaction](../assets/ch16-dead-slots/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#0bb0aa6c-51d7).*
 
 |  | Log and hash index | LSM-tree | B-tree |
 | --- | --- | --- | --- |

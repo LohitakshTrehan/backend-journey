@@ -1,0 +1,93 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Name the partition, and the answer is the top of one list · Chapter 17</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const ROWS = [
+  { tag: "db", at: "12:04", id: "n5", title: "five" },
+  { tag: "db", at: "12:03", id: "n2", title: "two" },
+  { tag: "db", at: "12:03", id: "n4", title: "four" },
+  { tag: "db", at: "12:01", id: "n1", title: "one" },
+  { tag: "ops", at: "12:03", id: "n2", title: "two" },
+  { tag: "ops", at: "12:02", id: "n3", title: "three" }
+];
+const ASKS = [
+  { name: "Newest 2 tagged db", where: { tag: "db" }, limit: 2 },
+  { name: "Newest 2 tagged ops", where: { tag: "ops" }, limit: 2 },
+  { name: "Made at 12:03", where: { at: "12:03" }, limit: 0 },
+  { name: "Titled four", where: { title: "four" }, limit: 0 }
+];
+const COLUMN = { tag: "tag", at: "created", title: "title" };
+const fits = (row, where) => Object.entries(where).every(([k, v]) => Object.entries(row).some(([a, b]) => a === k && b === v));
+const run = (ask) => {
+  const wanted = ROWS.filter((r) => fits(r, ask.where)), tag = ask.where.tag ?? "";
+  return tag === "" ? { tag, read: [], wanted } : { tag, read: wanted.slice(0, ask.limit), wanted: [] };
+};
+const condition = (ask) => Object.entries(ask.where).map(([k, v]) => `${valueOfKey(k, Object.keys(COLUMN), Object.values(COLUMN))} = ${k === "at" ? v : `'${v}'`}`).join("");
+const BookWidget = () => {
+  const [pick, setPick] = useState(0);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", line = "var(--cds-text-secondary)", accent = "var(--cds-chart-categorical-1)", bad = "var(--cds-chart-status-critical)";
+  const mono = { fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" };
+  const ask = ASKS.at(pick), got = run(ask), refused = got.tag === "";
+  const box = (tag, x, n2) => {
+    const rows = ROWS.filter((r) => r.tag === tag), asked = got.tag === tag;
+    return /* @__PURE__ */ bookElement("g", { key: tag, "data-claude-anchor": `partition-${tag}` }, /* @__PURE__ */ bookElement("rect", { x, y: "154", width: "344", height: "202", rx: "8", fill: "none", stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("text", { x: x + 16, y: "178", fontWeight: "600", fill: ink }, `tag = '${tag}'`), /* @__PURE__ */ bookElement("text", { x: x + 328, y: "178", textAnchor: "end", fontSize: "12", fill: quiet }, `machine ${n2}${refused ? "" : asked ? ": asked" : ": not asked"}`), /* @__PURE__ */ bookElement("g", { fontSize: "12" }, /* @__PURE__ */ bookElement("text", { x: x + 28, y: "201", fill: quiet }, "created"), /* @__PURE__ */ bookElement("text", { x: x + 108, y: "201", fill: quiet }, "id"), /* @__PURE__ */ bookElement("text", { x: x + 164, y: "201", fill: quiet }, "title")), rows.map((r, i) => {
+      const read = got.read.includes(r), want = got.wanted.includes(r), y = 209 + i * 35;
+      return /* @__PURE__ */ bookElement("g", { key: r.id }, /* @__PURE__ */ bookElement("rect", { x: x + 12, y, width: "320", height: "30", rx: "6", fill: read ? accent : "none", fillOpacity: "0.14", stroke: read ? accent : want ? line : "none", strokeWidth: read ? 2 : 1.5, strokeDasharray: want ? "4 4" : "none" }), /* @__PURE__ */ bookElement("text", { x: x + 28, y: y + 20, fill: ink }, r.at), /* @__PURE__ */ bookElement("text", { x: x + 108, y: y + 20, fill: ink }, r.id), /* @__PURE__ */ bookElement("text", { x: x + 164, y: y + 20, fill: ink }, r.title), /* @__PURE__ */ bookElement("text", { x: x + 320, y: y + 20, textAnchor: "end", fontSize: "12", fontWeight: "600", fill: ink }, read ? "read" : want ? "wanted" : ""));
+    }));
+  };
+  const btn = (o) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: o ? "2px solid var(--cds-chart-categorical-1)" : "1px solid var(--cds-chart-axis)", background: o ? "color-mix(in srgb, var(--cds-chart-categorical-1) 12%, transparent)" : "transparent", color: ink, cursor: "pointer" });
+  const n = got.wanted.length;
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 380", role: "img", "aria-label": "Name the partition, and the answer is the top of one list", fontSize: "13" }, /* @__PURE__ */ bookElement("defs", null, /* @__PURE__ */ bookElement("marker", { id: "part-arrow", viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "6", markerHeight: "6", orient: "auto-start-reverse" }, /* @__PURE__ */ bookElement("path", { d: "M0 0L10 5L0 10z", fill: line }))), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "Name the partition, and the answer is the top of one list"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "One partition per tag, newest first, here each on its own machine. Blue rows are the ones read."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "query" }, /* @__PURE__ */ bookElement("rect", { x: "24", y: "68", width: "712", height: "38", rx: "8", fill: refused ? bad : "none", fillOpacity: "0.12", stroke: refused ? bad : edge, strokeWidth: refused ? 2 : 1.25 }), /* @__PURE__ */ bookElement("text", { x: "40", y: "92", style: mono, fill: ink }, "SELECT * FROM notes_by_tag WHERE ", /* @__PURE__ */ bookElement("tspan", { fontWeight: "600" }, condition(ask)), ask.limit > 0 ? ` LIMIT ${ask.limit}` : ""), refused && /* @__PURE__ */ bookElement("text", { x: "720", y: "92", textAnchor: "end", fontWeight: "600", fill: ink }, "refused")), !refused && /* @__PURE__ */ bookElement("path", { d: `M${got.tag === "db" ? 196 : 564} 106V152`, fill: "none", stroke: line, strokeWidth: "1.5", markerEnd: "url(#part-arrow)" }), !refused && /* @__PURE__ */ bookElement("text", { x: got.tag === "db" ? 208 : 576, y: "134", fontSize: "12", fill: quiet }, "the tag says where"), refused && /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "nowhere", x: "380", y: "134", textAnchor: "middle", fontSize: "12", fill: quiet }, "no tag, so any partition could hold the answer"), box("db", 24, 1), box("ops", 392, 2)), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, refused ? "Refused: the query names no partition" : `1 partition asked, ${got.read.length} rows read, nothing to sort`), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, fontSize: 13 } }, ASKS.map((a, i) => /* @__PURE__ */ bookElement("button", { key: a.name, type: "button", "aria-pressed": i === pick, style: btn(i === pick), onClick: () => setPick(i) }, a.name))), /* @__PURE__ */ bookElement("div", { style: { minHeight: 42, marginTop: 12 } }, !refused && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-named" }, "One tag's rows sit together, newest first. The query starts at the top and stops after two."), refused && ask.where.at !== void 0 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-time" }, "The created column is in the key, but it only sorts the rows inside a partition. With ALLOW FILTERING, Cassandra would look for 12:03 in every partition, on every machine."), refused && ask.where.at === void 0 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-title" }, "The title isn't in the key. "), refused && ask.where.at === void 0 && /* @__PURE__ */ bookElement("span", null, `With ALLOW FILTERING, Cassandra would read all ${ROWS.length} rows to find ${n}.`))));
+};
+function valueOfKey(k, keys, values) {
+  const i = keys.indexOf(`${k}`);
+  return i < 0 ? void 0 : values.at(i);
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>
