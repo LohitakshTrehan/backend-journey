@@ -1,0 +1,64 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The same signal at the same moment: a handler decides who notices · Chapter 5</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const BookWidget = () => {
+  const [mode, setMode] = useState("good");
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", bad = "var(--cds-chart-status-critical)", tint = "var(--cds-chart-reference-tint)";
+  const x0 = 196, xT = 292, xR = 436, x8 = 600, xK = 690;
+  const none = mode === "none", stuck = mode === "stuck";
+  const reqEnd = none ? xT : stuck ? x8 : xR, procEnd = none ? xT : stuck ? x8 : xR + 26;
+  const bar = (y, x2, hot) => /* @__PURE__ */ bookElement("rect", { x: x0, y, width: x2 - x0, height: "22", rx: "6", fill: hot ? accent : tint, fillOpacity: hot ? 0.16 : 1, stroke: hot ? accent : edge, strokeWidth: hot ? 2 : 1.25 });
+  const cross = (x, y) => /* @__PURE__ */ bookElement("path", { d: `M${x - 6} ${y - 6}l12 12M${x + 6} ${y - 6}l-12 12`, fill: "none", stroke: bad, strokeWidth: "2.5" });
+  const tick = (x) => /* @__PURE__ */ bookElement("line", { x1: x, x2: x, y1: "91", y2: "99", stroke: edge, strokeWidth: "1.25" });
+  const btn = (o) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: o ? "2px solid var(--cds-chart-categorical-1)" : "1px solid var(--cds-chart-axis)", background: o ? "color-mix(in srgb, var(--cds-chart-categorical-1) 12%, transparent)" : "transparent", color: ink, cursor: "pointer" });
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 328", role: "img", "aria-label": "The same signal at the same moment: a handler decides who notices", fontSize: "13" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "The same signal at the same moment: a handler decides who notices"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "One instance being stopped, 200 ms into a request."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "time-axis" }, tick(x0), tick(xR), tick(x8), /* @__PURE__ */ bookElement("line", { x1: xT, x2: xT, y1: "92", y2: "318", stroke: ink, strokeWidth: "2" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "t0", x: x0, y: "84", textAnchor: "middle", fontSize: "12", fill: quiet }, "0"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "t200", x: xT, y: "84", textAnchor: "middle", fontWeight: "600", fill: ink }, "SIGTERM, 200 ms"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "t500", x: xR, y: "84", textAnchor: "middle", fontSize: "12", fill: quiet }, "500 ms"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "t8", x: x8, y: "84", textAnchor: "middle", fontSize: "12", fill: quiet }, "8 s later"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "t10", x: xK, y: "84", textAnchor: "middle", fontSize: "12", fill: quiet }, "10 s later"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "kill", x: "736", y: "101", textAnchor: "end", fontSize: "12", fill: quiet }, "SIGKILL, if needed"), /* @__PURE__ */ bookElement("path", { d: "M508 78l-5 12M516 78l-5 12", fill: "none", stroke: quiet, strokeWidth: "1.5" })), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "lane-request" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "l-req", x: "24", y: "122", fontWeight: "600", fill: ink }, "The request"), bar(106, reqEnd, true), mode === "good" && /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "req-good", x: xR + 12, y: "122", fill: ink }, "answered"), mode !== "good" && cross(reqEnd, 117), none && /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "req-none", x: xT + 14, y: "122", fontWeight: "600", fill: ink }, "cut off: a network error"), stuck && /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "req-stuck", x: x8 - 14, y: "145", textAnchor: "end", fontWeight: "600", fill: ink }, "never finishes, so it's cut off")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "lane-idle" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "l-idle", x: "24", y: "168", fontWeight: "600", fill: ink }, "An idle connection"), bar(152, xT, false), !none && /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "idle-closed", x: xT + 14, y: "168", fill: ink }, "closed"), none && /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "idle-cut", x: xT + 14, y: "168", fill: ink }, "cut off")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "lane-new" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "l-new", x: "24", y: "214", fontWeight: "600", fill: ink }, "A new connection"), cross(xT + 40, 209), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "new-refused", x: xT + 56, y: "214", fill: ink }, "refused")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "lane-pool" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "l-pool", x: "24", y: "260", fontWeight: "600", fill: ink }, "The database pool"), bar(244, none ? xT : stuck ? x8 : xR + 8, false), mode === "good" && /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "pool-good", x: xR + 20, y: "260", fill: ink }, "closed, after the request"), none && /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "pool-none", x: xT + 14, y: "260", fill: ink }, "cut off")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "lane-process" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "l-proc", x: "24", y: "306", fontWeight: "600", fill: ink }, "The process"), bar(290, procEnd, false), mode === "good" && /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "proc-good", x: procEnd + 12, y: "306", fontWeight: "600", fill: ink }, "exits with 0"), none && /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "proc-none", x: xT + 14, y: "306", fontWeight: "600", fill: ink }, "ends at once"), stuck && /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "proc-stuck", x: x8 - 12, y: "306", textAnchor: "end", fontWeight: "600", fill: ink }, "its own time limit, 8 s: exits with 1"))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": none, style: btn(none), onClick: () => setMode("none") }, "No handler"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": mode === "good", style: btn(mode === "good"), onClick: () => setMode("good") }, "Graceful shutdown"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": stuck, style: btn(stuck), onClick: () => setMode("stuck") }, "Graceful, but a request hangs")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 62, marginTop: 12 } }, none && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-none" }, "The signal ends the process where it stands. The user waiting for that request sees it fail."), mode === "good" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-good" }, "The server takes no new connections, finishes the request it has, then closes the pool and exits. The user never knows."), stuck && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-stuck" }, "The server would wait for this request forever, so it sets a limit of its own, shorter than the platform's 10 seconds. That leaves it time to log what happened before it exits."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

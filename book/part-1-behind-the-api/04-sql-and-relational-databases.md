@@ -50,7 +50,7 @@ Follow the two lines that leave Plan launch: they're why it appears twice. Then 
 
 ![A join makes one row for each matching pair, so a note can appear twice](../images/ch04-join.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#8eb90f07-c6cc).*
+*[Click here to play with this interaction](../assets/ch04-join/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#8eb90f07-c6cc).*
 
 `NULL` is SQL's word for "no value". There's one row per note-tag pair, so a note with three tags appears three times. A plain `JOIN` would drop the last row. `GROUP BY n.id` with `array_agg(t.name)` folds those rows back into one row per note, holding an array of tags. A join is the database's version of a selector that denormalizes state for a view.
 
@@ -66,7 +66,7 @@ Here is a pool in that state. Press **Reset**, and get it there yourself: **Forg
 
 ![A connection nobody gives back stays lent out; ten of them, and every query waits](../images/ch04-pool.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#8eb90f07-c6cc).*
+*[Click here to play with this interaction](../assets/ch04-pool/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#8eb90f07-c6cc).*
 
 ## Indexes
 
@@ -76,7 +76,7 @@ This is that lookup, page by page, in the index this book's sandbox built (read 
 
 ![An index finds one title in four page reads, instead of 8,000](../images/ch04-btree.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#8eb90f07-c6cc).*
+*[Click here to play with this interaction](../assets/ch04-btree/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#8eb90f07-c6cc).*
 
 Indexes aren't free. Every insert must also update each index, and so must most updates: Postgres skips the indexes only when no indexed column changed and the row's page has room for the new version. Indexes also use disk. Index the columns you filter, join or sort on, not every column. Postgres already makes an index for each primary key and each `UNIQUE` column, so finding a note by id or a tag by name is fast from the start.
 
@@ -97,7 +97,7 @@ One line there looks wrong. The query found its row, and the inner step says `ro
 
 ![The row was found, and the plan still prints rows=0](../images/ch04-plan.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#8eb90f07-c6cc).*
+*[Click here to play with this interaction](../assets/ch04-plan/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#8eb90f07-c6cc).*
 
 Read it from the inside out: the step marked `->` feeds the one above it. The first brackets hold the planner's guess: a cost, in units of its own rather than milliseconds, and the rows it expected. The second hold what happened: the milliseconds until the first and the last row, and the rows found. `loops=3` means three processes ran that step, and its numbers are averages for one of them. On average, each threw away 66,666 rows, almost 200,000 in all, and the one row found, split three ways, rounds to `rows=0`. When the expected and the actual rows are far apart, the planner guessed wrong, and often picked a slow plan. `EXPLAIN ANALYZE` really runs the statement, so test a `DELETE` between `BEGIN` and `ROLLBACK`.
 

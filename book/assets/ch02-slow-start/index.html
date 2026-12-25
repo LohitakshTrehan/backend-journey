@@ -1,0 +1,74 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Slow start: the limit doubles each round trip, so a new connection can need more of them · Chapter 2</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const PACKET = 1460;
+const LIMITS = [10, 20, 40, 80];
+const deliver = (bytes, used) => {
+  let left = bytes, n = 0;
+  return LIMITS.map((limit, i) => {
+    if (i < used || left <= 0) return { limit, sent: 0, bytes: 0, trip: 0 };
+    const packets = Math.min(limit, Math.ceil(left / PACKET)), now = Math.min(left, packets * PACKET);
+    left -= now;
+    n += 1;
+    return { limit, sent: packets, bytes: now, trip: n };
+  });
+};
+const BookWidget = () => {
+  const [kb, setKb] = useState(40);
+  const [warm, setWarm] = useState(false);
+  const used = warm ? 3 : 0;
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", tint = "var(--cds-chart-reference-tint)";
+  const rows = deliver(kb * 1e3, used), count = rows.filter((r) => r.trip > 0).length, base = 212;
+  const btn = (o) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: o ? "2px solid var(--cds-chart-categorical-1)" : "1px solid var(--cds-chart-axis)", background: o ? "color-mix(in srgb, var(--cds-chart-categorical-1) 12%, transparent)" : "transparent", color: ink, cursor: "pointer" });
+  const X = (i) => 24 + i * 180;
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 270", role: "img", "aria-label": "Slow start: the limit doubles each round trip, so a new connection can need more of them", fontSize: "13" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "Slow start: the limit doubles each round trip, so a new connection can need more of them"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "Each square is a packet the sender may send before it must wait. Blue ones carry your response."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "round-trips" }, rows.map((r, i) => /* @__PURE__ */ bookElement("g", { key: i }, Array.from({ length: r.limit }, (_, k) => /* @__PURE__ */ bookElement("rect", { key: k, x: X(i) + k % 10 * 15, y: base - 15 * (Math.floor(k / 10) + 1), width: "12", height: "12", rx: "2", fill: k < r.sent ? accent : i < used ? tint : "none", stroke: k < r.sent ? accent : edge, strokeWidth: "1" })), /* @__PURE__ */ bookElement("text", { x: X(i), y: base + 22, fontWeight: r.trip > 0 ? 600 : 400, fill: r.trip > 0 ? ink : quiet }, r.trip > 0 ? `Round trip ${r.trip}` : i < used ? "Earlier responses" : "Not needed"), /* @__PURE__ */ bookElement("text", { x: X(i), y: base + 40, fontSize: "12", fill: quiet }, r.trip > 0 ? `${r.sent} of ${r.limit} packets, ${(r.bytes / 1e3).toFixed(1)} KB` : `limit: ${r.limit} packets`))))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 13 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, `${kb} KB takes ${count} round trip${count === 1 ? "" : "s"} on a ${warm ? "warm" : "new"} connection`), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: "10px 24px", alignItems: "center" } }, /* @__PURE__ */ bookElement("label", { style: { display: "flex", gap: 8, alignItems: "center", whiteSpace: "nowrap" } }, "Response", /* @__PURE__ */ bookElement("input", { type: "range", style: { width: 150 }, min: "10", max: "100", step: "10", value: kb, onChange: (e) => setKb(Number(e.target.value)) }), /* @__PURE__ */ bookElement("span", { style: { minWidth: 48 } }, kb, " KB")), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8 } }, /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": !warm, style: btn(!warm), onClick: () => setWarm(false) }, "New connection"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": warm, style: btn(warm), onClick: () => setWarm(true) }, "Warm connection")))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

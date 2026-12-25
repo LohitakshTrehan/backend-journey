@@ -11,8 +11,7 @@
 // Usage (react, react-dom and esbuild are installed outside the repo):
 //   cd <scratch> && npm i react react-dom esbuild
 //   export WIDGET_LIBS=<scratch>/node_modules
-//   node tools/widget_pages.mjs save RESULT...   code from saved Claude Docs reads into source.jsx,
-//                                                once two reads of a widget agree
+//   node tools/widget_pages.mjs save RESULT...   code from saved Claude Docs reads into source.jsx
 //   node tools/widget_pages.mjs build [NAME...]  pages from source.jsx (every one, when none is named)
 //   node tools/widget_pages.mjs react            the shared file, only to change React's version
 //
@@ -127,36 +126,39 @@ function titleOf(name) {
   return fail(`${name}: no picture book/images/${name}.png in any chapter`);
 }
 
-// A saved result can hold a wrong character: on 2026-12-25 one read of 56 widgets came back with
-// `x={.(LATE)}` where the doc has `x={T(LATE)}`, and two more like it. So a widget is saved only
-// when two reads agree. List the widgets in another order the second time.
+// The connector puts dots into text that might pass for its own tool-call tags, and says so in a
+// `callTagNote` beside the result. Such a result can have `x={.(LATE)}` where the doc has
+// `x={T(LATE)}`, and a second one can have the same dot (2026-12-25), so it's never saved: read its
+// widgets again, ten or so at a time, until the note is gone.
 function save(files) {
-  const reads = new Map(); // name → [[code, times seen], ...]
+  const reads = new Map(); // name → every different code read without the note
+  const still = new Set(); // the names of the widgets with nothing to click
   let bad = 0;
   const complain = (message) => { bad += 1; console.error(message); };
-  for (const file of new Set(files.map((f) => path.resolve(f)))) {
+  for (const file of files) {
     const parts = JSON.parse(readFileSync(file, 'utf8'));
-    const results = (Array.isArray(parts) ? parts.map((p) => p.text).filter((t) => t.startsWith('{')).map((t) => JSON.parse(t)) : [parts]).flatMap((r) => r.acks ?? [r]);
-    for (const { value } of results) {
-      if (!value?.code) { complain(`${file}: holds something other than a widget's code`); continue; }
-      const text = value.code.replaceAll('&gt;', '>').replaceAll('&lt;', '<').replaceAll('&amp;', '&');
-      const hits = diagrams().filter(([start]) => text.includes(start)).map(([, name]) => name);
-      if (hits.length !== 1) { complain(`a widget matches ${hits.length} titles in DIAGRAMS: ${text.match(/aria-label=.{0,90}/)?.[0]}`); continue; }
-      if (!reads.has(hits[0])) reads.set(hits[0], []);
-      const same = reads.get(hits[0]).find(([code]) => code === value.code);
-      if (same) same[1] += 1; else reads.get(hits[0]).push([value.code, 1]);
+    for (const result of Array.isArray(parts) ? parts.map((p) => p.text).filter((t) => t.startsWith('{')).map((t) => JSON.parse(t)) : [parts]) {
+      for (const { value } of result.acks ?? [result]) {
+        if (!value?.code) { complain(`${file}: holds something other than a widget's code`); continue; }
+        const text = value.code.replaceAll('&gt;', '>').replaceAll('&lt;', '<').replaceAll('&amp;', '&');
+        const hits = diagrams().filter(([start]) => text.includes(start)).map(([, name]) => name);
+        if (hits.length !== 1) { complain(`a widget matches ${hits.length} titles in DIAGRAMS: ${text.match(/aria-label=.{0,90}/)?.[0]}`); continue; }
+        if (!value.code.includes('useState')) { still.add(hits[0]); continue; }
+        if (!reads.has(hits[0])) reads.set(hits[0], new Set());
+        if (!result.callTagNote) reads.get(hits[0]).add(value.code);
+      }
     }
   }
   for (const [name, copies] of reads) {
-    const agreed = copies.find(([, times]) => times > 1)?.[0];
-    if (!agreed) { complain(`${name}: ${copies.length > 1 ? `${copies.length} reads, all different` : 'read only once'}, so not saved: read it again, and give both results`); continue; }
-    if (!agreed.includes('useState')) { console.log(`${name}: nothing to click, skipped`); continue; }
+    if (copies.size !== 1) { complain(`${name}: not saved, ${copies.size ? 'two reads differ' : 'every read has a callTagNote'}: read it again`); continue; }
+    const [agreed] = copies;
     const to = path.join(ASSETS, name, 'source.jsx');
     const code = `${agreed.trimEnd()}\n`, old = existsSync(to) ? readFileSync(to, 'utf8') : null;
     mkdirSync(path.dirname(to), { recursive: true });
     if (old !== code) writeFileSync(to, code);
     console.log(`${name}: ${old === null ? 'saved' : old === code ? 'unchanged' : 'changed'}`);
   }
+  if (still.size) console.log(`nothing to click, so no page: ${[...still].join(', ')}`);
   if (bad) process.exitCode = 1;
 }
 

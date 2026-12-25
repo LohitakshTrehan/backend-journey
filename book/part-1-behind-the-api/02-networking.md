@@ -35,7 +35,7 @@ Try slow start yourself. The handshakes come first, and aren't counted here. Dra
 
 ![Slow start: the limit doubles each round trip, so a new connection can need more of them](../images/ch02-slow-start.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#e33dd85e-4e7b).*
+*[Click here to play with this interaction](../assets/ch02-slow-start/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#e33dd85e-4e7b).*
 
 ## TLS: privacy and proof of identity
 
@@ -53,7 +53,7 @@ The picture does it with numbers small enough to check: paste any of its formula
 
 ![Both sides end with the same key, and the wire never carries it](../images/ch02-key-exchange.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#e33dd85e-4e7b).*
+*[Click here to play with this interaction](../assets/ch02-key-exchange/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#e33dd85e-4e7b).*
 
 A returning client can sometimes send data with its very first message, the 0-RTT of Chapter 1's Check. An attacker who records that message can send it again, so it's only for requests that are safe to repeat.
 
@@ -75,13 +75,13 @@ The table's last row counts round trips, and here they are. ClientHello and Serv
 
 ![Each handshake costs a round trip before the request can leave](../images/ch02-handshakes.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#e33dd85e-4e7b).*
+*[Click here to play with this interaction](../assets/ch02-handshakes/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#e33dd85e-4e7b).*
 
 Here is one lost packet, over HTTP/2 and over HTTP/3. Press **Play**, or choose which packet to lose, and compare what has arrived with what the browser has been handed.
 
 ![HTTP/2 holds everything behind a lost packet; HTTP/3 holds only that file](../images/ch02-lost-packet.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#e33dd85e-4e7b).*
+*[Click here to play with this interaction](../assets/ch02-lost-packet/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#e33dd85e-4e7b).*
 
 Domain sharding (spreading files over several hostnames to get more connections), sprite sheets and giant bundles were all workarounds for HTTP/1.1's one-request-at-a-time connections. HTTP/2 made most of them unnecessary. Sharding even hurts there, because it splits one warm connection into several cold ones.
 

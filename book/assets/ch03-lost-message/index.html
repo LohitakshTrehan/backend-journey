@@ -1,0 +1,70 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A timeout looks the same whether the request or the reply was lost · Chapter 3</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const serve = (method, notes) => method === "POST" ? { notes: notes + 1, status: 201 } : notes > 0 ? { notes: notes - 1, status: 204 } : { notes, status: 404 };
+const story = (method, lost) => {
+  const start = method === "POST" ? 0 : 1;
+  const first = lost === "request" ? { notes: start } : serve(method, start);
+  const second = serve(method, first.notes);
+  return { start, after: first.notes, end: second.notes, status: second.status };
+};
+const BookWidget = () => {
+  const [method, setMethod] = useState("POST");
+  const [lost, setLost] = useState("reply");
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", line = "var(--cds-text-secondary)", accent = "var(--cds-chart-categorical-1)", bad = "var(--cds-chart-status-critical)", tint = "var(--cds-chart-reference-tint)";
+  const s = story(method, lost), L = 204, R = 484, F = 44, y1 = 124, y2 = 262;
+  const go = (d, end) => /* @__PURE__ */ bookElement("path", { d, fill: "none", stroke: line, strokeWidth: "1.5", markerEnd: end ? "url(#lost-arrow)" : void 0 });
+  const cross = (x, y) => /* @__PURE__ */ bookElement("path", { d: `M${x - 6} ${y - 6}l12 12M${x + 6} ${y - 6}l-12 12`, fill: "none", stroke: bad, strokeWidth: "2.5" });
+  const shelf = (n, y) => n === 0 ? /* @__PURE__ */ bookElement("text", { x: "536", y: y + 20, fill: quiet }, "nothing") : Array.from({ length: n }, (_, i) => /* @__PURE__ */ bookElement("g", { key: i }, /* @__PURE__ */ bookElement("rect", { x: 536 + i * 84, y, width: "72", height: "30", rx: "8", fill: n > 1 ? accent : tint, fillOpacity: n > 1 ? 0.16 : 1, stroke: n > 1 ? accent : edge, strokeWidth: n > 1 ? 2 : 1.25 }), /* @__PURE__ */ bookElement("text", { x: 572 + i * 84, y: y + 20, textAnchor: "middle", fill: ink }, "a note")));
+  const btn = (o) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: o ? "2px solid var(--cds-chart-categorical-1)" : "1px solid var(--cds-chart-axis)", background: o ? "color-mix(in srgb, var(--cds-chart-categorical-1) 12%, transparent)" : "transparent", color: ink, cursor: "pointer" });
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 376", role: "img", "aria-label": "A timeout looks the same whether the request or the reply was lost", fontSize: "13" }, /* @__PURE__ */ bookElement("defs", null, /* @__PURE__ */ bookElement("marker", { id: "lost-arrow", viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "6", markerHeight: "6", orient: "auto-start-reverse" }, /* @__PURE__ */ bookElement("path", { d: "M0 0L10 5L0 10z", fill: line }))), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "A timeout looks the same whether the request or the reply was lost"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "Time runs down. Until it tries again, the client sees the same silence either way."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "client" }, /* @__PURE__ */ bookElement("rect", { x: L - 60, y: "68", width: "120", height: "32", rx: "8", fill: "none", stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "client", x: L, y: "89", textAnchor: "middle", fontWeight: "600", fill: ink }, "Client")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "server" }, /* @__PURE__ */ bookElement("rect", { x: R - 60, y: "68", width: "120", height: "32", rx: "8", fill: "none", stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "server", x: R - 0, y: "89", textAnchor: "middle", fontWeight: "600", fill: ink }, "Server")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "lifelines", stroke: edge, strokeWidth: "1.25" }, /* @__PURE__ */ bookElement("line", { x1: L, x2: L, y1: "100", y2: "360" }), /* @__PURE__ */ bookElement("line", { x1: R, x2: R, y1: "100", y2: "360" })), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "first-try" }, /* @__PURE__ */ bookElement("text", { x: L + 14, y: y1 - 4, fontWeight: "600", fill: ink }, method === "POST" ? "POST /notes" : "DELETE /notes/:id"), lost === "request" ? /* @__PURE__ */ bookElement("g", null, go(`M${L} ${y1}L${(L + R) / 2} ${y1 + F / 2}`, false), cross((L + R) / 2, y1 + F / 2), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "lost-request", x: (L + R) / 2 + 14, y: y1 + F / 2 + 20, fontWeight: "600", fill: ink }, "request lost")) : /* @__PURE__ */ bookElement("g", null, go(`M${L} ${y1}L${R - 2} ${y1 + F}`, true), go(`M${R} ${y1 + F + 4}L${(L + R) / 2} ${y1 + F * 1.5 + 4}`, false), cross((L + R) / 2, y1 + F * 1.5 + 4), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "lost-reply", x: (L + R) / 2 - 14, y: y1 + F * 1.5 + 26, textAnchor: "end", fontWeight: "600", fill: ink }, "reply lost"))), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "wait" }, /* @__PURE__ */ bookElement("path", { d: `M${L - 12} ${y1}H${L - 20}V${y2 - 18}H${L - 12}`, fill: "none", stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "wait-1", x: "24", y: y1 + 52, fontWeight: "600", fill: ink }, "No answer comes"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "wait-2", x: "24", y: y1 + 70, fill: quiet }, "it gives up waiting")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "retry" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "again", x: "24", y: y2 + 4, fontWeight: "600", fill: ink }, "Sends it again"), go(`M${L} ${y2}L${R - 2} ${y2 + F}`, true), go(`M${R} ${y2 + F + 4}L${L + 2} ${y2 + F * 2 + 4}`, true), /* @__PURE__ */ bookElement("text", { x: L + 14, y: y2 - 4, fontWeight: "600", fill: ink }, method === "POST" ? "POST /notes" : "DELETE /notes/:id"), /* @__PURE__ */ bookElement("text", { x: "24", y: y2 + F * 2 + 8, fontWeight: "600", fill: ink }, `Gets ${s.status}`)), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "server-holds" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "holds", x: "564", y: "89", fontWeight: "600", fill: ink }, "The server holds"), method === "POST" && /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "holds-none", x: "536", y: y1 + 4, fontSize: "12", fill: quiet }, "at the start: nothing"), method === "DELETE" && /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "holds-one", x: "536", y: y1 + 4, fontSize: "12", fill: quiet }, "at the start: a note"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "holds-first", x: "536", y: y1 + F + 14, fontSize: "12", fill: quiet }, "after the first try"), shelf(s.after, y1 + F + 24), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "holds-second", x: "536", y: y2 + F + 6, fontSize: "12", fill: quiet }, "after the second"), shelf(s.end, y2 + F + 16))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, method === "POST" ? `One note asked for, ${s.end} made` : `The note is gone, and the retry gets ${s.status}`), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": method === "POST", style: btn(method === "POST"), onClick: () => setMethod("POST") }, "POST"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": method === "DELETE", style: btn(method === "DELETE"), onClick: () => setMethod("DELETE") }, "DELETE"), /* @__PURE__ */ bookElement("span", { style: { marginLeft: 12 } }, "What got lost:"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": lost === "request", style: btn(lost === "request"), onClick: () => setLost("request") }, "The request"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": lost === "reply", style: btn(lost === "reply"), onClick: () => setLost("reply") }, "The reply")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, method === "POST" && lost === "reply" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-pr" }, "The server did the work the first time, and only its reply was lost. Sending it again did the work twice."), method === "POST" && lost === "request" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-pq" }, "The first request never arrived, so the second did the work once. The client couldn't have known."), method === "DELETE" && lost === "reply" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-dr" }, "The second try finds nothing to delete. The answer differs, but the server ends up the same, and that's what makes DELETE safe to repeat."), method === "DELETE" && lost === "request" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-dq" }, "The first request never arrived, so the second one deletes the note."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

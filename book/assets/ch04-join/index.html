@@ -1,0 +1,81 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A join makes one row for each matching pair, so a note can appear twice · Chapter 4</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const NOTES = [{ id: "n1", title: "Plan launch" }, { id: "n2", title: "Buy milk" }];
+const LINKS = [{ note: "n1", tag: "t1" }, { note: "n1", tag: "t2" }];
+const TAGS = [{ id: "t1", name: "work" }, { id: "t2", name: "urgent" }];
+const joined = (left) => NOTES.flatMap((n) => {
+  const l = LINKS.filter((k) => k.note === n.id);
+  if (l.length === 0) return left ? [{ title: n.title, name: "NULL", note: n.id, tag: "" }] : [];
+  return l.flatMap((k) => TAGS.filter((t) => t.id === k.tag).map((t) => ({ title: n.title, name: t.name, note: n.id, tag: t.id })));
+});
+const BookWidget = () => {
+  const [left, setLeft] = useState(true);
+  const [pick, setPick] = useState(0);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", line = "var(--cds-text-secondary)", accent = "var(--cds-chart-categorical-1)", tint = "var(--cds-chart-reference-tint)";
+  const rows = joined(left), row = pick > 0 ? rows.at(pick - 1) : void 0;
+  const a = 24, b = 296, c = 548, y0 = 88, rh = 32;
+  const Y = (i) => y0 + 28 + i * rh;
+  const lit = (note, tag) => row && row.note === note && (tag === void 0 || row.tag === tag);
+  const frame = (x, w, n) => /* @__PURE__ */ bookElement("g", null, /* @__PURE__ */ bookElement("rect", { x, y: y0, width: w, height: 28 + n * rh, rx: "8", fill: "none", stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("path", { d: `M${x} ${y0 + 28}h${w}`, stroke: edge, strokeWidth: "1.25", fill: "none" }));
+  const hl = (x, y, w, on) => on ? /* @__PURE__ */ bookElement("rect", { x: x + 2, y: y + 2, width: w - 4, height: rh - 4, rx: "6", fill: accent, fillOpacity: "0.16", stroke: accent, strokeWidth: "2" }) : null;
+  const tie = (x1, i, x2, j, on) => /* @__PURE__ */ bookElement("path", { d: `M${x1} ${Y(i) + rh / 2}C${x1 + 30} ${Y(i) + rh / 2} ${x2 - 30} ${Y(j) + rh / 2} ${x2 - 1} ${Y(j) + rh / 2}`, fill: "none", stroke: on ? accent : line, strokeWidth: on ? 3 : 1.5, opacity: row && !on ? 0.3 : 1 });
+  const btn = (o) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: o ? "2px solid var(--cds-chart-categorical-1)" : "1px solid var(--cds-chart-axis)", background: o ? "color-mix(in srgb, var(--cds-chart-categorical-1) 12%, transparent)" : "transparent", color: ink, cursor: "pointer" });
+  const ry = 248;
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 386", role: "img", "aria-label": "A join makes one row for each matching pair, so a note can appear twice", fontSize: "13" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "A join makes one row for each matching pair, so a note can appear twice"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "The lines join rows whose ids match. The ids are short stand-ins."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "table-notes" }, frame(a, 188, 2), hl(a, Y(0), 188, lit("n1")), hl(a, Y(1), 188, lit("n2")), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "notes", x: a, y: "80", fontWeight: "600", fill: ink }, "notes"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "n-id", x: a + 14, y: y0 + 19, fontSize: "12", fill: quiet }, "id"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "n-title", x: a + 56, y: y0 + 19, fontSize: "12", fill: quiet }, "title"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "n1", x: a + 14, y: Y(0) + 21, fill: ink }, "n1"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "n1-title", x: a + 56, y: Y(0) + 21, fill: ink }, "Plan launch"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "n2", x: a + 14, y: Y(1) + 21, fill: ink }, "n2"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "n2-title", x: a + 56, y: Y(1) + 21, fill: ink }, "Buy milk")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "table-links" }, frame(b, 168, 2), hl(b, Y(0), 168, lit("n1", "t1")), hl(b, Y(1), 168, lit("n1", "t2")), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "links", x: b, y: "80", fontWeight: "600", fill: ink }, "note_tags"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "l-note", x: b + 14, y: y0 + 19, fontSize: "12", fill: quiet }, "note_id"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "l-tag", x: b + 154, y: y0 + 19, textAnchor: "end", fontSize: "12", fill: quiet }, "tag_id"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "l1n", x: b + 14, y: Y(0) + 21, fill: ink }, "n1"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "l1t", x: b + 154, y: Y(0) + 21, textAnchor: "end", fill: ink }, "t1"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "l2n", x: b + 14, y: Y(1) + 21, fill: ink }, "n1"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "l2t", x: b + 154, y: Y(1) + 21, textAnchor: "end", fill: ink }, "t2")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "table-tags" }, frame(c, 188, 2), hl(c, Y(0), 188, lit("n1", "t1")), hl(c, Y(1), 188, lit("n1", "t2")), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "tags", x: c, y: "80", fontWeight: "600", fill: ink }, "tags"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "t-id", x: c + 14, y: y0 + 19, fontSize: "12", fill: quiet }, "id"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "t-name", x: c + 56, y: y0 + 19, fontSize: "12", fill: quiet }, "name"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "t1", x: c + 14, y: Y(0) + 21, fill: ink }, "t1"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "t1-name", x: c + 56, y: Y(0) + 21, fill: ink }, "work"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "t2", x: c + 14, y: Y(1) + 21, fill: ink }, "t2"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "t2-name", x: c + 56, y: Y(1) + 21, fill: ink }, "urgent")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "matches" }, tie(a + 188, 0, b, 0, lit("n1", "t1")), tie(a + 188, 0, b, 1, lit("n1", "t2")), tie(b + 168, 0, c, 0, lit("n1", "t1")), tie(b + 168, 1, c, 1, lit("n1", "t2"))), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "no-match", x: a, y: "200", fontSize: "12", fill: quiet }, "No line leaves Buy milk."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "result" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "result", x: "200", y: ry - 8, fontWeight: "600", fill: ink }, "The result"), /* @__PURE__ */ bookElement("rect", { x: "200", y: ry, width: "360", height: 28 + 3 * rh, rx: "8", fill: "none", stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("path", { d: `M200 ${ry + 28}h360`, stroke: edge, strokeWidth: "1.25", fill: "none" }), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "r-title", x: "248", y: ry + 19, fontSize: "12", fill: quiet }, "title"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "r-name", x: "424", y: ry + 19, fontSize: "12", fill: quiet }, "name"), rows.map((r, i) => /* @__PURE__ */ bookElement("g", { key: `${r.note}${r.tag}` }, pick === i + 1 && /* @__PURE__ */ bookElement("rect", { x: "202", y: ry + 30 + i * rh, width: "356", height: rh - 4, rx: "6", fill: accent, fillOpacity: "0.16", stroke: accent, strokeWidth: "2" }), /* @__PURE__ */ bookElement("text", { x: "216", y: ry + 49 + i * rh, fontSize: "12", fill: quiet }, i + 1), /* @__PURE__ */ bookElement("text", { x: "248", y: ry + 49 + i * rh, fill: ink }, r.title), /* @__PURE__ */ bookElement("text", { x: "424", y: ry + 49 + i * rh, fill: r.name === "NULL" ? quiet : ink }, r.name))))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": left, style: btn(left), onClick: () => {
+    setLeft(true);
+    setPick(0);
+  } }, "LEFT JOIN"), /* @__PURE__ */ bookElement("button", { type: "button", "aria-pressed": !left, style: btn(!left), onClick: () => {
+    setLeft(false);
+    setPick(0);
+  } }, "JOIN"), /* @__PURE__ */ bookElement("span", { style: { marginLeft: 12 } }, "Where row"), rows.map((r, i) => /* @__PURE__ */ bookElement("button", { key: i, type: "button", "aria-pressed": pick === i + 1, style: btn(pick === i + 1), onClick: () => setPick((p) => p === i + 1 ? 0 : i + 1) }, i + 1)), /* @__PURE__ */ bookElement("span", null, "comes from")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, !row && left && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-left" }, "Two lines leave Plan launch, so it appears twice. No line leaves Buy milk, and LEFT JOIN keeps it anyway, with NULL for the missing name."), !row && !left && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-inner" }, "A plain JOIN keeps only rows that match on both sides, so Buy milk is gone."), row && row.tag === "t1" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-t1" }, "Plan launch, through its first link, to work."), row && row.tag === "t2" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-t2" }, "The same note again, through its second link, to urgent."), row && row.tag === "" && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-null" }, "Buy milk has no link to follow, so nothing fills the name."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

@@ -43,7 +43,7 @@ Here are those 1,000 requests, sorted. Drag the slider down to 10, then up to 11
 
 ![A percentile picks a real request; the average can be a time no request took](../images/ch01-percentiles.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#72fd0619-646a).*
+*[Click here to play with this interaction](../assets/ch01-percentiles/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#72fd0619-646a).*
 
 Those slowest few percent are called the tail. An average hides it, yet a page that makes many calls often waits on at least one slow one, which Hard problem 4 works out. Core Web Vitals judge your pages at the 75th percentile in the same way.
 

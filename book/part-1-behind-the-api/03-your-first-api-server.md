@@ -6,7 +6,7 @@ Your notes app gets a backend: a JSON API in Node with Express, with the routes,
 
 ![Every request starts down the same path, and whatever throws has one exit](../images/ch03-request-pipeline.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#a7096bcd-61cb).*
+*[Click here to play with this interaction](../assets/ch03-request-pipeline/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#a7096bcd-61cb).*
 
 A request flows left to right. A handler can refuse it with an answer of its own. Otherwise, in this app, it leaves early only through the 404 handler, when no route matches, or through the error handler, when anything throws. Pick **POST, broken JSON** under the picture, and count the functions that never run. This chapter explains each box.
 
@@ -55,7 +55,7 @@ Switch what got lost, and compare the two sides. The client sees the same silenc
 
 ![A timeout looks the same whether the request or the reply was lost](../images/ch03-lost-message.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#a7096bcd-61cb).*
+*[Click here to play with this interaction](../assets/ch03-lost-message/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#a7096bcd-61cb).*
 
 Chapter 10 makes `POST` safe to retry with idempotency keys. An idempotency key is an id that the client makes once per action and sends with every try, so the server can recognize a repeat.
 

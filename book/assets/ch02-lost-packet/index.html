@@ -1,0 +1,99 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HTTP/2 holds everything behind a lost packet; HTTP/3 holds only that file · Chapter 2</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const PACKETS = [{ n: 1, file: "a" }, { n: 2, file: "b" }, { n: 3, file: "c" }, { n: 4, file: "a" }, { n: 5, file: "b" }, { n: 6, file: "c" }];
+const arrivals = (lost) => [...PACKETS.filter((p) => p.n !== lost).map((p) => p.n), lost];
+const handedOver = (here, shared) => PACKETS.filter((p) => here.includes(p.n) && PACKETS.every((q) => q.n >= p.n || here.includes(q.n) || !shared && q.file !== p.file)).map((p) => p.n);
+const BookWidget = () => {
+  const [lost, setLost] = useState(2);
+  const [t, setT] = useState(5);
+  const [on, setOn] = useState(false);
+  const [ran, setRan] = useState(false);
+  useEffect(() => {
+    if (!on) return;
+    const id = setInterval(() => setT((v) => Math.min(6, v + 1)), 1100);
+    return () => clearInterval(id);
+  }, [on]);
+  useEffect(() => {
+    if (t >= 6) setOn(false);
+  }, [t]);
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", tint = "var(--cds-chart-reference-tint)", bad = "var(--cds-chart-status-critical)";
+  const order = arrivals(lost), here = order.slice(0, t);
+  const viaTcp = handedOver(here, true), viaQuic = handedOver(here, false);
+  const X = (n) => 172 + (n - 1) * 96;
+  const move = { transition: "transform 0.6s ease" };
+  const name = (f) => f === "a" ? "A" : f === "b" ? "B" : "C";
+  const lane = (y0, given, key) => PACKETS.map((p) => {
+    const inn = here.includes(p.n), up = given.includes(p.n);
+    return /* @__PURE__ */ bookElement("g", { key: `${key}${p.n}`, style: { ...move, transform: `translate(${X(p.n)}px, ${up ? y0 + 60 : y0}px)` } }, /* @__PURE__ */ bookElement("rect", { x: "0", y: "0", width: "68", height: "40", rx: "8", fill: up ? accent : inn ? tint : "none", fillOpacity: up ? 0.16 : 1, stroke: up ? accent : p.n === lost && !inn ? bad : edge, strokeWidth: up ? 2 : 1.25, strokeDasharray: inn ? "none" : "4 4" }), /* @__PURE__ */ bookElement("text", { x: "34", y: p.n === lost && !inn ? 18 : 25, textAnchor: "middle", fontWeight: "600", fill: inn ? ink : quiet }, `${p.n} · ${name(p.file)}`), p.n === lost && !inn && /* @__PURE__ */ bookElement("text", { x: "34", y: "33", textAnchor: "middle", fontSize: "12", fontWeight: "600", fill: ink }, "lost"));
+  });
+  const btn = (o) => ({ font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: o ? "2px solid var(--cds-chart-categorical-1)" : "1px solid var(--cds-chart-axis)", background: o ? "color-mix(in srgb, var(--cds-chart-categorical-1) 12%, transparent)" : "transparent", color: ink, cursor: "pointer" });
+  const pick = (n) => {
+    setOn(false);
+    setRan(false);
+    setLost(n);
+    setT(5);
+  };
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 398", role: "img", "aria-label": "HTTP/2 holds everything behind a lost packet; HTTP/3 holds only that file", fontSize: "13" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "HTTP/2 holds everything behind a lost packet; HTTP/3 holds only that file"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "Each packet carries a piece of file A, B or C. Dashed: not here yet. Grey: arrived, but waiting."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "lane-http2" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "h2-name", x: "24", y: "84", fontSize: "14", fontWeight: "600", fill: ink }, "HTTP/2: TCP keeps one order for all the files"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "h2-arrived", x: "24", y: "123", fill: quiet }, "not handed over"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "h2-given", x: "24", y: "183", fill: quiet }, "handed over"), /* @__PURE__ */ bookElement("line", { x1: "24", x2: "736", y1: "148", y2: "148", stroke: edge, strokeWidth: "1.25" }), lane(98, viaTcp, "h")), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "lane-http3" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "h3-name", x: "24", y: "260", fontSize: "14", fontWeight: "600", fill: ink }, "HTTP/3: QUIC keeps an order for each file"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "h3-arrived", x: "24", y: "299", fill: quiet }, "not handed over"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "h3-given", x: "24", y: "359", fill: quiet }, "handed over"), /* @__PURE__ */ bookElement("line", { x1: "24", x2: "736", y1: "324", y2: "324", stroke: edge, strokeWidth: "1.25" }), lane(274, viaQuic, "q"))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 13 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, t === 6 ? "About a round trip later, the resend arrives, and both have handed over everything." : `${t} of 6 packets arrived. Handed over: ${viaTcp.length} by HTTP/2, ${viaQuic.length} by HTTP/3.`), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" } }, /* @__PURE__ */ bookElement("button", { type: "button", style: btn(false), onClick: () => {
+    if (!on && (t >= 6 || !ran)) setT(0);
+    setRan(true);
+    setOn((v) => !v);
+  } }, on ? "Pause" : "Play"), /* @__PURE__ */ bookElement("button", { type: "button", style: { ...btn(false), opacity: t === 0 ? 0.45 : 1 }, disabled: t === 0, onClick: () => {
+    setOn(false);
+    setRan(true);
+    setT((v) => Math.max(0, v - 1));
+  } }, "Back"), /* @__PURE__ */ bookElement("button", { type: "button", style: { ...btn(false), opacity: t === 6 ? 0.45 : 1 }, disabled: t === 6, onClick: () => {
+    setOn(false);
+    setRan(true);
+    setT((v) => Math.min(6, v + 1));
+  } }, "Next"), /* @__PURE__ */ bookElement("span", { style: { marginLeft: 12 } }, "Lose packet:"), PACKETS.slice(0, 5).map((p) => /* @__PURE__ */ bookElement("button", { key: p.n, type: "button", "aria-pressed": lost === p.n, style: btn(lost === p.n), onClick: () => pick(p.n) }, p.n)))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

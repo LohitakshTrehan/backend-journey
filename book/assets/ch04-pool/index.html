@@ -1,0 +1,80 @@
+<!doctype html>
+<!-- Built by tools/widget_pages.mjs from source.jsx, the widget's code in the living book. Don't edit this file. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A connection nobody gives back stays lent out; ten of them, and every query waits · Chapter 4</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --cds-text-primary:#191919;--cds-text-secondary:#515151;--cds-surface-1:#ffffff;--cds-on-primary:#ffffff;--cds-chart-axis:#c3c2b7;--cds-chart-grid:rgba(0,0,0,.1);--cds-chart-reference:#8a8980;--cds-chart-muted:#c3c2b7;--cds-chart-reference-tint:rgba(0,0,0,.07);--cds-chart-categorical-1:#2a78d6;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d }
+@media (prefers-color-scheme: dark) { :root { --cds-text-primary:#efefef;--cds-text-secondary:#b0b0ac;--cds-surface-1:#1f1f1e;--cds-on-primary:#191919;--cds-chart-axis:#5c5b55;--cds-chart-grid:rgba(255,255,255,.12);--cds-chart-reference:#8a8980;--cds-chart-muted:#5c5b55;--cds-chart-reference-tint:rgba(255,255,255,.08);--cds-chart-categorical-1:#338ced;--cds-chart-categorical-2:#f47230;--cds-chart-categorical-3:#00b894;--cds-chart-status-good:#0aac23;--cds-chart-status-warning:#fbb315;--cds-chart-status-critical:#dc3c3d } }
+body { margin: 0; background: var(--cds-surface-1); color: var(--cds-text-primary); font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 672px; margin: 24px auto; }
+svg { display: block; width: 100%; }
+.drawing { padding-bottom: 6px; } /* the space the doc leaves there */
+button:disabled { opacity: .45; }
+/* The doc's slider, measured in its screenshots: a 4 px track, and a 10 px knob in a 2 px ring. */
+input[type=range] { appearance: none; height: 16px; margin: 0; background: none; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--cds-text-primary) 10%, var(--cds-surface-1)); }
+input[type=range]::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+input[type=range]::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--cds-surface-1); border-radius: 50%; background: var(--cds-chart-categorical-1); box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.hint { display: none; }
+/* A phone: the drawing keeps the size it has in the book and slides sideways, so its words stay readable. */
+@media (max-width: 600px) {
+  main { margin: 12px auto; }
+  .drawing { overflow-x: auto; }
+  label, input { min-width: 0; } /* a slider may shrink */
+  .drawing svg { width: 672px; }
+  .hint { display: block; margin: 4px 21px 12px; font-size: 13px; color: var(--cds-text-secondary); }
+}
+</style>
+</head>
+<body>
+<main id="root">This picture needs JavaScript and the file ../shared/react.js, so open it from a clone of the repo.</main>
+<script src="../shared/react.js"></script>
+<script>
+(() => {
+'use strict';
+const { useState, useEffect, useRef, useMemo, useCallback } = React;
+// Puts the drawing in a box of its own, so that a phone can slide it sideways.
+const bookElement = (type, props, ...children) => type !== 'svg' ? React.createElement(type, props, ...children)
+  : React.createElement(React.Fragment, null,
+    React.createElement('div', { className: 'drawing' }, React.createElement('svg', props, ...children)),
+    React.createElement('p', { className: 'hint' }, 'Slide the drawing sideways to see all of it.'));
+
+const SIZE = 10;
+const full = (kind) => ({ slots: Array.from({ length: SIZE }, () => kind), line: [] });
+const put = (slots, i, v) => slots.map((s, j) => j === i ? v : s);
+const borrow = (state, kind) => {
+  const k = state.slots.indexOf("idle"), i = k < 0 ? state.slots.indexOf("closed") : k;
+  return i < 0 ? { ...state, line: [...state.line, kind] } : { ...state, slots: put(state.slots, i, kind) };
+};
+const tick = (state) => {
+  let next = { slots: state.slots.map((s) => s === "query" ? "idle" : s === "fails" ? "closed" : s), line: [] };
+  state.line.forEach((kind) => {
+    next = borrow(next, kind);
+  });
+  return next;
+};
+const BookWidget = () => {
+  const [state, setState] = useState(() => borrow(full("kept"), "query"));
+  const ink = "var(--cds-text-primary)", quiet = "var(--cds-text-secondary)", edge = "var(--cds-chart-axis)", accent = "var(--cds-chart-categorical-1)", bad = "var(--cds-chart-status-critical)", tint = "var(--cds-chart-reference-tint)";
+  const { slots, line } = state, waiting = line.length, count = (k) => slots.filter((s) => s === k).length;
+  const lent = count("query") + count("kept") + count("fails");
+  const X = (i) => 24 + i * 72;
+  const look = (s) => s === "query" ? { fill: accent, o: 0.16, stroke: accent, w: 2, dash: "none" } : s === "kept" || s === "fails" ? { fill: bad, o: 0.12, stroke: bad, w: 2, dash: "none" } : s === "closed" ? { fill: "none", o: 1, stroke: edge, w: 1.25, dash: "4 4" } : { fill: "none", o: 1, stroke: edge, w: 1.25, dash: "none" };
+  const btn = { font: "inherit", fontSize: 13, padding: "6px 12px", borderRadius: 8, border: "1px solid var(--cds-chart-axis)", background: "transparent", color: ink, cursor: "pointer" };
+  const shown = Math.min(waiting, 8);
+  return /* @__PURE__ */ bookElement("div", null, /* @__PURE__ */ bookElement("svg", { viewBox: "0 0 760 250", role: "img", "aria-label": "A connection nobody gives back stays lent out; ten of them, and every query waits", fontSize: "13" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "title", x: "24", y: "30", fontSize: "15", fontWeight: "600", fill: ink }, "A connection nobody gives back stays lent out; ten of them, and every query waits"), /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "subtitle", x: "24", y: "50", fill: quiet }, "The pool holds at most 10 connections. Each one is a process inside Postgres."), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "pool" }, slots.map((s, i) => {
+    const l = look(s);
+    return /* @__PURE__ */ bookElement("g", { key: i }, /* @__PURE__ */ bookElement("rect", { x: X(i), y: "74", width: "64", height: "56", rx: "8", fill: l.fill, fillOpacity: l.o, stroke: l.stroke, strokeWidth: l.w, strokeDasharray: l.dash }), /* @__PURE__ */ bookElement("text", { x: X(i) + 32, y: s === "kept" ? 98 : 107, textAnchor: "middle", fontSize: "12", fontWeight: s === "idle" || s === "closed" ? 400 : 600, fill: s === "idle" || s === "closed" ? quiet : ink }, s === "kept" ? "never" : s), s === "kept" && /* @__PURE__ */ bookElement("text", { x: X(i) + 32, y: "114", textAnchor: "middle", fontSize: "12", fontWeight: "600", fill: ink }, "returned"));
+  })), /* @__PURE__ */ bookElement("g", { "data-claude-anchor": "queue" }, /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "queue", x: "24", y: "170", fontWeight: "600", fill: ink }, "Waiting for a connection"), waiting === 0 && /* @__PURE__ */ bookElement("text", { "data-claude-text-id": "queue-none", x: "24", y: "206", fill: quiet }, "nobody"), Array.from({ length: shown }, (_, i) => /* @__PURE__ */ bookElement("g", { key: i }, /* @__PURE__ */ bookElement("rect", { x: X(i), y: "184", width: "64", height: "34", rx: "8", fill: tint, stroke: edge, strokeWidth: "1.25" }), /* @__PURE__ */ bookElement("text", { x: X(i) + 32, y: "205", textAnchor: "middle", fontSize: "12", fill: ink }, "query"))), waiting > shown && /* @__PURE__ */ bookElement("text", { x: X(8), y: "206", fill: ink }, `and ${waiting - shown} more`))), /* @__PURE__ */ bookElement("div", { style: { padding: "4px 21px 8px", color: ink, fontSize: 14, lineHeight: 1.45 } }, /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { fontSize: 15, fontWeight: 600, marginBottom: 12 } }, `${lent} of ${SIZE} lent out, ${waiting} waiting`), /* @__PURE__ */ bookElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", fontSize: 13 } }, /* @__PURE__ */ bookElement("button", { type: "button", style: btn, onClick: () => setState((s) => borrow(s, "query")) }, "Run a query"), /* @__PURE__ */ bookElement("button", { type: "button", style: btn, onClick: () => setState((s) => borrow(s, "kept")) }, "Forget to release"), /* @__PURE__ */ bookElement("button", { type: "button", style: btn, onClick: () => setState((s) => borrow(s, "fails")) }, "Run one that fails"), /* @__PURE__ */ bookElement("button", { type: "button", style: { ...btn, marginLeft: 12 }, onClick: () => setState((s) => tick(s)) }, "Let the queries end"), /* @__PURE__ */ bookElement("button", { type: "button", style: btn, onClick: () => setState(full("idle")) }, "Reset")), /* @__PURE__ */ bookElement("div", { "aria-live": "polite", style: { minHeight: 42, marginTop: 12 } }, count("kept") === SIZE && waiting > 0 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-stuck" }, "All ten are out for good, so every query from now on waits. Nothing throws: requests just hang."), count("kept") === SIZE && waiting === 0 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-last" }, "All ten are out for good. Run one more query."), count("kept") < SIZE && waiting > 0 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-wait" }, "All ten are lent out. When one comes back, the first in line gets it. If it came back with an error, the pool closes it and opens a new one for them."), count("kept") < SIZE && waiting === 0 && count("closed") > 0 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-closed" }, "Given back with its error, a connection is closed, not lent out again. The pool opens a new one only when a query needs it and no other is free."), count("kept") === 0 && waiting === 0 && count("closed") === 0 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-fine" }, "Each query borrows a connection and gives it back when it ends. A real pool opens each one when it's first needed."), count("kept") > 0 && count("kept") < SIZE && waiting === 0 && count("closed") === 0 && /* @__PURE__ */ bookElement("span", { "data-claude-text-id": "say-kept" }, "A forgotten connection stays out after its query ends. The pool can't tell it from a slow one, so it never takes it back."))));
+};
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(BookWidget));
+})();
+</script>
+</body>
+</html>

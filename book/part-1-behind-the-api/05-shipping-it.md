@@ -25,7 +25,7 @@ The picture draws the graceful one. Pick **No handler** and watch what the signa
 
 ![The same signal at the same moment: a handler decides who notices](../images/ch05-sigterm.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#c729c047-14d5).*
+*[Click here to play with this interaction](../assets/ch05-sigterm/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#c729c047-14d5).*
 
 Cloud Run itself sends new requests elsewhere and lets in-flight ones finish before it sends `SIGTERM`, so there the handler mostly covers the exceptions. Kubernetes, which runs services across many machines (Chapter 13), can send `SIGTERM` while requests are still arriving. So can many setups on virtual machines (VMs), whole computers imitated in software. A server that skips this drops those requests on every deploy, and users see random failures that nobody can reproduce.
 
@@ -50,7 +50,7 @@ The picture stops in the middle of step 2, with two versions running. Go through
 
 ![Two versions overlap in a rollout, so each step must suit both](../images/ch05-rename.png)
 
-*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#c729c047-14d5).*
+*[Click here to play with this interaction](../assets/ch05-rename/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#c729c047-14d5).*
 
 ## Continuous integration
 
