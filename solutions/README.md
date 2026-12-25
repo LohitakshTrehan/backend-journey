@@ -12,8 +12,8 @@ Working solutions for every lab. The learner sees one chapter at a time with `no
 | `labs/ch19-replication/` | Chapter 19's standalone lab, the whole Go module: the lag meter and the read router, with its 11 tests |
 | `labs/ch20-partitioning/` | Chapter 20's standalone lab, the whole Go module: the ring, the slots, the key ranges and the sharded notes store with both indexes and `Rebalance`, with its 18 tests |
 | `labs/ch21-transactions/` | Chapter 21's standalone lab, the whole Go module: `InTx` and the fixed versions of every function, with its 12 tests |
-| `labs/ch22-faults/` | Chapter 22's standalone lab, the whole Go module: unique IDs, and a broadcast over a star that batches every 100 ms and resends until acknowledged, with its 5 tests |
-| `labs/ch23-consensus/` | Chapter 23's standalone lab, the whole Go module: the counter on `seq-kv`, the Kafka-style log on `lin-kv`, and the lock service's FSM and `Service` on hashicorp/raft, with its 11 tests |
+| `labs/ch22-faults/` | Chapter 22's standalone lab, the whole Go module: unique IDs, and a broadcast over a star that batches every 100 ms and resends until acknowledged, with its 6 tests |
+| `labs/ch23-consensus/` | Chapter 23's standalone lab, the whole Go module: the counter on `seq-kv`, the Kafka-style log on `lin-kv`, and the lock service's FSM and `Service` on hashicorp/raft, with its 14 tests |
 | `labs/ch24-truetime/` | Chapter 24's standalone lab, the whole Go module: TrueTime's interval, `ReadAt`, and `Commit` and `Read` with commit wait, with its 9 tests |
 | `labs/ch25-estimation/estimate.mjs`, `check.mjs` | Chapter 25's standalone Node lab: the estimator and the estimate checker |
 | `labs/ch29-ids/` | Chapter 29's standalone lab, the whole Go module: the Snowflake generator, the Redis lease on worker IDs and `cmd/idgen`, with its 17 tests |
