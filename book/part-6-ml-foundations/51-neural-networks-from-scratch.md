@@ -19,6 +19,12 @@ A *neuron* computes a weighted sum of its inputs plus a bias, then passes it thr
 
 The activation is what makes depth worth anything. Two linear layers in a row are one linear layer, `(X @ W1) @ W2 = X @ (W1 @ W2)`, so without a bend, a hundred layers can only draw a straight boundary. With ReLU between them, each layer can fold the space, and the network can fit curves and corners.
 
+The picture shows it on the smallest case: one input, one *hidden layer* (a layer between the input and the output) and a curve to copy. The output adds up the hidden layer's neurons, each times an output weight of its own. Add **Neurons**, and the output follows the curve more closely: each setting has one more bend than the last, and spreads them out again. Then choose **ReLU off**: the same weights collapse into one straight line, as `X @ (W1 @ W2)` says.
+
+![Each ReLU adds one bend; without them, any number of neurons draws a straight line](../images/ch51-relu-bends.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#7d2028f2-fc36).*
+
 | Activation | Formula | Pros | Cons |
 | --- | --- | --- | --- |
 | ReLU | `max(0, x)` | Cheap; its slope is 1 wherever it's active, so gradients pass through deep networks; the default | A neuron whose input is always negative never learns again (a "dead" ReLU) |
@@ -30,11 +36,21 @@ The activation is what makes depth worth anything. Two linear layers in a row ar
 
 To train, you need the loss's gradient with respect to every weight. Working it out by hand, as Chapter 48 did for a line, doesn't scale to a network. *Automatic differentiation* does it mechanically. As the forward pass computes each value, it records the operation and its inputs, building a *computation graph*. The backward pass then walks the graph from the loss to the inputs, applying the chain rule at each node. An input's gradient is the output's gradient times the operation's *local* derivative, which each operation knows about itself: for `a * b`, the local derivative with respect to `a` is `b`.
 
+The picture writes the gradient of L with respect to x as ∂L/∂x: how fast L changes when x alone moves a little. It calls a local derivative a *local slope*. Press **Back** until you reach the forward pass, then **Next**: each step needs only the gradient arriving from its right and its own local slope.
+
 ![Forward computes values; backward sends each gradient back by the chain rule](../images/ch51-graph.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#7d2028f2-fc36).*
 
 Two rules make it correct. First, order: a value may pass its gradient on only after every value made from it has added its share, so the walk goes in reverse *topological order*, the order a bundler uses for modules, reversed. Second, accumulation: a value used twice, such as `a` in `a * a`, gets gradient from both uses, so each operation adds to its inputs' gradients with `+=`, never `=`. The lab's `Value` does this for single numbers, in about 100 lines; it's the idea behind Andrej Karpathy's micrograd, written from scratch.
 
-This is *reverse mode*: one backward pass gives the gradient of one output with respect to every input. *Forward mode* carries derivatives along with values, and needs a pass per input. A network has one loss and millions of weights, so reverse mode wins by a factor of millions. Backpropagation is reverse-mode automatic differentiation applied to a network.
+In the picture, c is used twice: L multiplies it by d, and d was made from it. **c goes too early** breaks the first rule, and **= instead of +=** breaks the second. Neither raises an error, and x's gradient comes out 21 or 18 instead of 39.
+
+![A value used twice adds both gradients, then passes them on](../images/ch51-used-twice.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#7d2028f2-fc36).*
+
+Walking backward from the output like this is *reverse mode*: one backward pass gives the gradient of one output with respect to every input. *Forward mode* carries derivatives along with values, and needs a pass per input. A network has one loss and millions of weights, so reverse mode wins by a factor of millions. Backpropagation is reverse-mode automatic differentiation applied to a network.
 
 ## From numbers to arrays
 
@@ -100,6 +116,10 @@ The depth experiment measured why, on a 10-layer network before any training:
 | ReLU, `sqrt(2 / inputs)` (He) | 4.1e-1 | 2.2e-1 | 7.3e-2 | 8.7e-2 |
 
 With a fixed small spread, the outputs shrank a thousandfold or more by layer 9, and the gradient reaching layer 1 was 1,600 to 30,000 times smaller than at layer 9: the *vanishing gradient*, which makes early layers learn last, or never. Scaled starts kept both steady. Very deep networks add more help: normalization layers that rescale each layer's outputs, and *residual connections*, which add a layer's input to its output so the gradient has a path around it. Chapter 53's transformer uses both.
+
+The picture draws the table's two ReLU rows at each of the nine hidden layers. Read its right half from layer 9 back to layer 1, the way the gradient travels: with a spread of 0.05, each layer passes on less than a third of it, and eight such cuts leave the first almost nothing.
+
+![With small starting weights, the first layer hears almost nothing](../images/ch51-fading-signal.png)
 
 The learning rate still has Chapter 48's edge. The rates experiment trained a 64-64-10 network for 15 epochs at each rate:
 
