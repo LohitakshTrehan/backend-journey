@@ -3,11 +3,14 @@ package bookings
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -16,17 +19,23 @@ const (
 	seats  = 100
 )
 
-// t0 is when the tests' holds start.
-var t0 = time.Date(2027, 9, 5, 10, 0, 0, 0, time.UTC)
+// t0 is when the tests' holds start. Its seconds and milliseconds show up a hold that rounds them off.
+var t0 = time.Date(2027, 9, 5, 10, 0, 7, 123_000_000, time.UTC)
 
 // Step 1
 
 func TestLockedTwoBuyersForTheLastSeat(t *testing.T) {
 	ctx := reset(t)
+	other := newShow(t, ctx, 1)
 	show := newShow(t, ctx, 1)
 	held := false
+	var otherErr error
 	hook, calls := pairUp("chose", 500*time.Millisecond, func() {
-		held = lockedElsewhere(t, ctx, `SELECT 1 FROM shows WHERE id = $1 FOR UPDATE NOWAIT`, show.ID)
+		soon, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		if _, otherErr = db.Exec(soon, `UPDATE shows SET sold = sold WHERE id = $1`, other.ID); otherErr == nil {
+			held = lockedElsewhere(t, ctx, `SELECT 1 FROM shows WHERE id = $1 FOR UPDATE NOWAIT`, show.ID)
+		}
 	})
 	testHook = hook
 	out := rush(ctx, 2, func(ctx context.Context, buyer int64) (Ticket, error) {
@@ -34,6 +43,9 @@ func TestLockedTwoBuyersForTheLastSeat(t *testing.T) {
 	})
 	if calls() == 0 {
 		t.Fatal(`BuyLocked never called testHook("chose"): call it after choosing the seat, before writing it`)
+	}
+	if otherErr != nil {
+		t.Fatalf("while a buyer of one show chose a seat, another show's row couldn't be changed: %v. Lock this show's row only, or one busy show stops every other sale.", otherErr)
 	}
 	if !held {
 		t.Fatal("when the first buyer had chosen a seat, nothing held a lock on the show's row: lock it with FOR UPDATE when you read the counter")
@@ -56,25 +68,36 @@ func TestLockedThousandBuyers(t *testing.T) {
 		t.Fatalf("the show's counter is %d after a sellout, want %d", r.Counter, seats)
 	}
 	checkBystander(t, ctx, other)
-	checkFailures(t, ctx, "BuyLocked", func(ctx context.Context, showID, buyer int64) (Ticket, error) {
-		return BuyLocked(ctx, db, showID, buyer)
-	})
+	checkEveryoneGetsASeat(t, ctx, "BuyLocked", BuyLocked)
+	checkFailures(t, ctx, "BuyLocked", BuyLocked)
 }
 
-// checkFailures checks that a buy whose ticket the database refuses changes nothing, and that a
-// failure isn't reported as ErrSoldOut, which BuyThroughGate would trust.
-func checkFailures(t *testing.T, ctx context.Context, name string, buy func(ctx context.Context, showID, buyer int64) (Ticket, error)) {
+// checkFailures checks that a buy whose ticket the database refuses changes nothing, that a failure
+// isn't reported as ErrSoldOut, which BuyThroughGate would trust, and that a counter past the show's
+// capacity still means sold out.
+func checkFailures(t *testing.T, ctx context.Context, name string, buy func(ctx context.Context, db *pgxpool.Pool, showID, buyer int64) (Ticket, error)) {
 	t.Helper()
 	show := newShow(t, ctx, 2)
 	refuseBuyer(t, ctx)
-	if _, err := buy(ctx, show.ID, refused); !isRefusal(err) {
+	if _, err := buy(ctx, db, show.ID, refused); !isRefusal(err) {
 		t.Fatalf("%s for a buyer whose ticket the database refuses got %v, want that error", name, err)
 	}
 	if r, _ := ReportFor(ctx, db, show.ID); r.Counter != 0 || r.Tickets != 0 {
 		t.Fatalf("%s whose ticket was refused left %v, want nothing changed: the counter and the ticket go in one transaction", name, r)
 	}
-	if _, err := buy(canceled(ctx), show.ID, 1); !errors.Is(err, context.Canceled) {
+	if _, err := buy(canceled(ctx), db, show.ID, 1); !errors.Is(err, context.Canceled) {
 		t.Fatalf("%s with a canceled context got %v, want context.Canceled: report a failure as it is, not as sold out", name, err)
+	}
+	if _, err := buy(ctx, databaseDown(t, ctx), show.ID, 1); !realError(err) {
+		t.Fatalf("%s with Postgres down got %v, want Postgres's error: report a failure as it is, not as sold out", name, err)
+	}
+	mustExec(t, ctx, `UPDATE shows SET sold = 3 WHERE id = $1`, show.ID)
+	if tk, err := buy(ctx, db, show.ID, 1); !errors.Is(err, ErrSoldOut) {
+		t.Fatalf("%s for a show of 2 seats whose counter says 3, as after an oversell, got %+v, %v, want ErrSoldOut: a counter past the capacity is sold out too", name, tk, err)
+	}
+	mustExec(t, ctx, `ALTER TABLE shows RENAME COLUMN capacity TO seats_in_all`)
+	if _, err := buy(ctx, db, show.ID, 1); !realError(err) {
+		t.Fatalf("%s that couldn't read the show got %v, want Postgres's error: report a failure as it is, not as sold out", name, err)
 	}
 }
 
@@ -123,9 +146,8 @@ func TestConditionalThousandBuyers(t *testing.T) {
 		t.Fatalf("the show's counter is %d after a sellout, want %d", r.Counter, seats)
 	}
 	checkBystander(t, ctx, other)
-	checkFailures(t, ctx, "BuyConditional", func(ctx context.Context, showID, buyer int64) (Ticket, error) {
-		return BuyConditional(ctx, db, showID, buyer)
-	})
+	checkEveryoneGetsASeat(t, ctx, "BuyConditional", BuyConditional)
+	checkFailures(t, ctx, "BuyConditional", BuyConditional)
 }
 
 // Step 3
@@ -133,10 +155,28 @@ func TestConditionalThousandBuyers(t *testing.T) {
 func TestSeatConstraint(t *testing.T) {
 	ctx := reset(t)
 	show := newShow(t, ctx, 2)
-	for range 2 {
-		if err := AddSeatConstraint(ctx, db); err != nil {
-			t.Fatalf("AddSeatConstraint: %v (it should be safe to run twice)", err)
+	// Two copies of the app start at once. The test holds the table until both wait for a lock.
+	var starts [2]error
+	whileLocked(t, ctx, 2, `LOCK TABLE tickets IN ROW EXCLUSIVE MODE`, nil, func() {
+		var wg sync.WaitGroup
+		for i := range 2 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				starts[i] = AddSeatConstraint(ctx, db)
+			}()
 		}
+		wg.Wait()
+	})
+	if starts[0] != nil || starts[1] != nil {
+		t.Fatalf("two AddSeatConstraint at once got %v and %v, want neither to fail: take an advisory lock first, as Migrate does, so the second looks for the index once the first has made it", starts[0], starts[1])
+	}
+	first := indexes(t, ctx)
+	if err := AddSeatConstraint(ctx, db); err != nil {
+		t.Fatalf("AddSeatConstraint again: %v (it should be safe to run at every start)", err)
+	}
+	if again := indexes(t, ctx); !slices.Equal(first, again) {
+		t.Fatalf("AddSeatConstraint again changed the tickets table's indexes from %v to %v, want none added or built again: leave a valid index alone", first, again)
 	}
 	insert := `INSERT INTO tickets (show_id, seat_no, buyer_id) VALUES ($1, $2, $3)`
 	if _, err := db.Exec(ctx, insert, show.ID, 1, 1); err != nil {
@@ -180,6 +220,30 @@ func TestSeatConstraint(t *testing.T) {
 	if _, err := db.Exec(ctx, insert, show.ID, 1, 5); !errors.As(err, &pgErr) || pgErr.Code != "23505" {
 		t.Fatalf("after AddSeatConstraint replaced an invalid index, a second ticket for seat 1 got %v, want 23505: the invalid index enforces nothing", err)
 	}
+	// A CONCURRENTLY build that fails later, in its last look at the table, leaves an index that
+	// refuses new duplicates but is still invalid. The test marks one so, which only a superuser may.
+	if _, err := db.Exec(ctx, `UPDATE pg_index SET indisvalid = false WHERE indexrelid = to_regclass('tickets_one_per_seat')`); err == nil {
+		if err := AddSeatConstraint(ctx, db); err != nil {
+			t.Fatal(err)
+		}
+		var valid bool
+		if err := db.QueryRow(ctx, `
+			SELECT EXISTS (SELECT 1 FROM pg_index WHERE indrelid = 'tickets'::regclass AND indisunique AND indisvalid AND indnatts = 2)`).
+			Scan(&valid); err != nil || !valid {
+			t.Fatalf("AddSeatConstraint left an index with indisvalid = false in place (%v): look at indisvalid", err)
+		}
+	}
+}
+
+// indexes lists the ids of the tickets table's indexes: an index that's built again gets a new one.
+func indexes(t *testing.T, ctx context.Context) (ids []int64) {
+	t.Helper()
+	err := db.QueryRow(ctx, `
+		SELECT array_agg(indexrelid::bigint ORDER BY indexrelid) FROM pg_index WHERE indrelid = 'tickets'::regclass`).Scan(&ids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ids
 }
 
 func TestUniqueTwoBuyersForOneSeat(t *testing.T) {
@@ -223,6 +287,36 @@ func TestUniqueTwoBuyersForOneSeat(t *testing.T) {
 	}
 	if _, err := BuyUnique(canceled(ctx), db, more.ID, 1); !errors.Is(err, context.Canceled) {
 		t.Fatalf("BuyUnique with a canceled context got %v, want context.Canceled", err)
+	}
+	if _, err := BuyUnique(ctx, databaseDown(t, ctx), more.ID, 1); !realError(err) {
+		t.Fatalf("BuyUnique with Postgres down got %v, want Postgres's error: report a failure as it is, not as sold out", err)
+	}
+
+	// Seat 3 is sold, and seats 1, 2 and 4 are free: the lowest free seat comes first.
+	gap := newShow(t, ctx, 4)
+	mustExec(t, ctx, `INSERT INTO tickets (show_id, seat_no, buyer_id) VALUES ($1, 3, 0)`, gap.ID)
+	for _, want := range []int{1, 2, 4} {
+		if tk, err := BuyUnique(ctx, db, gap.ID, 1); err != nil || tk.SeatNo != want {
+			t.Fatalf("with seat 3 sold, a buyer got %+v, %v, want seat %d, the lowest free seat: look for a seat with no ticket", tk, err, want)
+		}
+	}
+
+	// A buyer loses 200 seats in a row: each time they choose one, the test sells it first.
+	long := newShow(t, ctx, 201)
+	lost := 0
+	testHook = func(string) {
+		if lost < 200 {
+			lost++
+			if _, err := db.Exec(ctx, `
+				INSERT INTO tickets (show_id, seat_no, buyer_id)
+				SELECT $1::bigint, min(seat_no), 0 FROM seats s
+				WHERE show_id = $1 AND NOT EXISTS (SELECT 1 FROM tickets t WHERE t.show_id = $1 AND t.seat_no = s.seat_no)`, long.ID); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	if tk, err := BuyUnique(ctx, db, long.ID, 1); err != nil || tk.SeatNo != 201 {
+		t.Fatalf("a buyer who lost the first 200 seats got %+v, %v, want seat 201, still free: choose again as often as it takes", tk, err)
 	}
 }
 
@@ -312,6 +406,9 @@ func TestHoldOneBuyerAtATime(t *testing.T) {
 	if status, by := seat(t, ctx, show.ID, 8); status != "held" || by == nil || *by != h.BuyerID {
 		t.Fatalf("seat 8 is %s, held by %v, want held by buyer %d", status, by, h.BuyerID)
 	}
+	if r, _ := ReportFor(ctx, db, show.ID); r.Counter != 0 || r.Tickets != 0 {
+		t.Fatalf("two holds left %v, want no tickets and the counter at 0: a hold isn't a sale", r)
+	}
 	// The buyer who holds seat 8 asks for it again, from a second tab.
 	if again, err := HoldSeat(ctx, db, show.ID, 8, h.BuyerID, t0.Add(time.Minute), 10*time.Minute); !errors.Is(err, ErrSeatTaken) {
 		t.Fatalf("buyer %d, who holds seat 8, asked for it again and got %+v, %v, want ErrSeatTaken: a held seat is taken, even for the buyer who holds it, or one seat could take two of the gate's tokens", h.BuyerID, again, err)
@@ -322,6 +419,9 @@ func TestHoldOneBuyerAtATime(t *testing.T) {
 	checkBystander(t, ctx, other)
 	if _, err := HoldSeat(canceled(ctx), db, show.ID, 1, 1, t0, time.Minute); !errors.Is(err, context.Canceled) {
 		t.Fatalf("HoldSeat with a canceled context got %v, want context.Canceled, not ErrSeatTaken", err)
+	}
+	if _, err := HoldSeat(ctx, databaseDown(t, ctx), show.ID, 1, 1, t0, time.Minute); !realError(err) {
+		t.Fatalf("HoldSeat with Postgres down got %v, want Postgres's error, not ErrSeatTaken", err)
 	}
 }
 
@@ -418,9 +518,10 @@ func TestConfirmTwiceAndRelease(t *testing.T) {
 	if errs[0] != nil || errs[1] != nil || tickets[0] != tickets[1] || tickets[0].ID == 0 {
 		t.Fatalf("two confirms of one hold at once got %+v, %v and %+v, %v, want the same ticket twice", tickets[0], errs[0], tickets[1], errs[1])
 	}
-	again, err := Confirm(ctx, db, h, t0.Add(time.Hour))
+	// An hour later the payment's report comes again, from a caller who names another buyer.
+	again, err := Confirm(ctx, db, Hold{ID: h.ID, ShowID: show.ID, SeatNo: 3, BuyerID: 99}, t0.Add(time.Hour))
 	if err != nil || again != tickets[0] {
-		t.Fatalf("confirming the hold again an hour later got %+v, %v, want the same ticket", again, err)
+		t.Fatalf("confirming buyer 1's hold again an hour later, in the name of buyer 99, got %+v, %v, want the ticket as it was sold, %+v: read it from tickets", again, err, tickets[0])
 	}
 	if r, _ := ReportFor(ctx, db, show.ID); r.Tickets != 1 {
 		t.Fatalf("%v, want 1 ticket", r)
@@ -475,8 +576,24 @@ func TestConfirmTwiceAndRelease(t *testing.T) {
 	if _, err := Confirm(ctx, db, Hold{ID: r2.ID, ShowID: show.ID, SeatNo: 5, BuyerID: 2}, t0.Add(2*time.Minute)); !errors.Is(err, ErrHoldExpired) {
 		t.Fatalf("confirming a hold for a seat it doesn't hold got %v, want ErrHoldExpired", err)
 	}
-	if _, err := Confirm(ctx, db, r2, t0.Add(2*time.Minute)); err != nil {
-		t.Fatalf("releasing buyer 1's old hold again ended buyer 2's hold on seat 4: confirming it got %v", err)
+	tk, err := Confirm(ctx, db, Hold{ID: r2.ID, ShowID: show.ID, SeatNo: 4, BuyerID: 99}, t0.Add(2*time.Minute))
+	if err != nil {
+		t.Fatalf("buyer 1's old hold on seat 4 was released again, and then confirming buyer 2's, in the name of buyer 99, got %v, want a ticket: an old release mustn't end a newer hold, and the hold's id is enough to confirm it", err)
+	}
+	if tk.BuyerID != 2 || tk.SeatNo != 4 {
+		t.Fatalf("confirming buyer 2's hold on seat 4, in the name of buyer 99, sold %+v, want buyer 2's ticket: the seat's held_by says whose hold it is", tk)
+	}
+	// Buyer 1 releases a hold that lasts an hour, and a server whose clock is a minute slow confirms it.
+	now := time.Now()
+	r3, err := HoldSeat(ctx, db, show.ID, 5, 1, now, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Release(ctx, db, r3); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Confirm(ctx, db, r3, now.Add(-time.Minute)); !errors.Is(err, ErrHoldExpired) {
+		t.Fatalf("a released hold, confirmed by a server whose clock is a minute slow, got %v, want ErrHoldExpired: end the hold at -infinity, not at the present time", err)
 	}
 
 	// A confirm whose ticket can't be written leaves the hold as it was.
@@ -493,6 +610,56 @@ func TestConfirmTwiceAndRelease(t *testing.T) {
 	}
 	if _, err := Confirm(canceled(ctx), db, hr, t0.Add(time.Minute)); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Confirm with a canceled context got %v, want context.Canceled, not ErrHoldExpired", err)
+	}
+	down := databaseDown(t, ctx)
+	if _, err := Confirm(ctx, down, hr, t0.Add(time.Minute)); !realError(err) {
+		t.Fatalf("Confirm with Postgres down got %v, want Postgres's error, not ErrHoldExpired", err)
+	}
+	if err := Release(ctx, down, hr); err == nil {
+		t.Fatal("Release with Postgres down returned nil, want Postgres's error: the seat is still held")
+	}
+
+	// Confirm needs one connection, however many statements it sends.
+	more := newShow(t, ctx, 4)
+	hold := func(seatNo int) Hold {
+		h, err := HoldSeat(ctx, db, more.ID, seatNo, 1, t0, ttl)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	soon, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	one, first, late := smallPool(t, ctx), hold(1), hold(2)
+	for _, c := range []struct {
+		what string
+		h    Hold
+		at   time.Duration
+		want error
+	}{{"a confirm", first, time.Minute, nil}, {"the same confirm again", first, time.Hour, nil}, {"a late confirm", late, time.Hour, ErrHoldExpired}} {
+		if _, err := Confirm(soon, one, c.h, t0.Add(c.at)); !errors.Is(err, c.want) {
+			t.Fatalf("%s, on a pool of one connection, got %v, want %v: send every statement through the transaction, not the pool", c.what, err, c.want)
+		}
+	}
+
+	// A failure is reported as it is, wherever it comes: ErrHoldExpired would refund a buyer who paid.
+	mustExec(t, ctx, `ALTER TABLE tickets RENAME COLUMN hold_id TO held_as`)
+	if _, err := Confirm(ctx, db, late, t0.Add(time.Hour)); !realError(err) {
+		t.Fatalf("a confirm that couldn't look for its ticket got %v, want Postgres's error, not ErrHoldExpired", err)
+	}
+	mustExec(t, ctx, `ALTER TABLE tickets RENAME COLUMN held_as TO hold_id`)
+	paid := hold(3)
+	refuseSeats(t, ctx, true)
+	if tk, err := Confirm(ctx, db, paid, t0.Add(time.Minute)); !isRefusal(err) {
+		t.Fatalf("a confirm whose COMMIT Postgres refused got %+v, %v, want that error and no ticket", tk, err)
+	}
+	if r, _ := ReportFor(ctx, db, more.ID); r.Tickets != 1 {
+		t.Fatalf("a confirm whose COMMIT Postgres refused left %v, want the 1 ticket sold before it: insert the ticket through the transaction", r)
+	}
+	mustExec(t, ctx, `DROP TRIGGER refuse_seats ON seats`)
+	refuseSeats(t, ctx, false)
+	if _, err := Confirm(ctx, db, paid, t0.Add(time.Minute)); !isRefusal(err) {
+		t.Fatalf("a confirm whose seat Postgres wouldn't change got %v, want that error", err)
 	}
 }
 
@@ -540,8 +707,9 @@ func TestSweep(t *testing.T) {
 	if _, err := HoldSeat(ctx, db, a.ID, 1, 7, t0.Add(11*time.Minute), time.Minute); err != nil {
 		t.Fatalf("holding a swept seat got %v", err)
 	}
-	// Two sweepers at once, both having read before either writes, free a seat once.
-	var counts [2]map[int64]int
+	// Two sweepers at once, both having read before either writes, free a seat once. A sweep may leave
+	// the locked seat for the next one (SKIP LOCKED), so one more sweep follows.
+	var counts [3]map[int64]int
 	whileLocked(t, ctx, 2, lockSeat, []any{a.ID, 2}, func() {
 		var wg sync.WaitGroup
 		for i := range 2 {
@@ -553,8 +721,26 @@ func TestSweep(t *testing.T) {
 		}
 		wg.Wait()
 	})
-	if total := counts[0][a.ID] + counts[1][a.ID]; total != 2 {
-		t.Fatalf("two sweeps at once freed %v and %v of show %d, want 2 seats in all (seat 2, and the hold on seat 1 from 11 minutes): free and count in one statement, so a seat is freed once", counts[0], counts[1], a.ID)
+	counts[2], _ = Sweep(ctx, db, t0.Add(30*time.Minute))
+	if total := counts[0][a.ID] + counts[1][a.ID] + counts[2][a.ID]; total != 2 {
+		t.Fatalf("two sweeps at once, then one more, freed %v, %v and %v of show %d, want 2 seats in all (seat 2, and the hold on seat 1 from 11 minutes): free and count in one statement, so a seat is freed once", counts[0], counts[1], counts[2], a.ID)
+	}
+
+	// One sweep frees every hold that has ended, however many.
+	big := newShow(t, ctx, 2500)
+	mustExec(t, ctx, `
+		UPDATE seats SET status = 'held', hold_id = nextval('hold_ids'), held_by = 1, held_until = $2 WHERE show_id = $1`, big.ID, t0)
+	if freed, err := Sweep(ctx, db, t0); err != nil || freed[big.ID] != big.Capacity {
+		t.Fatalf("a sweep of %d holds that had ended freed %v, %v, want them all", big.Capacity, freed, err)
+	}
+	// A sweep that fails must say so, or nobody learns that seats stay held.
+	if _, err := Sweep(ctx, databaseDown(t, ctx), t0); err == nil {
+		t.Fatal("a sweep with Postgres down returned nil, want Postgres's error")
+	}
+	hold(b, 2, time.Minute)
+	refuseSeats(t, ctx, false)
+	if _, err := Sweep(ctx, db, t0.Add(time.Hour)); !isRefusal(err) {
+		t.Fatalf("a sweep Postgres refused partway got %v, want that error: ForEachRow and CollectRows return it, and rows.Err does", err)
 	}
 }
 
@@ -596,11 +782,7 @@ func TestGateEnter(t *testing.T) {
 	}
 	// The gate is empty again. A buyer is turned away just as a token comes back: the test gives it
 	// back, and sends the next buyer, right after the first buyer's first Redis command.
-	rdb2 := redis.NewClient(rdb.Options())
-	defer rdb2.Close()
-	if err := rdb2.Ping(ctx).Err(); err != nil {
-		t.Fatal(err)
-	}
+	rdb2, gate2 := ownGate(t, ctx, gate)
 	var next bool
 	var nextErr error
 	between := &betweenCommands{then: func() {
@@ -609,7 +791,7 @@ func TestGateEnter(t *testing.T) {
 		}
 	}}
 	rdb2.AddHook(between)
-	first, err := NewGate(rdb2, gate.prefix).Enter(ctx, 1)
+	first, err := gate2.Enter(ctx, 1)
 	between.once.Do(between.then) // if Enter sent no command that succeeded
 	if err != nil || first || nextErr != nil || !next {
 		t.Fatalf("a buyer at an empty gate got %v, %v; a token came back during that Enter, and the next buyer got %v, %v, want the token: a refused Enter must change nothing, even for a moment. DECR, then INCR back, hides the token from a buyer who comes between them.", first, err, next, nextErr)
@@ -635,6 +817,16 @@ func TestGateEnter(t *testing.T) {
 	}
 	if left, _ := gate.Left(ctx, 3); in != seats || left != 0 {
 		t.Fatalf("500 buyers at once at a gate with %d tokens: %d got in, %d left", seats, in, left)
+	}
+	// The gate mustn't forget a show, and a count below zero lets nobody in.
+	if ttl := rdb.TTL(ctx, gate.key(3)).Val(); ttl != -1 {
+		t.Fatalf("after buyers entered, the gate's key expires in %v, want never: a gate that forgets its show tells everyone it's sold out", ttl)
+	}
+	if err := gate.Open(ctx, 4, -2); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := gate.Enter(ctx, 4); ok || err != nil {
+		t.Fatalf("a buyer at a gate whose count is -2 got %v, %v, want false: let a buyer in only when the count is above zero", ok, err)
 	}
 }
 
@@ -673,7 +865,7 @@ func TestGateGivesBack(t *testing.T) {
 	}{
 		{"a buy that fails", broken, 2},
 		{"a buy that succeeds", nil, 1},
-		{"a buy that finds the show sold out", ErrSoldOut, 0},
+		{"a buy that finds the show sold out", fmt.Errorf("show 1: %w", ErrSoldOut), 0},
 	}
 	for _, c := range cases {
 		calls := 0
@@ -685,7 +877,7 @@ func TestGateGivesBack(t *testing.T) {
 			t.Fatalf("%s: buy ran %d times and BuyThroughGate returned %v, want once and %v", c.name, calls, err, c.err)
 		}
 		if left, _ := gate.Left(ctx, 1); left != c.left {
-			t.Fatalf("after %s, the gate has %d tokens, want %d", c.name, left, c.left)
+			t.Fatalf("after %s (%v), the gate has %d tokens, want %d: give the token back after any error but ErrSoldOut, which errors.Is also finds inside another error", c.name, c.err, left, c.left)
 		}
 	}
 	calls := 0
@@ -718,8 +910,30 @@ func TestGateGivesBack(t *testing.T) {
 	if left, _ := gate.Left(ctx, 2); left != 1 {
 		t.Fatalf("a buyer whose request was canceled during the buy left the gate with %d tokens, want 1: give the token back even then", left)
 	}
+	// The connection to Redis breaks while a buyer enters. The buyer can't know whether the token was
+	// taken, so it takes no other, and gives none back.
+	for _, c := range []struct {
+		lose        string
+		least, most int
+	}{{"answer", 4, 5}, {"command", 5, 5}} {
+		if err := gate.Open(ctx, 3, 5); err != nil {
+			t.Fatal(err)
+		}
+		rdb, broken := ownGate(t, ctx, gate)
+		if _, err := broken.Enter(ctx, 4); err != nil { // Redis has the script now
+			t.Fatal(err)
+		}
+		rdb.AddHook(&beforeCommand{lose: c.lose})
+		_, err := BuyThroughGate(ctx, broken, 3, func(context.Context) (Ticket, error) { return Ticket{}, nil })
+		if err == nil || errors.Is(err, ErrSoldOut) {
+			t.Fatalf("a buyer whose Enter lost its %s got %v, want Redis's error", c.lose, err)
+		}
+		if left, _ := gate.Left(ctx, 3); left < c.least || left > c.most {
+			t.Fatalf("a buyer whose Enter lost its %s left %d of 5 tokens, want %d to %d: don't ask again, which could take another token, and don't give back a token you may not have", c.lose, left, c.least, c.most)
+		}
+	}
 	// A token that can't be given back is an error too: the caller must hear about it.
-	own, closedGate := ownGate(t, ctx)
+	own, closedGate := ownGate(t, ctx, gate)
 	if err := closedGate.Open(ctx, 1, 1); err != nil {
 		t.Fatal(err)
 	}
@@ -732,18 +946,9 @@ func TestGateGivesBack(t *testing.T) {
 	}
 }
 
-// ownGate returns a gate on a Redis client of its own, which the test may close.
-func ownGate(t *testing.T, ctx context.Context) (*redis.Client, *Gate) {
-	t.Helper()
-	rdb, gate := testRedis(t, ctx)
-	own := redis.NewClient(rdb.Options())
-	t.Cleanup(func() { own.Close() })
-	return own, NewGate(own, gate.prefix)
-}
-
 func TestReturnExpired(t *testing.T) {
 	ctx := reset(t)
-	_, gate := testRedis(t, ctx)
+	rdb, gate := testRedis(t, ctx)
 	show := newShow(t, ctx, 4)
 	other := newShow(t, ctx, 1)
 	for _, s := range []Show{show, other} {
@@ -789,8 +994,9 @@ func TestReturnExpired(t *testing.T) {
 	if n, err := ReturnExpired(ctx, db, gate, t0.Add(25*time.Minute)); n != 0 || err != nil {
 		t.Fatalf("a second ReturnExpired gave back %d, %v, want 0", n, err)
 	}
-	// Two sweepers at once, both having read before either writes, give a token back once.
-	var ns [2]int
+	// Two sweepers at once, both having read before either writes, give a token back once, or leave it
+	// to the next (a sweep with SKIP LOCKED does), so one more follows.
+	var ns [3]int
 	whileLocked(t, ctx, 2, lockSeat, []any{show.ID, 4}, func() {
 		var wg sync.WaitGroup
 		for i := range 2 {
@@ -802,17 +1008,67 @@ func TestReturnExpired(t *testing.T) {
 		}
 		wg.Wait()
 	})
-	if left, _ := gate.Left(ctx, show.ID); ns[0]+ns[1] != 1 || left != 3 {
-		t.Fatalf("two ReturnExpired at once gave back %d and %d, leaving %d tokens, want 1 in all and 3 left: give back what the sweep freed, after it freed it", ns[0], ns[1], left)
+	ns[2], _ = ReturnExpired(ctx, db, gate, t0.Add(40*time.Minute))
+	if left, _ := gate.Left(ctx, show.ID); ns[0]+ns[1]+ns[2] != 1 || left != 3 {
+		t.Fatalf("two ReturnExpired at once, then one more, gave back %d, %d and %d, leaving %d tokens, want 1 in all and 3 left: give back what the sweep freed, after it freed it", ns[0], ns[1], ns[2], left)
 	}
-	// With Redis gone, ReturnExpired must say so.
-	own, closedGate := ownGate(t, ctx)
-	if _, err := HoldSeat(ctx, db, other.ID, 1, 9, t0.Add(time.Hour), time.Minute); err != nil {
+
+	// Another buyer enters just after the first Redis command that gives the token back.
+	hold := func(s Show, seatNo int) {
+		t.Helper()
+		if _, err := HoldSeat(ctx, db, s.ID, seatNo, 9, t0.Add(time.Hour), time.Minute); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hold(show, 2)
+	busyRedis, busy := ownGate(t, ctx, gate)
+	busyRedis.AddHook(&betweenCommands{then: func() { gate.Enter(ctx, show.ID) }})
+	if n, err := ReturnExpired(ctx, db, busy, t0.Add(2*time.Hour)); n != 1 || err != nil {
+		t.Fatalf("ReturnExpired gave back %d, %v, want 1", n, err)
+	}
+	if left, _ := gate.Left(ctx, show.ID); left != 3 {
+		t.Fatalf("a token came back to a gate with 3 while another buyer entered, and it has %d, want 3: add tokens with GiveBack, don't read the count and set it", left)
+	}
+
+	// The sweep has freed the seat, so its token must come back, even if the sweeper is told to stop.
+	hold(show, 2)
+	stopping, stop := context.WithCancel(ctx)
+	ownRedis, own := ownGate(t, ctx, gate)
+	ownRedis.AddHook(&beforeCommand{first: stop})
+	n, err = ReturnExpired(stopping, db, own, t0.Add(2*time.Hour))
+	if left, _ := gate.Left(ctx, show.ID); left != 4 {
+		t.Fatalf("a sweeper told to stop just after its sweep gave back %d, %v, and the gate has %d tokens, want 4: no later sweep will find that seat, so give its token back even once ctx is done", n, err, left)
+	}
+
+	// One show's GiveBack fails: the others' tokens come back, and the caller hears about it.
+	var shows []Show
+	for range 8 {
+		s := newShow(t, ctx, 1)
+		hold(s, 1)
+		shows = append(shows, s)
+	}
+	if err := rdb.Set(ctx, gate.key(shows[3].ID), "not a number", 0).Err(); err != nil {
 		t.Fatal(err)
 	}
-	own.Close()
+	n, err = ReturnExpired(ctx, db, gate, t0.Add(2*time.Hour))
+	if n != 7 || err == nil {
+		t.Fatalf("ReturnExpired for 8 shows, one of whose keys Redis won't add to, gave back %d tokens and returned %v, want 7 and Redis's error: go on to the next show after a GiveBack that fails, or its tokens are lost", n, err)
+	}
+	for i, s := range shows {
+		if left, _ := gate.Left(ctx, s.ID); i != 3 && left != 1 {
+			t.Fatalf("after ReturnExpired, show %d has %d tokens, want 1", s.ID, left)
+		}
+	}
+
+	// With Redis gone, or Postgres, ReturnExpired must say so.
+	hold(other, 1)
+	closedRedis, closedGate := ownGate(t, ctx, gate)
+	closedRedis.Close()
 	if n, err := ReturnExpired(ctx, db, closedGate, t0.Add(2*time.Hour)); err == nil {
 		t.Fatalf("ReturnExpired with its Redis client closed gave back %d, nil, want the error", n)
+	}
+	if n, err := ReturnExpired(ctx, databaseDown(t, ctx), gate, t0.Add(2*time.Hour)); err == nil {
+		t.Fatalf("ReturnExpired with Postgres down gave back %d, nil, want the error: a sweeper that fails must not look like one with nothing to do", n)
 	}
 }
 

@@ -36,29 +36,33 @@ func HoldSeat(ctx context.Context, db *pgxpool.Pool, showID int64, seatNo int, b
 	return h, nil
 }
 
-// Confirm sells a held seat to its buyer, if the hold is still good at now. Confirming a hold
-// again returns the same ticket, so a payment that reports success twice sells one seat.
+// Confirm sells a held seat to the buyer who holds it, whatever h.BuyerID says, if the hold is still
+// good at now. Confirming a hold again returns the ticket as it was sold, so a payment that reports
+// success twice sells one seat.
 func Confirm(ctx context.Context, db *pgxpool.Pool, h Hold, now time.Time) (Ticket, error) {
-	t := Ticket{ShowID: h.ShowID, SeatNo: h.SeatNo, BuyerID: h.BuyerID}
+	t := Ticket{ShowID: h.ShowID, SeatNo: h.SeatNo}
 	err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `
+		// The seat's row says whose hold it is. h came from the caller, who could name anyone.
+		err := tx.QueryRow(ctx, `
 			UPDATE seats SET status = 'sold', held_until = NULL
-			WHERE show_id = $1 AND seat_no = $2 AND status = 'held' AND hold_id = $3 AND held_until > $4`,
-			h.ShowID, h.SeatNo, h.ID, now)
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() == 0 {
+			WHERE show_id = $1 AND seat_no = $2 AND status = 'held' AND hold_id = $3 AND held_until > $4
+			RETURNING held_by`,
+			h.ShowID, h.SeatNo, h.ID, now).Scan(&t.BuyerID)
+		if errors.Is(err, pgx.ErrNoRows) {
 			// Not held any more: confirmed already, or expired, or released.
-			err := tx.QueryRow(ctx, `SELECT id FROM tickets WHERE hold_id = $1`, h.ID).Scan(&t.ID)
+			err := tx.QueryRow(ctx, `SELECT id, show_id, seat_no, buyer_id FROM tickets WHERE hold_id = $1`, h.ID).
+				Scan(&t.ID, &t.ShowID, &t.SeatNo, &t.BuyerID)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrHoldExpired
 			}
 			return err
 		}
+		if err != nil {
+			return err
+		}
 		return tx.QueryRow(ctx, `
 			INSERT INTO tickets (show_id, seat_no, buyer_id, hold_id) VALUES ($1, $2, $3, $4) RETURNING id`,
-			h.ShowID, h.SeatNo, h.BuyerID, h.ID).Scan(&t.ID)
+			t.ShowID, t.SeatNo, t.BuyerID, h.ID).Scan(&t.ID)
 	})
 	if err != nil {
 		return Ticket{}, err
@@ -70,6 +74,7 @@ func Confirm(ctx context.Context, db *pgxpool.Pool, h Hold, now time.Time) (Tick
 // and the next Sweep frees the seat, whose token ReturnExpired then gives back to the gate. It
 // changes nothing if the hold is no longer the seat's, or was confirmed.
 func Release(ctx context.Context, db *pgxpool.Pool, h Hold) error {
+	// -infinity is past on every clock, however slow the server's that tries to confirm.
 	_, err := db.Exec(ctx, `
 		UPDATE seats SET held_until = '-infinity'
 		WHERE show_id = $1 AND seat_no = $2 AND status = 'held' AND hold_id = $3`,

@@ -56,28 +56,36 @@ func BuyConditional(ctx context.Context, db *pgxpool.Pool, showID, buyerID int64
 	return t, nil
 }
 
-// AddSeatConstraint makes Postgres refuse a second ticket for any seat. It's safe to run again,
-// and it rebuilds the index if a failed CREATE INDEX CONCURRENTLY left it invalid. It fails if a
+// AddSeatConstraint makes Postgres refuse a second ticket for any seat. Running it again changes
+// nothing, except to replace an index a failed CREATE INDEX CONCURRENTLY left invalid. It fails if a
 // seat already has two tickets.
 func AddSeatConstraint(ctx context.Context, db *pgxpool.Pool) error {
-	var valid bool
-	err := db.QueryRow(ctx, `
-		SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass('tickets_one_per_seat')`).Scan(&valid)
-	if err == nil && !valid {
-		// IF NOT EXISTS would skip an invalid index, and it enforces nothing.
-		if _, err := db.Exec(ctx, `DROP INDEX tickets_one_per_seat`); err != nil {
+	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		// Every copy of the app runs this when it starts. Without a lock, two of them can both find no
+		// index, and the second to create it gets an error. They take turns on Migrate's lock.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(33033)`); err != nil {
 			return err
 		}
-	} else if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		var valid bool
+		err := tx.QueryRow(ctx, `
+			SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass('tickets_one_per_seat')`).Scan(&valid)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if err == nil && !valid {
+			// IF NOT EXISTS would skip an invalid index, and it enforces nothing.
+			if _, err := tx.Exec(ctx, `DROP INDEX tickets_one_per_seat`); err != nil {
+				return err
+			}
+		}
+		_, err = tx.Exec(ctx, `CREATE UNIQUE INDEX IF NOT EXISTS tickets_one_per_seat ON tickets (show_id, seat_no)`)
 		return err
-	}
-	_, err = db.Exec(ctx, `CREATE UNIQUE INDEX IF NOT EXISTS tickets_one_per_seat ON tickets (show_id, seat_no)`)
-	return err
+	})
 }
 
 // BuyUnique sells the lowest free seat with no lock and no counter: it chooses a seat with no
 // ticket, and writes a ticket for it. If another buyer wrote one first, the constraint refuses this
-// one, and the buyer chooses again.
+// one, and the buyer chooses again, as often as it takes.
 func BuyUnique(ctx context.Context, db *pgxpool.Pool, showID, buyerID int64) (Ticket, error) {
 	t := Ticket{ShowID: showID, BuyerID: buyerID}
 	for {
