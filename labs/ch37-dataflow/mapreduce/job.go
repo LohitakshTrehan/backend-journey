@@ -5,15 +5,20 @@ package mapreduce
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash/fnv"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 )
 
-// A KeyValue is one pair a map function emits.
+// A KeyValue is one pair a map function emits. A key is valid UTF-8, because the files between the map
+// and reduce tasks are JSON, and holds no space or line break, because an output line is the key, a
+// space, then the value. For a job whose keys hold spaces, change both runReduce and ReadOutput to put
+// a tab there.
 type KeyValue struct {
 	Key   string `json:"k"`
 	Value string `json:"v"`
@@ -29,10 +34,15 @@ type ReduceFunc func(key string, values []string) string
 // output file, mr-out-<r>, in Dir. Intermediate files, mr-<m>-<r>, go in Dir too.
 type Job struct {
 	Inputs  []string
-	NReduce int
+	NReduce int // at least 1
 	Map     MapFunc
 	Reduce  ReduceFunc
 	Dir     string
+
+	// hook is for tests: a worker calls it at each stage of a task, "start" when it gets the task, and
+	// "written" after it has written its output files and before it reports. A test crashes the worker
+	// there (by returning errCrash) or slows it down.
+	hook func(worker string, t Task, stage string) error
 }
 
 // Partition picks the reduce task for a key: every pair with the same key goes to the same one.
@@ -79,6 +89,7 @@ func writeAtomically(path string, write func(*bufio.Writer) error) error {
 		return err
 	}
 	if err := os.Rename(tmp.Name(), path); err != nil {
+		os.Remove(tmp.Name())
 		return err
 	}
 	dir, err := os.Open(filepath.Dir(path))
@@ -134,7 +145,9 @@ func Sequential(job Job) (map[string]string, error) {
 	return out, nil
 }
 
-// readIntermediate reads one intermediate file: one JSON pair per line.
+// readIntermediate reads one intermediate file: one JSON pair per line. It reads until Decode says
+// io.EOF, the end of the file. Looping on dec.More() would be shorter, but More is also false when a
+// read fails, and the pairs after that point would be missing without an error.
 func readIntermediate(path string) ([]KeyValue, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -143,12 +156,15 @@ func readIntermediate(path string) ([]KeyValue, error) {
 	defer f.Close()
 	var kvs []KeyValue
 	dec := json.NewDecoder(f)
-	for dec.More() {
+	for {
 		var kv KeyValue
-		if err := dec.Decode(&kv); err != nil {
+		err := dec.Decode(&kv)
+		if errors.Is(err, io.EOF) {
+			return kvs, nil
+		}
+		if err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
 		kvs = append(kvs, kv)
 	}
-	return kvs, nil
 }

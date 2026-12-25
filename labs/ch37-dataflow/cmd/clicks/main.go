@@ -1,5 +1,5 @@
 // Command clicks makes a stream of page clicks, out of order as a real one would be, writes it to
-// out/clicks.jsonl in the order the events arrive, and counts it three ways: with your stream
+// out/clicks.jsonl in the order the events arrive, and counts it two ways: with your stream
 // processor, which drops what arrives too late, and with a batch recompute, which sees everything.
 //
 //	go run ./cmd/clicks -n 100000 -late 2 -stragglers 5
@@ -27,6 +27,9 @@ func main() {
 	stragglers := flag.Int("stragglers", 5, "percent of events that arrive 5 to 59 seconds late")
 	seed := flag.Uint64("seed", 37, "random seed")
 	flag.Parse()
+	if *n < 1 {
+		log.Fatalf("-n %d: a stream needs at least one event", *n)
+	}
 	if err := os.MkdirAll("out", 0o755); err != nil {
 		log.Fatal(err)
 	}

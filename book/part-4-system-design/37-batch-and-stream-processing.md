@@ -117,6 +117,8 @@ A *watermark* is the processor's claim that no more events older than some time 
 
 The choice of delay is a trade-off between waiting and being right. With a delay of 10 seconds, the 9:00 window fires when the first event from 9:01:10 or later arrives, and an event for 9:00 that arrives after that misses it. A longer delay is more complete and later; a shorter one is fresher and misses more.
 
+Only events move the watermark, and two things follow. One click from a phone whose clock is a year ahead moves it a year forward, and every click after that is dropped as late: check event times as they arrive, and set aside any from the future. And when a stream goes quiet, its last windows stay open until a newer event comes, however long that takes.
+
 Late events still arrive. There are two things to do with one (Ref: DDIA: chapter 11 page 470):
 
 - **Drop it, and count it.** Example: the lab's `Dropped`. Pros: each window is emitted once, and simple consumers can trust it. Cons: the counts are low by the dropped events, so alert if that number grows.
@@ -152,13 +154,15 @@ The picture shows the end of a replay: the same ten clicks, a checkpoint after f
 
 ## Three engines, one stream
 
-Week 3 sends the same clicks through Kafka to Flink, whose SQL job counts them in the same one-minute windows with the same 10-second watermark. On a stream with no late events, the Go processor, Flink and the batch recompute gave exactly the same 668 window counts: one for each of four pages in each of 167 minutes. On the stream with late events they disagreed. The Go processor dropped 3,724 events, Flink only 197, and the batch none.
+Week 3 sends the same clicks through Kafka to Flink, whose SQL job counts them in the same one-minute windows with the same 10-second watermark. On a stream with no late events, the Go processor, Flink and the batch recompute gave exactly the same 668 window counts: one for each of four pages in each of 167 minutes. On the stream with late events they disagreed. The batch dropped none, and the Go processor 3,724. Flink dropped 197 in one run, and 235 and 1,026 in two later ones.
 
-Neither engine is wrong. A stream processor can never be sure it has received all of a window's events (Ref: DDIA: chapter 11 page 470), so each one decides when to stop waiting, by a rule of its own. The Go processor moves its watermark after every event. Flink moves it periodically, every 200 ms by default, and it read the backlog of almost three hours of clicks in seconds. So thousands of events went by between two watermarks, and many late ones arrived while their windows were still open. Set to emit a watermark every millisecond, it dropped 2,723.
+Neither engine is wrong. A stream processor can never be sure it has received all of a window's events (Ref: DDIA: chapter 11 page 470), so each one decides when to stop waiting, by a rule of its own. The Go processor moves its watermark after every event. Flink moves it periodically, every 200 ms by default, and it read the backlog of almost three hours of clicks in seconds. So thousands of events went by between two watermarks, and many late ones arrived while their windows were still open. The two later runs shared a busy machine. Flink probably read more slowly there, so fewer clicks went by between two watermarks, and more of them came too late.
 
-Flink's answer therefore depends on when its watermark moved, which depends on how fast it read, and replaying the same log can give another answer. A crash brings a second problem. Flink restores its own state, but it can't take back a result that has already left it, so the replay would send that output again. That's why its exactly-once sinks hold output back until a checkpoint commits (Ref: DDIA: chapter 11 page 477-478). Only the batch recompute, and a processor like the lab's that moves its watermark by the log alone, is a function of the data: the same clicks always give the same counts.
+The only difference is when the watermark moves. Set to emit one every millisecond, Flink dropped 2,723. Set to emit one after every event, as the Go processor does, it dropped 3,724, and every count matched the Go processor's.
 
-Switch between **After every click (the lab)** and **After every five clicks**, and watch what happens to 9:00:40 and 9:00:30.
+By default, then, Flink's answer depends on how fast it reads, and replaying the same log can give another answer. A crash brings a second problem. Flink restores its own state, but it can't take back a result that has already left it, so the replay would send that output again. That's why its exactly-once sinks hold output back until a checkpoint commits (Ref: DDIA: chapter 11 page 477-478). Only the batch recompute depends on the clicks alone. A processor that moves its watermark after every event, as the lab's does, depends on the log: the same log, in the same order, always gives the same counts. Sorted by time first, the same 100,000 clicks lose none.
+
+Switch between **After every click (the lab)** and **After every five clicks**, and watch what happens to 9:00:40 and 9:00:30. The bars show the first of the three default runs.
 
 ![Same clicks, same delay: how often the watermark moves changes the count](../images/ch37-watermark-ticks.png)
 
@@ -214,11 +218,12 @@ Write `RequestTask` and `ReportDone` in `mapreduce/coordinator.go`:
 ```go
 // RequestTask returns the next task for a worker: an idle map task, or a map task whose attempt has
 // run for the timeout or longer; once every map task is done, the same for reduce tasks; WaitTask
-// when every task of the current phase is running; ExitTask once every reduce task is done.
+// when every task of the current phase is running; ExitTask once every reduce task is done. A job with
+// no inputs has no map task to wait for, so its reduce tasks come first, and write empty files.
 //
 // TODO (Step 1): under c.mu, look for a map task to hand out, then, once every map task is done,
 // for a reduce task. Mark the one you hand out running, with c.now() as its start, and count the
-// attempt.
+// attempt. Give a reduce task everything a map task has except the Input.
 func (c *Coordinator) RequestTask(worker string) Task {
 	return Task{Kind: ExitTask}
 }
@@ -234,7 +239,7 @@ func (c *Coordinator) ReportDone(t Task) {
 }
 ```
 
-A task's state is `idle`, `running` or `done`. Hand out a task that is idle, or one that has been running for at least the timeout: that worker may be dead. Reduce tasks wait until every map task is done, since each reads a file from every map task. A worker that finds nothing to do gets `WaitTask`, and asks again 5 ms later. Workers are goroutines that call the coordinator at the same time, so both methods hold `c.mu`. A missing lock rarely changes a result, so plain `go test` usually passes without one; the race detector finds it, which is why the lab runs `go test -race`.
+A task's state is `idle`, `running` or `done`. Hand out a task that is idle, or one that has been running for at least the timeout: that worker may be dead. Reduce tasks wait until every map task is done, since each reads a file from every map task. A job with no inputs has no map task to wait for, so its reduce tasks come first. A worker that finds nothing to do gets `WaitTask`, and asks again 5 ms later. Workers are goroutines that call the coordinator at the same time, so both methods hold `c.mu`. A missing lock rarely changes a result, so plain `go test` usually passes without one; the race detector finds it, which is why the lab runs `go test -race`. Unlock on every return too, or the next call waits forever; `defer c.mu.Unlock()` right after the lock does that. If a call never returns, the test ends the run and says so, after 10 seconds in this step and a minute in the others.
 
 <details><summary>Hint 1: one loop for both phases</summary>
 
@@ -257,9 +262,11 @@ Write `runMap` and `runReduce` in `mapreduce/worker.go`:
 ```go
 // runMap reads the task's input, runs the map function, and writes one intermediate file per reduce
 // task, mr-<m>-<r>: one JSON pair per line, each pair in the file its key's partition names. Each
-// file is written atomically, so a crash leaves no half-written file under a final name.
+// file is written atomically, so a crash leaves no half-written file under a final name. It returns
+// every error, of the read or of any write: the worker reports the task done only when there is none.
 //
-// TODO (Step 2): use Partition, IntermediateName and writeAtomically.
+// TODO (Step 2): use Partition, IntermediateName and writeAtomically. Call job.Map once, with t.Input
+// and the file's whole contents.
 func runMap(job Job, t Task) error {
 	return errNotWritten
 }
@@ -268,7 +275,8 @@ func runMap(job Job, t Task) error {
 ```go
 // runReduce reads every map task's file for this reduce task, groups the values by key, runs the
 // reduce function on each key in sorted order, and writes mr-out-<r> atomically: one line per key,
-// the key, a space, then the value.
+// the key, a space, then the value. It returns every error, as runMap does: a map task's file that's
+// missing or can't be read is an error, not an empty file.
 //
 // TODO (Step 2): use readIntermediate, OutputName and writeAtomically.
 func runReduce(job Job, t Task) error {
@@ -277,6 +285,10 @@ func runReduce(job Job, t Task) error {
 ```
 
 A map task writes a file for every reduce task, even an empty one, so a reduce task can count on finding `NMap` files.
+
+Return every error: an input that isn't there, a map task's file that's missing or can't be read, an output that can't be written. The worker reports a task done only when there's no error, so a hidden one becomes a wrong answer that looks finished. Two attempts at one task may also write at the same moment, so each needs a temporary file of its own. `writeAtomically` gives it one.
+
+An output line is the key, a space, then the value, so the lab's keys can't hold spaces. Prefixes of Chapter 35's queries can. That job would put a tab there instead, in `runReduce` and in `ReadOutput`.
 
 <details><summary>Hint 1: the map side</summary>
 
@@ -290,7 +302,9 @@ Read `IntermediateName(m, t.Number)` for every `m` below `t.NMap` with `readInte
 
 </details>
 
-After this step, the 9 MapReduce tests pass. `TestCrashedWorkersTasksRunAgain` kills one worker after it writes a map task's files and another after it writes a reduce task's, before either reports. It checks that those two tasks ran again. `TestRerunReplacesFiles` checks that the second attempt replaced the files by rename, never in place. `TestStragglerFinishesLate` stalls one worker past the timeout, lets another redo its task, then lets the slow one finish and report too.
+After this step, the 9 MapReduce tests pass. `TestCrashedWorkersTasksRunAgain` stops one worker after it writes a map task's files and another after it writes a reduce task's, before either reports. It checks that those two tasks ran again. Then it makes each read and write of a task fail, and expects the error back. `TestRerunReplacesFiles` runs two attempts at one task at the same time, and checks that a reader always finds a whole file.
+
+`TestStragglerFinishesLate` stalls one worker past the timeout and lets another redo its task. `Run` returns while the slow one is still stuck, because the job is done without it. Then the slow one wakes and writes its copy too.
 
 ### Step 3: run it on the books, and in Spark
 
@@ -360,12 +374,15 @@ Week 2 starts on `Process` and `fire` in `stream/stream.go`:
 // Process handles one event: it counts it in its window (or drops it, or updates a fired window),
 // moves the watermark, fires every window whose end the watermark has reached, in order of start
 // then key, and forgets windows that are past their allowed lateness. Events must arrive in offset
-// order; an event below the next offset was handled before a checkpoint, and is skipped.
+// order; an event below the next offset was handled before a checkpoint, and is skipped. Every other
+// event moves the next offset past it, whether it was counted, updated a window or was dropped.
 //
-// TODO (Step 4): count the event in its window, move MaxSeen and the watermark, and call fire.
-// TODO (Step 5): drop an event too late for its window (count it, and send the sink a Late result),
-// and update a window that has fired.
-// TODO (Step 6): skip an event below p.st.Next, and move Next past each one you handle.
+// TODO (Step 4): count the event in its window, p.WindowOf(e), move MaxSeen and the watermark, and
+// call fire.
+// TODO (Step 5): drop an event too late for its window (count it, and send the sink a Late result
+// with its own copy of the event), and update a window that has fired.
+// TODO (Step 6): skip an event below p.st.Next, and move Next past every other one, whatever became
+// of it: counted, an update or dropped.
 func (p *Processor) Process(e Event) {
 }
 ```
@@ -379,7 +396,7 @@ func (p *Processor) fire() {
 }
 ```
 
-For now, count every event in its window. The state's maps are keyed by `windowKey(w)`, a string, and not by the window itself. In Go, two `time.Time` values for the same instant can differ under `==`, because each also carries a time zone, so one window could end up under two keys. Move `MaxSeen` and the watermark, which never goes back, then fire. A window `[start, start + Size)` fires when the watermark reaches its end.
+For now, count every event in its window. The state's maps are keyed by `windowKey(w)`, a string, and not by the window itself. In Go, two `time.Time` values for the same instant can differ under `==`, because each also carries a time zone, so one window could end up under two keys. Move `MaxSeen` and the watermark, which never goes back, then fire. A window `[start, start + Size)` fires when the watermark reaches its end. The tests use windows from 300 ms to 9 minutes, so take an event's window from `p.WindowOf(e)` and its length from `p.cfg.Size`.
 
 <details><summary>Hint 1: the watermark</summary>
 
@@ -397,7 +414,7 @@ After this step, 11 tests pass.
 
 ### Step 5: late events, and bounded state
 
-Now handle an event for a window that has already fired. If the window's end is `AllowedLateness` or more behind the watermark, drop the event: add one to `Dropped`, and send the sink a `Result` with `Late` set to the event. If not, count it and emit the new count as an update. At the end of `fire`, forget every fired window whose end is `AllowedLateness` or more behind the watermark, from every map, so the state stays small however long the stream runs: nothing is kept for a dropped event but the total.
+Now handle an event for a window that has already fired. If the window's end is `AllowedLateness` or more behind the watermark, drop the event: add one to `Dropped`, and send the sink a `Result` with `Late` set to a copy of the event. If not, count it and emit the new count as an update. The window's end decides, not the event's own time. An event from 9:00:05 that arrives when the watermark is at 9:00:35 is half a minute behind it, and still counts, because 9:00 hasn't ended. At the end of `fire`, forget every fired window whose end is `AllowedLateness` or more behind the watermark, from every map, so the state stays small however long the stream runs: nothing is kept for a dropped event but the total.
 
 <details><summary>Hint 1: which watermark</summary>
 
@@ -411,13 +428,13 @@ An event for a window that fired and was forgotten finds no state, and it's too 
 
 </details>
 
-After this step, 14 tests pass. `TestStreamPlusDroppedEqualsBatch` checks that for every window, the stream's count plus its dropped events equals the batch count, on five streams of 5,000 out-of-order events.
+After this step, 14 tests pass. `TestStreamPlusDroppedEqualsBatch` checks that for every window, the stream's count plus its dropped events equals the batch count, on five streams of 5,000 out-of-order events, with windows from 300 ms to 9 minutes.
 
 ### Step 6: checkpoints
 
-`Checkpoint` saves the state, including `Next`, the offset to read next. After a crash, `Restore` loads it, and the caller reads the log again from `Next`. A log may still hand you an event you've seen, so skip any event below `Next`, and move `Next` past each event you handle.
+`Checkpoint` saves the state, including `Next`, the offset to read next. After a crash, `Restore` loads it, and the caller reads the log again from `Next`. A log may still hand you an event you've seen, so skip any event below `Next`, and move `Next` past every other one, an update or a dropped event too. If an update left `Next` where it was, a checkpoint taken just after it would hold the new count and the old offset, and a replay would count that event twice.
 
-After this step, all 16 tests pass. `TestRestoreFromCheckpoint` crashes a processor at several offsets, restores a checkpoint taken at or before the crash, replays the log from its `Next`, and checks that the sink holds what a run without a crash gave. `TestReplayedEventsAreSkipped` reads offsets it has handled already, as a consumer that restarts from an older offset would.
+After this step, all 16 tests pass. `TestRestoreFromCheckpoint` crashes a processor at several offsets, restores a checkpoint taken at or before the crash, replays the log from its `Next`, and checks that the sink holds what a run without a crash gave. `TestReplayedEventsAreSkipped` reads offsets it has handled already, as a consumer that restarts from an older offset would. An update and a dropped event are among them.
 
 ### Step 7: the same stream in Flink
 
@@ -448,7 +465,7 @@ go run ./cmd/compare out/batch-clicks.csv out/flink-clicks
 go run ./cmd/compare out/go-clicks.csv out/flink-clicks
 ```
 
-The job reads the topic from its start to the offset that was latest when it started, then stops, in 10 to 15 seconds. Here is the job: one-minute tumbling windows on event time, with a watermark 10 seconds behind the newest event, as `cmd/clicks` gives your processor:
+The job reads the topic from its start to the offset that was latest when it started, then stops, in 10 to 15 seconds. `INSERT INTO` only adds files to the sink's folder. So before you run the job again, delete `out/flink-clicks` or change the sink's path, or the folder will hold two runs' counts. `cmd/compare` stops when it finds one key twice. Here is the job: one-minute tumbling windows on event time, with a watermark 10 seconds behind the newest event, as `cmd/clicks` gives your processor:
 
 ```sql
 -- Chapter 37: the click counts of cmd/clicks, in Flink SQL. One-minute tumbling windows in event
@@ -495,8 +512,8 @@ The three `SET` lines come first. They ask for a streaming job rather than a bat
 
 Then run three experiments, and record each comparison in your write-up:
 
-1. Count what Flink dropped: 100,000 minus the sum of its counts. It was 197 here, against your processor's 3,724.
-2. Copy `clicks.sql` to `out/`, add `SET 'pipeline.auto-watermark-interval' = '1 ms';` after the other `SET` lines, change the sink's path, and run it with `-f /out/<name>.sql`. Here it dropped 2,723, closer to your processor's 3,724. Flink now moves its watermark every millisecond, but at this speed many events still go by in one. Your processor's rule drops 2,708 of these clicks when its watermark moves only once in 200 events, and 183 when it moves once in 20,000, close to the default's 197.
+1. Count what Flink dropped: 100,000 minus the sum of its counts. It was 197, 235 and 1,026 in three runs here, against your processor's 3,724 every time.
+2. Make Flink move its watermark after every event, as your processor does. Copy `clicks.sql` to `out/`, and add the line `'scan.watermark.emit.strategy' = 'on-event',` to the `WITH` part of `clicks`. Change the sink's path, and run it with `-f /out/<name>.sql`. Flink's [Time Attributes](https://nightlies.apache.org/flink/flink-docs-release-2.3/docs/concepts/sql-table-concepts/time_attributes/) page explains the setting. Here it dropped 3,724 clicks, and `cmd/compare` said `same answer` for it and `out/go-clicks.csv`. The windows and the delay were the same all along: only when the watermark moved was different. Between the two, `SET 'pipeline.auto-watermark-interval' = '1 ms';` dropped 2,723. Your processor's rule drops 2,708 when its watermark moves only once in 200 events, and 183 when it moves once in 20,000.
 3. Make a stream with no late events, `go run ./cmd/clicks -late 0 -stragglers 0`, load it into a new topic, `clicks-clean`, and run a copy of the job that reads that topic and writes to a new path. All three counts should be `same answer`.
 
 Stop everything with `docker compose down` when you're done.
@@ -546,7 +563,7 @@ The counts reflect exactly the events up to some offset. Restored without it, th
 
 <details><summary>Answer</summary>
 
-Both, by their own rules: a stream engine decides an event is late by its watermark at the moment the event arrives, and each engine moves its watermark differently. Yours moves after every event; Flink moves every 200 ms of real time by default, and read three hours of events in seconds. The only answer that depends on the data alone is the batch's, which waits for everything. If exact numbers matter, recompute in batch later, or give the stream enough allowed lateness to send corrections.
+Both, by their own rules: a stream engine decides an event is late by its watermark at the moment the event arrives, and each engine moves its watermark differently. Yours moves after every event; Flink moves every 200 ms of real time by default, and read three hours of events in seconds. Set to move after every event, Flink dropped exactly what yours did. The only answer that depends on the data alone is the batch's, which waits for everything. If exact numbers matter, recompute in batch later, or give the stream enough allowed lateness to send corrections.
 
 </details>
 
@@ -560,7 +577,7 @@ Group each bucket's pairs by key, call `Combine(key, values)`, and write one pai
 
 </details>
 
-**2. Backup tasks.** When no idle task is left and fewer than 10% of the job's tasks are still running, hand a second copy of each running task to an idle worker, and take whichever finishes first. Done when a test with one worker slowed 10 times finishes in about the time of the others, and both copies' writes are harmless; compare with the MapReduce paper's section 3.6, where turning backup tasks off made a sort 44% slower.
+**2. Backup tasks.** Give each phase, the map tasks and then the reduce tasks, backup copies at its end. When it has no idle task left and fewer than 10% of the job's tasks are still running, hand a second copy of each to an idle worker, and take whichever finishes first. `Run` already returns without waiting for the slower copy. Done when a job with one worker slowed 10 times takes about as long as one with none slowed, and both copies' writes are harmless. A job's `hook`, which the tests use, is the place to slow a worker. Compare with the MapReduce paper's section 3.6, where turning backup tasks off made a sort 44% slower.
 
 **3. Exactly once into a table.** Write the stream processor's results into Postgres so that a crash and a replay can never count twice: in one transaction, upsert each window's count and save the checkpoint with its offset. Done when a test kills the process at random points, restarts it from the database, and the table matches a run without crashes.
 

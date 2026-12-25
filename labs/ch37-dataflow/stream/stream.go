@@ -8,7 +8,9 @@ import (
 )
 
 // An Event is one record read from a partition of a log, such as a Kafka topic: its offset in the
-// partition, when it happened (its event time), and the key it's counted under, such as a page.
+// partition, when it happened (its event time), and the key it's counted under, such as a page. Keys
+// are valid UTF-8, because a checkpoint is JSON, and times are between the years 1678 and 2262, which
+// windowStart's nanoseconds can hold.
 type Event struct {
 	Offset int64     `json:"offset"`
 	Time   time.Time `json:"time"`
@@ -84,12 +86,15 @@ func windowStart(t time.Time, size time.Duration) time.Time {
 // Process handles one event: it counts it in its window (or drops it, or updates a fired window),
 // moves the watermark, fires every window whose end the watermark has reached, in order of start
 // then key, and forgets windows that are past their allowed lateness. Events must arrive in offset
-// order; an event below the next offset was handled before a checkpoint, and is skipped.
+// order; an event below the next offset was handled before a checkpoint, and is skipped. Every other
+// event moves the next offset past it, whether it was counted, updated a window or was dropped.
 //
-// TODO (Step 4): count the event in its window, move MaxSeen and the watermark, and call fire.
-// TODO (Step 5): drop an event too late for its window (count it, and send the sink a Late result),
-// and update a window that has fired.
-// TODO (Step 6): skip an event below p.st.Next, and move Next past each one you handle.
+// TODO (Step 4): count the event in its window, p.WindowOf(e), move MaxSeen and the watermark, and
+// call fire.
+// TODO (Step 5): drop an event too late for its window (count it, and send the sink a Late result
+// with its own copy of the event), and update a window that has fired.
+// TODO (Step 6): skip an event below p.st.Next, and move Next past every other one, whatever became
+// of it: counted, an update or dropped.
 func (p *Processor) Process(e Event) {
 }
 
@@ -100,9 +105,11 @@ func (p *Processor) Process(e Event) {
 func (p *Processor) fire() {
 }
 
-// Flush fires every window still open, as at the end of a bounded input.
+// Flush fires every window still open, as at the end of a bounded input. It moves the watermark to the
+// end of the year 9999, the last one a checkpoint's JSON can hold, so nothing may follow it: an event
+// processed after Flush is dropped as too late.
 func (p *Processor) Flush() {
-	p.st.Watermark = time.Unix(1<<40, 0)
+	p.st.Watermark = time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC)
 	p.fire()
 }
 

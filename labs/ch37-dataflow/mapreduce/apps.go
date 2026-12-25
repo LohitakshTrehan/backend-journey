@@ -26,7 +26,8 @@ func WordCountMap(name, contents string) []KeyValue {
 // WordCountReduce counts a word's values.
 func WordCountReduce(key string, values []string) string { return strconv.Itoa(len(values)) }
 
-// IndexMap emits (word, file's base name) once for each word in a file.
+// IndexMap emits (word, file's base name) once for each word in a file. Two inputs with the same base
+// name, in different folders, count as one file.
 func IndexMap(name, contents string) []KeyValue {
 	seen := map[string]bool{}
 	var kvs []KeyValue

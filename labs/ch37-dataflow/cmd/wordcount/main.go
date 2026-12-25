@@ -27,6 +27,9 @@ func main() {
 	workers := flag.Int("workers", 4, "worker goroutines")
 	nReduce := flag.Int("reduce", 8, "reduce tasks")
 	flag.Parse()
+	if *which != "wordcount" && *which != "index" {
+		log.Fatalf("-job %s: want wordcount or index", *which)
+	}
 
 	inputs, _ := filepath.Glob(filepath.Join(*corpus, "pg*.txt"))
 	if len(inputs) == 0 {
@@ -62,7 +65,7 @@ func main() {
 			all = append(all, wc{w, n})
 		}
 		sort.Slice(all, func(i, j int) bool { return all[i].n > all[j].n || (all[i].n == all[j].n && all[i].w < all[j].w) })
-		for _, x := range all[:10] {
+		for _, x := range all[:min(10, len(all))] {
 			fmt.Printf("  %-8s %d\n", x.w, x.n)
 		}
 	}

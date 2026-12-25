@@ -11,6 +11,15 @@ import (
 
 var t0 = time.Date(2027, 10, 1, 9, 0, 0, 0, time.UTC)
 
+// watchdog ends the run if t takes longer than a minute, saying why. Without it, a call that never
+// returns hangs until go test's own 10 minutes.
+func watchdog(t *testing.T) {
+	timer := time.AfterFunc(time.Minute, func() {
+		panic(t.Name() + " is still running after a minute: Process or fire never returned. Look for a loop that never ends")
+	})
+	t.Cleanup(func() { timer.Stop() })
+}
+
 func at(sec int) time.Time { return t0.Add(time.Duration(sec) * time.Second) }
 
 // sink keeps the newest count of each window, as an upsert into a table would, and each late
@@ -113,6 +122,7 @@ func brief(rs []Result) string {
 // --- Step 4: windows and watermarks --------------------------------------------------------------
 
 func TestWindowsFireWhenTheWatermarkPasses(t *testing.T) {
+	watchdog(t)
 	s := newSink()
 	p := New(Config{Size: time.Minute, MaxDelay: 10 * time.Second}, s.emit)
 	feed(t, p, numbered(ev(5, "home"), ev(20, "cart"), ev(50, "home"), ev(65, "home")))
@@ -146,9 +156,33 @@ func TestWindowsFireWhenTheWatermarkPasses(t *testing.T) {
 	if !reflect.DeepEqual(s.results, want) {
 		t.Fatalf("when windows of two starts fire at once, results %s; want them by start, then key", brief(s.results))
 	}
+
+	// Windows of half a second, and a watermark in milliseconds.
+	ms := func(n int) time.Time { return t0.Add(time.Duration(n) * time.Millisecond) }
+	s = newSink()
+	p = New(Config{Size: 500 * time.Millisecond, MaxDelay: 250 * time.Millisecond}, s.emit)
+	feed(t, p, []Event{{0, ms(0), "a"}, {1, ms(500), "a"}, {2, ms(740), "a"}})
+	if len(s.results) != 0 || !p.Watermark().Equal(ms(490)) {
+		t.Fatalf("half-second windows, a delay of 250 ms, an event from 9:00:00.740: Watermark() %v and results %s; want 9:00:00.490 and none: keep the milliseconds", p.Watermark(), brief(s.results))
+	}
+	feed(t, p, []Event{{3, ms(1400), "a"}})
+	want = []Result{{Window: Window{ms(0), "a"}, Count: 1}, {Window: Window{ms(500), "a"}, Count: 2}}
+	if !reflect.DeepEqual(s.results, want) {
+		t.Fatalf("at watermark 9:00:01.150, windows starting at %v; want 9:00:00 with 1 event, then 9:00:00.5 with 2: a window lasts p.cfg.Size, and windows fire in order of start", s.results)
+	}
+
+	// Before 1970, and exactly on a window's edge.
+	s = newSink()
+	p = New(Config{Size: time.Minute}, s.emit)
+	feed(t, p, []Event{{0, time.Unix(-30, 0), "a"}, {1, time.Unix(0, 0), "a"}, {2, time.Unix(60, 0), "a"}})
+	want = []Result{{Window: Window{time.Unix(-60, 0).UTC(), "a"}, Count: 1}, {Window: Window{time.Unix(0, 0).UTC(), "a"}, Count: 1}}
+	if !reflect.DeepEqual(s.results, want) {
+		t.Fatalf("events at 23:59:30, 00:00:00 and 00:01:00 around 1970: results %s; want one event in the 23:59 window and one in the 00:00 window", brief(s.results))
+	}
 }
 
 func TestOutOfOrderWithinTheDelay(t *testing.T) {
+	watchdog(t)
 	s := newSink()
 	p := New(Config{Size: time.Minute, MaxDelay: 30 * time.Second}, s.emit)
 	events := numbered(ev(10, "a"), ev(70, "a"), ev(40, "a"), ev(55, "b"), ev(85, "a"), ev(59, "a"), ev(130, "b"))
@@ -168,6 +202,7 @@ func TestOutOfOrderWithinTheDelay(t *testing.T) {
 // --- Step 5: late events -----------------------------------------------------------------------
 
 func TestLateEventsUpdateOrAreDropped(t *testing.T) {
+	watchdog(t)
 	s := newSink()
 	p := New(Config{Size: time.Minute, MaxDelay: 5 * time.Second, AllowedLateness: 60 * time.Second}, s.emit)
 	feed(t, p, numbered(ev(10, "a"), ev(30, "a"), ev(70, "b"), // watermark 9:01:05: the 9:00 window fires with a=2
@@ -189,12 +224,33 @@ func TestLateEventsUpdateOrAreDropped(t *testing.T) {
 		t.Fatalf("Dropped() = %d, want 1: the event too late for the 9:00 window", got)
 	}
 
+	// The window's end decides, not the event's time: an event far behind the watermark still counts
+	// while its window is open.
+	for _, lateness := range []time.Duration{0, 30 * time.Second} {
+		s = newSink()
+		p = New(Config{Size: time.Minute, MaxDelay: 10 * time.Second, AllowedLateness: lateness}, s.emit)
+		feed(t, p, numbered(ev(5, "a"), ev(65, "a"), ev(1, "a"))) // watermark 9:00:55
+		p.Flush()
+		if s.counts[win(0, "a")] != 2 || p.Dropped() != 0 {
+			t.Fatalf("AllowedLateness %v: an event from 9:00:01 at watermark 9:00:55 gave count %d and %d dropped, want 2 and none: its window ends at 9:01:00, so it's still open", lateness, s.counts[win(0, "a")], p.Dropped())
+		}
+	}
+	s = newSink()
+	p = New(Config{Size: time.Minute, AllowedLateness: 30 * time.Second}, s.emit)
+	feed(t, p, numbered(ev(5, "a"), ev(80, "a"), ev(1, "a"))) // watermark 9:01:20
+	if s.counts[win(0, "a")] != 2 || p.Dropped() != 0 {
+		t.Fatalf("an event from 9:00:01 at watermark 9:01:20, with 30 s of lateness, gave count %d and %d dropped, want 2 and none: its window ended only 20 s before the watermark", s.counts[win(0, "a")], p.Dropped())
+	}
+
 	// A window whose end is exactly AllowedLateness behind the watermark is closed.
 	s = newSink()
 	p = New(Config{Size: time.Minute, MaxDelay: 10 * time.Second, AllowedLateness: 30 * time.Second}, s.emit)
-	feed(t, p, numbered(ev(5, "a"), ev(100, "a"), ev(6, "a"))) // watermark 9:01:30; the 9:00 window ended 30 s before
-	if p.Dropped() != 1 || !reflect.DeepEqual(s.dropped(), map[Window]int{win(0, "a"): 1}) {
-		t.Fatalf("Dropped() = %d, late events %v: an event for a window that ended AllowedLateness ago or more is dropped", p.Dropped(), s.dropped())
+	feed(t, p, numbered(ev(5, "a"), ev(100, "a"), ev(6, "a"), ev(7, "b"))) // watermark 9:01:30; the 9:00 window ended 30 s before
+	if p.Dropped() != 2 || !reflect.DeepEqual(s.dropped(), map[Window]int{win(0, "a"): 1, win(0, "b"): 1}) {
+		t.Fatalf("Dropped() = %d, late events %v, want 2: an event for a window that ended AllowedLateness ago or more is dropped", p.Dropped(), s.dropped())
+	}
+	if a, b := s.results[1].Late, s.results[2].Late; a.Offset != 2 || b.Offset != 3 {
+		t.Fatalf("the two Late results now say offsets %d and %d, want 2 and 3: give each its own copy of the event, since a sink may keep it", a.Offset, b.Offset)
 	}
 
 	// A late event for a window that had no event yet, within the lateness, is counted, and fires
@@ -209,6 +265,7 @@ func TestLateEventsUpdateOrAreDropped(t *testing.T) {
 }
 
 func TestStateIsBounded(t *testing.T) {
+	watchdog(t)
 	s := newSink()
 	p := New(Config{Size: time.Minute, MaxDelay: 10 * time.Second, AllowedLateness: 2 * time.Minute}, s.emit)
 	r := rand.New(rand.NewPCG(1, 2))
@@ -240,6 +297,11 @@ func TestStateIsBounded(t *testing.T) {
 // clicks makes a stream of n events over about n/10 minutes, out of order: most arrive within a few
 // seconds of their time, some within a minute, and a few much later.
 func clicks(seed uint64, n int) []Event {
+	return clicksEvery(seed, n, time.Second)
+}
+
+// clicksEvery is clicks with its seconds stretched or shrunk to unit.
+func clicksEvery(seed uint64, n int, unit time.Duration) []Event {
 	r := rand.New(rand.NewPCG(seed, 37))
 	type pending struct {
 		e       Event
@@ -247,13 +309,13 @@ func clicks(seed uint64, n int) []Event {
 	}
 	var ps []pending
 	for i := range n {
-		t := at(i*6 + r.IntN(6))
-		delay := time.Duration(r.IntN(5)) * time.Second
+		t := t0.Add(time.Duration(i*6+r.IntN(6)) * unit)
+		delay := time.Duration(r.IntN(5)) * unit
 		switch x := r.IntN(100); {
 		case x < 5:
-			delay = time.Duration(30+r.IntN(60)) * time.Second
+			delay = time.Duration(30+r.IntN(60)) * unit
 		case x < 7:
-			delay = time.Duration(4+r.IntN(10)) * time.Minute
+			delay = time.Duration(4+r.IntN(10)) * 60 * unit
 		}
 		ps = append(ps, pending{Event{Time: t, Key: []string{"home", "search", "cart", "checkout"}[r.IntN(4)]}, t.Add(delay)})
 	}
@@ -267,9 +329,13 @@ func clicks(seed uint64, n int) []Event {
 }
 
 func TestStreamPlusDroppedEqualsBatch(t *testing.T) {
-	cfg := Config{Size: time.Minute, MaxDelay: 10 * time.Second, AllowedLateness: 2 * time.Minute}
+	watchdog(t)
 	for seed := range uint64(5) {
-		events := clicks(seed, 5000)
+		// Windows of a minute, then the same stream at other speeds: windows of 7 minutes, which don't
+		// divide a day, so they must be counted from 1970 as Batch does, and of 300 ms.
+		unit := []time.Duration{time.Second, time.Second, 7 * time.Second, 5 * time.Millisecond, 9 * time.Second}[seed]
+		cfg := Config{Size: 60 * unit, MaxDelay: 10 * unit, AllowedLateness: 120 * unit}
+		events := clicksEvery(seed, 5000, unit)
 		s := newSink()
 		p := New(cfg, s.emit)
 		feed(t, p, events)
@@ -291,7 +357,7 @@ func TestStreamPlusDroppedEqualsBatch(t *testing.T) {
 			t.Fatalf("seed %d: no event was dropped; the test stream should have some too late", seed)
 		}
 		if want := Batch(cfg, events); !reflect.DeepEqual(got, want) {
-			t.Fatalf("seed %d: the stream's counts plus the dropped events differ from the batch recompute", seed)
+			t.Fatalf("seed %d, windows of %v: the stream's counts plus the dropped events differ from the batch recompute", seed, cfg.Size)
 		}
 	}
 }
@@ -299,6 +365,7 @@ func TestStreamPlusDroppedEqualsBatch(t *testing.T) {
 // --- Step 6: checkpoints -----------------------------------------------------------------------
 
 func TestRestoreFromCheckpoint(t *testing.T) {
+	watchdog(t)
 	cfg := Config{Size: time.Minute, MaxDelay: 10 * time.Second, AllowedLateness: 2 * time.Minute}
 	events := clicks(9, 4000)
 	clean := newSink()
@@ -310,6 +377,9 @@ func TestRestoreFromCheckpoint(t *testing.T) {
 	}
 	marks[len(events)] = len(clean.results)
 	p.Flush()
+	if _, err := p.Checkpoint(); err != nil {
+		t.Fatalf("Checkpoint after Flush: %v", err)
+	}
 	clean.check(t)
 	cleanDropped := p.Dropped()
 	if len(clean.counts) < 1000 {
@@ -355,6 +425,7 @@ func TestRestoreFromCheckpoint(t *testing.T) {
 }
 
 func TestReplayedEventsAreSkipped(t *testing.T) {
+	watchdog(t)
 	s := newSink()
 	p := New(Config{Size: time.Minute, MaxDelay: 5 * time.Second}, s.emit)
 	events := numbered(ev(1, "a"), ev(2, "a"), ev(3, "a"))
@@ -374,5 +445,22 @@ func TestReplayedEventsAreSkipped(t *testing.T) {
 	p.Flush()
 	if got := s.counts[win(0, "a")]; got != 3 || p.Next() != 10 {
 		t.Fatalf("count %d, Next() %d after re-reading offsets 5 and 9; want 3 and 10: the next offset is the last one plus 1", got, p.Next())
+	}
+
+	// Late events move Next too, whether they update a window or are dropped.
+	s = newSink()
+	p = New(Config{Size: time.Minute, AllowedLateness: 30 * time.Second}, s.emit)
+	events = numbered(ev(5, "a"), ev(80, "a"), ev(1, "a"), ev(300, "a"), ev(2, "a"))
+	feed(t, p, events[:3]) // the third updates the 9:00 window
+	if p.Next() != 3 {
+		t.Fatalf("Next() = %d after an update at offset 2, want 3: a checkpoint taken now would count that event twice", p.Next())
+	}
+	feed(t, p, events[2:]) // the update again, then two more; the last is dropped
+	if p.Next() != 5 {
+		t.Fatalf("Next() = %d after a dropped event at offset 4, want 5: a checkpoint taken now would drop it twice", p.Next())
+	}
+	feed(t, p, events[4:])
+	if s.counts[win(0, "a")] != 2 || p.Dropped() != 1 {
+		t.Fatalf("count %d and %d dropped after re-reading an update and a dropped event; want 2 and 1", s.counts[win(0, "a")], p.Dropped())
 	}
 }
