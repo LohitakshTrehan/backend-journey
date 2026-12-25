@@ -18,9 +18,9 @@ A frontend throttle protects your page from your own code. A server limits clien
 - **Fairness:** one user's runaway script shouldn't slow everyone else down.
 - **Cost:** each request costs CPU, database time, or money paid to another API.
 - **Abuse:** a password guesser gets a few tries, not millions. This keeps Chapter 6's promise, whose Hard problem 2 throttled guessing.
-- **Protection:** a downstream service, such as a payment provider, may have its own limit that you must stay under.
+- **Protection:** a downstream service, one that yours calls, such as a payment provider, may have its own limit. Limiting what comes in to you helps keep what you send on under it.
 
-A rate limit is not the same as Chapter 15's in-flight limit. That limit counts work in progress, whoever sent it, and turns requests away when the server is busy: that's load shedding, and Chapter 28 builds more of it. A rate limit counts one client's requests over time, and refuses them even when the server is idle. Stripe runs both kinds: a request rate limiter per user, which it calls the most important, and load shedders that look at the whole fleet or at each server's workers.
+A rate limit is not the same as Chapter 15's in-flight limit. That limit counts work in progress, whoever sent it, and turns requests away when the server is busy: that's load shedding, and Chapter 28 builds more of it. A rate limit counts one client's requests over time, and refuses them even when the server is idle. Stripe runs both kinds: a request rate limiter per user, which it calls the most important, and load shedders. One looks at the whole fleet, all of a service's servers together; another at each server's workers, the processes that handle its requests.
 
 |  | Rate limit | Load shedding |
 | --- | --- | --- |
@@ -33,7 +33,7 @@ A rate limit is not the same as Chapter 15's in-flight limit. That limit counts 
 
 Take one rule, 10 requests a minute per user, and count it six ways. The last three work like buckets, and their examples use the lab's API rule instead: bursts of 20, then 10 a second.
 
-**Fixed window.** Keep one counter per user per clock minute, in a key such as `rl:api:ada:29959042`, where the number is the minute since 1970. Each request runs `INCR` on it and is allowed if the count is 10 or less; `EXPIRE` deletes the key after the minute.
+**Fixed window.** Keep one counter per user per clock minute, in a key such as `rl:api:ada:29959042`, where the number is the minute since 1970. Each request runs `INCR` on it, which adds 1 and returns the new count, starting from 0 when the key doesn't exist. The request is allowed if that count is 10 or less, and `EXPIRE` deletes the key after the minute.
 
 - Example: a client sends 10 requests at 0:59, and all pass. At 1:01 a new minute starts at zero, so 10 more pass: 20 requests in 2 seconds, twice the limit.
 - Pros: one counter per user, and an atomic `INCR`. Send `EXPIRE` with it, in a script as the lab's fixed window does, or between `MULTI` and `EXEC`: Redis queues the commands sent after `MULTI` and runs them together at `EXEC`. If a client sends the two separately and crashes between them, the key never expires and stays in Redis's memory. It's easy to explain to clients: "the count resets at the top of each minute."
@@ -49,7 +49,7 @@ Take one rule, 10 requests a minute per user, and count it six ways. The last th
 
 - Example: at 1:15, the previous minute counted 8 and this one 3. The last minute is 45 seconds of the previous one and 15 of this one, so the estimate is 8 × 45/60 + 3 = 9. One more request fits, and the one after it doesn't.
 - Pros: two small counters per client, and it smooths the boundary: at 1:01, the 10 requests from 0:59 still count as 10 × 59/60, about 9.8. Cloudflare checked theirs against 400 million requests from 270,000 sources: 0.003% were wrongly allowed or limited.
-- Cons: it's an estimate, because it assumes the previous window's requests were spread evenly. If they all came at its start, it over-counts and the client waits longer than it should. In the lab's sign-in test, a client that used its 5 attempts in the first second of a 15-minute window is told to wait 18 minutes, where a log would say 15. If they all came at the end, it under-counts and lets a few requests through early.
+- Cons: it's an estimate, because it assumes the previous window's requests were spread evenly. If they all came at its start, it over-counts and the client waits longer than it should. In the lab's sign-in test, a client that used its 5 attempts in the first second of a 15-minute window is told to wait 18 minutes, where a log would say 15. When the next window starts, all 5 still count in full. Three minutes into it, a fifth of the window, they have shrunk to 4, which leaves room for one more. If they all came at the end, it under-counts. Ten requests at 0:59 count as only 5 at 1:30, so five more get in, although all ten are still inside the last minute: 15 where the rule says 10.
 
 **Token bucket.** Give each client a bucket that holds up to `capacity` tokens and gains `refill` tokens a second. Each request takes a token, and is refused if the bucket is empty. Store only two numbers, the tokens and when you last counted them, and add the refill when the next request comes: `tokens = min(capacity, tokens + seconds since then × refill)`.
 
@@ -77,7 +77,7 @@ This picture sends the fixed window's two bursts, ten requests at 0:59 and ten a
 
 The token bucket and the leaky bucket refuse the same requests: a bucket of 21 tokens refilling 10 a second would also have refused those 9. They differ in what happens to the ones they accept. A token bucket passes a burst on at once; a leaky bucket spreads it out, at the cost of latency. nginx's `nodelay` option makes its `limit_req` pass a burst on at once, like a token bucket.
 
-**GCRA.** The generic cell rate algorithm comes from ATM (Asynchronous Transfer Mode), a 1990s telecom network design that carried data in fixed-size cells. It keeps a token bucket in one number per client: the theoretical arrival time, when the next request would be on schedule if the client sent at exactly the refill rate. A request is allowed if that time is no more than the burst allowance ahead of now, and allowing it moves the time on by one interval.
+**GCRA.** The generic cell rate algorithm comes from ATM (Asynchronous Transfer Mode), a 1990s telecom network design that carried data in fixed-size cells. It keeps a token bucket in one number per client: the theoretical arrival time, when the next request would be on schedule if the client sent at exactly the refill rate. A request is allowed if that time is no more than the burst allowance ahead of now. Allowing it moves the time on by one interval, the gap between requests at the refill rate. After a quiet spell the time lies in the past, and then it counts as now, so silence never saves up more than one full burst.
 
 - Example: 10 a second is one request every 100 ms, and a capacity of 20 allows 19 intervals ahead, 1.9 seconds. Twenty requests at once move the client's time 2 seconds ahead, so the 21st is refused, and 100 ms later one more fits: the token bucket's answers, from one number.
 - Pros: one number per client instead of two, and just as exact. `Retry-After` is how far the time is beyond the allowance.
@@ -98,7 +98,7 @@ The lab builds two of them: a sliding-window counter for sign-in attempts, a lim
 
 A token bucket reads two numbers, computes, and writes them back. If two app copies run that read-modify-write cycle at once, both can read "1 token left", both allow their request, and both write back 0: one update is lost. That's the lost update problem (Ref: DDIA: chapter 7 page 242-243). A fixed window doesn't have it, because `INCR` reads and writes in one atomic operation (Ref: DDIA: chapter 7 page 243).
 
-A token bucket needs more than one command, so the lab sends the whole check to Redis as a Lua script. Redis runs a script start to finish with no other command in between, the same idea as a database that runs each transaction as a stored procedure on one thread (Ref: DDIA: chapter 7 page 253-255). The alternatives each cost something:
+A token bucket needs more than one command, so the lab sends the whole check to Redis as a Lua script. Redis runs a script start to finish with no other command in between, the same idea as Chapter 21's serial execution, where a database runs whole transactions one at a time, on one thread (Ref: DDIA: chapter 7 page 253-255). The alternatives each cost something:
 
 - **`WATCH`, `MULTI` and `EXEC`:** optimistic. You `WATCH` the key, read it, and send the writes between `MULTI` and `EXEC`; Redis aborts the transaction at `EXEC` if another client changed the key since `WATCH`, and you retry. Pros: plain commands, with no script to write, through any client. Cons: under the heavy contention that a limiter sees during an attack, many attempts abort.
 - **A lock around the check:** Pros: it works for any read-modify-write, even one that spans Redis and another store. Cons: two more round trips, and a lock to expire if a client dies holding it.
@@ -106,7 +106,7 @@ A token bucket needs more than one command, so the lab sends the whole check to 
 
 Two rules make a script safe to move to Redis Cluster, which Chapter 20 introduced. Pass every key the script touches in `KEYS`, never build a key name inside the script, so Redis knows where the script must run. And give a client's two window counters the same hash tag, the part of the key in braces, such as `rl:login:{ada@example.com|203.0.113.7}:1997269`: Redis hashes only the tag, so both counters land in one slot. Without it, the cluster refuses the script with `CROSSSLOT Keys in request don't hash to the same slot`, as a one-node cluster did in this chapter's sandbox.
 
-**Whose clock?** The script needs the time. The lab passes each app copy's own clock as an argument, which lets the tests control it. Copies' clocks differ by a few milliseconds even with NTP, so a copy whose clock is behind could compute a negative refill, or move the bucket's time backwards (Ref: DDIA: chapter 8 page 291-292). The script guards against that: it only adds tokens when `now` is after the stored time. The other choice is Redis's own clock: a script can call `TIME`, so every copy uses one clock. That's more accurate, but tests can't control Redis's clock, and your code then depends on one Redis server's time.
+**Whose clock?** The script needs the time. The lab passes each app copy's own clock as an argument, which lets the tests control it. Copies' clocks differ by a few milliseconds, even with NTP correcting them (Chapter 22). So a copy whose clock is behind could compute a negative refill, and take tokens away. Or it could move the bucket's time backwards, and the next copy would add the tokens for those milliseconds a second time (Ref: DDIA: chapter 8 page 291-292). The script guards against that: it only adds tokens when `now` is after the stored time. The other choice is Redis's own clock: a script can call `TIME`, so every copy uses one clock. That's more accurate, but tests can't control Redis's clock, and your code then depends on one Redis server's time.
 
 ## Where the limiter lives
 
@@ -122,15 +122,15 @@ The same algorithm can run in four places.
 
 - Example: three copies, one bucket per user. In this chapter's sandbox, 60 requests sent at once through nginx got 21 or 22 answers of 200, and 429 for the rest: the capacity of 20, plus the tokens that refilled while they ran.
 - Pros: one limit, however many copies. The middleware runs after sign-in, so it knows the user, their plan, and the route, and can limit by any of them.
-- Cons: a Redis round trip on every request, and Redis becomes a dependency of every request: when it's down, you must choose to fail open or closed. And every service that wants limits needs this code, in its own language.
+- Cons: a Redis round trip on every request, and Redis becomes a dependency of every request: when it's down, you must choose to fail open, letting every request through, or to fail closed, refusing them all (more on that below). And every service that wants limits needs this code, in its own language.
 
-**At the edge.** nginx's `limit_req`, an API gateway, or a CDN's firewall.
+**At the edge.** The first server a request reaches (Chapter 1) counts it, before your app sees it. That can be nginx, with `limit_req`. It can be an [API gateway](https://blog.algomaster.io/p/load-balancer-vs-reverse-proxy-vs-api-gateway), one entry point in front of many services that routes requests and does shared work such as checking tokens. Or it can be a CDN's web application firewall (WAF), whose rules read each HTTP request and can refuse it.
 
 - Example: nginx refuses an address that sends more than 10 sign-in requests a minute, before the request reaches Node.
 - Pros: a flood is turned away before the app spends anything on it, and the rule needs no code.
 - Cons: the edge knows only what's in the request (the address, the path, headers), not who the user is or their plan, unless it verifies sessions itself. And nginx counts in its own memory, so two nginx copies each allow the limit.
 
-**A separate limiter service.** Every service, or a proxy such as Envoy, asks the limiter service "may this request go?" before doing the work. Envoy's global rate limiting works this way: it calls a rate limit service over gRPC, and Envoy's reference implementation of that service, written in Go, keeps its counts in Redis.
+**A separate limiter service.** Every service asks the limiter service "may this request go?" before doing the work. Or a proxy in front of the service asks for it, such as [Envoy](https://www.envoyproxy.io/docs/envoy/latest/intro/what_is_envoy): an open-source proxy that companies run beside each copy of a service, to handle its network traffic. Envoy's global rate limiting works this way: it calls a rate limit service over gRPC, and Envoy's reference implementation of that service, written in Go, keeps its counts in Redis.
 
 - Example: a team runs services in Go, Node and Java, and wants one place to set "100 searches a minute per API key" across all of them.
 - Pros: rules live in one place, written once for every language, and change without redeploying the services. One service sees every limit, which makes them easy to monitor.
@@ -149,13 +149,13 @@ Large systems combine them: a coarse per-address limit at the edge stops floods,
 
 The key decides who shares a limit.
 
-- **By address:** works before sign-in. But one address can hide many users, such as a school or a mobile carrier sharing one public address, so a per-address limit must be loose. And an IPv6 device usually has a whole /64 block of addresses to pick from, 2^64 of them, so limits on IPv6 count by the block, not the single address. The lab counts each /64 as one client. A /64 is the smallest block a network is usually given, and many ISPs give a home a /56, 256 of them, so counting by /64 slows an attacker who rotates through blocks but doesn't stop one.
+- **By address:** works before sign-in. But one address can hide many users, such as a school or a mobile carrier sharing one public address, so a per-address limit must be loose. And an IPv6 address has 128 bits, of which a device's network usually fixes only the first 64: a /64 block, in Chapter 7's notation. The device can pick any of the block's 2^64 addresses, so limits on IPv6 count by the block, not the single address. The lab counts each /64 as one client. A /64 is the smallest block a network is usually given, and many ISPs give a home a /56, whose 8 extra free bits make 256 blocks of that size. So counting by /64 slows an attacker who rotates through blocks but doesn't stop one.
 - **By user or API key:** fair, because each account gets its own limit. But it can't stop anything before sign-in.
 - **By email and address, for sign-in.** The lab's choice. An attacker guessing Ada's password gets 5 tries per 15 minutes from each address, and Ada, signing in from another address, isn't locked out. Keying by email alone would let an attacker lock Ada out with 5 wrong guesses. Keying by address alone would make everyone behind one shared address share 5 tries. The gap that's left is one address trying a few passwords on each of many emails, as credential stuffing does with leaked email and password pairs; Hard problem 2 adds a per-address limit across emails for it.
 
 The lab builds the sign-in key in `loginKey`. It trims and lowercases the email exactly as sign-in does; otherwise `ADA@example.com`, or the same address with a space in front, would each get 5 more tries at Ada's password. It cuts the email to 254 characters, the longest an email address can be: Express already refuses a JSON body over 100 KB, but 100 KB of "email" would still make a 100 KB key. And the lab counts every sign-in attempt, not only failures, which is simpler and stricter; Hard problem 2 counts only failures. It limits only `POST /auth/login` before sign-in, though `/auth/signup` runs the same slow password hash for anyone; a real deployment limits it per address too, as Hard problem 4 does at the edge.
 
-**Behind a proxy, `req.ip` lies until you tell Express who to trust.** In Chapter 13's stack, every request reaches the app from nginx, so `req.ip` is nginx's address for everyone. Chapter 13's `nginx.conf` tells nginx to add the address it saw to the end of the `X-Forwarded-For` header, with its `proxy_set_header X-Forwarded-For` line; without it, nginx adds nothing and passes on whatever header the client sent. With `app.set('trust proxy', 1)`, Express trusts one proxy, nginx, and takes the last address in that header. With `true`, Express trusts every address in it, and takes the first one, which the client wrote itself. Set the number of proxies you really have, and only when clients can't reach the app except through them: Chapter 13's `compose.yaml` publishes nginx's port and not the app's.
+**Behind a proxy, `req.ip` lies until you tell Express who to trust.** In Chapter 13's stack, every request reaches the app from nginx, so `req.ip` is nginx's address for everyone. The fix is the `X-Forwarded-For` header, a list of addresses that should start with the client's, and that each proxy adds to. Chapter 13's `nginx.conf` tells nginx to add the address it saw to the end of that list, with its `proxy_set_header X-Forwarded-For` line; without it, nginx adds nothing and passes on whatever header the client sent. With `app.set('trust proxy', 1)`, Express trusts one proxy, nginx, and takes the last address in that header. With `true`, Express trusts every address in it, and takes the first one, which the client wrote itself. Set the number of proxies you really have, and only when clients can't reach the app except through them: Chapter 13's `compose.yaml` publishes nginx's port and not the app's.
 
 Here a client has typed an address of its own into the header. With **One that lies**, compare **true** and **1**. Then pick **An honest client**: the two settings agree, so testing with honest clients never shows the difference.
 
@@ -174,15 +174,15 @@ RateLimit-Policy: api;q=20;w=2
 RateLimit: api;a=9;w=2
 ```
 
-`RateLimit-Policy` describes the rule: the policy named `api` has a quota (`q`) of 20 over a window (`w`) of 2 seconds, the time an empty bucket takes to fill. `RateLimit` describes the client's state: 9 requests available (`a`), and the client shouldn't use more than those within the next 2 seconds (`w`). The draft says `Retry-After` shouldn't point earlier than the end of that window, so on a refusal the lab sets the window to the same number of seconds as `Retry-After`. The draft also defines JSON problem types for refusals, such as `quota-exceeded` for a 429 and `temporary-reduced-capacity` for a 503; the lab keeps the app's own error format.
+`RateLimit-Policy` describes the rule: the policy named `api` has a quota (`q`) of 20 over a window (`w`) of 2 seconds, the time an empty bucket takes to fill. `RateLimit` describes the client's state: 9 requests available (`a`), and the client shouldn't use more than those within the next 2 seconds (`w`). The draft says `Retry-After` shouldn't point earlier than the end of that window, so on a refusal the lab sets the window to the same number of seconds as `Retry-After`. The draft also defines problem types for refusals, such as `quota-exceeded` for a 429 and `temporary-reduced-capacity` for a 503. A problem type names the kind of error inside the JSON error format that [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457.html) standardizes; the lab keeps the app's own format.
 
-**Fail open or fail closed?** When Redis can't be reached, the limiter can't count. Slow counts as down: a Redis that stops answering without closing its connection would hold every request, so the lab's middleware waits at most 100 ms (`timeoutMs`). In the reference's run, with Redis frozen by `kill -STOP`, a sign-in went through after 104 ms; without the timeout, it waited until the client gave up.
+**Fail open or fail closed?** When Redis can't be reached, the limiter can't count. Slow counts as down: a Redis that stops answering without closing its connection would hold every request, so the lab's middleware waits at most 100 ms (`timeoutMs`). In the reference's run, with Redis frozen by `kill -STOP`, which pauses a process until `kill -CONT` wakes it, a sign-in went through after 104 ms; without the timeout, it waited until the client gave up.
 
 |  | Fail open (the lab's default) | Fail closed |
 | --- | --- | --- |
 | When Redis is down or silent | Requests go through, unlimited, and each logs a warning | Requests are refused with 503 |
 | Good for | Ordinary API traffic: an outage of the limiter shouldn't become an outage of the app | Work that's costly or risky to allow without a limit, such as sending SMS codes, which cost money each |
-| Risk | No limit while Redis is down: an attacker who can take Redis down gets unlimited tries | Redis becomes a single point of failure for every limited route |
+| Risk | No limit while Redis is down: an attacker who can take Redis down gets unlimited tries | Redis becomes a single point of failure, one part whose outage stops everything that needs it: here, every limited route |
 
 Stripe fails open: any error in its limiters, including Redis going down, lets requests through. It also adds a switch to turn each limiter off, and runs a new limiter in a log-only mode first, to see what it would have refused. The lab lets both of its limits fail open, sign-in included: failing closed would lock every user out while Redis is down, and each guess still costs a slow password hash (Chapter 6). A stricter system fails sign-in closed, and replicates Redis (Chapter 19) so it is rarely down.
 
@@ -222,6 +222,34 @@ The copy adds these files and replaces none:
 All 120 earlier tests still pass. Of the 11 new ones, 10 fail; the one that passes checks that an app without the option limits nothing.
 
 ### Step 1: the token bucket
+
+In Chapter 9 you only read a Lua script; now you write two. This one, the fixed window, is complete in `rate-limit.mjs`, and shows most of what you need:
+
+```js
+export const FIXED_WINDOW = `
+local current = tonumber(redis.call('GET', KEYS[1]) or '0')
+if current + tonumber(ARGV[3]) > tonumber(ARGV[1]) then return { 0, current } end
+current = redis.call('INCRBY', KEYS[1], ARGV[3])
+redis.call('PEXPIRE', KEYS[1], ARGV[2])
+return { 1, current }
+`;
+```
+
+A script gets two lists with each call: `KEYS`, the names of the keys it uses, and `ARGV`, its other arguments. `redis.call` runs one Redis command and returns its answer. The rest is close to JavaScript:
+
+| Lua | JavaScript |
+| --- | --- |
+| `local n = 3` | `let n = 3` |
+| `if n > 2 then ... else ... end` | `if (n > 2) { ... } else { ... }` |
+| `list[1]` | `list[0]`: Lua counts from 1 |
+| `a or b` | `a ?? b`: only `nil` and `false` count as missing, and `0` doesn't |
+| `tonumber('3')` | `Number('3')`: arguments and stored values arrive as text |
+| `math.min(a, b)`, `math.floor(x)` | `Math.min(a, b)`, `Math.floor(x)` |
+| `-- a comment` | `// a comment` |
+
+Three commands are new. `INCRBY` is `INCR` by any amount, and `PEXPIRE` is `EXPIRE` in milliseconds. `HMGET` reads several fields of a hash, Chapter 9's small map of fields to values, in one call.
+
+Redis cuts the decimals off any number a script returns, so 2.75 tokens would arrive as 2. That's why the script below returns thousandths of a token.
 
 Write the token bucket's script, in `rate-limit.mjs`:
 
@@ -457,11 +485,11 @@ A second later, `RateLimit` showed `api;a=9;w=2`: about 10 tokens had come back,
 for i in 1 2 3 4 5 6; do curl -s -o /dev/null -w '%{http_code} ' -H 'content-type: application/json' -d '{"email":"ADA@example.com","password":"wrong guess"}' localhost:8080/auth/login; done; echo
 ```
 
-Five answer 401 and the sixth 429. Its `Retry-After` depends on where in the current 15-minute window the attempts fell: 255 seconds in the reference's run.
+Five answer 401 and the sixth 429. Its `Retry-After` depends on where in the current 15-minute window the attempts fell. It's the lesson's 18 minutes when the window had just begun, and 3 minutes when it was about to end. In the reference's run it was 255 seconds.
 
 ### Step 6: three copies, and Redis down
 
-Stop the server from Step 5, because the stack's nginx uses port 8080. Then run Chapter 13's stack with the limits on. The override file adds `RATE_LIMITS` and `TRUST_PROXY=1` to the app's environment:
+Stop the server from Step 5, because the stack's nginx uses port 8080. Then run Chapter 13's stack with the limits on. Given two `-f` files, Compose merges them in order: the second adds to the first, and wins where both set the same value. Here the second, `compose.ratelimit.yaml`, adds `RATE_LIMITS` and `TRUST_PROXY=1` to the app's environment:
 
 ```bash
 docker compose -f compose.yaml -f compose.ratelimit.yaml up -d --build
@@ -475,7 +503,7 @@ seq 60 | xargs -P 60 -I{} curl -s -b jar -o /dev/null -w '%{http_code}\n' localh
 
 In three runs, the reference answered 21 or 22 with 200, and the rest with 429. With a counter in each copy's memory, it would have allowed up to 60.
 
-Last, stop Redis (`docker compose stop redis`) and send a request. It succeeds, and the app logs a WARNING line: `rate limiter api unavailable, letting the request through: The client is offline`. Start Redis again with `docker compose start redis`, and stop the stack with `docker compose down` when you're done.
+Last, stop Redis (`docker compose stop redis`) and send a request. It succeeds, and `docker compose logs app`, which prints the logs of all three copies, shows a WARNING line: `rate limiter api unavailable, letting the request through: The client is offline`. Start Redis again with `docker compose start redis`, and stop the stack with `docker compose down` when you're done.
 
 ## Break it
 
@@ -536,7 +564,7 @@ With the window, a client that was quiet for a minute can send 600 requests in i
 
 ## Hard problems
 
-**1. A sliding log.** Add a third algorithm, `'sliding-log'`, as a Lua script on a sorted set: remove entries older than the window, count, and add the request with a member that's unique even when two requests share a millisecond. Done when it allows at most the limit in any window-long span on a fake clock, answers `Retry-After: 900` where the lab's sign-in test sees 1080, and your write-up compares `MEMORY USAGE` for a client at a limit of 1,000 an hour with the counter's two keys.
+**1. A sliding log.** Add a third algorithm, `'sliding-log'`, as a Lua script on a sorted set: remove entries older than the window, count, and add the request with a member that's unique even when two requests share a millisecond. Done when it allows at most the limit in any window-long span on a fake clock, answers `Retry-After: 900` where the lab's sign-in test sees 1080, and your write-up compares the bytes a client at a limit of 1,000 an hour takes with the counter's two keys. Redis's `MEMORY USAGE` command reports the bytes one key takes.
 
 **2. Count failures, and stop credential stuffing.** Change the sign-in limit so only failed attempts count: check before the password, and add to the count only when the password is wrong. Then add a second limit on the same route, per address across all emails, such as 100 failures an hour. Done when tests show 6 successful sign-ins in a row all succeed, the sixth wrong password gets a 429, and one address trying 101 different emails gets a 429.
 
@@ -548,7 +576,7 @@ Checking and counting are now two steps, so a burst of parallel attempts can all
 
 **3. A separate limiter service.** Build a small HTTP service with `POST /take`, taking `{ name, key }` and answering what `take` returns, and a `remoteLimiter({ url, timeoutMs })` with the same `take`, so the `rateLimit` middleware works with either. Done when `createApp`'s per-user test passes with the remote limiter, your write-up has a table of `take`'s median and p99 over 10,000 calls, local and remote, and the service being down fails open within `timeoutMs`. Then work through AlgoMaster's [Design Distributed Rate Limiter](https://algomaster.io/learn/system-design-interviews/design-rate-limiter), and note where your service and its design differ.
 
-**4. A limit at the edge.** In a copy of Chapter 13's `deploy/nginx.conf`, limit `/auth/` to 10 requests a minute per address with `limit_req_zone` and `limit_req`, with a burst of 5, `nodelay` and `limit_req_status 429`. Done when `curl` shows nginx's 429 without any request reaching the app's log, and your write-up explains why two nginx copies would each allow the limit, and what address nginx would count if another proxy stood in front of it.
+**4. A limit at the edge.** In a copy of Chapter 13's `deploy/nginx.conf`, limit `/auth/` to 10 requests a minute per address with `limit_req_zone` and `limit_req`, with a burst of 5, `nodelay` and `limit_req_status 429`. `limit_req_zone` says what to count by, the rate, and which piece of memory holds the counts; `limit_req` turns that limit on for a path. Done when `curl` shows nginx's 429 without any request reaching the app's log, and your write-up explains why two nginx copies would each allow the limit, and what address nginx would count if another proxy stood in front of it.
 
 <details><summary>Answer</summary>
 
