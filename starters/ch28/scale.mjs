@@ -43,23 +43,34 @@ async function runningCopies() {
 
 const log = (message) => console.log(`${new Date().toISOString().slice(11, 19)} ${message}`);
 let last = { at: Date.now(), requests: await requestsSoFar() };
+let rps = 0; // requests a second, over the last interval we measured
 
 let busy = false; // a warning and the timer can both call tick(): one at a time
+let again = false; // a call that came while one ran: run once more, or a warning would wait for the timer
 async function tick() {
-  if (busy) return;
+  if (busy) {
+    again = true;
+    return;
+  }
   busy = true;
-  try {
-    await decideAndScale();
-  } finally {
-    busy = false;
+  await decideAndScale().catch((err) => log(`tick failed: ${err.message}`));
+  busy = false;
+  if (again) {
+    again = false;
+    await tick();
   }
 }
 
 async function decideAndScale() {
   const now = Date.now();
   const requests = await requestsSoFar();
-  const rps = ((requests - last.requests) * 1000) / (now - last.at);
-  last = { at: now, requests };
+  // A warning can come just after the timer. Over less than a second, a few requests more or fewer
+  // change the rate a lot, so keep the last one.
+  if (now - last.at >= 1000) {
+    const since = requests < last.requests ? 0 : last.requests; // nginx restarted: it counts from 0 again
+    rps = ((requests - since) * 1000) / (now - last.at);
+    last = { at: now, requests };
+  }
   const current = await runningCopies();
   const { copies, reason } = scaler.decide({ now, current, rps });
   log(`${rps.toFixed(0)} req/s, ${current} copies -> ${copies} (${reason})`);
@@ -74,11 +85,12 @@ createServer((req, res) => {
   if (req.method !== 'POST' || url.pathname !== '/warn') return res.writeHead(404).end();
   const copies = Number(url.searchParams.get('copies'));
   const seconds = Number(url.searchParams.get('seconds') ?? 120);
+  if (!(Number.isInteger(copies) && copies >= 1 && seconds > 0)) return res.writeHead(400).end('send copies, a whole number, and seconds\n');
   scaler.warn({ now: Date.now(), copies, forMs: seconds * 1000 });
   log(`warning: at least ${copies} copies for ${seconds} s`);
   res.writeHead(202).end();
-  tick().catch((err) => log(`tick failed: ${err.message}`)); // act on a warning now, not at the next tick
+  tick(); // act on a warning now, not at the next tick
 }).listen(8090, '127.0.0.1');
 
-setInterval(() => tick().catch((err) => log(`tick failed: ${err.message}`)), INTERVAL_MS);
+setInterval(tick, INTERVAL_MS);
 log(`scaling app between ${env('MIN', 3)} and ${env('MAX', 6)} copies, every ${INTERVAL_MS / 1000} s`);

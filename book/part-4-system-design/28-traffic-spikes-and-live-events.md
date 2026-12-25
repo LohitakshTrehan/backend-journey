@@ -53,7 +53,11 @@ The lab uses three levels for the notes app:
 | Normal | Reading one note, and every `GET` or `HEAD` under `/auth/`, such as who you're signed in as | Someone is waiting to read it, but a retry costs them little |
 | Low | Lists, searches by tag, imports (Chapter 7's and Chapter 9's), job status, static files | They can be retried, or wait for a quieter moment. Imports are writes too, but slow, and can wait |
 
+A route you add later is low if it only reads, and critical otherwise. So give a slow one, such as a call to another service, a priority of its own, or a few of its requests can crowd out the saves.
+
 At most `limit` requests run at once in each copy. A request over the limit either waits in its priority's queue or is shed at once with 503 and `Retry-After`. When a slot frees, it goes to the oldest waiter of the highest priority. The queues are short: in each copy, 100 critical requests may wait and 50 normal ones, and one more than that is shed at once. Low-priority requests never wait: their queue holds 0. And `reserved` slots are kept for critical requests, so a flood of cheap reads can't take every slot. Stripe does the same across its fleet: its fleet usage load shedder keeps a fraction of capacity for critical requests, such as creating charges, and refuses other requests over their share. A sign-in costs about 90 ms of CPU for its password hash (Chapter 25), far more than any read, so a burst of sign-ins, or of password guesses, can fill the reserved slots. The limit runs before Chapter 27's sign-in limit, which refuses a guesser after one Redis round trip, so a refused guess gives its slot back quickly.
+
+The limit counts requests whose client is still waiting. When a client gives up, its slot comes back at once, but the query it was for may still be running, because the app doesn't cancel it. So when many clients give up, more than `limit` queries can be running. A real service cancels the query when its client leaves, or gives the slot back only when the query has ended.
 
 The picture shows one copy with the lab's numbers: a limit of 16, with 4 reserved. A list stands for low priority, a note for normal, and a save for critical. The line after 12 is a count, not four particular slots: whatever is running, a list or a note may start only while fewer than 12 run. Press **Start empty**, send **A list** 12 times, then try **A note** and **A save**. **One finishes** shows who is next.
 
@@ -121,7 +125,7 @@ Three rules bound the waiting and keep retries safe:
 
 - **A cap.** It takes at most `capMs` (20 seconds) of any `Retry-After`, so with its jitter one wait lasts at most 40 seconds. When the server asks for longer, a retry before then is likely to be refused again, so a client that can't wait that long should give up and tell its user.
 - **The caller decides.** When its caller aborts, it stops at once.
-- **Only what's safe to repeat.** It retries the methods that HTTP defines as idempotent (`GET`, `HEAD`, `OPTIONS`, `PUT`, `DELETE`, and `TRACE`, which `fetch` won't send), or a `POST` with Chapter 10's `Idempotency-Key`.
+- **Only what's safe to repeat.** It retries the methods that HTTP defines as idempotent (`GET`, `HEAD`, `OPTIONS`, `PUT`, `DELETE`, and `TRACE`, which `fetch` won't send), or a `POST` with Chapter 10's `Idempotency-Key`. It never repeats a request whose body is a stream: that can be read only once, and the first attempt used it up.
 
 Last, limit how much a client retries at all, with a **retry budget**. Google's SRE book describes two. The first is per request: three attempts, which is the helper's default of 2 retries. On its own it still lets the load grow to almost 3 times, because when every attempt fails, each request is sent three times. The second is per client: it retries only while retries are under 10% of the requests it sends. Then 100 requests bring about 10 retries, however many fail, and the load grows to about 1.1 times. Chapter 38 builds that one.
 
@@ -179,7 +183,7 @@ Say you learn of a surge 5 to 10 seconds before it hits, as when a match turns: 
 
 When the match ends, most viewers leave within minutes. Scaling straight down is tempting, and wrong: a post-match show, an awards ceremony or a close finish can bring them back, and copies removed now take time to come back: 11 seconds in the lab, a minute or more for Hotstar's servers. The lab's scaler does three things on the way down:
 
-- **A cooldown.** The scaler notes the last moment the load needed every copy it runs, and removes none until 10 minutes after that. Kubernetes does the same: before scaling down, it takes the highest size recommended over the last 300 seconds.
+- **A cooldown.** The scaler notes the last moment the load needed every copy it runs, and removes none until 10 minutes after that. Kubernetes does the same: before scaling down, it takes the highest size recommended over the last 300 seconds. A scaler that has just started can't know when the load last needed its copies, so the lab's counts the 10 minutes from its start.
 - **Steps.** It removes one copy every 2 minutes, so each step is small enough to reverse.
 - **A floor until the scheduled end.** It keeps the match's copies until the scheduled end plus a grace period, whatever the load.
 
@@ -187,7 +191,7 @@ A surge during the step-down gets every copy back at once, because scaling up ne
 
 ## What the lab builds
 
-`concurrency-limit.mjs` holds the priority limit and its middleware, which `createApp` takes as a new `concurrency` option, before any route but `/health`. `backoff.mjs` holds the client's backoff with full jitter and `fetchWithRetry`. `scaler.mjs` decides how many copies to run from a schedule, the load and warnings; its tests run on simulated time, so a 5-hour match takes milliseconds. `scale.mjs` runs it against Chapter 13's stack, and `load/spike.js` is the k6 spike, both complete. `compose.spike.yaml` gives each copy half a core and turns telemetry off, and `deploy/nginx-spike.conf` raises nginx's connections to 4,096 and stops it counting a 503 as a broken copy; without the limit, even 4,096 connections fill up.
+`concurrency-limit.mjs` holds the priority limit and its middleware, which `createApp` takes as a new `concurrency` option, before any route but `/health`. Chapter 10's gRPC calls never pass through Express, so the limit doesn't count them. `backoff.mjs` holds the client's backoff with full jitter and `fetchWithRetry`. `scaler.mjs` decides how many copies to run from a schedule, the load and warnings; its tests run on simulated time, so a 5-hour match takes milliseconds. `scale.mjs` runs it against Chapter 13's stack, and `load/spike.js` is the k6 spike, both complete. `compose.spike.yaml` gives each copy half a core and turns telemetry off, and `deploy/nginx-spike.conf` raises nginx's connections to 4,096 and stops it counting a 503 as a broken copy; without the limit, even 4,096 connections fill up.
 
 ## Read alongside
 
@@ -216,7 +220,7 @@ cp -R starters/ch28/. notes-app/
 The copy adds these files and replaces none:
 
 - `concurrency-limit.mjs`: `acquire`, `admitNext` and the `concurrencyLimit` middleware, which you write; `defaultPriority` and the rest, complete
-- `backoff.mjs`: `backoffDelay`, `retryAfterMs` and `fetchWithRetry`, which you write, and `pause`, a wait that ends early when its caller aborts, complete
+- `backoff.mjs`: `backoffDelay`, `retryAfterMs` and `fetchWithRetry`, which you write, and two complete helpers: `pause`, a wait that ends early when its caller aborts, and `isStream`, which says whether a body can be read only once
 - `scaler.mjs`: `decide`, which you write; `floorAt` and `warn`, complete
 - `scale.mjs`, `load/spike.js`, `compose.spike.yaml` and `deploy/nginx-spike.conf`, complete
 - `test/ch28.test.mjs`, 19 tests. They need neither Postgres nor Redis, and the scaler's run on simulated time
@@ -356,15 +360,18 @@ export function retryAfterMs(value, now = Date.now()) {
 // (Chapter 10), because a POST that failed with no answer may already have run. Each wait is the
 // server's Retry-After, if it sent one, up to capMs, plus jitter spread over at least as long again. A
 // request the caller aborts stops at once. Returns the last response, or throws the last network error.
+// It takes a URL and fetch's options, not a Request object, whose method it wouldn't see.
 export async function fetchWithRetry(url, init = {}, { retries = 2, baseMs = 200, capMs = 20_000, random = Math.random, now = Date.now, sleep = pause, fetch: send = fetch } = {}) {
   // TODO (Chapter 28): a loop over attempts 0, 1, 2 ...
   // - Call send(url, init); a throw is a network error, unless init.signal is aborted: then the caller
   //   canceled the request, so throw at once.
-  // - Return the response (or throw the error) when it succeeded, when the request isn't retryable
-  //   (not in IDEMPOTENT and no Idempotency-Key header), or when attempt has reached `retries`.
-  //   RETRY_STATUSES and network errors are what failed.
-  // - Otherwise cancel the response's body, and sleep(ms, init.signal) for `asked`, retryAfterMs(its
-  //   Retry-After header, now()), or 0 if there was none, but no more than capMs, plus
+  // - Return the response (or throw the error) when it succeeded, when the request isn't retryable, or
+  //   when attempt has reached `retries`. RETRY_STATUSES and network errors are what failed. A request is
+  //   retryable if its method is in IDEMPOTENT or it has an Idempotency-Key header, and its body isn't a
+  //   stream (isStream), which can't be sent twice.
+  // - Otherwise cancel the response's body, ignoring an error from cancel() (.catch(() => {})): the body
+  //   may have failed already. Then sleep(ms, init.signal) for `asked`, retryAfterMs(its Retry-After
+  //   header, now()), or 0 if there was none, but no more than capMs, plus
   //   backoffDelay(attempt, { baseMs, capMs, random, atLeastMs: asked }).
   return send(url, init);
 }
@@ -386,7 +393,8 @@ node --test --test-name-pattern="backoffDelay|retryAfterMs|fetchWithRetry" test/
     // 1. forLoad = the copies the load needs: rps / perCopy, rounded up. Take the floor and its reason
     //    from floorAt(now). want = forLoad or the floor, whichever is larger, but never above max. The
     //    reason is 'load' when forLoad is above the floor, and the floor's reason otherwise.
-    // 2. If forLoad >= current, the load needs every copy: set lastNeeded = now.
+    // 2. If forLoad >= current, the load needs every copy: set lastNeeded = now. Do the same on the first
+    //    call, while lastNeeded is null: a scaler that has just started can't know when that last was.
     // 3. If want > current, scale up at once: set lastNeeded = now, and return { copies: want, reason }.
     // 4. If want === current, return { copies: current, reason }.
     // 5. Scaling down: until cooldownMs has passed since lastNeeded, return current with reason
@@ -437,13 +445,13 @@ In a second terminal, run the scaler against the stack, with the same `CONCURREN
 CONCURRENCY_LIMIT=16 MIN=3 MAX=6 PER_COPY=150 node scale.mjs
 ```
 
-At 150 requests a second per copy, the spike's 1,620 would need 11 copies, so `MAX` holds it at 6. Run the spike again, and watch its log: the load, the decision and its reason every 15 seconds. When the spike ends, it holds 6 copies for its cooldown, then removes one at a time: `scale.mjs` shortens the lesson's 10-minute cooldown to 2 minutes and its 2-minute steps to 30 seconds (`COOLDOWN_MS` and `STEP_DOWN_EVERY_MS` set them), so you can watch it. Then try a warning, a few seconds before you start the next spike:
+At 150 requests a second per copy, the spike's 1,620 would need 11 copies, so `MAX` holds it at 6. Run the spike again, and watch its log: the load, the decision and its reason every 15 seconds. When the spike ends, it holds 6 copies for its cooldown, then removes one at a time: `scale.mjs` shortens the lesson's 10-minute cooldown to 2 minutes and its 2-minute steps to 30 seconds (`COOLDOWN_MS` and `STEP_DOWN_EVERY_MS` set them), so you can watch it. Then try a warning, a few seconds before you start the next spike. If you send two, the bigger one counts until its time is up:
 
 ```bash
 curl -X POST 'http://127.0.0.1:8090/warn?copies=6&seconds=300'
 ```
 
-To time the new copies, find each one's first request in its log with `docker compose logs app`, and compare it with the scaler's decision. Last, give the scaler a schedule: copy the example in `scale.mjs`'s header into a file, with short times: a start 3 minutes from now, an end 5 minutes after that, `leadMinutes` of 1 and `graceMinutes` of 2, and pass its name as the scaler's argument. Stop the stack with `docker compose down` when you're done.
+To time the new copies, find each one's first request in its log with `docker compose logs app`, and compare it with the scaler's decision. Last, give the scaler a schedule: copy the example in `scale.mjs`'s header into a file, with short times: a start 3 minutes from now, an end 5 minutes after that, `leadMinutes` of 1 and `graceMinutes` of 2, and pass its name as the scaler's argument. If it can't read a date, or the end comes before the start, it says so and stops. Stop the stack with `docker compose down` when you're done.
 
 ## Break it
 

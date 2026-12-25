@@ -42,21 +42,26 @@ const RETRY_STATUSES = new Set([429, 502, 503, 504]);
 // Methods that RFC 9110 defines as idempotent: sending one twice has the effect of sending it once.
 // TRACE is one too, but fetch refuses to send it.
 const IDEMPOTENT = new Set(['GET', 'HEAD', 'OPTIONS', 'PUT', 'DELETE']);
+// A body that can be read only once, a browser's stream or Node's: the first attempt uses it up.
+const isStream = (body) => body instanceof ReadableStream || typeof body?.[Symbol.asyncIterator] === 'function';
 
 // fetch, retried up to `retries` times on 429, 502, 503, 504 or a network error: the default of 2 makes
 // three attempts in all. Only an idempotent request is retried, or one with an Idempotency-Key header
 // (Chapter 10), because a POST that failed with no answer may already have run. Each wait is the
 // server's Retry-After, if it sent one, up to capMs, plus jitter spread over at least as long again. A
 // request the caller aborts stops at once. Returns the last response, or throws the last network error.
+// It takes a URL and fetch's options, not a Request object, whose method it wouldn't see.
 export async function fetchWithRetry(url, init = {}, { retries = 2, baseMs = 200, capMs = 20_000, random = Math.random, now = Date.now, sleep = pause, fetch: send = fetch } = {}) {
   // TODO (Chapter 28): a loop over attempts 0, 1, 2 ...
   // - Call send(url, init); a throw is a network error, unless init.signal is aborted: then the caller
   //   canceled the request, so throw at once.
-  // - Return the response (or throw the error) when it succeeded, when the request isn't retryable
-  //   (not in IDEMPOTENT and no Idempotency-Key header), or when attempt has reached `retries`.
-  //   RETRY_STATUSES and network errors are what failed.
-  // - Otherwise cancel the response's body, and sleep(ms, init.signal) for `asked`, retryAfterMs(its
-  //   Retry-After header, now()), or 0 if there was none, but no more than capMs, plus
+  // - Return the response (or throw the error) when it succeeded, when the request isn't retryable, or
+  //   when attempt has reached `retries`. RETRY_STATUSES and network errors are what failed. A request is
+  //   retryable if its method is in IDEMPOTENT or it has an Idempotency-Key header, and its body isn't a
+  //   stream (isStream), which can't be sent twice.
+  // - Otherwise cancel the response's body, ignoring an error from cancel() (.catch(() => {})): the body
+  //   may have failed already. Then sleep(ms, init.signal) for `asked`, retryAfterMs(its Retry-After
+  //   header, now()), or 0 if there was none, but no more than capMs, plus
   //   backoffDelay(attempt, { baseMs, capMs, random, atLeastMs: asked }).
   return send(url, init);
 }
