@@ -51,13 +51,23 @@ Take one rule, 10 requests a minute per user, and count it six ways. The last th
 - Pros: two small counters per client, and it smooths the boundary: at 1:01, the 10 requests from 0:59 still count as 10 × 59/60, about 9.8. Cloudflare checked theirs against 400 million requests from 270,000 sources: 0.003% were wrongly allowed or limited.
 - Cons: it's an estimate, because it assumes the previous window's requests were spread evenly. If they all came at its start, it over-counts and the client waits longer than it should. In the lab's sign-in test, a client that used its 5 attempts in the first second of a 15-minute window is told to wait 18 minutes, where a log would say 15. If they all came at the end, it under-counts and lets a few requests through early.
 
-![A fixed window lets 20 through in 2 seconds; a sliding counter does not](../images/ch27-windows.png)
-
 **Token bucket.** Give each client a bucket that holds up to `capacity` tokens and gains `refill` tokens a second. Each request takes a token, and is refused if the bucket is empty. Store only two numbers, the tokens and when you last counted them, and add the refill when the next request comes: `tokens = min(capacity, tokens + seconds since then × refill)`.
 
-- Example: capacity 20 and refill 10 a second. A page that fires 15 requests when it loads gets all 15. A script that sends 50 a second gets its first 20 at once, then 10 a second.
+So the refill is arithmetic, not a timer: no job goes round topping up buckets. Press **Wait 1 s**, and nothing changes in Redis. Then press **One request**, and both stored numbers move.
+
+![Nothing refills the bucket: the next request works out what it gained](../images/ch27-token-bucket.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#d9cfc916-667e).*
+
+- Example: capacity 20 and refill 10 a second. A page that fires 15 requests when it loads gets all 15. A script that sends 50 at once, every second, gets 20 the first time, then 10 each second.
 - Pros: bursts up to the capacity, a steady rate after that, and two numbers per client. `Retry-After` is exact: the time to gain one token.
 - Cons: two settings to tune instead of one. A client can send a full burst again every time the bucket refills. And it's harder to state as a quota: "20 at once, then 10 a second" is not "600 a minute".
+
+This picture sends the fixed window's two bursts, ten requests at 0:59 and ten at 1:01, through the first four ways. Its token bucket holds 10 and gains one every 6 seconds, which is 10 a minute read as a bucket. Move **Second burst at**: one row gives everything back at once, a minute after the first ten, and two let requests in again one by one.
+
+![The same two bursts: only the fixed window forgets at 1:00](../images/ch27-windows.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#d9cfc916-667e).*
 
 **Leaky bucket.** Requests join a queue that drains at a fixed rate, and a full queue refuses new ones. nginx's `limit_req` works this way: with its `burst` setting, extra requests wait in line instead of being refused.
 
@@ -146,6 +156,12 @@ The key decides who shares a limit.
 The lab builds the sign-in key in `loginKey`. It trims and lowercases the email exactly as sign-in does; otherwise `ADA@example.com`, or the same address with a space in front, would each get 5 more tries at Ada's password. It cuts the email to 254 characters, the longest an email address can be: Express already refuses a JSON body over 100 KB, but 100 KB of "email" would still make a 100 KB key. And the lab counts every sign-in attempt, not only failures, which is simpler and stricter; Hard problem 2 counts only failures. It limits only `POST /auth/login` before sign-in, though `/auth/signup` runs the same slow password hash for anyone; a real deployment limits it per address too, as Hard problem 4 does at the edge.
 
 **Behind a proxy, `req.ip` lies until you tell Express who to trust.** In Chapter 13's stack, every request reaches the app from nginx, so `req.ip` is nginx's address for everyone. Chapter 13's `nginx.conf` tells nginx to add the address it saw to the end of the `X-Forwarded-For` header, with its `proxy_set_header X-Forwarded-For` line; without it, nginx adds nothing and passes on whatever header the client sent. With `app.set('trust proxy', 1)`, Express trusts one proxy, nginx, and takes the last address in that header. With `true`, Express trusts every address in it, and takes the first one, which the client wrote itself. Set the number of proxies you really have, and only when clients can't reach the app except through them: Chapter 13's `compose.yaml` publishes nginx's port and not the app's.
+
+Here a client has typed an address of its own into the header. With **One that lies**, compare **true** and **1**. Then pick **An honest client**: the two settings agree, so testing with honest clients never shows the difference.
+
+![Only the last address was written by your own proxy](../images/ch27-forwarded-for.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#d9cfc916-667e).*
 
 ## Telling clients: 429, Retry-After and RateLimit
 
