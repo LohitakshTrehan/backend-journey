@@ -20,6 +20,12 @@ Live sport makes the extreme case. Hotstar, then India's leading streaming servi
 
 Chapter 25's Little's law says that, in a stable system, requests in flight equal the arrival rate times the time each one spends inside. While a server keeps up, that's small. Once requests arrive faster than it can finish them, the system is no longer stable: the difference waits in a queue, and the queue grows every second the spike lasts. Every queued request is still in flight, so the number in flight grows with the queue, and each new request waits behind all the ones ahead, so latency grows too (Ref: DDIA: chapter 1 page 15-16). A busy system builds long queues very quickly, and a quiet one drains them easily (Ref: DDIA: chapter 8 page 282-284).
 
+The picture uses made-up round numbers, not the lab's: one copy that finishes 400 requests a second, with 100 a second arriving before and after the spike, evenly spaced. The blue line is the same copy with a limit, the first defense below: at most 16 requests at once, and the rest refused. Slide **The spike** from 400 to 500: a little over is all it takes.
+
+![Past 400 a second, every second of the spike makes the next request slower](../images/ch28-spike-wait.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#a8452eef-ddb4).*
+
 Those queues sit everywhere at once: in nginx's connections, in Node's event loop, in the pool of Postgres connections. This chapter's lab measured it. It ran Chapter 13's stack with three copies of the app, each limited to half a CPU core, and sent reads at 100 a second, then 1,600 a second for 30 seconds, with 20 writes a second throughout.
 
 - **Writes**, which users care most about, took 7.7 to 9.8 seconds at the 99th percentile, in two runs.
@@ -49,6 +55,12 @@ The lab uses three levels for the notes app:
 
 At most `limit` requests run at once in each copy. A request over the limit either waits in its priority's queue or is shed at once with 503 and `Retry-After`. When a slot frees, it goes to the oldest waiter of the highest priority. Low-priority requests never wait: their queue holds 0. And `reserved` slots are kept for critical requests, so a flood of cheap reads can't take every slot. Stripe does the same across its fleet: its fleet usage load shedder keeps a fraction of capacity for critical requests, such as creating charges, and refuses other requests over their share. A sign-in costs about 90 ms of CPU for its password hash (Chapter 25), far more than any read, so a burst of sign-ins, or of password guesses, can fill the reserved slots. The limit runs before Chapter 27's sign-in limit, which refuses a guesser after one Redis round trip, so a refused guess gives its slot back quickly.
 
+The picture shows one copy with the lab's numbers: a limit of 16, with 4 reserved. A list stands for low priority, a note for normal, and a save for critical. The line after 12 is a count, not four particular slots: whatever is running, a list or a note may start only while fewer than 12 run. Press **Start empty**, send **A list** 12 times, then try **A note** and **A save**. **One finishes** shows who is next.
+
+![Once 12 requests run, only saves and sign-ins may start](../images/ch28-slots.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#a8452eef-ddb4).*
+
 How long should a request wait? Not long: a queue only helps if the slot it waits for comes soon. The lab waits at most 100 ms. Three ways to order the waiters:
 
 - **First in, first out**, the lab's choice. Example: under steady overload, each request waits its turn. Pros: fair, and easy to reason about. Cons: the oldest waiters are the likeliest to have been abandoned by their users.
@@ -77,7 +89,13 @@ How big should the limit be? By Little's law, the work a server can have in flig
 
 The lab's first spike with the limit on gave a worse result than no limit at all: 91% of requests failed with 502, writes included. nginx's log said `no live upstreams while connecting to upstream`.
 
-Chapter 13's `nginx.conf` says `proxy_next_upstream error timeout http_502 http_503`: when a copy answers 503, try the next copy. nginx's documentation says the 5xx and 429 codes listed there also count as failed attempts, and by default one failure (`max_fails=1`) takes a copy out of rotation for 10 seconds (`fail_timeout`). So each shed request told nginx a copy was broken. Once all three had shed one, nginx had nowhere to send anything for 10 seconds, and the next shed request started it again.
+Chapter 13's `nginx.conf` says `proxy_next_upstream error timeout http_502 http_503`: when a copy answers 503, try the next copy. nginx's documentation says the 5xx and 429 codes listed there also count as failed attempts, and by default one failure (`max_fails=1`) takes a copy out of rotation for 10 seconds (`fail_timeout`). So each 503 that nginx passed on to another copy told it a copy was broken. Once it had counted one against all three, it had nowhere to send anything for 10 seconds, and the next shed requests started it again.
+
+The picture follows two lists, a save a second later, and the moment ten seconds after that. It takes two lists to put every copy out, because nginx counts a 503 only when it tries the request somewhere else, and by its third 503 the first list had tried every copy. Step through **503 listed** with **Back** and **Next**, then through the same three moments with **503 not listed**. **Listed, max\_fails=0** is the second fix below.
+
+![nginx's configuration decides whether a refusal counts as a broken copy](../images/ch28-refused-copy.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#a8452eef-ddb4).*
 
 Two ways to make them agree:
 
@@ -111,6 +129,8 @@ Caching is a cheaper relative. During a live event, thousands of people ask for 
 
 Shedding protects the server you have. Scaling gives you a bigger one, and the question is when.
 
+The picture is the lab's scaler on a made-up match, with the load above and its copies below. The floor is the fewest copies it may run, and the grace keeps that floor for 15 minutes after the scheduled end. The cooldown is how long it waits after a drop before it removes a copy.
+
 ![A scheduled match, a sudden drop, and a slow way down](../images/ch28-scaling.png)
 
 **Scheduled scaling.** You know when the match starts, so you scale before it does, and hold that size until it's over.
@@ -130,6 +150,10 @@ Shedding protects the server you have. Scaling gives you a bigger one, and the q
 - Example: the lab's scaler takes a warning, `POST /warn?copies=6&seconds=300`. Sent about 9 seconds before the spike began, it had the new copies serving 2 seconds into the rise, before the peak.
 - Pros: much earlier than reactive scaling, with no forecast of the whole day.
 - Cons: it needs a signal, and seconds aren't enough to boot servers that take a minute, as Hotstar's did.
+
+The picture puts the three ways on the lab's spike, with 0 where the load starts to rise. The two lower rows are one run each, and scheduled copies would have been there all along. Compare where each bar turns blue with where the load reaches its peak.
+
+![Reacting took about 26 of the spike's 40 seconds](../images/ch28-copies-arrive.png)
 
 ## Five to ten seconds of warning
 
