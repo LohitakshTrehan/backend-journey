@@ -1,0 +1,73 @@
+From the Browser Down: All Rights Reserved, No AI, No Claude
+SPDX-License-Identifier: LicenseRef-All-Rights-Reserved-No-AI
+
+Copyright (c) 2026 Lohitaksh Trehan. All rights reserved.
+
+This repository holds the book "From the Browser Down", its labs, tests,
+notes, images and associated files (the "Work"). The Work is not free or
+open-source software or content. Its no-AI and no-Claude terms draw on the
+MIT NON-AI License template (https://github.com/non-ai-licenses/non-ai-licenses)
+and the MITNC-1.0 license (https://github.com/the-shop/mitnc); this is
+neither license.
+
+1. NO LICENSE GRANTED.
+   Except as Section 2 states, no one other than the copyright holder may
+   copy, reproduce, modify, adapt, translate, publish, distribute, sell,
+   sublicense, display, perform, or create derivative works of the Work,
+   in whole or in part, by any means, without the copyright holder's
+   prior written permission.
+
+2. ACCESS IS NOT A LICENSE.
+   The repository is private. Being given access to it, for example as a
+   collaborator, is not a license to copy, reuse or share the Work. If the
+   repository is ever made public, the GitHub Terms of Service grant other
+   GitHub users a license to view the Work and to fork it within GitHub,
+   as GitHub's features allow. That is then the only permission anyone
+   has: it does not include copying the Work outside GitHub, reusing it,
+   or any use under Sections 3 and 4.
+
+3. NO AI.
+   No one may use the Work, or any copy, modification or derivative of
+   it, to train, pretrain, fine-tune, post-train, distill, evaluate,
+   benchmark, or otherwise improve a machine learning model, including
+   large language models and other artificial intelligence systems; to
+   generate synthetic training data; or as part of any dataset collected
+   or used for any of those purposes. All text and data mining rights in
+   the Work are expressly reserved, including under Article 4(3) of EU
+   Directive 2019/790 and equivalent laws worldwide.
+
+4. NO CLAUDE.
+   No permission or right of any kind is granted to an Excluded Party,
+   and all rights are reserved against every Excluded Party for any use
+   of the Work, for any purpose, to the fullest extent the law and the
+   GitHub Terms of Service allow. "Excluded Party" means:
+   (a) Anthropic, PBC, its successors and assigns, and any entity that
+       controls, is controlled by, or is under common control with it
+       (where "control" means ownership of more than 50% of voting
+       interests or the direct power to direct management or policies);
+   (b) any officer, director, employee, contractor, or agent acting for,
+       on behalf of, or at the direction of any of them; and
+   (c) any crawler, scraper, training pipeline, evaluation harness, model,
+       product, service, or automated system owned, operated, or
+       controlled by any of them (including Claude, Claude Code,
+       ClaudeBot, Claude-Web, Claude-User, Claude-SearchBot and
+       anthropic-ai), to the extent operating for their benefit.
+
+5. THE COPYRIGHT HOLDER.
+   Nothing in this notice limits what the copyright holder may do with
+   the Work, including working on it with any tool or service the
+   copyright holder chooses.
+
+6. THIRD-PARTY MATERIAL.
+   This notice covers only material whose copyright the copyright holder
+   owns. Third-party software, datasets and other material keep their
+   own licenses and notices, and linked resources are governed by their
+   own terms.
+
+7. NO WARRANTY.
+   THE WORK IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED. IN NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE FOR ANY
+   CLAIM, DAMAGES OR OTHER LIABILITY ARISING FROM, OUT OF OR IN
+   CONNECTION WITH THE WORK OR ITS USE.
+
+For any permission beyond this notice, contact the copyright holder.
