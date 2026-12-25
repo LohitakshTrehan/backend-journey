@@ -34,7 +34,7 @@ Notes for whoever starts it (2026-12-25):
 - [x] Reviewers started: 16, 19, 17 and 18, each alone, and two for clarity (16 with 17, 18 with 19)
 - [ ] Chapter 16: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 19: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
-- [ ] Chapter 17: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
+- [x] Chapter 17: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [x] Chapter 18: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Group B clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
 - [ ] Group B rerun: every count as AGENTS.md lists, every Break it reproduced

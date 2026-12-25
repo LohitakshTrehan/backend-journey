@@ -73,7 +73,7 @@ func (s *CassandraStore) NotesByTag(ctx context.Context, tag string, limit int) 
 
 // TODO: an UPDATE is an upsert, so check the author exists first. Then find every row that copied
 // the name, and rewrite them in logged batches of at most 50 statements: Cassandra refuses a batch
-// over 50 KiB.
+// over 50 KiB that touches more than one partition.
 func (s *CassandraStore) RenameAuthor(ctx context.Context, authorID, name string) error {
 	return errCassandraNotWritten
 }

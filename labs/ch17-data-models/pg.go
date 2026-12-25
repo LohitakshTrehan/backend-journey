@@ -10,7 +10,8 @@ import (
 )
 
 // PgStore keeps each fact once, in its own table, and joins the tables when it reads. It is
-// complete: read it as the baseline for the other two stores.
+// complete: read it as the baseline for the other two stores. COLLATE "C" compares text byte by byte,
+// as they do; without it, Postgres uses the order of the database's language.
 type PgStore struct {
 	db *pgxpool.Pool
 }
@@ -42,7 +43,7 @@ CREATE TABLE IF NOT EXISTS comments (
   text       text NOT NULL,
   created_at timestamptz NOT NULL
 );
-CREATE INDEX IF NOT EXISTS comments_by_note ON comments (note_id, created_at, id);
+CREATE INDEX IF NOT EXISTS comments_by_note ON comments (note_id, created_at, id COLLATE "C");
 `
 
 func (s *PgStore) Setup(ctx context.Context) error {
@@ -95,7 +96,7 @@ func (s *PgStore) NotePage(ctx context.Context, noteID string) (NotePage, error)
 	var p NotePage
 	err := s.db.QueryRow(ctx, `
 		SELECT n.id, n.author_id, a.name, n.title, n.body, n.created_at,
-		       coalesce(array_agg(t.tag ORDER BY t.tag) FILTER (WHERE t.tag IS NOT NULL), '{}')
+		       coalesce(array_agg(t.tag ORDER BY t.tag COLLATE "C") FILTER (WHERE t.tag IS NOT NULL), '{}')
 		FROM notes n
 		JOIN authors a ON a.id = n.author_id
 		LEFT JOIN note_tags t ON t.note_id = n.id
@@ -113,7 +114,7 @@ func (s *PgStore) NotePage(ctx context.Context, noteID string) (NotePage, error)
 		FROM comments c
 		JOIN authors a ON a.id = c.author_id
 		WHERE c.note_id = $1
-		ORDER BY c.created_at, c.id`, noteID)
+		ORDER BY c.created_at, c.id COLLATE "C"`, noteID)
 	if err != nil {
 		return NotePage{}, err
 	}
@@ -132,7 +133,7 @@ func (s *PgStore) NotesByTag(ctx context.Context, tag string, limit int) ([]Note
 		JOIN notes n ON n.id = t.note_id
 		JOIN authors a ON a.id = n.author_id
 		WHERE t.tag = $1
-		ORDER BY n.created_at DESC, n.id
+		ORDER BY n.created_at DESC, n.id COLLATE "C"
 		LIMIT $2`, tag, limit)
 	if err != nil {
 		return nil, err

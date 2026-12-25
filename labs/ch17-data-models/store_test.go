@@ -17,10 +17,14 @@ func TestNotePage(t *testing.T) {
 		tagged := Note{ID: p.id("n1"), AuthorID: p.id("ada"), Title: "Engines", Body: "B-trees & <b>LSM</b>",
 			Tags: []string{p.id("design"), p.id("go")}, Created: at(1)}
 		bare := Note{ID: p.id("n2"), AuthorID: p.id("ada"), Title: "Untagged", Body: "", Created: at(2)}
+		// The longest body the app allows, in characters of 3 bytes each: 30 KB.
+		long := Note{ID: p.id("n3"), AuthorID: p.id("ada"), Title: "Long", Body: strings.Repeat("注", 10_000),
+			Tags: []string{p.id("a"), p.id("b"), p.id("c")}, Created: at(3)}
 		must(t, "CreateNote", s.store.CreateNote(ctx, tagged))
 		must(t, "CreateNote without tags", s.store.CreateNote(ctx, bare))
+		must(t, "CreateNote with a body of 10,000 characters", s.store.CreateNote(ctx, long))
 
-		for _, n := range []Note{tagged, bare} {
+		for _, n := range []Note{tagged, bare, long} {
 			page, err := s.store.NotePage(ctx, n.ID)
 			must(t, "NotePage", err)
 			wantNote(t, page.Note, n)
@@ -66,6 +70,11 @@ func TestMissingNotesAndAuthors(t *testing.T) {
 			t.Errorf("a comment refused before its note existed showed up once the note was created: %d comments, %v",
 				len(page.Comments), err)
 		}
+		must(t, "RenameAuthor", s.store.RenameAuthor(ctx, p.id("ada"), "Ada L."))
+		if page, err := s.store.NotePage(ctx, p.id("later")); err != nil || len(page.Comments) != 0 {
+			t.Errorf("renaming the author of a refused comment put it on the note: %d comments, %v. Did AddComment write a row before it checked the note?",
+				len(page.Comments), err)
+		}
 
 		err = s.store.AddComment(ctx, Comment{ID: p.id("c2"), NoteID: p.id("real"), AuthorID: p.id("ghost"), Text: "boo", Created: at(5)})
 		if !errors.Is(err, ErrNotFound) {
@@ -92,6 +101,66 @@ func TestMissingNotesAndAuthors(t *testing.T) {
 		if page, err := s.store.NotePage(ctx, p.id("first")); err != nil || page.AuthorName != "Still Quiet" {
 			t.Errorf("an author renamed before writing anything wrote a note, and its page shows the name %q (%v), want %q",
 				page.AuthorName, err, "Still Quiet")
+		}
+	})
+}
+
+// A database that can't be reached is an error, not a missing note, an empty list or no tags.
+func TestErrorsAreErrors(t *testing.T) {
+	forEachStore(t, func(t *testing.T, ctx context.Context, s subject, p ids) {
+		must(t, "CreateAuthor", s.store.CreateAuthor(ctx, Author{ID: p.id("ada"), Name: "Ada"}))
+		must(t, "CreateAuthor", s.store.CreateAuthor(ctx, Author{ID: p.id("grace"), Name: "Grace"}))
+		must(t, "CreateNote", s.store.CreateNote(ctx, Note{ID: p.id("n"), AuthorID: p.id("ada"), Title: "", Tags: []string{p.id("x")}, Created: at(1)}))
+		must(t, "Setup, again", s.store.Setup(ctx))
+		if _, err := s.store.NotePage(ctx, p.id("n")); err != nil {
+			t.Errorf("NotePage of a note with an empty title, after Setup ran again: %v", err)
+		}
+		names := map[string]string{p.id("c"): "Ada L."}
+		for i := range 60 { // more copies of Ada's name than one Cassandra batch holds
+			id := p.id(fmt.Sprint("b", i))
+			names[id] = "Ada L."
+			must(t, "AddComment", s.store.AddComment(ctx, Comment{ID: id, NoteID: p.id("n"), AuthorID: p.id("ada"), Text: "+1", Created: at(4)}))
+		}
+		for i := range 110 { // MongoDB answers with 101 documents first, and with the rest in a second call
+			must(t, "CreateNote", s.store.CreateNote(ctx, Note{ID: p.id(fmt.Sprint("m", i)), AuthorID: p.id("grace"), Title: "T", Tags: []string{p.id("many")}, Created: at(i)}))
+		}
+		if notes, err := s.store.NotesByTag(ctx, p.id("many"), 200); err != nil || len(notes) != 110 {
+			t.Errorf("NotesByTag(limit 200) of a tag with 110 notes: got %d notes, %v", len(notes), err)
+		}
+		for _, op := range []struct {
+			what string
+			f    func(context.Context) error
+		}{
+			{"NotePage", func(ctx context.Context) error { _, err := s.store.NotePage(ctx, p.id("n")); return err }},
+			{"NotesByTag", func(ctx context.Context) error { _, err := s.store.NotesByTag(ctx, p.id("many"), 200); return err }},
+			{"TagCounts", func(ctx context.Context) error { _, err := s.store.TagCounts(ctx); return err }},
+			{"CreateNote", func(ctx context.Context) error {
+				return s.store.CreateNote(ctx, Note{ID: p.id("n2"), AuthorID: p.id("ada"), Title: "2", Tags: []string{p.id("x")}, Created: at(2)})
+			}},
+			{"AddComment", func(ctx context.Context) error {
+				return s.store.AddComment(ctx, Comment{ID: p.id("c"), NoteID: p.id("n"), AuthorID: p.id("ada"), Text: "hi", Created: at(3)})
+			}},
+			{"RenameAuthor", func(ctx context.Context) error { return s.store.RenameAuthor(ctx, p.id("ada"), "Ada L.") }},
+		} {
+			what, f := op.what, op.f
+			// Fail its first call, then its second, and so on, until it makes no more.
+			for n := 1; ; n++ {
+				err := f(s.calls.failCall(ctx, n))
+				if !s.calls.failed() {
+					must(t, what, err)
+					break
+				}
+				if err == nil || errors.Is(err, ErrNotFound) {
+					t.Errorf("%s returned %v after its call %d to the database failed, want the error", what, err, n)
+				}
+			}
+		}
+		// Every write failed at least once, at each of its calls, then ran whole.
+		page, err := s.store.NotePage(ctx, p.id("n"))
+		must(t, "NotePage", err)
+		wantNames(t, "after a rename that failed, then ran again", page.Comments, names)
+		if page.AuthorName != "Ada L." {
+			t.Errorf("after a rename that failed, then ran again, the note shows author %q, want %q", page.AuthorName, "Ada L.")
 		}
 	})
 }
