@@ -12,8 +12,8 @@ S. Keshav's [How to Read a Paper](https://web.stanford.edu/class/ee384m/Handouts
 | --- | --- |
 | What workload and what failures was it built for? | The introduction and the assumptions |
 | What's the one big idea? | The design overview, usually its first figure |
-| What did it give up for that idea? | The consistency model, and what the paper calls out of scope |
-| How does it recover when a machine dies? | The fault tolerance section |
+| What did it give up for that idea? | The consistency model, the rules for what a read may return, as in Chapter 23's table, and what the paper calls out of scope |
+| How does it recover when a machine dies? | The section on fault tolerance, how the system goes on working when a part fails |
 | What replaced it, and why? | Later papers and talks, and this chapter's last section |
 
 Your write-up answers them in one page per paper. The sections below give each paper's answers in brief, to check yours against, not to replace the reading.
@@ -24,33 +24,37 @@ Keep this map while you read. Four of the papers describe systems that use one a
 
 ## GFS: a file system for big files on cheap machines (2003)
 
-The Google File System was built for a workload unlike a laptop's. Machines fail all the time, so failure is normal, not exceptional. Files are huge, many gigabytes each. Most writes append to the end of a file, and most reads stream through it. The paper's largest clusters had over 1,000 storage machines.
+The Google File System was built for a workload unlike a laptop's. Machines fail all the time, so failure is normal, not exceptional. Files are huge: usually 100 MB or more, and often several gigabytes. Most writes append to the end of a file, and most reads stream through it. The paper's largest clusters had over 1,000 storage machines.
 
-One master holds all the metadata in memory: the file names, which chunks make up each file, and where each chunk lives. A file is split into 64 MB chunks, and each chunk is stored on three chunkservers by default. A client asks the master where a chunk is, then reads and writes the data directly with the chunkservers, so the master stays off the data path. It's like a page that fetches a manifest from one server, then downloads the assets from a CDN.
+One master holds all the metadata in memory: the file names, which chunks make up each file, and where each chunk lives. A file is split into 64 MB chunks, and each chunk is stored on three chunkservers, the machines that hold the data, by default. A client asks the master where a chunk is, then reads and writes the data directly with the chunkservers, so the master stays off the data path. It's like a page that fetches a manifest from one server, then downloads the assets from a CDN. The master and the chunkservers also exchange regular heartbeats. When a chunkserver goes silent, the master has its chunks copied again from the replicas that are left.
 
-What it gave up is a simple consistency model. Record append, its main write, adds a record atomically "at least once": after a retry, a file can hold the same record twice, or padding between records. Readers deal with it, with record IDs to skip duplicates and checksums to skip padding. The single master keeps the design simple, and it's a single point that must be replicated: its operation log is copied to other machines, so a new master can take over. Every file's metadata must fit in its memory, which the paper called no serious limit; Google later outgrew it. Hadoop's HDFS follows the same design, with a NameNode as its master (Ref: DDIA: chapter 10 page 397-399). Google replaced GFS with Colossus, which keeps its metadata in Bigtable, spread across many machines, instead of in one master's memory.
+What it gave up is a simple consistency model. Its main write is record append: the client sends a record, and GFS picks the place and adds it whole, "at least once". Say an append reaches two of a chunk's replicas and fails on the third. The client tries again, and the record lands further on, at the same place in all three. Now two replicas hold it twice, and the third has a gap before its only copy. A chunk can also end in padding: when a record doesn't fit in what's left, GFS fills the chunk up and puts the record in the next one. Readers deal with it, with record IDs to skip duplicates and checksums to skip padding.
+
+The single master keeps the design simple, and it's a single point that must be replicated. Its operation log, a record of every change to the metadata, much like Chapter 16's write-ahead log, is copied to other machines, so a new master can take over. Every file's metadata must fit in its memory, which the paper called no serious limit: a 64 MB chunk takes under 64 bytes, so a petabyte of chunks takes about 1 GB. Google later outgrew it. Hadoop's HDFS follows the same design, with a NameNode as its master (Ref: DDIA: chapter 10 page 397-399). Google replaced GFS with Colossus, which keeps its metadata in Bigtable, spread across many machines, instead of in one master's memory.
 
 ## MapReduce: batch jobs that survive failures (2004)
 
-MapReduce gives a programmer two functions to write. `map` turns each input record into key-value pairs; the framework groups all the values for each key, which is called the shuffle; `reduce` turns each key and its values into output. You've written the same shape with `Array.map`, a group-by, and `reduce`, on one machine. MapReduce runs it on thousands, over files in GFS (Ref: DDIA: chapter 10 page 399-403).
+Google had hundreds of programs that went through huge files, such as crawled pages and request logs. Each had its own code for spreading the work, moving the data and surviving dead machines. MapReduce puts that code in one library, and gives a programmer two functions to write. `map` turns each input record into key-value pairs; the framework groups all the values for each key, which is called the shuffle; `reduce` turns each key and its values into output. To count words, `map` reads a page and emits the pair (the, 1) for each "the" in it. The shuffle brings all the pairs for "the" to one machine, and `reduce` adds up their ones. You've written the same shape with `Array.map`, a group-by, and `reduce`, on one machine. MapReduce runs it on thousands, over files in GFS (Ref: DDIA: chapter 10 page 399-403).
 
-Its big idea is that recovery means running a task again. The master gives tasks to workers and pings them. When a worker dies, its finished map tasks run again elsewhere, because their output was on its local disk, and its unfinished tasks are rescheduled. A reduce task writes to a temporary file and renames it when it's done, an atomic operation, so a reduce that ran twice still commits one output; the master ignores a second report of a finished map task. If `map` and `reduce` are deterministic, the result equals that of a run without failures. Near the end of a job, the master also starts backup copies of the slowest tasks, the stragglers, and takes whichever copy finishes first. Without backup tasks, the paper's sort took 44% longer.
+Its big idea is that recovery means running a task again. The library cuts the input into pieces, usually of 16 to 64 MB, each one map task, and divides the keys among the reduce tasks. One machine, the master, hands the tasks to workers and pings each worker to see that it's alive. When a worker dies, its finished map tasks run again elsewhere, because their output was on its local disk, and its unfinished tasks are rescheduled. A reduce task writes to a temporary file and renames it when it's done, an atomic operation, so a reduce that ran twice still commits one output; the master ignores a second report of a finished map task. If `map` and `reduce` are deterministic, giving the same output for the same input every time, the result equals that of a run without failures. Near the end of a job, the master also starts a second copy of every task still running, because one of them may be a straggler, stuck on a slow machine. It takes whichever copy finishes first. Without these backup tasks, the paper's sort took 44% longer.
 
-What it gave up is speed between stages: every stage writes its whole output to disk before the next one starts, which later systems such as Spark avoid. Google designed it for frequent faults because, in its data centers, a batch task is often stopped to make room for a more important one (Ref: DDIA: chapter 10 page 417-418). Chapter 37 builds a MapReduce word count.
+What it gave up is speed between stages: every stage writes its whole output to disk before the next one starts, which later systems such as Spark avoid by keeping data in memory between stages and computing a lost piece again. Google designed it for frequent faults because, in its data centers, a batch task is often stopped to make room for a more important one (Ref: DDIA: chapter 10 page 417-418). Chapter 37 builds a MapReduce word count.
 
 ## Bigtable: a sorted map across thousands of machines (2006)
 
-Bigtable stores "a sparse, distributed, persistent multidimensional sorted map". A value is found by its row key, its column, and a timestamp, so each cell keeps several versions. Rows are kept sorted by key, and a table is split into tablets, ranges of rows, as in Chapter 20's key ranges that split (Ref: DDIA: chapter 6 page 202-203). Each tablet server serves many tablets.
+GFS is built for big files, read from end to end. Products that serve users live, such as Google Earth, also needed small, fast reads and writes. Bigtable adds them on top of GFS, for petabytes of data. It stores "a sparse, distributed, persistent multidimensional sorted map". A value is found by its row key, its column, and a timestamp, so each cell keeps several versions. In Google's table of web pages, a row is a page, and its key is the address with the host name reversed, such as `com.cnn.www`. One column holds the page's HTML, with a version for each crawl, and each link to the page is a column of its own. Sparse means that a row stores only the columns it has.
 
-Under each tablet is Chapter 16's LSM-tree: a write goes to a commit log in GFS and to an in-memory table, which is flushed to SSTable files in GFS when it fills up, and the files are merged in the background (Ref: DDIA: chapter 3 page 76-79). Bigtable needs Chubby, too: to elect its single master, to keep track of live tablet servers, and to hold the location of the root of a three-level index, like a B-tree's, that tells clients which server has each tablet. Clients cache that index, so most reads go straight to the right server.
+Rows are kept sorted by key, so the pages of one site sit side by side, and a table is split into tablets, ranges of rows, as in Chapter 20's key ranges that split (Ref: DDIA: chapter 6 page 202-203). Each tablet server serves many tablets.
 
-What it gave up is transactions across rows: an update is atomic only within one row. Apache HBase is its open-source copy, and Cassandra borrowed its data model, both from Chapter 17.
+Under each tablet is Chapter 16's LSM-tree: a write goes to a commit log in GFS and to an in-memory table, which is flushed to SSTable files in GFS when it fills up, and the files are merged in the background (Ref: DDIA: chapter 3 page 76-79). Bigtable also needs Chubby, the lock service in the next section. It uses Chubby to elect its single master, to keep track of live tablet servers, and to hold the location of the root of a three-level index, like a B-tree's, that tells clients which server has each tablet. Clients cache that index, so most reads go straight to the right server. When a tablet server dies, it loses its lock in Chubby, and the master gives its tablets to other servers. No data has to be copied, because the log and the SSTables are in GFS. The new server replays the log to rebuild the table in memory.
+
+What it gave up is transactions across rows: an update is atomic only within one row. Move an item from one user's row to another's, and a crash between the two writes leaves it in both rows, or in neither. Apache HBase is its open-source copy, and Cassandra borrowed its data model, both from Chapter 17.
 
 ## Chubby: a lock service on Paxos (2006)
 
-Chubby is a lock service for "coarse-grained" locks, held for hours or days, such as the right to be a system's master, rather than for the length of one request. A Chubby cell usually has five replicas, which run Paxos to elect a master and agree on every change. It also stores small files, so the same service holds a lock and the address of whoever holds it. Its most popular use, the paper found, was as a name server.
+Chubby is a lock service for "coarse-grained" locks, held for hours or days, such as the right to be a system's master, rather than for the length of one request. One running copy of the service, usually in one data center, is called a cell. A Chubby cell usually has five replicas, which run Paxos to elect a master and agree on every change. It also stores small files, so the same service holds a lock and the address of whoever holds it. Its most popular use, the paper found, was as a name server, a place to look up another service's address, as browsers use DNS. A DNS answer is cached until its TTL runs out, so for a while clients can go to a server that has moved. Chubby instead tells every client that cached a file when the file changes.
 
-Clients keep a session alive with KeepAlive calls, which extend a lease, 12 seconds by default. A lock holder can ask for a sequencer: the lock's name, its mode and a generation number that grows each time the lock is acquired. A server checks the sequencer before acting on a request, which is Chapter 22's fencing token, under another name. GFS and Bigtable use Chubby to elect their masters. ZooKeeper took many of its ideas, and Chapter 23's lab built a small Chubby of your own (Ref: DDIA: chapter 9 page 370-372).
+Clients keep a session alive with KeepAlive calls, which extend a lease, 12 seconds by default. When the cell's master dies, the other replicas usually elect a new one within seconds. A client that reaches it within a grace period, 45 seconds by default, keeps its session and its locks. A lock holder can ask for a sequencer: the lock's name, its mode (exclusive or shared) and a generation number that grows each time the lock is acquired. A server checks the sequencer before acting on a request, which is Chapter 22's fencing token, under another name. GFS and Bigtable use Chubby to elect their masters. ZooKeeper took many of its ideas, and Chapter 23's lab built a small Chubby of your own (Ref: DDIA: chapter 9 page 370-372).
 
 What it gave up is throughput: every change goes through Paxos across five machines, so Chubby suits rare, important decisions, not a lock per request.
 
@@ -59,10 +63,10 @@ What it gave up is throughput: every change goes through Paxos across five machi
 Dynamo isn't Google's, but it's the counterpoint every design review needs. Amazon built it for services such as the shopping cart, which had to accept writes even while disks failed, networks broke, or a data center was lost, with targets such as answering 99.9% of requests within 300 ms. So it puts availability ahead of consistency (Ref: DDIA: chapter 5 page 177-191):
 
 - Consistent hashing with virtual nodes spreads keys over the nodes, as in Chapter 20.
-- Each key has N replicas, and a write or read waits for W or R of them, the quorums of Chapter 19. There's no leader.
-- When a replica is down, a sloppy quorum writes to another node, which hands the write back later: hinted handoff.
-- Concurrent writes become conflicting versions, tagged with vector clocks; the application merges them. A vector clock keeps one counter per replica that handled the key. A version came after another if each of its counters is at least the other's; if neither did, the writes were concurrent (Ref: DDIA: chapter 5 page 184-191). A cart's merge keeps every added item, so a deleted item can reappear.
-- Replicas compare Merkle trees, hashes of their key ranges, to find and repair what differs.
+- Each key has N replicas, and a write or read waits for W or R of them, the quorums of Chapter 19. A common setting was N = 3, with W and R both 2, so one dead node stops neither. There's no leader.
+- When a replica is down, a sloppy quorum, also from Chapter 19, writes to another node. That node keeps the write with a hint, the name of the replica it was meant for, and hands it over later: hinted handoff.
+- Concurrent writes become conflicting versions, tagged with vector clocks; the application merges them. A vector clock works like Chapter 19's version vector, with one counter for each replica that handled a write to the key. If each of one version's counters is at least the other's, it came after the other and replaces it. If each version is ahead on some counter, the writes were concurrent, and both are kept (Ref: DDIA: chapter 5 page 184-191). A cart's merge keeps every added item, so a deleted item can reappear.
+- Replicas compare Merkle trees, Chapter 19's trees of hashes, one tree for each key range, to find and repair what differs.
 
 Here is that rule on one cart, copied to two replicas, X and Y. One clock covers another when each of its counters is at least the other's. Press **They meet**. Then **Start again**, change only one side, and let them meet.
 
@@ -70,17 +74,25 @@ Here is that rule on one cart, copied to two replicas, X and Y. One clock covers
 
 *[Click here to play with this interaction](../assets/ch24-vector-clocks/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#ef75a046-fb5a).*
 
-Cassandra and Riak followed its design. Amazon's DynamoDB, despite the name, "shared most of the name of the previous Dynamo system but little of its architecture": each partition's replicas use Multi-Paxos, with a leader.
+What it gave up is a simple read. A read can return an old value, or several versions at once, and each application needs its own code to merge them. Cassandra and Riak followed its design, though Cassandra keeps the latest write instead of asking the application. Amazon's DynamoDB, despite the name, "shared most of the name of the previous Dynamo system but little of its architecture": each partition's replicas use Multi-Paxos, from Chapter 23, with a leader that takes every write. So it's closer to Chapter 19's single-leader replication than to Dynamo.
 
 ## Spanner: transactions across the planet (2012)
 
-Spanner is a database with SQL-like queries and serializable transactions across data centers, and its timestamps agree with real time. Data is split into ranges, and each range's replicas, spread over data centers, form a Paxos group with a leader. A transaction over several groups runs two-phase commit, from Chapter 23, but each participant, coordinator included, is a whole Paxos group. So a single crashed machine doesn't leave the others in doubt, which was 2PC's weak spot.
+Many teams at Google were happy with Bigtable, but some found it hard to use. Their data's shape kept changing, or its copies in distant data centers had to agree, and they had to write code around the missing transactions. Spanner is the answer: a database with SQL-like queries and serializable transactions across data centers, whose timestamps agree with real time. Data is split into ranges, and each range's replicas, spread over data centers, form a Paxos group with a leader. A transaction over several groups runs two-phase commit, from Chapter 23, but each participant, coordinator included, is a whole Paxos group. So a single crashed machine doesn't leave the others in doubt, which was 2PC's weak spot.
 
-Its promise is external consistency: if transaction T1 commits before T2 starts, T1's timestamp is smaller. That's linearizability for transactions, Chapter 23's strict serializability. With such timestamps, a read at any timestamp sees a consistent snapshot of the whole database, without locks. Ordinary clocks can't give it, as Chapter 22 showed: two machines' clocks disagree.
+Its promise is external consistency: if transaction T1 commits before T2 starts, T1's timestamp is smaller. That's linearizability for transactions, Chapter 23's strict serializability.
 
-TrueTime makes the disagreement explicit. `TT.now()` returns an interval, \[earliest, latest\], that is guaranteed to contain the true time. Time masters in each data center have GPS receivers or atomic clocks; every machine polls them every 30 seconds, and assumes its own clock drifts up to 200 µs per second in between. So the interval's half-width, ε, is a sawtooth: about 1 ms right after a poll, rising to about 7 ms before the next, and 4 ms on average (Ref: DDIA: chapter 8 page 289 and 293-295).
+Why does anyone need it? Google's docs use a bank as the example. A customer deposits money, sees it confirmed, then spends it. If the second transaction got the smaller timestamp, a report as of a moment between the two would show the spending without the deposit, a state that never existed.
 
-Commit wait turns that into ordering. The leader picks the commit timestamp s = `TT.now().latest`, so s is at or after the true time. Then it waits until `TT.after(s)` is true, about 2ε, before any client sees the commit. When the client hears of it, s has certainly passed, so any transaction that starts afterward, anywhere, gets a timestamp above s. The paper says the wait usually overlaps with Paxos replication, which the commit needs anyway. In its benchmarks, though, a write took about 14 ms with commit wait and 9.4 ms without, so the wait still added about 5 ms. Here it is with the lab's two machines, 25 seconds after a sync: one reads 4.65 ms ahead of true time, and one 4.65 ms behind.
+Spanner also keeps old versions of its data, as Chapter 21's MVCC does, each stamped with its commit's timestamp. So a read at any timestamp sees a consistent snapshot of the whole database, without locks. Ordinary clocks can't give such timestamps, as Chapter 22 showed: two machines' clocks disagree.
+
+TrueTime makes the disagreement explicit. `TT.now()` returns an interval, \[earliest, latest\], that is guaranteed to contain the true time. Each data center has time masters, servers whose job is to know the time. Most have a GPS receiver, because GPS satellites broadcast the time along with their position. The rest have an atomic clock, which counts the vibrations of atoms and drifts far less than quartz. Google uses both because they fail for different reasons. Every machine polls the time masters every 30 seconds, and assumes its own clock drifts up to 200 µs per second in between.
+
+So the interval's half-width, written ε (epsilon), is a sawtooth. It's about 1 ms right after a poll, mostly for the trip to the time masters. Thirty seconds of drift, at 200 µs a second, add 6 ms, so it rises to about 7 ms before the next poll, and is 4 ms on average (Ref: DDIA: chapter 8 page 289 and 293-295).
+
+Commit wait turns that into ordering. The leader picks the commit timestamp s = `TT.now().latest`, so s is at or after the true time. (It also makes sure that s is above every timestamp it has given out before.) Then it waits until `TT.after(s)` is true: until even the earliest end of its interval is past s, so s has surely gone by. Say ε is 6 ms and the leader's clock reads 100 ms. Its interval is 94 to 106, so s is 106. The earliest end passes 106 once that clock reads 112, which is 12 ms later, or 2ε. Only then may any client see the commit. When the client hears of it, s has certainly passed, so any transaction that starts afterward, anywhere, gets a timestamp above s.
+
+The paper says the wait usually overlaps with Paxos replication, which the commit needs anyway. In its benchmark with a single replica, though, which has no other machine to replicate to, a write took about 14 ms with commit wait and 9.4 ms without. So there the wait added about 5 ms. Here is commit wait with the lab's two machines, 25 seconds after a sync: one reads 4.65 ms ahead of true time, and one 4.65 ms behind.
 
 In the picture, s1 and s2 are the two commit timestamps. Choose **Don't wait** to see them come out backward. Then go back to **Wait**, and drag **Seconds since the last sync**.
 
@@ -88,7 +100,9 @@ In the picture, s1 and s2 are the two commit timestamps. Choose **Don't wait** t
 
 *[Click here to play with this interaction](../assets/ch24-commit-wait/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#ef75a046-fb5a).*
 
-A read-only transaction takes s = `TT.now().latest` too, and runs without locks on any replica that has applied every write up to s. Spanner's timestamps are then consistent with causality, which Lamport clocks gave Chapter 23 only by passing counters along (Ref: DDIA: chapter 9 page 345-346). What it gave up: every commit waits, and keeping that wait short takes special hardware in every data center.
+A read-only transaction that touches several groups takes s = `TT.now().latest` too. One inside a single group can use the time of that group's last commit, which has passed already. Either runs without locks, on any replica that has applied every write up to s. Spanner's timestamps are then consistent with causality, which Lamport clocks gave Chapter 23 only by passing counters along (Ref: DDIA: chapter 9 page 345-346). The difference shows when a message travels outside the system. Alice saves a document through one server, then phones Bob, who edits it through another. No counter travels over the phone, so Lamport timestamps can put Bob's edit first. Spanner's can't, because his transaction started after hers had committed.
+
+What it gave up: every commit waits, and keeping that wait short takes special hardware in every data center.
 
 ## What came after
 
@@ -99,9 +113,9 @@ A read-only transaction takes s = `TT.now().latest` too, and runs without locks 
 | Bigtable | A sorted map in tablets, on LSM-trees | Transactions across rows | HBase |
 | Chubby | Coarse locks and small files on Paxos | Throughput | ZooKeeper |
 | Dynamo | Always writeable, without a leader | Consistency; the app merges conflicts | Cassandra, Riak |
-| Spanner | TrueTime and commit wait | Latency, and special clocks | CockroachDB, which skips commit wait |
+| Spanner | TrueTime and commit wait | Latency, and special clocks | CockroachDB, which skips commit wait on ordinary tables |
 
-The systems moved on. Colossus replaced GFS. Spanner grew a full SQL engine, described in Spanner: Becoming a SQL System. CockroachDB, a Spanner-inspired database, runs on ordinary NTP clocks, whose error is closer to 100 to 250 ms than to 7 ms. Instead of waiting that long on every commit, it restarts a transaction at a later timestamp when it reads a value inside its clock uncertainty interval, and it promises serializability, not Spanner's external consistency. The ideas outlived the systems: a single master with a replicated log, recovery by retrying idempotent work, LSM-trees, a lock service with fencing tokens, leaderless quorums, and clocks that admit their error.
+The systems moved on. Colossus replaced GFS. Spanner grew a full SQL engine, described in Spanner: Becoming a SQL System. CockroachDB, a Spanner-inspired database, runs on ordinary NTP clocks, whose error is closer to 100 to 250 ms than to 7 ms. Instead of waiting that long on every commit, it restarts a transaction at a later timestamp when it reads a value inside its clock uncertainty interval. That is the time just after the transaction's own timestamp, in which a machine with a fast clock may have stamped a write that really came first. And it promises serializability, not Spanner's external consistency. The ideas outlived the systems: a single master with a replicated log, recovery by retrying idempotent work, LSM-trees, a lock service with fencing tokens, leaderless quorums, and clocks that admit their error.
 
 ## Read alongside
 
@@ -136,11 +150,12 @@ A multi-version store keeps every version of a key, so a read can ask for the st
 
 ```go
 // ReadAt returns the value of key as of ts: the version with the latest TS at or before ts. It
-// returns false if the key had no version yet at ts.
+// returns false if the key had no version yet at ts. If two versions share that TS, it returns the one
+// put last.
 //
 // TODO: s.versions[key] is sorted, oldest first. Go through it from the newest, and return the first
 // version whose TS isn't after ts. (A binary search, slices.BinarySearchFunc, is faster for keys with
-// many versions.)
+// many versions, but it finds the first of several equal timestamps.)
 func (s *Store) ReadAt(key string, ts time.Time) (string, bool) {
 	return "", false
 }
@@ -167,7 +182,7 @@ func (tt *TrueTime) Now() Interval {
 }
 ```
 
-`TestIntervalHoldsTrueTime` runs five machines for two minutes, whose clocks drift by up to 150 µs a second and sync every 30 seconds with up to 0.9 ms of error. Every interval must hold true time, and its ε must stay between 1 ms just after a sync and 7 ms just before the next. `TestIntervalAfterMissedSync` runs one machine for 90 seconds without a sync: its interval must keep growing, past 7 ms. Run them with `go test -run TestInterval ./...`, then run `go run ./cmd/sawtooth`. The starter prints an ε of `0s` and `false` in the last column; yours prints Spanner's sawtooth, with the clock's real error always inside. These are its first 30 seconds:
+`TestIntervalHoldsTrueTime` runs six machines for two minutes, whose clocks drift by up to 150 µs a second and sync every 30 seconds with up to 0.9 ms of error. Every interval must hold true time. Five machines have Spanner's numbers, so their ε must go from 1 ms just after a sync to 7 ms just before the next. The sixth has a worse time source and a better clock, a `Base` of 3 ms and a `Drift` of 50 µs a second, so use each machine's own two numbers. `TestIntervalAfterMissedSync` runs one machine for 90 seconds without a sync: its interval must keep growing, past 7 ms. Run them with `go test -run TestInterval ./...`, then run `go run ./cmd/sawtooth`. The starter prints an ε of `0s` and `false` in the last column; yours prints Spanner's sawtooth, with the clock's real error always inside. These are its first 30 seconds:
 
 ```
 elapsed   ε         real error   inside?
@@ -192,11 +207,11 @@ elapsed   ε         real error   inside?
 // This starter uses the node's own clock as the timestamp, and doesn't wait.
 //
 // TODO:
-//  1. Take the timestamp s from n.TT.Now().Latest: no true time is later, so s is at or after the
-//     true time of the commit.
+//  1. Take the timestamp s from n.TT.Now().Latest: true time can't be past it yet, so s is at or after
+//     the true time of the commit.
 //  2. Commit wait: sleep (n.TT.Clock.Sleep(waitStep)) until n.TT.After(s), so s has certainly passed
 //     before the client hears of the commit. A helper for this wait will serve Read too.
-//  3. Put each write at s, and return s.
+//  3. Only then put each write at s, so nobody can read it during the wait, and return s.
 func (n *Node) Commit(writes map[string]string) time.Time {
 	s, _ := n.TT.Clock.Read()
 	for k, v := range writes {
@@ -206,11 +221,11 @@ func (n *Node) Commit(writes map[string]string) time.Time {
 }
 ```
 
-Make it pick its timestamp from TrueTime and wait. `TestCommitOrder` alternates ten commits between a fast node and a slow one, 25 seconds after their last sync, so one reads about 4.65 ms ahead and the other about 4.65 ms behind; each commit starts 1 ms after the one before was acknowledged, and their timestamps must follow that order. `TestCommitWaitIsShort` checks that a commit waits about 2ε, and not much longer, and `TestCommitWritesAtItsTimestamp` that all of a commit's writes sit at the timestamp it returns. Run `go test -run 'TestCommit' ./...`.
+Make it pick its timestamp from TrueTime and wait. `TestCommitOrder` alternates ten commits between a fast node and a slow one, 25 seconds after their last sync, so one reads about 4.65 ms ahead and the other about 4.65 ms behind; each commit starts 1 ms after the one before was acknowledged, and their timestamps must follow that order. `TestCommitWaitIsShort` checks that a commit waits about 2ε, and not much longer. `TestCommitWritesAtItsTimestamp` checks that all of a commit's writes sit at the timestamp it returns, and that nobody can see them while it still waits. Run `go test -run 'TestCommit' ./...`.
 
 ### Step 4: reads that keep the promise
 
-Write `Read`, whose TODO is below `Commit`. `TestReadSeesEarlierCommit` commits on the fast node and reads on the slow one, 1 ms later. `TestReadIsRepeatable` reads on the fast node, then commits on the slow one 1 ms later: the commit must get a later timestamp than the read, or a second read at the first one's timestamp would return something else. `TestReadWaitIsShort` checks that a read waits about 2ε, like a commit. Spanner itself doesn't make a read-only transaction wait this way: a replica waits until it has applied every write up to the read's timestamp, its safe time, as Hard problem 1 explains. Run `go test -run 'TestRead' ./...`.
+Write `Read`, whose TODO is below `Commit`. `TestReadSeesEarlierCommit` commits on the fast node and reads on the slow one, 1 ms later. `TestReadIsRepeatable` reads on the fast node, then commits on the slow one 1 ms later: the commit must get a later timestamp than the read, or a second read at the first one's timestamp would return something else. In both tests, something also reaches the store while the read waits, and the read must return the state as of its timestamp, no older and no newer. `TestReadWaitIsShort` checks that a read waits about 2ε, like a commit. Spanner itself doesn't make a read-only transaction wait this way: a replica waits until its safe time, the latest timestamp up to which it surely has every write, reaches the read's timestamp, as Hard problem 1 explains. The lab's way is enough only because the simulation runs one operation at a time. On a real server, a commit in the middle of its own wait may hold a timestamp below the read's that it hasn't written yet. So Spanner's safe time also stays below every transaction that is prepared and not yet committed. Run `go test -run 'TestRead' ./...`.
 
 ### Step 5: everything
 
@@ -246,7 +261,7 @@ Write one helper for `Commit` and `Read`: while `!n.TT.After(ts)`, call `n.TT.Cl
 
 <details><summary>Answer</summary>
 
-About 2ε, 8 ms on average: the timestamp is at the top of the interval, and the wait ends when the bottom of a later interval passes it. The wait runs while Paxos replicates the commit, which the commit needs anyway, so part of it is hidden. Not all of it: in the paper's benchmarks, a write took 14.4 ms with commit wait and 9.4 ms with it turned off, so the wait added about 5 ms.
+About 2ε, 8 ms on average: the timestamp is at the top of the interval, and the wait ends when the bottom of a later interval passes it. The wait runs while Paxos replicates the commit, which the commit needs anyway, so part of it is hidden. Not always, though: with one replica, which has nobody to replicate to, the paper's writes took 14.4 ms with commit wait and 9.4 ms with it turned off, so the wait added about 5 ms. The paper gives no such comparison for several replicas.
 
 </details>
 
@@ -288,7 +303,7 @@ A task can run twice: after a worker died, or as a backup for a straggler. If th
 
 <details><summary>Answer</summary>
 
-A read at timestamp s changes the state as of s only if a later commit gets a timestamp at or below s. If the store, which sees every commit, never gives one a timestamp at or below the highest read timestamp, that can't happen, and the read doesn't need to wait. Spanner relies on the same kind of promise within one Paxos group. Its leaders give out write timestamps in increasing order, and a replica serves a read at timestamp s only once it knows no later write in its group can get a timestamp at or below s: its safe time. A second store, or a second group, wouldn't know about the first one's reads, which is why the trick needs one place that sees every commit.
+A read at timestamp s changes the state as of s only if a later commit gets a timestamp at or below s. If the store, which sees every commit, never gives one a timestamp at or below the highest read timestamp, that can't happen, and the read doesn't need to wait. Spanner relies on the same kind of promise within one Paxos group. Its leaders give out write timestamps in increasing order, and a replica serves a read at timestamp s only once it knows no later write in its group can get a timestamp at or below s: its safe time. A transaction that has a timestamp but hasn't written yet counts as a later write, so safe time stays below it. A second store, or a second group, wouldn't know about the first one's reads, which is why the trick needs one place that sees every commit.
 
 </details>
 

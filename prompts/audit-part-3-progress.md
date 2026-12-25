@@ -41,10 +41,12 @@ Notes for whoever starts it (2026-12-25):
 
 ## Group C: Chapters 15 and 24
 
-- [ ] Baseline, with Chapter 15's parity test against the Node app
-- [ ] Reviewer started: 15 with 24
+The owner said "Start Group C" on 2026-12-25.
+
+- [x] Baseline, with Chapter 15's parity test against the Node app: the starters failed 19 and 9, and both references passed with Go 1.27.5 (`-race`, `-count=3`) and 1.25.0
+- [x] Reviewers started: 15 with 24, and one for clarity (the same two chapters)
 - [ ] Chapter 15: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
-- [ ] Chapter 24: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
+- [x] Chapter 24: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Group C clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
 - [ ] Group C rerun: every count as AGENTS.md lists, every Break it reproduced
 

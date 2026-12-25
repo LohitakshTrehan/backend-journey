@@ -14,6 +14,16 @@ const (
 	drift = 200e-6
 )
 
+// newSim starts a simulation, and ends the run with a message if this test is still going after 10
+// seconds: a wait that never moves simulated time would otherwise hang it for 10 minutes.
+func newSim(t *testing.T) *Sim {
+	timer := time.AfterFunc(10*time.Second, func() {
+		panic(t.Name() + " is still running after 10 seconds: a wait never ends. Wait for one timestamp, picked before the loop, and sleep with n.TT.Clock.Sleep: time.Sleep doesn't move simulated time")
+	})
+	t.Cleanup(func() { timer.Stop() })
+	return NewSim(start)
+}
+
 func newNode(sim *Sim, store *Store, name string, actualDrift float64, syncError time.Duration) *Node {
 	return &Node{Name: name, Store: store, TT: &TrueTime{Clock: NewLocalClock(sim, actualDrift, syncError), Base: base, Drift: drift}}
 }
@@ -26,33 +36,47 @@ func TestReadAt(t *testing.T) {
 	s.Put("x", at(10), "x1")
 	s.Put("x", at(20), "x2")
 	s.Put("y", at(15), "y1")
-	for _, c := range []struct {
-		key  string
-		ms   int
-		want string
-	}{
-		{"x", 5, ""}, {"x", 10, "x1"}, {"x", 19, "x1"}, {"x", 20, "x2"}, {"x", 25, "x2"},
-		{"x", 30, "x3"}, {"x", 3_600_000, "x3"}, {"y", 14, ""}, {"y", 15, "y1"}, {"z", 50, ""},
-	} {
-		got, ok := s.ReadAt(c.key, at(c.ms))
-		if got != c.want || ok != (c.want != "") {
-			t.Errorf("ReadAt(%q, start+%d ms) = %q, %v; want %q, %v", c.key, c.ms, got, ok, c.want, c.want != "")
+	s.Put("tie", at(20), "first")
+	s.Put("tie", at(20), "second")
+	s.Put("empty", at(10), "")
+	for _, again := range []string{"", ", read a second time"} { // a read must not change the store
+		for _, c := range []struct {
+			key  string
+			ms   int
+			want string
+			ok   bool
+		}{
+			{"x", 5, "", false}, {"x", 10, "x1", true}, {"x", 19, "x1", true}, {"x", 20, "x2", true}, {"x", 25, "x2", true},
+			{"x", 30, "x3", true}, {"x", 3_600_000, "x3", true}, {"y", 14, "", false}, {"y", 15, "y1", true}, {"z", 50, "", false},
+			{"tie", 20, "second", true}, {"tie", 19, "", false}, {"empty", 10, "", true}, {"empty", 9, "", false},
+		} {
+			got, ok := s.ReadAt(c.key, at(c.ms))
+			if got != c.want || ok != c.ok {
+				t.Errorf("ReadAt(%q, start+%d ms)%s = %q, %v; want %q, %v", c.key, c.ms, again, got, ok, c.want, c.ok)
+			}
+		}
+		if t.Failed() {
+			return
 		}
 	}
 }
 
 // TestIntervalHoldsTrueTime runs five machines for two minutes, whose clocks drift by up to 150 µs a
 // second and sync every 30 seconds with up to 0.9 ms of error. Every interval must hold true time,
-// and its ε must stay within Spanner's sawtooth: Base right after a sync, at most 7 ms just before
-// the next.
+// and its ε must be Spanner's sawtooth: Base right after a sync, 7 ms just before the next. A sixth
+// machine has a worse time source and a better clock: Base is 3 ms and Drift 50e-6.
 func TestIntervalHoldsTrueTime(t *testing.T) {
-	sim := NewSim(start)
+	sim := newSim(t)
 	drifts := []float64{-150e-6, -60e-6, 0, 80e-6, 150e-6}
 	syncErrors := []time.Duration{-900 * time.Microsecond, 500 * time.Microsecond, 0, -300 * time.Microsecond, 900 * time.Microsecond}
 	var nodes []*Node
 	for i := range drifts {
 		nodes = append(nodes, newNode(sim, NewStore(), fmt.Sprintf("m%d", i+1), drifts[i], syncErrors[i]))
 	}
+	m6 := newNode(sim, NewStore(), "m6", -40e-6, 0)
+	m6.TT.Base, m6.TT.Drift = 3*time.Millisecond, 50e-6
+	nodes = append(nodes, m6)
+	wrong := "" // the first interval that holds true time, but isn't the reading plus and minus ε
 	const step, syncEvery = 10 * time.Millisecond, 30 * time.Second
 	for elapsed := time.Duration(0); elapsed <= 2*time.Minute; elapsed += step {
 		since := elapsed % syncEvery
@@ -67,22 +91,26 @@ func TestIntervalHoldsTrueTime(t *testing.T) {
 			if iv.Earliest.After(now) || iv.Latest.Before(now) {
 				t.Fatalf("%s, %v after its last sync: interval [%v, %v] doesn't hold true time, %v. Its error grows with the time since the sync", n.Name, since, iv.Earliest.Format("15:04:05.000000"), iv.Latest.Format("15:04:05.000000"), now.Format("15:04:05.000000"))
 			}
-			eps := iv.Epsilon()
-			if since == 0 && eps > base+10*time.Microsecond {
-				t.Fatalf("%s, just synced: ε is %v, want Base, %v", n.Name, eps, base)
+			local, counted := n.TT.Clock.Read()
+			want := n.TT.Base + time.Duration(n.TT.Drift*float64(counted))
+			if eps := iv.Epsilon(); wrong == "" && (eps-want).Abs() > time.Microsecond {
+				wrong = fmt.Sprintf("%s, %v after its last sync: ε is %v, want %v: this machine's Base, %v, plus its Drift, %.0f µs a second, times the time its clock has counted. A wider interval is safe, but every commit waits 2ε", n.Name, since, eps, want, n.TT.Base, n.TT.Drift*1e6)
 			}
-			if eps > 7*time.Millisecond+10*time.Microsecond {
-				t.Fatalf("%s, %v after its last sync: ε is %v, more than Base plus Drift times 30 s, 7 ms. A wider interval is safe, but every commit waits 2ε", n.Name, since, eps)
+			if off := iv.Earliest.Add(want).Sub(local); wrong == "" && off.Abs() > time.Microsecond {
+				wrong = fmt.Sprintf("%s, %v after its last sync: the middle of the interval is %v away from the clock's reading. A machine can read only its own clock: Earliest is the reading minus ε, and Latest plus ε", n.Name, since, off)
 			}
 		}
 		sim.Advance(step)
+	}
+	if wrong != "" {
+		t.Fatal(wrong)
 	}
 }
 
 // TestIntervalAfterMissedSync runs one machine for 90 seconds without a sync, as if it couldn't reach
 // the time masters. Its interval must still hold true time, growing past 7 ms as its error does.
 func TestIntervalAfterMissedSync(t *testing.T) {
-	sim := NewSim(start)
+	sim := newSim(t)
 	n := newNode(sim, NewStore(), "m", -150e-6, -900*time.Microsecond)
 	for range 9000 {
 		sim.Advance(10 * time.Millisecond)
@@ -105,7 +133,7 @@ func fastAndSlow(sim *Sim, store *Store) (fast, slow *Node) {
 // TestCommitOrder commits ten transactions in turn on a fast and a slow node; each starts 1 ms after
 // the one before was acknowledged. Their timestamps must follow that order.
 func TestCommitOrder(t *testing.T) {
-	sim, store := NewSim(start), NewStore()
+	sim, store := newSim(t), NewStore()
 	fast, slow := fastAndSlow(sim, store)
 	var prev time.Time
 	for i := range 10 {
@@ -124,18 +152,21 @@ func TestCommitOrder(t *testing.T) {
 
 // TestCommitWaitIsShort checks that a commit waits out its uncertainty, about 2ε, and not much more.
 func TestCommitWaitIsShort(t *testing.T) {
-	sim := NewSim(start)
+	sim := newSim(t)
 	n := newNode(sim, NewStore(), "n", 100e-6, 0)
 	sim.Advance(10 * time.Second)
 	// ε is now 3 ms: Base, 1 ms, plus 200 µs for each of the 10.001 s the clock counted.
 	eps := base + time.Duration(drift*float64(10*time.Second)*(1+100e-6))
-	before := sim.Now()
-	n.Commit(map[string]string{"x": "1"})
+	before, latest := sim.Now(), n.TT.Now().Latest
+	s := n.Commit(map[string]string{"x": "1"})
+	if !s.Equal(latest) {
+		t.Fatalf("Commit's timestamp is %v away from TT.Now().Latest when it began: below it, it can be before the true time of the commit, and above it, the wait is longer than it needs", s.Sub(latest))
+	}
 	took := sim.Now().Sub(before)
 	if took < 2*eps-10*time.Microsecond {
 		t.Fatalf("Commit returned after %v of true time; with ε at %v, it must wait until its timestamp has certainly passed, about 2ε, %v", took, eps, 2*eps)
 	}
-	if took > 2*eps+time.Millisecond {
+	if took > 2*eps+500*time.Microsecond {
 		t.Fatalf("Commit took %v of true time; 2ε is %v, so it waited longer than it needed", took, 2*eps)
 	}
 }
@@ -143,11 +174,25 @@ func TestCommitWaitIsShort(t *testing.T) {
 // TestCommitWritesAtItsTimestamp commits three keys at once. All three must sit at the timestamp Commit
 // returns, and nowhere before it, and that timestamp must have certainly passed when Commit returns.
 func TestCommitWritesAtItsTimestamp(t *testing.T) {
-	sim := NewSim(start)
+	sim := newSim(t)
 	n := newNode(sim, NewStore(), "n", 100e-6, 0)
 	sim.Advance(10 * time.Second)
 	writes := map[string]string{"x": "1", "y": "2", "z": "3"}
+	latest := n.TT.Now().Latest
+	sim.onAdvance = func() { // another client looks at the store while Commit waits
+		if n.TT.After(latest) {
+			return
+		}
+		for k := range writes {
+			if v, ok := n.Store.ReadAt(k, start.Add(time.Hour)); ok {
+				t.Errorf("%q already has the version %q during the commit wait: put the writes in the store after it, so nobody sees a commit whose timestamp may still be in the future", k, v)
+				sim.onAdvance = nil
+				return
+			}
+		}
+	}
 	s := n.Commit(writes)
+	sim.onAdvance = nil
 	if !n.TT.After(s) {
 		t.Fatalf("Commit returned timestamp %v before it had certainly passed: wait until TT.After(s), not for a fixed time", s.Format("15:04:05.000000"))
 	}
@@ -159,51 +204,81 @@ func TestCommitWritesAtItsTimestamp(t *testing.T) {
 			t.Fatalf("%q has the version %q before the commit's timestamp: one transaction's writes share one timestamp", k, v)
 		}
 	}
+	if s := n.Commit(nil); !n.TT.After(s) {
+		t.Fatalf("a commit with no writes returned timestamp %v before it had certainly passed", s.Format("15:04:05.000000"))
+	}
 }
 
 // TestReadWaitIsShort reads a key nobody wrote. Read must say so, return only once its timestamp has
 // certainly passed, and wait about 2ε, not much more.
 func TestReadWaitIsShort(t *testing.T) {
-	sim := NewSim(start)
+	sim := newSim(t)
 	n := newNode(sim, NewStore(), "n", 100e-6, 0)
 	sim.Advance(10 * time.Second)
 	eps := base + time.Duration(drift*float64(10*time.Second)*(1+100e-6))
-	before := sim.Now()
+	before, latest := sim.Now(), n.TT.Now().Latest
 	v, ok, at := n.Read("missing")
 	took := sim.Now().Sub(before)
 	if ok {
 		t.Fatalf("Read of a key nobody wrote returned %q, true; want false", v)
 	}
+	if !at.Equal(latest) {
+		t.Fatalf("Read's timestamp is %v away from TT.Now().Latest when it began: below it, it can miss a commit that was already acknowledged", at.Sub(latest))
+	}
 	if !n.TT.After(at) {
 		t.Fatalf("Read returned before its timestamp, %v, had certainly passed", at.Format("15:04:05.000000"))
 	}
-	if took > 2*eps+time.Millisecond {
+	if took > 2*eps+500*time.Microsecond {
 		t.Fatalf("Read took %v of true time; 2ε is %v, so it waited longer than it needed", took, 2*eps)
+	}
+	n.Store.Put("empty", start, "")
+	if v, ok, _ := n.Read("empty"); v != "" || !ok {
+		t.Fatalf("Read of a key whose value is empty returned %q, %v; want \"\", true: pass on what ReadAt says", v, ok)
 	}
 }
 
 // TestReadSeesEarlierCommit commits on the fast node, then reads 1 ms later on the slow one, whose
-// clock is about 9 ms behind the fast one's. The read must see the commit.
+// clock is about 9 ms behind the fast one's. The read must see the commit, and not a later one that
+// reaches the store while it waits.
 func TestReadSeesEarlierCommit(t *testing.T) {
-	sim, store := NewSim(start), NewStore()
+	sim, store := newSim(t), NewStore()
 	fast, slow := fastAndSlow(sim, store)
 	s := fast.Commit(map[string]string{"x": "new"})
 	sim.Advance(time.Millisecond)
+	after := slow.TT.Now().Latest.Add(time.Nanosecond) // just above the read's timestamp
+	sim.onAdvance = func() {
+		sim.onAdvance = nil
+		store.Put("x", after, "later")
+	}
 	v, ok, at := slow.Read("x")
+	sim.onAdvance = nil
+	if v == "later" {
+		t.Fatalf("a read on slow says it read at %v, but returned a version from %v, which reached the store while the read waited: read as of s, not of the time after the wait", at.Format("15:04:05.000000000"), after.Format("15:04:05.000000000"))
+	}
 	if !ok || v != "new" {
 		t.Fatalf("a read on slow, after the commit at %v was acknowledged, read at %v and got %q, %v; want \"new\"", s.Format("15:04:05.000000"), at.Format("15:04:05.000000"), v, ok)
 	}
 }
 
-// TestReadIsRepeatable reads on the fast node, then commits a new value on the slow one 1 ms later.
-// The commit must get a later timestamp than the read, so the read's snapshot never changes.
+// TestReadIsRepeatable reads on the fast node. If the read waits, the slow node commits meanwhile, at a
+// timestamp below the read's, so the read must return that commit's value. Then the slow node commits
+// again, 1 ms after the read. That commit must get a later timestamp than the read, so the read's
+// snapshot never changes.
 func TestReadIsRepeatable(t *testing.T) {
-	sim, store := NewSim(start), NewStore()
+	sim, store := newSim(t), NewStore()
 	store.Put("x", start, "old")
 	fast, slow := fastAndSlow(sim, store)
+	sim.onAdvance = func() {
+		sim.onAdvance = nil // only once
+		slow.Commit(map[string]string{"x": "meanwhile"})
+	}
 	v, ok, at := fast.Read("x")
-	if !ok || v != "old" {
-		t.Fatalf("fast.Read(\"x\") = %q, %v; want \"old\"", v, ok)
+	sim.onAdvance = nil
+	if !ok {
+		t.Fatalf("fast.Read(\"x\") = %q, false; want true: x has had a value for 25 s", v)
+	}
+	if now, _ := store.ReadAt("x", at); v != now {
+		t.Fatalf("fast.Read(\"x\") returned %q, read at %v, but the state as of that time is %q. Wait first, and then read the store: a commit with a lower timestamp can land during the wait", v, at.Format("15:04:05.000000"), now)
 	}
 	sim.Advance(time.Millisecond)
 	s := slow.Commit(map[string]string{"x": "new"})
