@@ -44,7 +44,15 @@ A tree asks one question at each node: "is feature f at most t?" Rows that answe
 gain = s_left ** 2 / n_left + s_right ** 2 / n_right - s ** 2 / n
 ```
 
+Here is that search on one feature and eight neighborhoods. Slide the **Threshold** and watch the sticks, each point's distance from its side's mean: the gain is how much smaller the sum of their squares is than with no split, when all eight share one mean. A real tree tries every feature this way, and every gap between values; on the 16,512 training rows, the winner was income at 5.04.
+
+![The best threshold is the one that leaves the smallest errors](../images/ch50-best-threshold.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#7a0239c9-3e1d).*
+
 Sort the rows by a feature once, and running sums give every threshold's gain in one pass. Then split, and repeat on each side. For classes, the same search lowers *Gini impurity* instead: 1 minus the sum of each class's share squared, 0 for a node of one class. A tree needs no scaling, since a threshold doesn't care about units, and it finds interactions on its own: a split on income, then on location, is "rich and coastal".
+
+Here is the same search on the 16,512 training rows, stopped at *depth* 2: no more than two questions on the way from the top to a leaf. The questions are in blue, and the first is the 5.04 from above.
 
 ![A depth-2 tree asks only about income, and predicts four price levels](../images/ch50-tree.png)
 
@@ -85,6 +93,12 @@ for each tree:
     tree = fit_tree(X, y - F, max_depth=3)
     F = F + learning_rate * predict(tree, X)
 ```
+
+The picture runs that loop on the eight neighborhoods from the threshold picture. The blue steps are the next tree, fitted to the errors. Press **Add a tree**: half of each blue step is added to the line above, and the mean squared error falls, though a single point's error can grow. **Remove the last** takes it out again.
+
+![Each new tree is fitted to the errors, not to the values](../images/ch50-boosting.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#7a0239c9-3e1d).*
 
 The models experiment ran each on the same random 80/20 split; fit seconds are the range over three runs on the sandbox's 4-core CPU:
 
@@ -138,6 +152,12 @@ New areas were harder every time. R squared also depends on how spread out each 
 ## Clustering with k-means
 
 Everything so far learned from labels: *supervised* learning. *Clustering* finds groups without them, which is *unsupervised* learning. k-means picks k centers, assigns every row to its nearest center, moves each center to the mean of its rows, and repeats until no row changes center. It lowers the *inertia*, the total squared distance from rows to their centers, at every step, so it always stops, but only at a local minimum that depends on the start. *k-means++* starts well: the first center is a random row, and each next one is drawn with probability proportional to its squared distance from the nearest center so far, so the centers spread out. Running several starts and keeping the lowest inertia does the rest.
+
+The picture opens where **Start B** stopped, at a local minimum: neither assigning nor moving lowers the inertia any further, though better groups exist. Press **Start A** and step through it with **Next**, then do the same with **Start B**. The rules are the same, and only the first three centers differ.
+
+![k-means always stops, but not always at the best groups](../images/ch50-k-means.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#7a0239c9-3e1d).*
 
 The clusters experiment ran it on each block group's latitude and longitude:
 
