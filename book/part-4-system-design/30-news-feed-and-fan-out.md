@@ -70,7 +70,9 @@ A feed can hold post ids, or whole posts.
 - **Ids only**, as Twitter and the lab do. A read takes a page of ids, then loads the posts in one batch, which is called hydration (no relation to React's, which makes server-rendered HTML interactive). Pros: a feed entry is a few bytes; an edit changes one row, not millions of copies; and a deleted post is simply missing when the page loads. Cons: every read makes a second lookup, so the posts themselves must be cached too. Twitter kept the last month and a half of tweets in memory for this.
 - **Whole posts.** Pros: a read is a single lookup. Cons: every copy must change when a post is edited or deleted, and storage grows with the size of a post times its followers.
 
-Holding ids also decides where the rules live. A post deleted after its fan-out stays in a million feeds as an id; the read drops it when the lookup finds nothing, and reads further down to keep the page full. Blocks, muted words and private accounts work the same way: filter at read time, against the current rules, rather than trust what was true at fan-out time. The same holds for an unfollow that lands while a fan-out is in flight: the fan-out read the follower list before the unfollow, so the post can still arrive in the feed. Either filter followees at read time too, or accept the stray post until it's trimmed.
+Holding ids also decides where the rules live. A post deleted after its fan-out stays in a million feeds as an id; the read drops it when the lookup finds nothing, and reads further down to keep the page full. Blocks, muted words and private accounts work the same way: filter at read time, against the current rules, rather than trust what was true at fan-out time. The same holds for an unfollow that lands while a fan-out is in flight: the fan-out read the follower list before the unfollow, so the post can still arrive in the feed. A follow's backfill that finishes after an unfollow leaves stray posts too. Either filter followees at read time as well, or accept the strays until they're trimmed.
+
+A stored feed forgets what it trims. Say you follow an author with 800 recent posts: the backfill fills your feed with them, and the trim drops everyone else's. Unfollow that author a minute later, and taking their posts out leaves your feed empty, although you still follow 20 people. So an unfollow must also refill the feed from Postgres, which fan-out on read never needs. Deleting many posts at once has the same effect, because a deleted post's id keeps its place among the 800. The lab leaves that case alone; the repair is to clear such a feed, and let Hard problem 2's rebuild fill it on the next read.
 
 ## Pages and order
 
@@ -87,7 +89,7 @@ Chronological isn't the only order. A ranked feed takes candidates (from a store
 
 The lab fans out inside `post`: the request returns once every feed has the post. There are two choices:
 
-- **In the request.** Example: for the celebrity, the lab's `post` writes 100,001 feeds before it answers. Pros: simple, and when it returns, every follower can see the post. Cons: the author waits for the fan-out; in the lab, about half a second for the celebrity. A crash halfway leaves some feeds without the post, and nothing retries.
+- **In the request.** Example: for the celebrity, the lab's `post` writes 100,001 feeds before it answers. Pros: simple, and when it returns, every follower can see the post. Cons: the author waits for the fan-out; in the lab, about half a second for the celebrity. A crash halfway leaves some feeds without the post, and nothing retries. If the author presses Share again, `post` inserts a second row, and the followers it had reached see the post twice. So a retry must repeat the fan-out without the insert, with an idempotency key (Chapter 10) to tell that it's the same post.
 - **In the background.** Example: `post` saves the row and the author's own feed, then queues a job, and workers fan out (Chapter 9's queue, or Chapter 26's events). Pros: the author waits for one insert, workers can be added for big fan-outs, and a failed job is retried; adding an id to a sorted set twice is harmless. Cons: followers see the post seconds later, and a celebrity's job can delay everyone else's unless it has a lane of its own.
 
 Either way, fan-outs of different sizes finish at different times: in 2013, celebrities who replied to each other caused replies to arrive before the tweets they answered. And either way, write the author's own feed first, so they see their post at once.
@@ -148,6 +150,9 @@ Write `timeline` in `fanout-read.mjs`:
     // Returns { posts, nextCursor }: nextCursor is the id to pass as `before` for the next page, or
     // null when there are no more posts.
     async timeline(userId, { limit = 20, before = null } = {}) {
+      if (!Number.isInteger(limit) || limit < 1) {
+        throw new RangeError(`limit must be a whole number above 0, not ${limit}`);
+      }
       // TODO (Chapter 30): one pool.query that selects id, author_id, body and created_at from posts
       // whose author is the reader or someone they follow (a subquery on follows), with id below
       // `before` when it isn't null, newest first by id, and LIMIT limit + 1. Turn the first `limit`
@@ -161,7 +166,7 @@ Write `timeline` in `fanout-read.mjs`:
 node --test --test-name-pattern '^read'
 ```
 
-The tests check the order, the pages, that a follow shows on the next read, and that a page is one query. One test inserts a post with yesterday's `created_at`: the order is by id, as the cursor is.
+The check on `limit` is already there: a page of 0 posts has no last post to make a cursor from. The tests check the order, the pages, that a follow shows on the next read, and that a page is one query. One test inserts a post whose `created_at` is ten years ago: the order is by id, as the cursor is.
 
 <details><summary>Hint 1: the reader's own posts</summary>
 
@@ -221,7 +226,7 @@ Write `addToFeeds`, then `post`, in `fanout-write.mjs`. In Chapter 9, `redis.mul
 node --test --test-name-pattern 'reaches|keeps only'
 ```
 
-The first test gives an author 2,500 followers, with a `batchSize` of 700, and counts what `post` sends. It wants the followers read 700 at a time, in 4 queries, and one pipeline per page, sent with `execAsPipeline` and answered before the next page is read; no command may go on its own. (`exec()` would send each page as one MULTI/EXEC transaction, which the fan-out doesn't need. On Redis Cluster, a page's feeds sit in many slots, Chapter 20's fixed groups of keys, on several nodes. The node-redis client sends a whole pipeline to the node of its first key, so the writes must be split by node either way. `exec()` would fail outright: Redis Cluster refuses a transaction whose keys sit in more than one slot, with a `CROSSSLOT` error.) It also checks that `post` doesn't return before its pipelines are answered. When a feed can't be written, `post` must fail, and the author's own feed, written with the first page, must still have the post.
+The first test gives an author 2,500 followers, with a `batchSize` of 700, and counts what `post` sends. It wants the followers read 700 at a time, in 4 queries, and one pipeline per page, sent with `execAsPipeline` and answered before the next page is read; no command may go on its own. (`exec()` would send each page as one MULTI/EXEC transaction, which the fan-out doesn't need. On Redis Cluster, a page's feeds sit in many slots, Chapter 20's fixed groups of keys, on several nodes. The node-redis client sends a whole pipeline to the node of its first key, so the writes must be split by node either way. `exec()` would fail outright, because Redis Cluster refuses a transaction whose keys sit in more than one slot.) It also checks that `post` doesn't return before its pipelines are answered. When a feed can't be written, `post` must fail, and the author's own feed, written with the first page, must still have the post.
 
 <details><summary>Hint 1: ranks count from the bottom</summary>
 
@@ -237,11 +242,16 @@ Write `timeline`:
     // The feed's newest posts older than `before`, with their contents from Postgres. Ids whose post
     // was deleted are skipped, and the next ids read in their place, so a page stays full.
     async timeline(userId, { limit = 20, before = null } = {}) {
+      if (!Number.isInteger(limit) || limit < 1) {
+        throw new RangeError(`limit must be a whole number above 0, not ${limit}`);
+      }
       // TODO (Chapter 30): you want limit + 1 live posts (the extra one says whether there's a next
-      // page). Loop:
-      // 1. Read up to the number still wanted from the feed, newest first, with scores below
-      //    `before`: redis.zRange(key, max, '-inf', { BY: 'SCORE', REV: true, LIMIT: { offset: 0,
-      //    count } }), where max is '+inf' at first, or `(${before}` (the parenthesis excludes it).
+      // page). Loop until you have them:
+      // 1. Read limit + 1 ids from the feed, newest first, with scores below `before`:
+      //    redis.zRange(key, max, '-inf', { BY: 'SCORE', REV: true, LIMIT: { offset: 0, count } }),
+      //    where max is '+inf' at first, or `(${before}` (the parenthesis excludes it). Ask for
+      //    limit + 1 every time, however few are still missing: after 500 deleted posts in a row,
+      //    asking for the one still missing would take 500 round trips.
       // 2. Load them with social.postsByIds, and keep the ones it found, in the feed's order.
       // 3. Stop if the feed had fewer ids than you asked for; otherwise go round again from below
       //    the last id read.
@@ -256,7 +266,7 @@ node --test --test-name-pattern 'write: (a timeline|pages|deleted|posts made)'
 
 <details><summary>Hint 1: why loop at all</summary>
 
-When the post behind an id has been deleted, `postsByIds` doesn't return it, so one read can come back short. Read again for the number still missing, from below the last id you read, not the last post you kept: the deleted ids are between them. Stop when Redis returns fewer ids than you asked for, because the feed has run out.
+When the post behind an id has been deleted, `postsByIds` doesn't return it, so one read can come back short. Read again from below the last id you read, not the last post you kept: the deleted ids are between them. Ask for `limit + 1` ids every time. If you asked only for the one post still missing, 500 deleted posts in a row would take 500 round trips. Stop when Redis returns fewer ids than you asked for, because the feed has run out.
 
 </details>
 
@@ -268,16 +278,19 @@ When the post behind an id has been deleted, `postsByIds` doesn't return it, so 
 
 ### Step 4: follow and unfollow
 
-Write the rest of `follow` and `unfollow`:
+Write the rest of `follow` and `unfollow`. Both save the change in Postgres first, so a try that fails after that leaves Postgres right and the feed wrong. That's why both write the feed even when the row was already right: trying again then repairs it.
 
 ```js
-    // Saves the follow, then merges the followee's newest posts into the follower's feed.
+    // Saves the follow, then merges the followee's newest posts into the follower's feed. Returns
+    // whether the follow is new.
     async follow(followerId, followeeId) {
+      if (followerId === followeeId) return false; // your own posts are always in your feed
       const added = await social.follow(followerId, followeeId);
-      // TODO (Chapter 30): if the follow is new, take the followee's `keep` newest post ids
-      // (social.recentPostIds), and in one pipeline zAdd them all to the follower's feed and trim it
-      // to `keep`, as addToFeeds does. Skip it if there are none: a ZADD with no members is an
-      // error.
+      // TODO (Chapter 30): take the followee's `keep` newest post ids (social.recentPostIds), and in
+      // one pipeline zAdd them all to the follower's feed and trim it to `keep`, as addToFeeds does.
+      // Skip it if there are none: a ZADD with no members is an error. Do it even when `added` is
+      // false: the last try may have saved the follow and then failed to reach Redis, and following
+      // again must repair the feed.
       return added;
     },
 ```
@@ -285,11 +298,19 @@ Write the rest of `follow` and `unfollow`:
 ```js
     // Removes the follow, then the followee's posts from the follower's feed. Only the followee's
     // newest `keep` posts can be in it: any older one would have been trimmed by those newer ones.
+    // Those posts had pushed other people's out, and a feed forgets what it trims, so it's then
+    // refilled from Postgres. Returns whether there was a follow to remove.
     async unfollow(followerId, followeeId) {
+      if (followerId === followeeId) return false; // your own posts are always in your feed
       const removed = await social.unfollow(followerId, followeeId);
-      // TODO (Chapter 30): if there was a follow, zRem the followee's `keep` newest post ids from
-      // the follower's feed, in one call. Skip it if there are none: a ZREM with no members is an
-      // error too.
+      // TODO (Chapter 30): even when `removed` is false, so that a second try repairs the feed:
+      // 1. zRem the followee's `keep` newest post ids from the follower's feed, in one call. Skip it
+      //    if there are none: a ZREM with no members is an error too.
+      // 2. After that, read the newest `keep` post ids by the follower and everyone they follow now,
+      //    with pool.query: Step 1's query, for ids only.
+      // 3. In one pipeline, zAdd them to the feed and trim it, as follow does. Add, and never replace
+      //    the feed: a post may have arrived since the query. Reading after the zRem matters too: if
+      //    the user followed them again while this ran, the refill puts their posts back.
       return removed;
     },
 ```
@@ -299,7 +320,7 @@ node --test
 node --test --test-concurrency=7
 ```
 
-The last test builds a random graph of 25 users with 600 steps of posts, follows, unfollows and deletes, and checks that both feeds give every user the same timeline, page by page.
+The test for these two methods makes calls to Redis fail, and has other people post and follow between your steps, so their order matters. The last test builds a random graph of 25 users with 600 steps of posts, follows, unfollows and deletes, and checks that both feeds give every user the same timeline, page by page. Then it does that again without deletes, with feeds that keep 12 posts, and compares the newest 12.
 
 ### Step 5: measure them
 
@@ -413,6 +434,8 @@ Two posts fanned out at the same time can reach a follower's list in either orde
 
 A page needs the newest `limit + 1` posts from two sorted sources: the stored feed below the cursor, and the celebrities' posts below the cursor (one query: `author_id = ANY(celebrities) AND id < before ORDER BY id DESC LIMIT limit + 1`). Merge them, drop any id that comes from both, take the top `limit + 1`, and the cursor still works, because both sources are sorted by the same id. Find the reader's celebrities at read time: keep one set of every celebrity, and intersect it with the reader's follows, so an author crossing the threshold changes one set, not every follower's. When an author crosses it, their old posts are still in stored feeds and now also come back from the celebrity query, which is why the merge drops repeats. When they fall below it, backfill their recent posts into their followers' feeds, or the merge loses them. And a reader who is a celebrity doesn't follow themselves, so their own posts come from neither source: still write each of their posts into their own feed, one write, or add them to their own celebrity query.
 
+A full stored feed also ends the timeline. Say yours holds 800 posts, down to id 5,000. A page below that finds no more ids in the feed, but the celebrity query still answers, so it would show only celebrities, as if your friends had never posted before. When the feed is full (`ZCARD` gives `keep`), stop at its last entry, or read older pages with fan-out on read.
+
 </details>
 
 **2. Feeds for active users only.** Fan out only to users who have read their timeline in the last 30 days, and rebuild a missing feed on its first read. Done when a test shows that an inactive user gets no fan-out writes, and that their first read returns the same timeline as fan-out on read. Another test must show that a post made while their feed is being rebuilt is never lost: give the rebuild a hook that pauses it between its query and its write.
@@ -435,7 +458,7 @@ The restarted worker repeats the pages the dead one had already written, and `ZA
 
 <details><summary>Answer</summary>
 
-Once per user needs a record of who liked, and the count must change in the same step as that record, or a crash between the two leaves a like that's never counted. In Redis, do both in one Lua script: `SADD` the user to the post's set, which returns 1 only for a new member, and `INCR` the counter only then; or drop the counter, and count the set's members with `SCARD`. In Postgres, insert a unique (post, user) row and add to the count in one transaction. One set and one counter for a viral post are hot keys: every like goes to one Redis shard, as Chapter 20's hot spots did. Split both by user into N pairs, such as `likes:42:0` to `likes:42:15`, chosen by a hash of the user id, and sum the N counters on read, which is N times the read work. Don't put the shard number in braces: Chapter 27's braces are a hash tag, which would put every shard in one slot. A Postgres row serializes every like on one row lock, which is the slowest of the three.
+Once per user needs a record of who liked, and the count must change in the same step as that record, or a crash between the two leaves a like that's never counted. In Redis, do both in one Lua script: `SADD` the user to the post's set, which returns 1 only for a new member, and `INCR` the counter only then; or drop the counter, and count the set's members with `SCARD`. In Postgres, insert a unique (post, user) row and add to the count in one transaction. One set and one counter for a viral post are hot keys: every like goes to one Redis shard, as Chapter 20's hot spots did. Split both by user into N pairs, such as `likes:42:0` to `likes:42:15`, chosen by a hash of the user id, and sum the N counters on read, which is N times the read work. On Redis Cluster, a script's keys must share a slot, so put the post and the shard together in Chapter 27's braces, the hash tag: `likes:{42:3}` for the counter and `likers:{42:3}` for the set. Braces around the post alone would put every shard in one slot. A Postgres row serializes every like on one row lock, which is the slowest of the three.
 
 </details>
 

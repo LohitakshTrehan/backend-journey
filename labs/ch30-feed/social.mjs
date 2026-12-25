@@ -11,7 +11,8 @@ export function toPost(row) {
   return { id: row.id, authorId: row.author_id, body: row.body, createdAt: row.created_at.toISOString() };
 }
 
-// The Postgres side that both feeds share: users, follows and posts. Every method makes one query.
+// The Postgres side that both feeds share: users, follows and posts. No method makes more than one
+// query.
 export function createSocial(pool) {
   return {
     async addUser(name) {
@@ -19,8 +20,9 @@ export function createSocial(pool) {
       return rows[0].id;
     },
 
-    // True if the follow is new.
+    // True if the follow is new. Following yourself changes nothing: a timeline holds your own posts.
     async follow(followerId, followeeId) {
+      if (followerId === followeeId) return false;
       const { rowCount } = await pool.query(
         'INSERT INTO follows (follower_id, followee_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
         [followerId, followeeId],

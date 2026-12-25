@@ -20,6 +20,9 @@ export function createReadFeed({ pool }) {
     // Returns { posts, nextCursor }: nextCursor is the id to pass as `before` for the next page, or
     // null when there are no more posts.
     async timeline(userId, { limit = 20, before = null } = {}) {
+      if (!Number.isInteger(limit) || limit < 1) {
+        throw new RangeError(`limit must be a whole number above 0, not ${limit}`);
+      }
       // TODO (Chapter 30): one pool.query that selects id, author_id, body and created_at from posts
       // whose author is the reader or someone they follow (a subquery on follows), with id below
       // `before` when it isn't null, newest first by id, and LIMIT limit + 1. Turn the first `limit`

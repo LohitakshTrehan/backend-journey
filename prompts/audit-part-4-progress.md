@@ -34,9 +34,9 @@ Order of work (2026-12-25): the clarity reviews of all three groups ran first, b
 
 ## Group C: Chapters 30, 37, 38, 25 and 39
 
-- [ ] Baseline, with the promtool opt-in for 38
-- [ ] Reviewers started: 30 with 25, 37 alone, 38 with 39
-- [ ] Chapter 30: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
+- [ ] Baseline: starting states done; the promtool opt-in for 38 still to run
+- [ ] Reviewers started: 30 with 25, and 37 (38 with 39 still to start)
+- [x] Chapter 30: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [x] Chapter 37: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 38: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 25: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed

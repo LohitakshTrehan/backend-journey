@@ -39,7 +39,7 @@ export async function testRedis() {
 }
 
 // Wraps a pg pool so each pool.query is recorded, with the number of rows it returned. onQuery, if
-// given, is called with each query's text as it's sent.
+// given, is called with each query's text just before it's sent, and the query waits for it.
 export function countingPool(pool, { onQuery } = {}) {
   const queries = [];
   const proxy = new Proxy(pool, {
@@ -47,7 +47,7 @@ export function countingPool(pool, { onQuery } = {}) {
       if (prop === 'query') {
         return async (...args) => {
           const text = typeof args[0] === 'string' ? args[0] : args[0].text;
-          onQuery?.(text);
+          await onQuery?.(text);
           const result = await target.query(...args);
           queries.push({ text, rows: result.rowCount });
           return result;
@@ -63,8 +63,10 @@ export function countingPool(pool, { onQuery } = {}) {
 // Wraps a node-redis client so each call is counted: `pipelines` counts redis.multi(), `commands`
 // every other command sent on its own. inFlight() says how many pipelines have been sent and not
 // yet answered, transactions() how many were sent with exec(), as MULTI/EXEC, rather than
-// execAsPipeline(), and `replies` records the length of every array a command returned.
-export function countingRedis(redis) {
+// execAsPipeline(), and `replies` records the length of every array a command returned. onSend, if
+// given, is called just before each command or pipeline is sent, which waits for it: a test uses it to
+// make something else happen at that moment.
+export function countingRedis(redis, { onSend } = {}) {
   const counts = { pipelines: 0, commands: 0 };
   const replies = [];
   let inFlight = 0;
@@ -86,13 +88,13 @@ export function countingRedis(redis) {
             const original = multi[send].bind(multi);
             multi[send] = (...sendArgs) => {
               if (send !== 'execAsPipeline' && sendArgs[0] !== true) transactions += 1;
-              return track(original(...sendArgs));
+              return track(onSend ? onSend().then(() => original(...sendArgs)) : original(...sendArgs));
             };
           }
           return multi;
         }
         counts.commands += 1;
-        const result = value.apply(target, args);
+        const result = onSend ? onSend().then(() => value.apply(target, args)) : value.apply(target, args);
         if (result && typeof result.then === 'function') {
           result.then((reply) => { if (Array.isArray(reply)) replies.push(reply.length); }, () => {});
         }
