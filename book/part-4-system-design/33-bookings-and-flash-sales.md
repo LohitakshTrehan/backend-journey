@@ -71,6 +71,12 @@ UPDATE shows SET sold = sold + 1 WHERE id = $1 AND sold < capacity RETURNING sol
 - Pros: no shared hot row. The rule holds for every code path, even a buggy one: the lab's naive buyer with the constraint in place sold exactly 100 tickets, and between 386 and 468 of its buyers got an error instead of a double-booked seat. It fits reserved seating, where buyers choose a seat.
 - Cons: buyers who all want the same seat collide. In the lab, every buyer chases the lowest free seat, so each seat is fought over by everyone still buying, and the losers try again. A constraint can't be added to a table that already breaks it (Break it 3).
 
+In the picture, Ada and Bob both want the last seat. Pick a way, step through it with **Back** and **Next**, and watch what Bob looks at when his wait ends. **Read, then write** is `BuyNaive`, and the other three are the fixes above.
+
+![Every way makes the second buyer wait. The safe ones check once the wait is over](../images/ch33-four-ways.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#e36b77c6-c0cb).*
+
 Three more options, each with a place:
 
 - **Serializable isolation** (Chapter 21). Keep `BuyNaive`, run it at `SERIALIZABLE`, and retry the transactions Postgres aborts. Example: a buyer whose read went stale gets `could not serialize access`, error 40001, and runs again. Pros: no locks or conditions to remember, and it also catches the counting form of the bug. Cons: with the lab's 1,000 buyers, 8 to 10 transactions aborted for each seat sold, and the database ran 6,200 to 7,400 statements, against the row lock's 3,200. It took 110 to 210 ms, about as long as the row lock or less, because each retry is short; the waste grows with what each transaction does.
@@ -116,6 +122,12 @@ With reserved seating, a buyer chooses seat 17, then spends a few minutes paying
 - Example: the seat held until 10:10 goes to the next buyer who asks at 10:10, with no sweep in between.
 - Pros: no seat waits for a sweeper, and holds stay correct with no background job.
 - Cons: a hold now ends in two places, a takeover and the sweep. With a gate in front, a takeover must give the old hold's token back itself. If it doesn't, the sweep later finds nothing to free, the token is lost, and the sale ends with an empty seat that the gate calls sold out.
+
+In the picture, two seats are on sale behind a gate that starts with two tokens, one per seat. Compare **Only the sweep ends a hold** with **A buyer may take it over**: step through each with **Back** and **Next**, and add up the tokens left and the seats taken.
+
+![A takeover that forgets the old token leaves a seat nobody can buy](../images/ch33-lost-token.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#e36b77c6-c0cb).*
 
 **A hold in Redis with a time to live**, such as `SET` with `NX` and `PX 600000` on a key per seat.
 
