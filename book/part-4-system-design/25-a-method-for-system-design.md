@@ -123,11 +123,23 @@ An estimate has two halves: the load, how much work the users create, and the su
 
 Top-down gives the load: 7,600 requests a second at the peak, for the worked example in the lab's `estimates/notes-app.md`. It assumes 10 million daily users who each read 20 times and write twice a day, and a busiest hour three times the day's average. Its 219 TB is 5 years of those writes, at 2 KB each, with three copies of everything. Bottom-up gives the supply: about 1,000 a second per Node process, from this chapter's load test. The design needs both. A top-down supply number, such as "a server does 10,000 requests a second", is a guess about someone else's code; a bottom-up load number is impossible until the product exists.
 
+The picture draws that estimate. It runs each process at 70% of its ceiling, which the next section explains, and adds one spare. Each button doubles one input: press **Reads**, then **Writes**, and see what each does to the two answers, the servers and the storage.
+
+![Two chains: requests size the servers, and writes size the storage](../images/ch25-two-chains.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#4cf9c9e5-67da).*
+
 ## From a rate to machines
 
 Two laws turn rates into machines. Both are simple, and both hold for any system that's stable, whatever its code.
 
 **Little's law: in flight = arrival rate × time in the system.** At 2,000 requests a second, each taking 25 ms, 50 requests are in progress at any moment. That number sizes everything that holds a request: a connection pool, a thread pool, Chapter 15's in-flight limit of 64. If each of those 50 requests holds a database connection, a pool of 10 can't keep up.
+
+Each bar in the picture is one request, from its start to its answer. Slide **Each takes** to 50 ms: nothing about the traffic changes, and twice as many requests are in progress.
+
+![Slower answers mean more requests in progress, at the same traffic](../images/ch25-in-progress.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#4cf9c9e5-67da).*
 
 **The utilization law: busy share = rate × work per request.** Measure how much of a resource one request uses, its demand (`demandSeconds` in the lab), while the load is low. If one request costs 0.85 ms of the app's CPU, then 1,000 requests a second keep the app's single thread 85% busy, and about 1,180 a second keep it 100% busy. That 0.85 ms is the whole process's CPU, and a little of it runs on other threads, such as the garbage collector's, so charging it all to the one main thread makes the ceiling a little low. Do that for each resource, and the one that reaches 100% at the lowest rate is the bottleneck:
 
@@ -138,6 +150,12 @@ Two laws turn rates into machines. Both are simple, and both hold for any system
 | The connection pool | 10 connections | the whole request at most: under 3 ms at the median. The law needs the mean, which slow requests push up | about 3,300 a second, or fewer |
 
 **Why nobody runs at 100%.** A ceiling is where the queue grows without end, but latency rises well before it. When requests arrive at random, the time a request waits grows like ρ / (1 − ρ) times its service time, where ρ is the busy share. At 50% busy, a request waits about as long as its own work takes; at 70%, 2.3 times as long; at 90%, 9 times; at 95%, 19 times. Queueing delays are why high percentiles fall apart first, and why a slow request holds up fast ones behind it (Ref: DDIA: chapter 1 page 15-16). This simple queueing model is approximate, but it's why capacity plans run servers at about 70% of their measured ceiling.
+
+Both servers in the picture are equally busy, and only one of them has a queue. Move **Busy** toward 95% and watch the grey, the time spent waiting. Then press **Draw again** for another 20 requests: one sample of 20 can wait far less than the formula says, or far more. **1,000 more draws** brings the average of them all close to the formula's.
+
+![When requests come at random, they queue long before the server is full](../images/ch25-queueing.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#4cf9c9e5-67da).*
 
 ## The estimate meets the load test
 
