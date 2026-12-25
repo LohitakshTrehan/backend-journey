@@ -195,6 +195,10 @@ Splitting too far has a cost too: ten one-method interfaces that always travel t
 
 High-level policy, such as "save, then tell the customer", shouldn't depend on low-level details, such as which database or which mail service. Both should depend on an abstraction. The subtle part is who owns it. `OrderRepository` and `Notifier` live in the `checkout` package, beside the code that calls them, and the storage and email code implement them. The arrow of the dependency points from `store` to `checkout`, the opposite of the call, which is where the principle gets its name: the dependency is inverted.
 
+The picture draws the two kinds of arrow apart. On the left both point down. On the right the dashed arrow between the two packages has turned: to implement an interface, a class has to name it, and nothing in `checkout` names the class.
+
+![The call still goes down to storage; the dependency now points up](../images/ch55-two-arrows.png)
+
 Something still has to create the concrete classes. One class, `Shop`, the **composition root**, does it and is the only class that names them. The rest of the code receives what it needs through its constructor, which is dependency injection without a framework:
 
 | Way to supply dependencies | Example | Pros | Cons |
@@ -226,6 +230,14 @@ Composition over inheritance belongs on this list too, and the next section give
 `ExpressOrderProcessor` extends `OrderProcessor` and overrides `shippingCents`. That's inheritance used to vary one behavior, and it's fragile: the subclass depends on how the parent calls its own methods. Break it 1 shows it. A harmless-looking edit in the parent, which skips the call for orders of $50 and over, makes every large express order ship free, and nothing in the subclass changed.
 
 The split design varies shipping by composition instead. `ShippingPolicy` is an interface with a standard and an express implementation, and a third, `ByOrderType`, picks one per order. Checkout holds a policy; it doesn't inherit one.
+
+The picture puts the two side by side, with Break it 1's edit in the parent only. Compare **Before the edit** and **After the edit** at $60: only the express order changes, so a test with standard orders alone would pass. Then choose **$49.99** and compare them again. The code counts in cents, so its 5000 is $50.
+
+What composition gives is a class for each rule: the $50 rule lives in the standard policy, so an edit to it can't reach express. It doesn't protect the call, though. **Edit Checkout too** puts the same shortcut in `Checkout`, and express ships free there as well.
+
+![One edit in the parent, and express orders of $50 and over ship free](../images/ch55-skipped-call.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#31f94621-23a0).*
 
 |  | Inheritance (`extends`) | Composition (hold an interface) |
 | --- | --- | --- |
@@ -427,7 +439,7 @@ The state rates are data passed to your sales tax class's constructor, so a new 
 
 Do each on a copy, or revert after.
 
-1. **The fragile base class.** In `legacy/OrderProcessor.java`, change `long shipping = shippingCents(afterDiscount);` to `long shipping = afterDiscount >= 5000 ? 0 : shippingCents(afterDiscount);`, which looks like a harmless shortcut. Three tests fail. `CharacterizationTest.expressAlwaysPays:79 expected: <1499> but was: <0>`: the subclass never changed, yet large express orders now ship free. Both golden master tests fail too, from order 8 on. Your shipping policies can't break this way: the express policy doesn't call the standard one, so an edit inside one can't change the other.
+1. **The fragile base class.** In `legacy/OrderProcessor.java`, change `long shipping = shippingCents(afterDiscount);` to `long shipping = afterDiscount >= 5000 ? 0 : shippingCents(afterDiscount);`, which looks like a harmless shortcut. Three tests fail. `CharacterizationTest.expressAlwaysPays:79 expected: <1499> but was: <0>`: the subclass never changed, yet large express orders now ship free. Both golden master tests fail too, from order 8 on. Your shipping policies can't break each other: the express policy doesn't call the standard one, so an edit inside one can't change the other. The same shortcut in `Checkout` would still ship large express orders free.
 2. **A rule that breaks the contract.** Add a class `TenOffForGold` to `shop.pricing` whose `discountCents` returns `order.tier() == Tier.GOLD ? 1000 : 0`, and add it last in `Shop.discountRules()`. Four tests fail. The golden master and `PartsTest.goldComesLastAndRoundsHalfUp:57 expected: <51> but was: <1051>` fail because prices changed, which a new rule may do. `ContractTest` fails because the rule broke its promise: `TenOffForGold took 1000 with 567 left of 1386, for Order[...] on 2027-01-06`.
 3. **A dependency pointing the wrong way.** In `Checkout`'s constructor, write `this.orders = orders == null ? new shop.store.InMemoryOrderRepository() : orders;` (with your in-memory repository's name), a "convenient default". Three architecture rules fail. One says `Constructor <shop.checkout.Checkout.<init>(...)> calls constructor <shop.store.InMemoryOrderRepository.<init>()> in (Checkout.java:36)`, and the cycle rule says `Cycle detected: Slice checkout -> Slice store -> Slice checkout`, over three lines. (Your line number and class name may differ.)
 4. **Discounts in the wrong order.** In `Shop.discountRules()`, move gold's 5% to the front. `GoldenMasterTest` fails at `order 26 of the golden master`, a gold member's $19.99 book on a Saturday: the legacy code takes the weekend's 20% and then 5% of what's left, a discount of $4.79; gold first gives $4.99. `PartsTest.goldComesLastAndRoundsHalfUp:60 expected: <145> but was: <150>` fails too. `ContractTest` stays green, because each rule still keeps its contract: order matters, and only tests that compare amounts notice.
