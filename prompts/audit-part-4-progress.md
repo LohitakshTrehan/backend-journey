@@ -1,15 +1,15 @@
 # Progress: second audit of Part IV
 
-The session running `prompts/audit-part-4.md` ticks each item as it finishes, so a later session can resume. Nothing has started yet.
+The session running `prompts/audit-part-4.md` ticks each item as it finishes, so a later session can resume. Started on 2026-12-25. The owner uploaded the DDIA PDF and chose "All three groups", so nobody needs to ask about the allowance between them.
 
 ## Setup
 
-- [ ] Postgres with `wal_level = logical`, Redis, Docker with Kafka and the SeaweedFS stack through mirrors, Go 1.27.5 and 1.25.0, `reference-solutions` worktree
+- [x] Postgres with `wal_level = logical`, Redis, Docker with Kafka and the SeaweedFS stack through mirrors, Go 1.27.5 and 1.25.0, `reference-solutions` worktree
 
 ## Group A: Chapters 26, 31, 32, 33 and 34
 
-- [ ] Baseline: starting states, step counts and references; the notes-app suite both ways with the Kafka, CDC and Redis bus opt-ins; the Go labs' full checks with both Go versions
-- [ ] Reviewers started: 26 alone, 31 with 32, 33 with 34
+- [x] Baseline: starting states, step counts and references; the notes-app suite both ways with the Kafka, CDC and Redis bus opt-ins; the Go labs' full checks with both Go versions
+- [x] Reviewers started: 26 alone, 31 with 32, 33 with 34, and two for clarity (26 with 31, 32 with 33 and 34)
 - [ ] Chapter 26: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 31: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 32: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed

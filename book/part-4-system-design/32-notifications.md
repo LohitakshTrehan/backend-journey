@@ -37,14 +37,14 @@ Three places to decide that someone should be told:
 - **A job per notification.** Example: the handler adds a job to Chapter 9's queue, and a worker sends the email. Pros: the request stays fast, and the worker retries. Cons: the app still decides who to notify, so every notifying feature changes the app; and a job added outside the save's transaction can be lost, or sent for a save that rolled back.
 - **The app's events**, the lab's choice. Example: the notes app writes `note.updated` to its outbox in the save's own transaction (Chapter 26), and the notifications service reads it from the bus. Pros: the app knows nothing about notifications, an event exists exactly when its write committed, and a new kind of notification needs no change to the app. Cons: a little lag, and a service of its own to run, with its own database.
 
-A message broker sits between the services, so the app never waits for the notifications service, and an event survives while the service is down (Ref: DDIA: chapter 11 page 441-444). The bus delivers at least once: an event whose handler fails, or whose ack is lost, comes again (Ref: DDIA: chapter 11 page 445-446). So everything the service does with an event must be safe to do twice.
+A message broker, here Chapter 26's bus on Redis Streams, sits between the services, so the app never waits for the notifications service, and an event survives while the service is down (Ref: DDIA: chapter 11 page 441-444). The bus delivers at least once: an event whose handler fails, or whose ack is lost, comes again (Ref: DDIA: chapter 11 page 445-446). So everything the service does with an event must be safe to do twice.
 
 ## Who should hear about it
 
 Three ways to decide who gets a notification:
 
 - **Subscriptions stored per user**, the lab's choice. Example: a row `(user, tag, channels)` saying "email me when a note tagged `urgent` changes", read when each event arrives. The notes app has no sharing, so in the lab a watch covers only the watcher's own notes: changed from another device, by an import, or through the API. Telling people about notes others own would be Chapter 30's fan-out. Pros: flexible: any rule, checked against the event as it is. Cons: a lookup per event, and an event that matches millions of subscribers is Chapter 30's fan-out problem again.
-- **Topics at the provider.** Example: every phone subscribed to the topic `scores-india` gets the push the server sends to that topic once. Pros: one request reaches every subscriber, and the provider does the fan-out. Cons: the rules must fit topics, and the provider decides how fast and in what order the messages go.
+- **Topics at the provider.** Example: every phone subscribed to the topic `scores-india` gets the push the server sends to that topic once. Pros: one request reaches every subscriber, and the provider does the fan-out. Cons: a topic is only a name that devices subscribe to, so a rule such as "notes tagged `urgent`, but only the ones I own" doesn't fit one. The provider also decides how fast and in what order the messages go.
 - **An audience computed at send time.** Example: "everyone who edited this document in the last week", queried when the event arrives. Pros: no subscription to keep up to date. Cons: the query runs on every event, and it can be expensive.
 
 ## Channels and their providers
@@ -57,6 +57,8 @@ You rarely send email, SMS or push yourself: you call a provider's API, and it d
 | SMS | An SMS gateway, such as Twilio | Seconds | Real money, more abroad | The number is wrong, the carrier blocks it, the provider rate-limits you |
 | Push | Apple's APNs, Google's FCM, or Web Push for browsers | Seconds, when the device is online | Almost nothing | The device token has expired, the app was uninstalled, the device is offline |
 
+Some of the table's words may be new. SMTP (Simple Mail Transfer Protocol) is how mail servers pass email to each other. An email bounces when the receiving mail server can't deliver it, for example because the mailbox doesn't exist. APNs is the Apple Push Notification service, and FCM is Google's Firebase Cloud Messaging. A device token is the address of one app on one device: the app gets it from the push service, and sends it to your server. The lab stores it as `pushToken`.
+
 Each provider fails in the same few ways, and the lab's fakes copy them:
 
 - **503, or a connection that couldn't be made:** nothing was sent; try again later.
@@ -68,7 +70,7 @@ Each provider fails in the same few ways, and the lab's fakes copy them:
 
 The timeout is the hard case. The dispatcher asked the email provider to send, and heard nothing for five seconds. If it doesn't retry, the email may be lost. If it retries, the email may arrive twice.
 
-The way out is the same as Chapter 10's: an idempotency key. The lab's dispatcher sends every delivery with a key that names it, `eventId:userId:channel:generation`, the same on every attempt; the generation starts at 0, and only a redrive or a new address changes it. A provider that takes keys sends a message once per key, and answers a repeat with the first message's id: Resend's email API, for one, keeps each key for 24 hours. TCP drops duplicate packets only within one connection, so a retry over a new connection needs an id of its own that travels end to end (Ref: DDIA: chapter 12 page 517-519).
+The way out is the same as Chapter 10's: an idempotency key. The lab's dispatcher sends every delivery with a key that names it, `eventId:userId:channel:generation`, the same on every attempt; the generation starts at 0, and only a redrive (a person sending a failed message again) or a new address changes it. A provider that takes keys sends a message once per key, and answers a repeat with the first message's id: Resend's email API, for one, keeps each key for 24 hours. TCP drops duplicate packets only within one connection, so a retry over a new connection needs an id of its own that travels end to end (Ref: DDIA: chapter 12 page 517-519).
 
 The picture follows one email whose first answer was lost. Press **Start again**, then **Sends it, but the answer is lost** a few times, and watch the key and the inbox. After five failed tries the dispatcher gives up, and **Redrive** is how a person puts the row back in the queue, as a later section explains.
 
@@ -83,14 +85,14 @@ Many providers don't take keys: neither Amazon SES's `SendEmail`, nor Twilio's M
 - **Don't retry after a timeout.** Example: mark an SMS whose send timed out as "maybe sent", and alert a person. Pros: never a duplicate. Cons: sometimes a lost message.
 - **Ask the provider.** Example: look the message up by your reference before sending again, where the provider has a search. Pros: no guessing. Cons: another call, and not every provider allows it.
 
-Between retries, the dispatcher waits much as Chapter 28's `fetchWithRetry` does: exponential backoff with full jitter, and after a 429 the provider's `Retry-After`, plus jitter spread over as long again. Unlike `fetchWithRetry`, it never cuts a long `Retry-After` short: nobody is waiting on a background send, and coming back early only earns another 429. After a set number of attempts, five by default, it stops.
+Between retries, the dispatcher waits much as Chapter 28's `fetchWithRetry` does: exponential backoff with full jitter, and after a 429 the provider's `Retry-After`, plus jitter spread over as long again. Told to wait 30 seconds, it comes back at a random moment between 30 and 60 seconds. Unlike `fetchWithRetry`, it never cuts a long `Retry-After` short: nobody is waiting on a background send, and coming back early only earns another 429. After a set number of attempts, five by default, it stops.
 
 ## One message per event, user and channel
 
 The bus can deliver an event twice, and one event can match two of a user's watches: a note tagged both `urgent` and `billing`. The user should still get one email. Four places to stop a duplicate:
 
 - **A unique key in the database**, the lab's choice. Example: the deliveries table's primary key is `(event_id, user_id, channel)`, and an insert of a delivery that exists does nothing. Pros: exact, inside a transaction, and it never forgets. Cons: a row per notification forever, unless you delete old ones.
-- **A key in Redis that expires.** Example: `SET dedupe:9001:ada:email 1 NX EX 86400` before sending; if it was already set, skip. Pros: fast, and it cleans itself up. Cons: set before sending, the key stops the retry of a send that failed, until it expires; set after a send succeeds, it leaves a small window for duplicates. A duplicate that arrives after the key expires gets through, and a Redis failover can lose keys.
+- **A key in Redis that expires.** Example: `SET dedupe:9001:ada:email 1 NX EX 86400` before sending (`NX`: only if the key doesn't exist; `EX`: seconds until it expires); if it was already set, skip. Pros: fast, and it cleans itself up. Cons: set before sending, the key stops the retry of a send that failed, until it expires; set after a send succeeds, it leaves a small window for duplicates. A duplicate that arrives after the key expires gets through, and a Redis failover can lose keys, because the replica that takes over may not have received the last writes (Chapter 19).
 - **The provider's idempotency key.** Example: the email API drops a second send with the same key. Pros: it also covers the timeout case. Cons: providers keep keys for a limited time (Stripe, for one, may remove them once they are 24 hours old), and not all take one.
 - **The device.** Example: a collapse id on a push. Pros: no state on your side. Cons: push only.
 
@@ -106,11 +108,11 @@ Processing an event so its effect happens once, however often it arrives, is ide
 
 Some deliveries will never go out: a phone number that doesn't exist, an email provider down for a day. Retrying them forever wastes attempts and hides the problem. They go to a dead-letter queue: a place for messages that couldn't be delivered, where a person can look at them, fix the cause, and send them again (redrive).
 
-- **A status in the deliveries table**, the lab's choice. Example: `status = 'dead'`, with the last error; `GET /dead-letters` lists them, and a redrive sets them back to `pending`. Pros: one table, easy to query and to redrive. Cons: dead rows sit among live ones, and only the dispatcher's partial index, `WHERE status = 'pending'`, keeps them out of its way.
+- **A status in the deliveries table**, the lab's choice. Example: `status = 'dead'`, with the last error; `GET /dead-letters` lists them, and a redrive sets them back to `pending`. Pros: one table, easy to query and to redrive. Cons: dead and sent rows share a table with the pending ones. The dispatcher stays fast because its index is a [partial index](https://www.postgresql.org/docs/current/indexes-partial.html): it holds only the rows that match a condition, here `WHERE status = 'pending'`.
 - **A separate queue or topic.** Example: Amazon SQS moves a message to a dead-letter queue after it's been received a set number of times; Kafka setups use a dead-letter topic. Pros: the main queue stays clean, and the dead-letter queue can have its own alerts and retention. Cons: redriving moves messages between two systems.
 - **Drop and log.** Example: write the failure to the logs and move on. Pros: nothing to build. Cons: nobody sees it until a user complains.
 
-Whatever holds them, alert on them: a dead-letter queue that grows is a broken provider, a bad deploy, or a template bug.
+Whatever holds them, alert on them: a dead-letter queue that grows is a broken provider, a bad deploy, or a bug in a template, the text that each message's details are filled into.
 
 A redrive in the lab sends to the address in the user's preferences now, which may have been fixed since, as a new generation with a new idempotency key. The new key matters: a provider that stores its answer per key, as Stripe's API does, replays the stored answer, errors included, to a retry. It has a cost: a delivery that died after a final timeout may have arrived, and its redrive can arrive again, so check the provider's log first. If the user has since turned the channel off or removed its address, the redrive refuses, and the delivery stays dead with that reason.
 
@@ -130,7 +132,7 @@ What to do with a notification that arrives at 23:00 in the user's quiet hours f
 
 Some notifications must ignore quiet hours: "a new device signed in to your account" can't wait until morning. That's Hard problem 2.
 
-Watch emails are subscribed mail, so a sender of more than 5,000 emails a day must also offer Gmail's one-click unsubscribe: a `List-Unsubscribe` header with an HTTPS address, and `List-Unsubscribe-Post: List-Unsubscribe=One-Click`. RFC 8058 says that POST carries no cookie or login, so the address must hold a token that's hard to forge, which names the watch to remove. The lab's fake email provider leaves this out.
+Watch emails are subscribed mail, so a sender of more than 5,000 emails a day must also offer Gmail's one-click unsubscribe: a `List-Unsubscribe` header with an HTTPS address, and `List-Unsubscribe-Post: List-Unsubscribe=One-Click`. RFC 8058 says that POST carries no cookie or login, so the server can't tell who sent it. The address itself should name the watch to remove, in a form nobody can guess or forge. A long random id stored with the watch works, and so does the watch's id with a signature your server made, as a JWT has (Chapter 6). The lab's fake email provider leaves this out.
 
 ## Too many notifications
 
@@ -236,6 +238,8 @@ export function atLocalMinutes(guess, minutes, timeZone) {
 }
 ```
 
+`gap` is how many minutes the local time falls short of the one wanted: 60 means an hour too early, and -60 an hour too late. Adding 720 and taking it away again keeps the answer within half a day either way. So at 23:55, a target of 00:05 is 10 minutes ahead, not a day behind.
+
 ```bash
 node --test --test-name-pattern quietUntil test/ch32.test.mjs
 ```
@@ -311,7 +315,7 @@ Write `attempt`:
   }
 ```
 
-`runOnce`, complete, leases the due deliveries and reads each user's preferences again. It cancels any whose channel is now off or has no address, puts back any that came due in quiet hours, moves any whose address changed to the new one, as a new generation, and attempts the rest all at once. The lease is one query, complete in `store.mjs`. `FOR UPDATE` locks the rows its inner `SELECT` picks, and `SKIP LOCKED` passes over rows another transaction has locked instead of waiting for them, so two dispatchers leasing at the same moment take different rows. The lease then keeps a delivery being sent from being picked again until it ends, much as Chapter 9's consumer group gave each entry to one worker:
+`runOnce`, complete, leases the due deliveries and reads each user's preferences again. It cancels any whose channel is now off or has no address, puts back any that came due in quiet hours, moves any whose address changed to the new one, as a new generation, and attempts the rest all at once. The lease is one query, complete in `store.mjs`. `FOR UPDATE` locks the rows its inner `SELECT` picks, and `SKIP LOCKED` passes over rows another transaction has locked instead of waiting for them, so two dispatchers leasing at the same moment take different rows. The lease then keeps a delivery being sent from being picked again until it ends, much as Chapter 9's consumer group gave each entry to one worker. `runOnce` asks for twice the send timeout, 10 seconds, in place of the 30-second default below, so a lease outlives any one send. If a dispatcher dies mid-send, its lease runs out, and another dispatcher sends the delivery again with the same idempotency key:
 
 ```js
     // Leases up to limit pending deliveries that are due at `now`: each is skipped by every other
@@ -367,7 +371,7 @@ curl -s -c jar -H 'content-type: application/json' -d '{"email":"you@example.com
 curl -s -b jar localhost:8080/auth/me
 ```
 
-Then tell the service how to reach you and what to watch. Put your own time zone in `timeZone`, and quiet hours that don't include the time now:
+Then tell the service how to reach you and what to watch. Put your own time zone in `timeZone`, and quiet hours that don't include the time now. The service trusts whatever `X-User-Id` it's sent, as Chapter 26's history service does. That's fine on your own machine; in production it must sit behind a gateway that sets the header after checking the session:
 
 ```bash
 curl -s -X PUT -H "x-user-id: <your user id>" -H 'content-type: application/json' \
@@ -461,7 +465,7 @@ Ordering the lease by `next_attempt_at` alone puts the alert behind every older 
 
 **3. Limits per channel.** The fake SMS provider now answers 429 above 10 sends a second. Make all dispatchers share one limit per channel, with Chapter 27's token bucket in Redis, and make a rate-limited attempt not count toward `maxAttempts`. Done when four dispatchers sending 1,000 SMS never exceed 10 a second in the provider's own timestamps, and no SMS ends in the dead-letter queue.
 
-**4. Delivery receipts.** Providers report later what happened: a bounce, a complaint, a delivered push. Add `POST /receipts/:channel` for the fake providers' webhooks, which updates the delivery, and turns a channel off for an address that bounced twice. Done when a test bounces an email address twice and the user's next change sends no email, and a receipt that arrives twice changes nothing the second time (Chapter 34 handles webhooks that arrive late, twice or out of order).
+**4. Delivery receipts.** Providers report later what happened: a bounce, a complaint (the reader marked the email as spam), a delivered push. Add `POST /receipts/:channel` for the fake providers' webhooks, which updates the delivery, and turns a channel off for an address that bounced twice. Done when a test bounces an email address twice and the user's next change sends no email, and a receipt that arrives twice changes nothing the second time (Chapter 34 handles webhooks that arrive late, twice or out of order).
 
 **5. Design drill: notifications at a billion a day.** Design a service that sends a billion notifications a day across email, SMS and push, for many products, with templates, preferences, quiet hours and per-provider limits. Done when your design says how events reach it, where matching runs, how a broadcast to 50 million users is split, how each provider's limits are kept, and how you'd know that delivery is failing. Compare it with AlgoMaster's Design a Scalable Notification Service and Jordan has no life's video.
 
