@@ -33,7 +33,8 @@ func (s *Store) Put(key string, ts time.Time, value string) {
 }
 
 // ReadAt returns the value of key as of ts: the version with the latest TS at or before ts. It
-// returns false if the key had no version yet at ts.
+// returns false if the key had no version yet at ts. If two versions share that TS, it returns the one
+// put last.
 func (s *Store) ReadAt(key string, ts time.Time) (string, bool) {
 	vs := s.versions[key]
 	for i := len(vs) - 1; i >= 0; i-- {

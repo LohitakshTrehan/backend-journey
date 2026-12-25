@@ -9,7 +9,8 @@ import "time"
 
 // Sim is the simulation's true time. Only the test can read it; machines read their own clocks.
 type Sim struct {
-	now time.Time
+	now       time.Time
+	onAdvance func() // if a test sets it, it runs each time true time moves: what other nodes do meanwhile
 }
 
 // NewSim starts true time at start.
@@ -25,6 +26,9 @@ func (s *Sim) Now() time.Time {
 // Advance lets d of true time pass.
 func (s *Sim) Advance(d time.Duration) {
 	s.now = s.now.Add(d)
+	if s.onAdvance != nil {
+		s.onAdvance()
+	}
 }
 
 // LocalClock is one machine's own clock. It runs fast or slow at a steady rate, its drift: +150e-6
