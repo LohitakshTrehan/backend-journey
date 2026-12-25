@@ -4,6 +4,12 @@ Part V is about building features on large language models: how a model reads an
 
 It ends when you pitch an AI feature for your own product, built on what the chapters taught.
 
+This is the notes app at the end of Chapter 47. An *embedding* is a list of numbers that stands for a text's meaning, and an *MCP* server lets other AI programs use your tools. *RAG*, retrieval-augmented generation, searches your documents first and has the model answer from what it found. *Fine-tuning* trains a model further on your own examples. Press **Back** to take it apart, a chapter at a time.
+
+![The path of a question, and the chapter that adds each part](../images/part-5-map.png)
+
+*Interactive in the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#c299ceb3-62ab).*
+
 | Chapter | Estimated hours | Week |
 | --- | --- | --- |
 | [40 · How LLMs work](40-how-llms-work.md) | 7–9 | 51 |
