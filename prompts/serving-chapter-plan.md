@@ -1,6 +1,6 @@
 # Plan: a new Chapter 48, "Serving models at scale"
 
-**Status: a draft, waiting for the owner's approval (2026-12-25).** Nothing below has been applied. The owner asked for the draft after a search of the book: it has nothing on batching requests for a model, on splitting one model across GPUs, or on a model serving a million users.
+**Status: approved by the owner on 2026-12-25, and being carried out in the order of section 6.** The owner asked for the draft after a search of the book: it has nothing on batching requests for a model, on splitting one model across GPUs, or on a model serving a million users.
 
 ## 1. What changes, in short
 

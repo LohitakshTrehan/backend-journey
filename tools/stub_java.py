@@ -26,7 +26,7 @@ Markers, all in the reference:
   are left out of the starter entirely, with no comment in their place.
 
 With --drop-imports, a single-type import the file no longer uses is dropped afterwards, so a
-machine-coding starter (Chapters 58 to 60), where the learner designs everything behind the facade,
+machine-coding starter (Chapters 59 to 61), where the learner designs everything behind the facade,
 doesn't hint at the reference's classes. Teaching labs keep their imports as hints.
 - `// learner: before Step K: CODE`, right after a method's `// learner: Step N` line: with
   --through between N and K - 1, the method's body is CODE (the method as it stood before Step

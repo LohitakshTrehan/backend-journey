@@ -2,7 +2,7 @@
 # Run a Part VII Java lab's tests on an ARM processor.
 #
 # Usage, from a lab's folder:   ../../tools/arm-test.sh
-#        or from anywhere:      tools/arm-test.sh labs/ch57-concurrency
+#        or from anywhere:      tools/arm-test.sh labs/ch58-concurrency
 # REPEAT=5 runs the suite five times (default 1).
 #
 # Why: x86 never reorders two loads or two stores, and ARM may, so code with a missing memory
@@ -19,7 +19,7 @@ set -euo pipefail
 workflow=part7-arm.yml
 lab=${1:-.}
 if [ ! -f "$lab/pom.xml" ]; then
-  echo "no pom.xml in $lab: run this from a Java lab's folder, or name one, such as tools/arm-test.sh labs/ch57-concurrency" >&2
+  echo "no pom.xml in $lab: run this from a Java lab's folder, or name one, such as tools/arm-test.sh labs/ch58-concurrency" >&2
   exit 2
 fi
 lab=$(cd "$lab" && pwd)

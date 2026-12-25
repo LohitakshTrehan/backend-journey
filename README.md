@@ -9,7 +9,7 @@ My path from frontend engineer to owning features across the whole stack: backen
 
 ```
 book/            the book, one Markdown file per chapter, plus its diagrams
-labs/            standalone labs, one folder per chapter (Chapters 1, 2, 14, 16 to 25, 29 to 31, 33 to 35, 37, 39, 40 and 48 to 60)
+labs/            standalone labs, one folder per chapter (Chapters 1, 2, 14, 16 to 25, 29 to 31, 33 to 35, 37, 39, 40 and 49 to 61)
 notes-app/       the app that grows from Chapter 3 on: Parts I and II, Chapter 15 (in Go) and Chapters 26 to 28, 32, 35, 36, 38 and 41 to 47
 starters/        files to add to notes-app when you reach Chapters 4 to 13, 15, 26 to 28, 32, 35, 36, 38 and 41 to 47
 notes/           your write-ups (ch01.md, ch02.md, ...) and your L6 work log
@@ -107,22 +107,22 @@ All 60 chapters are written: tick a chapter's box when you finish it. [Start her
 
 ## Part VI progress (optional)
 
-- [ ] 48 · Just enough math for ML: gradients by hand, least squares and gradient descent, softmax and cross-entropy
-- [ ] 49 · The ML workflow: a spam classifier from scratch, honest splits, precision and recall, and planted leaks
-- [ ] 50 · Classic models: a decision tree and gradient boosting from scratch, and k-means
-- [ ] 51 · Neural networks from scratch: an autograd engine, a network on digits, checked against PyTorch
-- [ ] 52 · Deep learning with PyTorch: a convolution by hand, then a CNN on CIFAR-10 with augmentation, a schedule and checkpoints
-- [ ] 53 · Transformers from the inside: attention by hand, then a tiny transformer trained on this book, with a KV cache
-- [ ] 54 · Ranking, recommendations and ML in production: candidates, a ranker, a served model with a feature store, and drift checks
+- [ ] 49 · Just enough math for ML: gradients by hand, least squares and gradient descent, softmax and cross-entropy
+- [ ] 50 · The ML workflow: a spam classifier from scratch, honest splits, precision and recall, and planted leaks
+- [ ] 51 · Classic models: a decision tree and gradient boosting from scratch, and k-means
+- [ ] 52 · Neural networks from scratch: an autograd engine, a network on digits, checked against PyTorch
+- [ ] 53 · Deep learning with PyTorch: a convolution by hand, then a CNN on CIFAR-10 with augmentation, a schedule and checkpoints
+- [ ] 54 · Transformers from the inside: attention by hand, then a tiny transformer trained on this book, with a KV cache
+- [ ] 55 · Ranking, recommendations and ML in production: candidates, a ranker, a served model with a feature store, and drift checks
 
 ## Part VII progress (optional)
 
-- [ ] 55 · Objects, interfaces and SOLID: a tangled order processor pinned by characterization tests, then split behind interfaces
-- [ ] 56 · Design patterns that earn their place: a notification sender with strategy, observer, decorator and builder
-- [ ] 57 · Concurrency for machine coding: a bounded queue, a thread pool, a deadlock, then a ring buffer two processes share
-- [ ] 58 · Machine coding: state machines: an elevator and a vending machine, 90 minutes each, then the interviewer's follow-up
-- [ ] 59 · Machine coding: bookings and money: a parking lot, movie booking for many buyers at once, and Splitwise in cents
-- [ ] 60 · Machine coding: infrastructure classes: a rate limiter, a logger, pub-sub and a scheduler, then a timed mock interview
+- [ ] 56 · Objects, interfaces and SOLID: a tangled order processor pinned by characterization tests, then split behind interfaces
+- [ ] 57 · Design patterns that earn their place: a notification sender with strategy, observer, decorator and builder
+- [ ] 58 · Concurrency for machine coding: a bounded queue, a thread pool, a deadlock, then a ring buffer two processes share
+- [ ] 59 · Machine coding: state machines: an elevator and a vending machine, 90 minutes each, then the interviewer's follow-up
+- [ ] 60 · Machine coding: bookings and money: a parking lot, movie booking for many buyers at once, and Splitwise in cents
+- [ ] 61 · Machine coding: infrastructure classes: a rate limiter, a logger, pub-sub and a scheduler, then a timed mock interview
 
 ## License
 

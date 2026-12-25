@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       lab:
-        description: 'The lab folder, such as labs/ch57-concurrency or solutions/labs/ch57-concurrency'
+        description: 'The lab folder, such as labs/ch58-concurrency or solutions/labs/ch58-concurrency'
         required: true
       repeat:
         description: 'How many times to run its tests'

@@ -10,7 +10,7 @@ Run a second full adversarial pass over Part III (how systems scale): Chapters 1
 - the part audit on 2026-12-17;
 - the whole book's second audit the same day.
 
-ERRATA lists what each found: the sections "Chapters 14 to 16 (batch 1)" to "Chapters 23 and 24 (batch 4)" and "Part III, audited on 2026-12-17", plus the Corrections rows marked "Part III audit". A fresh reviewer with different blind spots still finds real bugs: the Part VII audit found one in Chapter 57 that its batch review had called harmless.
+ERRATA lists what each found: the sections "Chapters 14 to 16 (batch 1)" to "Chapters 23 and 24 (batch 4)" and "Part III, audited on 2026-12-17", plus the Corrections rows marked "Part III audit". A fresh reviewer with different blind spots still finds real bugs: the Part VII audit found one in Chapter 58 that its batch review had called harmless.
 
 Part III was audited before the book's later standards, so check these too:
 

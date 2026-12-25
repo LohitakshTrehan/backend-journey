@@ -2,24 +2,26 @@
 
 Written 2026-12-24, beside the audits of the other parts. Start a fresh session (the owner picks the model) and say "Read `prompts/audit-part-7.md` and do it". Part VII cites no DDIA, so no PDF is needed.
 
+**Numbers changed on 2026-12-25.** Chapters 48 to 60 became 49 to 61, to make room for a new Chapter 48, "Serving models at scale". ERRATA's rows, AGENTS.md's dated entries, and the finished prompts and reports still use the old numbers.
+
 ## The job
 
-Run a second full adversarial pass over Part VII (low-level design in detail): the Part VII page and Chapters 55 to 60, all in Java 21 with Maven. Each chapter has already had:
+Run a second full adversarial pass over Part VII (low-level design in detail): the Part VII page and Chapters 56 to 61, all in Java 21 with Maven. Each chapter has already had:
 
-- a batch review with wrong implementations (batch 12 for 55 to 57, batch 13 for 58 to 60, on 2026-12-22 and 23);
+- a batch review with wrong implementations (batch 12 for 56 to 58, batch 13 for 59 to 61, on 2026-12-22 and 23);
 - the Part VII audit on 2026-12-23.
 
 ERRATA lists what each found: the sections "Chapters 55 to 57 (batch 12)", "Chapters 58 to 60 (batch 13)" and "Part VII, audited on 2026-12-23", and the Corrections rows marked "Part VII audit". A fresh reviewer with different blind spots still finds real bugs. The first Part VII audit found:
 
 - a `shutdownNow` race that batch 12 had called equivalent;
-- false alarms in the race check that Chapters 57, 59 and 60 share.
+- false alarms in the race check that Chapters 58, 60 and 61 share.
 
 The part was written fast (two batches and an audit in two days), so its concurrency code and its checkers deserve the hardest look.
 
 Read `AGENTS.md` first. It holds:
 
 - the chapter format, the verification standard (the Java labs' paragraph included: random order, Maven 3.10.3, `tools/stub_java.py`, `tools/mutate_java.py`, PIT, Fray with `-Dplugin.jdkPath`) and the doc connector's pitfalls;
-- each lab's description under "Progress" (Chapters 55 to 60) and its test and step counts;
+- each lab's description under "Progress" (Chapters 56 to 61) and its test and step counts;
 - every decision: Java 21 with Fray on JDK 25, Fray as a profile, jcstress in the default `mvn test`, the machine-coding format, batch 13's four choices, the timeline, and the ARM rules.
 
 Don't reopen a decision the owner made; ask if a finding seems to need one changed.
@@ -34,11 +36,11 @@ Don't reopen a decision the owner made; ask if a finding seems to need one chang
 
 ## The shared race check
 
-Chapters 57, 59 and 60 each carry a copy of the vector-clock race check:
+Chapters 58, 60 and 61 each carry a copy of the vector-clock race check:
 
-- Chapter 57's in `concurrency`;
-- Chapter 59's in package `booking`;
-- Chapter 60's in the test package `racecheck`.
+- Chapter 58's in `concurrency`;
+- Chapter 60's in package `booking`;
+- Chapter 61's in the test package `racecheck`.
 
 A fix to one copy is a fix to all three: make it once, copy it, and rerun all three labs. Check them for both kinds of mistake:
 
@@ -50,7 +52,7 @@ A fix to one copy is a fix to all three: make it once, copy it, and rerun all th
 Work group by group, and finish a group completely (fixed, rerun, exported, committed, pushed) before starting the next. Stop between groups, never in the middle of a fix. The groups go from the most likely to hold a real bug to the least.
 
 1. **Group A: concurrency and the checkers.**
-   - **57, Concurrency for machine coding:**
+   - **58, Concurrency for machine coding:**
      - `BoundedQueue`: timed waits, spurious wakeups, interrupts, and a taken item not kept alive;
      - `WorkerPool`:
        - the three rejection policies;
@@ -68,7 +70,7 @@ Work group by group, and finish a group completely (fixed, rerun, exported, comm
      - the herd7 litmus tests;
      - the memory-model claims against the JLS chapter 17, Doug Lea's memory order modes and the JEPs the chapter cites;
      - the Fray profile (`mvn test -Pfray`, 6 tests).
-   - **59, Machine coding: bookings and money:**
+   - **60, Machine coding: bookings and money:**
      - the parking lot's fees (started hours, daily cap) and its fee worked out before the ticket goes;
      - movie booking:
        - holds all or none;
@@ -80,7 +82,7 @@ Work group by group, and finish a group completely (fixed, rerun, exported, comm
        - the payer's net added once;
        - `long` overflow refused;
      - the follow-ups (charging spots, `holdTogether`, `simplify()` with at most n - 1 payments).
-   - **60, Machine coding: infrastructure classes:**
+   - **61, Machine coding: infrastructure classes:**
      - `RateLimiters`:
        - the token bucket in billionths, with the refill capped before multiplying;
        - the sliding log, and per-key state;
@@ -102,10 +104,10 @@ Work group by group, and finish a group completely (fixed, rerun, exported, comm
        - `scheduleAfter`;
      - the mock interview's sealed files (opening one shows no other).
 2. **Group B: state machines and patterns.**
-   - **58, Machine coding: state machines:**
+   - **59, Machine coding: state machines:**
      - the elevator on a simulated clock: LOOK pinned by the random tests' `Tracker`, dispatch by cost, several requests in one step, a car out of service;
      - the vending machine's states, change made with backtracking, refusals in every state, and paying by card.
-   - **56, Design patterns that earn their place:**
+   - **57, Design patterns that earn their place:**
      - the channels and the surrogate-pair cut;
      - `EventBus`'s queue, closed listeners and `onError`;
      - the decorators:
@@ -116,7 +118,7 @@ Work group by group, and finish a group completely (fixed, rerun, exported, comm
      - `NotificationRules`;
      - the follow-up's `Deduplicating` and `WebhookChannel`.
 3. **Group C: the rest.**
-   - **55, Objects, interfaces and SOLID:**
+   - **56, Objects, interfaces and SOLID:**
      - the TypeScript-to-Java table;
      - the legacy order processor and the characterization tests;
      - the golden master (35 edge orders and 3,000 seeded ones, compared order by order);
@@ -125,7 +127,7 @@ Work group by group, and finish a group completely (fixed, rerun, exported, comm
      - `DeliveryFee` added as a new class only;
      - PIT's 58 of 60 on the legacy classes;
      - the language changes of Java 22 to 25 against their JEPs.
-   - **The Part VII page:** its table, hours and weeks against the Decisions (55 is 8 to 10 hours; 57, 59 and 60 two weeks each), and the rubric.
+   - **The Part VII page:** its table, hours and weeks against the Decisions (56 is 8 to 10 hours; 58, 60 and 61 two weeks each), and the rubric.
 
 ## Clarity: no undefined words, nothing explained too thinly
 
@@ -172,17 +174,17 @@ Part VII's labs must pass on the owner's M1, an ARM processor. ARM may reorder m
 
 **You may start it without asking.** The owner's standing approval of 2026-12-22 says: "you can, you are writing a book, you might even need to do it multiple times. just be cautious. even audit might require it to run. dont wait for me to allow in such case. but use the resource wisely". For this audit the owner added: run it mindfully, and don't overuse or abuse it.
 
-**Why it's limited.** The repo is private, so every arm64 minute counts against the owner's GitHub plan (about $12 a month of Actions on the Free plan). A run of one lab with 3 repeats and its mutants takes a few minutes to tens of minutes; Chapter 57's jcstress makes it the slowest.
+**Why it's limited.** The repo is private, so every arm64 minute counts against the owner's GitHub plan (about $12 a month of Actions on the Free plan). A run of one lab with 3 repeats and its mutants takes a few minutes to tens of minutes; Chapter 58's jcstress makes it the slowest.
 
 **Rules:**
 
 - **Run only where ARM can tell you something x86 can't:**
-  - a fix to Chapter 57's `SpscRing`, its barrier check or jcstress tests;
-  - a fix that adds, drops or moves a lock, a `volatile` or an atomic in 57, 59 or 60;
+  - a fix to Chapter 58's `SpscRing`, its barrier check or jcstress tests;
+  - a fix that adds, drops or moves a lock, a `volatile` or an atomic in 58, 60 or 61;
   - a change to the shared race check;
-  - the arm mutants (`arm-mutants.py` on `reference-solutions`, for 57, 59 and 60) after the tests change.
+  - the arm mutants (`arm-mutants.py` on `reference-solutions`, for 58, 60 and 61) after the tests change.
 
-  A text fix, a fix to Chapter 55, 56 or 58, or a test of single-threaded logic needs no ARM run.
+  A text fix, a fix to Chapter 56, 57 or 59, or a test of single-threaded logic needs no ARM run.
 - **Batch the changes.** One run per lab per group, after all of that group's fixes to the lab are in and pass on x86: never one per edit, and never "just to see".
 - **Keep repeats small:** `repeat` 3, as the audit used. Never more than 5 without a reason you can state.
 - **Never rerun a failure blindly.** Read the log, reproduce the failure on x86 if you can (jcstress, the deterministic barrier and race checks), fix, check on x86, and only then run on ARM again. Two failed runs in a row of the same lab: stop and tell the owner.
@@ -202,12 +204,12 @@ Spend the budget on finding and fixing, not on repeating work:
 
 - Reviewers read the earlier ERRATA rows first, and don't report what's already fixed or recorded as equivalent.
 - Keep the main session's own reading small, and let reviewers and fix agents carry the long runs.
-- Chapter 57 is heavy: jcstress runs in its default `mvn test`, and Fray downloads a JDK 25. Pass `-Dplugin.jdkPath=` to an unpacked JDK 25 shared by every copy, and give reviewers short jcstress modes where the check allows.
+- Chapter 58 is heavy: jcstress runs in its default `mvn test`, and Fray downloads a JDK 25. Pass `-Dplugin.jdkPath=` to an unpacked JDK 25 shared by every copy, and give reviewers short jcstress modes where the check allows.
 - Never time anything, or judge a timing test, while reviewers or mutant runs load the machine: the first audit saw `RingTest` time out at a load average of 32.
 
 ## What this audit can't close
 
-ERRATA's "Not yet verified" section lists what needs the owner's Mac: the installs, the labs on the M1 itself, and Chapter 57's two processes on macOS. The ARM workflow is Linux on arm64, not macOS. Don't count these as findings.
+ERRATA's "Not yet verified" section lists what needs the owner's Mac: the installs, the labs on the M1 itself, and Chapter 58's two processes on macOS. The ARM workflow is Linux on arm64, not macOS. Don't count these as findings.
 
 ## How to run it
 
@@ -218,37 +220,37 @@ ERRATA's "Not yet verified" section lists what needs the owner's Mac: the instal
    - `reference-solutions` checked out in a worktree.
 2. **Take a baseline.** For each chapter in the group:
    - check the counts AGENTS.md lists: each starter fails as listed, each step passes its count (with `tools/stub_java.py --through N`; follow-ups copied in as the chapter says), and each reference passes;
-   - run each reference plain, twice in random order (55 with JUnit's random orderers, the others with `-Dsurefire.runOrder=random`) and once with Maven 3.10.3;
-   - for Chapter 57, also run `mvn test -Pfray`.
+   - run each reference plain, twice in random order (56 with JUnit's random orderers, the others with `-Dsurefire.runOrder=random`) and once with Maven 3.10.3;
+   - for Chapter 58, also run `mvn test -Pfray`.
 3. **Start fresh reviewers in parallel,** one per chapter or two:
-   - in group A: 57 alone, 59 alone, 60 alone, plus one reviewer for the three race-check copies as one;
-   - in group B: 58 with 56;
-   - in group C: 55 with the Part VII page.
+   - in group A: 58 alone, 60 alone, 61 alone, plus one reviewer for the three race-check copies as one;
+   - in group B: 59 with 57;
+   - in group C: 56 with the Part VII page.
 
    Give each:
    - the chapter's `book/` file, its starter and its reference;
    - a scratch folder of its own;
-   - for Chapter 57, the shared JDK 25 path.
+   - for Chapter 58, the shared JDK 25 path.
 
    Tell each to:
    - read the chapter's earlier ERRATA rows;
    - write wrong implementations, and report every one the tests accept (each must compile, run through `tools/mutate_java.py`);
    - recheck every mutant the earlier reviews kept as equivalent, alternative or nearly equivalent;
-   - for 57, 59 and 60, write lock-, barrier- and ordering-dropping mutants and judge them without the race and barrier checks too (as `arm-mutants.py` does), so the ARM run has something to measure;
+   - for 58, 60 and 61, write lock-, barrier- and ordering-dropping mutants and judge them without the race and barrier checks too (as `arm-mutants.py` does), so the ARM run has something to measure;
    - check the chapter's claims against its code and primary sources (the JLS, the JEPs, the Javadoc, Refactoring.Guru, the cited papers);
    - reproduce its Break its.
 
    Reviewers report, never edit, and never start ARM runs.
 4. **Reproduce every finding yourself** before fixing it.
    - Fix in staged copies of the reference, then copy into `reference-solutions`.
-   - Remake the starter with `tools/stub_java.py` (`--drop-imports` only for Chapters 58 to 60).
+   - Remake the starter with `tools/stub_java.py` (`--drop-imports` only for Chapters 59 to 61).
    - Commit the follow-ups' references on their own, as the labs' history does, so `git diff` still measures each follow-up.
    - A fix to the shared race check goes into all three copies.
 5. **Close every wrong implementation the tests accept** unless it's equivalent to the reference, and rerun the reviewers' lists on the fixed code. A concurrency bug must fail on every run: make it deterministic with the labs' rewriting checks (`Rewritten`, `RaceInstrument`, `Trace`, `Race.noisy`, `pauseAfterInterrupt`), not by repeating a test. Record the equivalent ones and why. Keep each count if you can, with stronger checks; if a count must change, recount it everywhere it appears.
 6. **Doc first, then `book/`.** Change the chapter in the Claude Doc, export the tab, run `tools/postprocess_book.py`, and check it with `tools/check_quotes.py --partial`, `tools/curly_quotes.py` and `tools/sentence_lengths.py`. Quoted starter and spec code changes through `tools/doc_code_ops.py`; the facades' Javadoc is the spec the chapters quote.
 7. **Rerun everything the group touched:**
    - every starter, step and follow-up count;
-   - each reference plain, in random order twice and with Maven 3.10.3, and Fray for 57;
+   - each reference plain, in random order twice and with Maven 3.10.3, and Fray for 58;
    - every Break it, with its message quoted from the run;
    - then the ARM runs the rules above allow.
 8. **Record it.**

@@ -4,7 +4,7 @@ Written 2026-12-24, beside the two prompts for Parts V and VI. Start a fresh ses
 
 ## The job
 
-Run a second full adversarial pass over Part IV (system design): Chapters 25 to 39. Each chapter has already had a batch review on 2026-12-17 or 2026-12-18 and the part audit on 2026-12-19: ERRATA's rows of those days, and its "Part IV, audited" section, list what they found. A fresh reviewer with different blind spots still finds real bugs: the Part VII audit found one in Chapter 57 that its batch review had called harmless.
+Run a second full adversarial pass over Part IV (system design): Chapters 25 to 39. Each chapter has already had a batch review on 2026-12-17 or 2026-12-18 and the part audit on 2026-12-19: ERRATA's rows of those days, and its "Part IV, audited" section, list what they found. A fresh reviewer with different blind spots still finds real bugs: the Part VII audit found one in Chapter 58 that its batch review had called harmless.
 
 Read `AGENTS.md` first. It holds the chapter format, the verification standard, the doc connector's pitfalls, the sandbox notes (Docker through mirrors included), each lab's description and its test and step counts, and every decision. Don't reopen a decision the owner made; ask if a finding seems to need one changed.
 
