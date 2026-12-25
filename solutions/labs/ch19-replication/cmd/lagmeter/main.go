@@ -36,6 +36,7 @@ func main() {
 		connect(ctx, "REPLICA1_URL", "postgres://postgres@127.0.0.1:5434/postgres"),
 		connect(ctx, "REPLICA2_URL", "postgres://postgres@127.0.0.1:5435/postgres"),
 	}
+	names := []string{"replica1", "replica2"}
 	_, err := primary.Exec(ctx, `
 		CREATE TABLE IF NOT EXISTS heartbeats (id text PRIMARY KEY, sent_at timestamptz NOT NULL DEFAULT now());
 		CREATE TABLE IF NOT EXISTS load (id bigserial PRIMARY KEY, payload text NOT NULL);
@@ -70,6 +71,7 @@ func main() {
 	for {
 		select {
 		case <-stop:
+			primary.Exec(ctx, `TRUNCATE heartbeats, load`) // give the disk space back
 			return
 		case <-time.After(time.Second):
 		}
@@ -79,12 +81,14 @@ func main() {
 		for i, r := range replicas {
 			measured, err := replication.MeasureLag(ctx, primary, r)
 			check(err)
-			var l replication.ReplicaLag
-			if i < len(lags) {
-				l = lags[i]
+			// By name: others can be connected too, such as Hard problem 5's subscriber.
+			seen := "not connected"
+			for _, l := range lags {
+				if l.Name == names[i] {
+					seen = fmt.Sprintf("%d B / %v", l.BytesBehind, l.ReplayLag.Round(100*time.Microsecond))
+				}
 			}
-			line += fmt.Sprintf("  %-40s", fmt.Sprintf("%d B / %v / %v", l.BytesBehind,
-				l.ReplayLag.Round(100*time.Microsecond), measured.Round(100*time.Microsecond)))
+			line += fmt.Sprintf("  %-40s", fmt.Sprintf("%s / %v", seen, measured.Round(100*time.Microsecond)))
 		}
 		fmt.Println(line)
 	}

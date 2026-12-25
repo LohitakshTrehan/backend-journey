@@ -20,13 +20,14 @@ type ReplicaLag struct {
 }
 
 // Lag returns every connected replica's lag, from the primary's pg_stat_replication view, sorted by
-// name.
+// name. A connection that replays nothing, such as pg_basebackup's, has no replay_lsn, and isn't listed.
 func Lag(ctx context.Context, primary *pgxpool.Pool) ([]ReplicaLag, error) {
 	rows, err := primary.Query(ctx, `
 		SELECT application_name, state,
 		       pg_wal_lsn_diff(pg_current_wal_lsn(), replay_lsn)::bigint,
 		       coalesce(extract(epoch FROM replay_lag), 0)::float8
 		FROM pg_stat_replication
+		WHERE replay_lsn IS NOT NULL
 		ORDER BY application_name`)
 	if err != nil {
 		return nil, err

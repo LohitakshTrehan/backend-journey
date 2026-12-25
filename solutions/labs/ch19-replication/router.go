@@ -9,6 +9,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// askTimeout is how long Read waits for one replica to say how far it has got. Without it, a replica
+// that hangs instead of failing would hold every read until its context ends.
+const askTimeout = 100 * time.Millisecond
+
 // Router sends writes to the primary and reads to replicas, so that each user still reads their own
 // writes and never sees time go backwards.
 type Router struct {
@@ -62,11 +66,13 @@ func (s *Session) Exec(ctx context.Context, sql string, args ...any) (pgconn.Com
 func (s *Session) Read(ctx context.Context, f func(q Querier) error) error {
 	need := max(s.lastWrite, s.lastSeen)
 	deadline := time.Now().Add(s.r.maxWait)
-	pool, lsnSQL := s.r.primary, `SELECT pg_current_wal_lsn()::text`
+	pool, lsnSQL := s.r.primary, `SELECT pg_current_wal_insert_lsn()::text`
 choose:
 	for {
 		for _, replica := range s.r.replicas {
-			lsn, err := walPosition(ctx, replica, `SELECT pg_last_wal_replay_lsn()::text`)
+			ask, cancel := context.WithTimeout(ctx, askTimeout)
+			lsn, err := walPosition(ask, replica, `SELECT pg_last_wal_replay_lsn()::text`)
+			cancel()
 			if err == nil && lsn >= need {
 				pool, lsnSQL = replica, `SELECT pg_last_wal_replay_lsn()::text`
 				break choose
@@ -89,17 +95,18 @@ choose:
 		return err
 	}
 	defer conn.Release()
-	if err := f(conn); err != nil {
-		return err
-	}
+	ferr := f(conn)
 	// Read the position after the query: the data f saw is no newer than this, so a later read that
-	// insists on it can't go back in time.
+	// insists on it can't go back in time. Do it even when f failed: its error may be pgx.ErrNoRows,
+	// and a user who has seen that a note is gone must not see it come back.
 	lsn, err := walPosition(ctx, conn, lsnSQL)
-	if err != nil {
-		return err
+	if err == nil {
+		s.lastSeen = max(s.lastSeen, lsn)
 	}
-	s.lastSeen = max(s.lastSeen, lsn)
-	return nil
+	if ferr != nil {
+		return ferr
+	}
+	return err
 }
 
 func walPosition(ctx context.Context, q Querier, sql string) (LSN, error) {
