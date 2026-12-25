@@ -25,7 +25,7 @@ This doc covers sharing a note with named users, editing it from several people 
 
 - Public links, or editors who aren't signed in.
 - Rich text: notes stay plain text with tags.
-- Other people's cursors and selections on screen. A fast follow, once the edit path is proven.
+- Other people's cursors and selections on screen. A fast follow: a small release soon after the first, once the edit path is proven.
 - Notes with more than 50 editors, such as a company-wide page.
 
 ## Requirements

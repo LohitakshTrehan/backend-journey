@@ -263,11 +263,11 @@ Write `checkEstimates`:
 
 ````js
 // Estimates: the ## Estimates section holds a ```json block, and Chapter 25's checker agrees with its
-// claims. `check` is Chapter 25's check(markdown), which reads the first ```json block of what it's
-// given, so give it the section's own text, "## Estimates" and its body: a json example elsewhere in
-// the doc can't be mistaken for the estimates. It returns one { name, claimed, computed, ok, problem }
-// row per claim. No rows is a problem: the block claims nothing. A row that isn't ok becomes a
-// problem naming the estimate; if check throws, its message does.
+// claims. `check` is Chapter 25's check(markdown), which reads the first ```json block that holds
+// "inputs" in what it's given, so give it the section's own text, "## Estimates" and its body: a json
+// example elsewhere in the doc can't be mistaken for the estimates. It returns one { name, claimed,
+// computed, ok, problem } row per claim. No rows is a problem: the block claims nothing. A row that
+// isn't ok becomes a problem naming the estimate; if check throws, its message does.
 export function checkEstimates(markdown, check) {
   throw new Error('checkEstimates is not written yet (Step 4)');
 }
