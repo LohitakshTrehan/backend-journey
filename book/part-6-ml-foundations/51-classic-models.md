@@ -492,4 +492,4 @@ Find a model in your product that works on table data: ranking signals, fraud sc
 2. Find how its features are computed for training and at serving time, and whether one piece of code does both.
 3. Find how anyone would know its inputs have drifted.
 
-Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find features computed two different ways, raise it through your team's usual channel, never in this public repo.
+Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find features computed two different ways, raise it through your team's usual channel, never in this repo.

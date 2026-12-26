@@ -762,4 +762,4 @@ For a search feature in a product you work on:
 2. Find how it's rebuilt, and whether searches work while that happens.
 3. Find how it ranks, and whether anyone measures its lag.
 
-Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find an index that can silently fall out of step, or show one user's data to another, report it through your team's usual channel, never in this public repo.
+Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find an index that can silently fall out of step, or show one user's data to another, report it through your team's usual channel, never in this repo.

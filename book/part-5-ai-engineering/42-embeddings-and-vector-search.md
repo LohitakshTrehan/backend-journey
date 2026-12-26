@@ -494,4 +494,4 @@ For a search box or recommendations at work:
 2. Find which embedding model it uses, and what would happen to the stored vectors if that model changed.
 3. Find how it measures whether the results are good, and how often anyone looks.
 
-Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find user content sent to an outside embedding service under terms that let it be kept or used, raise it through your team's usual channel, never in this public repo.
+Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find user content sent to an outside embedding service under terms that let it be kept or used, raise it through your team's usual channel, never in this repo.

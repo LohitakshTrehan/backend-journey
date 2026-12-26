@@ -705,4 +705,4 @@ Find a model your product uses: ranking, spam, suggestions, autocomplete, or a h
 2. Find where its input features are scaled or normalized, and whether training and serving run the same code to do it.
 3. If you can, find its training job's monitoring: does a `nan` loss stop the job and alert someone?
 
-Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find training and serving computing a feature differently, raise it through your team's usual channel, never in this public repo.
+Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find training and serving computing a feature differently, raise it through your team's usual channel, never in this repo.

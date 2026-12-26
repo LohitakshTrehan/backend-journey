@@ -482,4 +482,4 @@ For a product you know that shows a feed, an inbox or a list of activity:
 2. Find who its "celebrity" is: the account, team, channel or document with far more followers or watchers than the rest, and what one change by it costs.
 3. Find how it pages: by offset or by cursor, and what a user sees when new items arrive while they scroll.
 
-Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find a security gap, report it through your team's usual channel, never in this public repo.
+Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find a security gap, report it through your team's usual channel, never in this repo.

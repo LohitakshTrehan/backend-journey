@@ -587,4 +587,4 @@ Find a ranking or recommendation surface in your product: a feed, search results
 2. Find how its features are kept the same between training and serving, and whether served features are logged for training.
 3. Find how a new model ships: offline metrics, shadow traffic, an A/B test, and which guardrails must hold.
 
-Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find training data that includes what the model is judged on, raise it through your team's usual channel, never in this public repo.
+Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find training data that includes what the model is judged on, raise it through your team's usual channel, never in this repo.

@@ -7,6 +7,10 @@ import { plan } from './plan.mjs';
 
 export const TOLERANCE = 0.1; // a claim within 10% passes: estimates round
 
+// Compared to 12 significant digits, as in Chapter 25: 11 / 10 - 1 comes out 0.10000000000000009, and 11 is
+// exactly 10% over 10.
+const within = (claimed, want) => (want === 0 ? claimed === 0 : Number(Math.abs(claimed / want - 1).toPrecision(12)) <= TOLERANCE);
+
 // One row per claim in the document's first ```json block: { name, claimed, computed, ok }.
 export function check(markdown) {
   const block = /```json\r?\n([\s\S]*?)\r?\n```/.exec(markdown);
@@ -20,7 +24,7 @@ export function check(markdown) {
   return Object.entries(claims).map(([name, claimed]) => {
     if (!Object.hasOwn(computed, name)) return { name, claimed, computed: null, ok: false };
     const want = computed[name];
-    return { name, claimed, computed: want, ok: want === 0 ? claimed === 0 : Math.abs(claimed / want - 1) <= TOLERANCE };
+    return { name, claimed, computed: want, ok: within(claimed, want) };
   });
 }
 

@@ -339,4 +339,4 @@ For your own team or a nearby one:
 2. Find a place where code compares timestamps taken on different machines, and decide what happens when those clocks disagree by 10 ms, and by 1 second.
 3. Pick the paper most relevant to your work, and give a 10-minute summary of it to a teammate, using your write-up.
 
-Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find a security gap, report it through your team's usual channel, never in this public repo.
+Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find a security gap, report it through your team's usual channel, never in this repo.

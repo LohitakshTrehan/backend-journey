@@ -441,4 +441,4 @@ For a service you know:
 2. Find whether any API sends 64-bit IDs to a browser as numbers. If one does, check whether the client ever reads them as numbers.
 3. If it uses a time-based ID, find what happens when the clock steps back.
 
-Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find a security gap, report it through your team's usual channel, never in this public repo.
+Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find a security gap, report it through your team's usual channel, never in this repo.

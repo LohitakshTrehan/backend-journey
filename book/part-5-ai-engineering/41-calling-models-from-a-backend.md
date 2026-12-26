@@ -590,4 +590,4 @@ For a feature at work that calls a model, or any slow third-party API:
 2. Find its deadlines and retries, and whether a retry could repeat something the user already saw or paid for.
 3. Find what stops it when the user leaves, and what limits what one user can spend.
 
-Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find a key in a browser bundle, a repository or a URL, report it through your team's usual channel, never in this public repo.
+Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find a key in a browser bundle, a repository or a URL, report it through your team's usual channel, never in this repo.

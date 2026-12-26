@@ -493,4 +493,4 @@ For a product you know that sends email, SMS or push:
 2. Find what happens when a provider times out: is the message retried, and could it arrive twice?
 3. Find where failed messages end up, and whether anyone is alerted when they pile up.
 
-Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find a security gap, report it through your team's usual channel, never in this public repo.
+Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find a security gap, report it through your team's usual channel, never in this repo.

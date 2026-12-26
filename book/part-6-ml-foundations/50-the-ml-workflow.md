@@ -556,4 +556,4 @@ Find a decision in your product made by a model or a threshold: ranking, spam, f
 2. Find the online metric it's judged by now, and whether anyone watches it.
 3. Find how its threshold, or its equivalent, was chosen.
 
-Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find an evaluation that tested on data the model trained on, raise it through your team's usual channel, never in this public repo.
+Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find an evaluation that tested on data the model trained on, raise it through your team's usual channel, never in this repo.

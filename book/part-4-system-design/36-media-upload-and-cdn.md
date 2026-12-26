@@ -561,4 +561,4 @@ For a feature at work that stores or serves user files:
 2. Find how files are named, and how long a browser and a CDN may cache them.
 3. Find who can read a file, how that's checked at the edge, and how long a leaked link works.
 
-Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find user files that anyone with a link can read forever, or that are served from the app's own domain without `nosniff`, report it through your team's usual channel, never in this public repo.
+Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find user files that anyone with a link can read forever, or that are served from the app's own domain without `nosniff`, report it through your team's usual channel, never in this repo.

@@ -303,4 +303,4 @@ For a service your team owns that calls other services:
 3. Find a lock, lease or leader election, and whether anything checks a fencing token or its equivalent before acting.
 4. Ask its on-call engineers about the last incident caused by a network partition or a long pause, and what changed afterward.
 
-Log what you found in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find a security gap, report it through your team's usual channel, never in this public repo.
+Log what you found in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find a security gap, report it through your team's usual channel, never in this repo.

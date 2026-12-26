@@ -641,4 +641,4 @@ For an AI feature at work that takes actions, or the closest one to you:
 2. Find whose authority each action runs with, and whether the model can change it.
 3. Find whether any text from outside the company reaches the model, and what it could make the feature do.
 
-Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find an injection path that could act, raise it through your team's usual channel, never in this public repo.
+Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find an injection path that could act, raise it through your team's usual channel, never in this repo.

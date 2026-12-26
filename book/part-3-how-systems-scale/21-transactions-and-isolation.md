@@ -319,4 +319,4 @@ For a service your team owns that writes to a database:
 3. Look for a check-then-write, such as a limit or a "must have at least one" rule, and decide whether it's open to write skew.
 4. Find what the code does when the database reports a serialization failure or a deadlock: retry, fail the request, or nothing.
 
-Log what you found in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find a bug that could corrupt data or a security gap, report it through your team's usual channel, never in this public repo.
+Log what you found in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find a bug that could corrupt data or a security gap, report it through your team's usual channel, never in this repo.

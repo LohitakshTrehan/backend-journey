@@ -540,4 +540,4 @@ For a feature at work that answers from documents (a help assistant, a search su
 2. Find where it checks permissions: before retrieval, after, or not at all.
 3. Find what it does when nothing relevant is found, and how often that happens.
 
-Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find retrieval that can return documents the asker isn't allowed to see, raise it through your team's usual channel, never in this public repo.
+Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find retrieval that can return documents the asker isn't allowed to see, raise it through your team's usual channel, never in this repo.

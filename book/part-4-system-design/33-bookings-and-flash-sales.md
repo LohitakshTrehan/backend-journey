@@ -600,4 +600,4 @@ For a feature at work with a limit (stock, seats, quotas, a "max per user" rule)
 2. Find a "check, then act" in the code ("if it doesn't exist, create it") and whether a unique constraint backs it; if none does, propose one.
 3. Find how a launch or a sale with a sudden crowd is handled: a gate, a queue, or nothing.
 
-Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find a security gap or a race that can lose money, report it through your team's usual channel, never in this public repo.
+Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find a security gap or a race that can lose money, report it through your team's usual channel, never in this repo.

@@ -498,4 +498,4 @@ For an AI feature at work, or the closest one to you:
 2. Find who decides that a change is safe to ship, and on what evidence.
 3. If a model grades it, find whether anyone has compared the grades with people's.
 
-Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find user data in an eval set where it shouldn't be, raise it through your team's usual channel, never in this public repo.
+Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find user data in an eval set where it shouldn't be, raise it through your team's usual channel, never in this repo.

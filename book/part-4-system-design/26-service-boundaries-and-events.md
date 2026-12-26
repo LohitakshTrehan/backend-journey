@@ -531,4 +531,4 @@ For a system you know:
 2. Find a consumer of events or messages in your stack, and check what it does with a duplicate and with an event that arrives late.
 3. Draw the services one user request touches, and mark which calls are synchronous and which are events.
 
-Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find a security gap, report it through your team's usual channel, never in this public repo.
+Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find a security gap, report it through your team's usual channel, never in this repo.

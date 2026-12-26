@@ -526,4 +526,4 @@ For an AI feature at work, or one your team is considering:
 2. Find what happens when a request's input outgrows the model's window: an error, a silent cut, or a summary.
 3. Find which sampling settings it uses, and whether anything depends on an answer repeating exactly.
 
-Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find user data sent to a model under terms that let the provider keep or train on it, raise it through your team's usual channel, never in this public repo.
+Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find user data sent to a model under terms that let the provider keep or train on it, raise it through your team's usual channel, never in this repo.

@@ -492,4 +492,4 @@ For a feature at work that moves money, credits, quotas or anything else counted
 2. Find whether the count is a single column or a history of changes, and how a wrong value would be noticed and corrected.
 3. Find whether anything compares it with an independent record, as reconciliation does.
 
-Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find a way to lose or double money, report it through your team's usual channel, never in this public repo.
+Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find a way to lose or double money, report it through your team's usual channel, never in this repo.

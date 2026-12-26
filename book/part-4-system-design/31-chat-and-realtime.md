@@ -488,4 +488,4 @@ For a realtime feature at work (live updates, notifications, chat, collaborative
 2. Find whether a message can arrive twice or out of order, and what on the client handles it.
 3. Find how presence or "online" status is decided, and how long a closed laptop shows as online.
 
-Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find a security gap, report it through your team's usual channel, never in this public repo.
+Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find a security gap, report it through your team's usual channel, never in this repo.

@@ -647,4 +647,4 @@ Find a model your product trains or serves on images, audio or any other input (
 2. Find where its input preprocessing (sizes, scaling, normalization statistics) is defined for training and for serving, and whether it's the same code.
 3. Find how its training jobs survive an interruption: how often they checkpoint, and what's in a checkpoint.
 
-Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find training and serving preprocessing that differ, raise it through your team's usual channel, never in this public repo.
+Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find training and serving preprocessing that differ, raise it through your team's usual channel, never in this repo.

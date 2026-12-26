@@ -435,4 +435,4 @@ Find a neural network in your product or in a tool your team uses: a ranking mod
 2. Find what number format it's served in (float32, float16, int8), and whether that was measured against the training format.
 3. Find how a new version ships: who checks it, against which data.
 
-Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find a model shipped without any comparison against the one it replaced, raise it through your team's usual channel, never in this public repo.
+Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If you find a model shipped without any comparison against the one it replaced, raise it through your team's usual channel, never in this repo.

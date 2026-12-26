@@ -679,4 +679,4 @@ For an AI feature at work, or the closest one to you:
 2. Find where its knowledge comes from, and how fast a change to that knowledge reaches users.
 3. If anything is fine-tuned, find how its training data is kept apart from its evals.
 
-Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If training data holds user data that it shouldn't, raise it through your team's usual channel, never in this public repo.
+Log what you did in `notes/work-log.md` in general terms only: the kind of work, and the role of who saw it, never system names. If training data holds user data that it shouldn't, raise it through your team's usual channel, never in this repo.
