@@ -24,8 +24,9 @@ type Charger interface {
 
 // StartTopUp records a top-up under our key, then asks the provider to charge the card, with the
 // same key. Calling it again with the key, after a timeout or a crash, charges the card once. The
-// money moves only when the provider's webhook says the charge succeeded. A top-up with no key, or of
-// a wallet that isn't in the provider account's currency, is refused before the card is charged.
+// money moves only when the provider's webhook says the charge succeeded. A top-up is refused before
+// the card is charged if it has no key, if its account isn't a wallet (credit-normal, and never
+// overdrawn, as CreateWallet makes them), or if the wallet isn't in the provider account's currency.
 //
 // TODO (Step 3): send the key as the charge's reference too. Hold no transaction open while the
 // provider works.

@@ -227,6 +227,13 @@ test('servers: a message from outside the conversation is refused and not stored
   assert.deepEqual(await cyB.next('error'), { type: 'error', code: 'not_a_member', clientMsgId: 'x3' }, 'a send to a conversation id that is not a number is refused');
   cyB.send({ type: 'sync', conversationId: 'two servers', afterSeq: 0 });
   assert.deepEqual(await cyB.next('error'), { type: 'error', code: 'not_a_member', conversationId: 'two servers' }, 'and so is a sync');
+  // A sync starts after a seq, a whole number, or from the beginning. Anything else is refused too.
+  for (const afterSeq of [1.5, -1, '3', 'all', null, 1e300, [2]]) {
+    annA.send({ type: 'sync', conversationId: id, afterSeq });
+    assert.deepEqual(await annA.next('error'), { type: 'error', code: 'bad_sync', conversationId: id }, `a sync after ${JSON.stringify(afterSeq)} is refused: an internal error would be tried again forever`);
+  }
+  annA.send({ type: 'sync', conversationId: id });
+  assert.deepEqual(await annA.next('synced'), { type: 'synced', conversationId: id, seq: 0 }, 'a sync that names no seq asks for the whole history');
   // Text that isn't JSON, and JSON that isn't an object: refused, and the server goes on.
   for (const text of ['not json', 'null', '[1]']) {
     annA.ws.send(text);
@@ -717,12 +724,15 @@ test('client: an error that might pass is tried again, and only a refusal ends a
   await waitFor(() => conn.of('send').length === 3, 'the second send');
   conn.push({ type: 'error', code: 'not_a_member', clientMsgId: conn.of('send')[2].clientMsgId });
   await assert.rejects(outsider, (err) => err.code === 'not_a_member', 'a refusal rejects');
-  c.join('8');
-  await waitFor(() => conn.of('sync').some((f) => f.conversationId === '8'), "a sync of '8'");
-  conn.push({ type: 'error', code: 'not_a_member', conversationId: '8' });
+  const refusals = { 8: 'not_a_member', 9: 'bad_sync' };
+  for (const [conversationId, code] of Object.entries(refusals)) {
+    c.join(conversationId);
+    await waitFor(() => conn.of('sync').some((f) => f.conversationId === conversationId), `a sync of '${conversationId}'`);
+    conn.push({ type: 'error', code, conversationId });
+  }
   await sleep(300);
   assert.equal(conn.of('send').length, 3, 'a refused message is not sent again');
-  assert.equal(conn.of('sync').filter((f) => f.conversationId === '8').length, 1, 'nor is a refused sync');
+  for (const [conversationId, code] of Object.entries(refusals)) assert.equal(conn.of('sync').filter((f) => f.conversationId === conversationId).length, 1, `nor is a sync refused with ${code}`);
 });
 
 // --- Both together -----------------------------------------------------------------------------

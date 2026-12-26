@@ -51,7 +51,7 @@ The book has 61 chapters in seven parts. Part V, AI engineering, comes after Par
 **Tabs, in order:**
 
 1. Start here: this tab
-2. One tab per part, with its chapters nested under it: [Part I · Behind the API](part-1-behind-the-api/README.md) (1 to 5), [Part II · Backend toolkit](part-2-backend-toolkit/README.md) (6 to 14), [Part III · How systems scale](part-3-how-systems-scale/README.md) (15 to 24), [Part IV · System design](part-4-system-design/README.md) (25 to 39), [Part V · AI engineering](part-5-ai-engineering/README.md) (40 to 48), [Part VI · ML foundations](part-6-ml-foundations/README.md) (49 to 55) and [Part VII · Low-level design](part-7-low-level-design/README.md) (56 to 61).
+2. One tab per part, with its chapters nested under it. The core parts are [Part I · Behind the API](part-1-behind-the-api/README.md) (1 to 5), [Part II · Backend toolkit](part-2-backend-toolkit/README.md) (6 to 14), [Part III · How systems scale](part-3-how-systems-scale/README.md) (15 to 24), [Part IV · System design](part-4-system-design/README.md) (25 to 39) and [Part V · AI engineering](part-5-ai-engineering/README.md) (40 to 48). The optional ones are [Part VI · ML foundations](part-6-ml-foundations/README.md) (49 to 55) and [Part VII · Low-level design](part-7-low-level-design/README.md) (56 to 61).
 
 The Lab column names many things you haven't met yet. That's expected: each chapter explains its own words where they first appear. In the Read alongside column, HPBN is *High Performance Browser Networking*, the SRE book is Google's *Site Reliability Engineering*, and LLD is low-level design.
 

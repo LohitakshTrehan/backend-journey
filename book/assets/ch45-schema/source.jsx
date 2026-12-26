@@ -7,20 +7,21 @@ const STEPS = [
 { so: `${OPEN}"`, right: RIGHT, wrong: TAGS.filter(t => !RIGHT.includes(t)), banned: ['bills', 'money', 'electricity'], picked: '' },
 { so: `${OPEN}"`, right: RIGHT, wrong: TAGS.filter(t => !RIGHT.includes(t)), banned: ['bills', 'money', 'electricity'], picked: 'health' }
 ];
+const mono = { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace' };
 const wide = w => Math.max(40, w.length * 7.9 + 18);
 const place = words => words.reduce((out, w) => { const last = out.at(-1), x = last ? last.x + last.w + 8 : 24; return [...out, { word: w, x, w: wide(w) }]; }, []);
 export default () => {
 const [step, setStep] = useState(2);
 const ink = 'var(--cds-text-primary)', quiet = 'var(--cds-text-secondary)', edge = 'var(--cds-chart-axis)', accent = 'var(--cds-chart-categorical-1)', bad = 'var(--cds-chart-status-critical)', tint = 'var(--cds-chart-reference-tint)';
 const s = STEPS.at(step), end = STEPS.length - 1;
-const chips = (words, y, kind) => place(words).map(({ word, x, w }) => { const hit = word === s.picked; return <g key={word}><rect x={x} y={y} width={w} height='32' rx='8' fill={hit ? bad : kind === 'right' ? accent : kind === 'banned' ? tint : 'none'} fillOpacity={hit || kind === 'right' ? 0.14 : 1} stroke={hit ? bad : kind === 'right' ? accent : edge} strokeWidth={hit || kind === 'right' ? 2 : 1.25}/><text x={x + w / 2} y={y + 21} textAnchor='middle' fontFamily='monospace' textDecoration={kind === 'banned' ? 'line-through' : 'none'} fill={kind === 'banned' ? quiet : ink}>{word}</text></g>; });
+const chips = (words, y, kind) => place(words).map(({ word, x, w }) => { const hit = word === s.picked; return <g key={word}><rect x={x} y={y} width={w} height='32' rx='8' fill={hit ? bad : kind === 'right' ? accent : kind === 'banned' ? tint : 'none'} fillOpacity={hit || kind === 'right' ? 0.14 : 1} stroke={hit ? bad : kind === 'right' ? accent : edge} strokeWidth={hit || kind === 'right' ? 2 : 1.25}/><text x={x + w / 2} y={y + 21} textAnchor='middle' style={mono} textDecoration={kind === 'banned' ? 'line-through' : 'none'} fill={kind === 'banned' ? quiet : ink}>{word}</text></g>; });
 const btn = off => ({ font: 'inherit', fontSize: 13, padding: '6px 12px', borderRadius: 8, border: '1px solid var(--cds-chart-axis)', background: 'transparent', color: ink, cursor: 'pointer', opacity: off ? 0.45 : 1 });
 return <div>
 <svg viewBox='0 0 760 348' role='img' aria-label='A schema bans what breaks the shape, and lets through what is wrong' fontSize='13'>
 <text data-claude-text-id='title' x='24' y='30' fontSize='15' fontWeight='600' fill={ink}>A schema bans what breaks the shape, and lets through what's wrong</text>
 <text data-claude-text-id='subtitle' x='24' y='50' fill={quiet}>Choices for the next piece of the reply. Struck out: the schema gives it a chance of 0.</text>
 <g data-claude-anchor='note'><text data-claude-text-id='note' x='24' y='86' fontWeight='600' fill={ink}>The note</text><text data-claude-text-id='note-text' x='128' y='86' fill={ink}>Pay the electricity bill tomorrow!! urgent</text></g>
-<g data-claude-anchor='reply'><text data-claude-text-id='reply' x='24' y='112' fontWeight='600' fill={ink}>Reply so far</text>{s.so === '' && <text data-claude-text-id='empty' x='128' y='112' fill={quiet}>nothing yet</text>}<text x='128' y='112' fontFamily='monospace' fill={ink}>{s.so}<tspan fill={bad} fontWeight='600'>{s.picked}</tspan></text></g>
+<g data-claude-anchor='reply'><text data-claude-text-id='reply' x='24' y='112' fontWeight='600' fill={ink}>Reply so far</text>{s.so === '' && <text data-claude-text-id='empty' x='128' y='112' fill={quiet}>nothing yet</text>}<text x='128' y='112' style={mono} fill={ink}>{s.so}<tspan fill={bad} fontWeight='600'>{s.picked}</tspan></text></g>
 <g data-claude-anchor='right'><text data-claude-text-id='right' x='24' y='148' fill={ink}>Allowed, and right for this note</text>{chips(s.right, 157, 'right')}</g>
 <g data-claude-anchor='wrong'><text data-claude-text-id='wrong' x='24' y='215' fill={ink}>Allowed, and wrong for this note</text>{chips(s.wrong, 224, 'wrong')}{s.wrong.length === 0 && <text data-claude-text-id='no-wrong' x='24' y='244' fill={quiet}>nothing here</text>}</g>
 <g data-claude-anchor='banned'><text data-claude-text-id='banned' x='24' y='282' fill={ink}>Banned by the schema, with everything else</text>{chips(s.banned, 291, 'banned')}</g>

@@ -362,15 +362,15 @@ def widget_text(text):
 # Plain-text tab names the export leaves behind -> relative links, by destination file name.
 LINKS = {
     '00-start-here.md': [
-        ('under it: Part I \u00b7 Behind the API (1 to 5), Part II \u00b7 Backend toolkit (6 to 14), '
-         'Part III \u00b7 How systems scale (15 to 24), Part IV \u00b7 System design (25 to 39), '
-         'Part V \u00b7 AI engineering (40 to 48), Part VI \u00b7 ML foundations (49 to 55) and '
+        ('under it. The core parts are Part I \u00b7 Behind the API (1 to 5), Part II \u00b7 Backend toolkit (6 to 14), '
+         'Part III \u00b7 How systems scale (15 to 24), Part IV \u00b7 System design (25 to 39) and '
+         'Part V \u00b7 AI engineering (40 to 48). The optional ones are Part VI \u00b7 ML foundations (49 to 55) and '
          'Part VII \u00b7 Low-level design',
-         'under it: [Part I \u00b7 Behind the API](part-1-behind-the-api/README.md) (1 to 5), '
+         'under it. The core parts are [Part I \u00b7 Behind the API](part-1-behind-the-api/README.md) (1 to 5), '
          '[Part II \u00b7 Backend toolkit](part-2-backend-toolkit/README.md) (6 to 14), '
          '[Part III \u00b7 How systems scale](part-3-how-systems-scale/README.md) (15 to 24), '
-         '[Part IV \u00b7 System design](part-4-system-design/README.md) (25 to 39), '
-         '[Part V \u00b7 AI engineering](part-5-ai-engineering/README.md) (40 to 48), '
+         '[Part IV \u00b7 System design](part-4-system-design/README.md) (25 to 39) and '
+         '[Part V \u00b7 AI engineering](part-5-ai-engineering/README.md) (40 to 48). The optional ones are '
          '[Part VI \u00b7 ML foundations](part-6-ml-foundations/README.md) (49 to 55) and '
          '[Part VII \u00b7 Low-level design](part-7-low-level-design/README.md)'),
     ],

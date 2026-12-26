@@ -315,8 +315,9 @@ Write `StartTopUp` in `payments.go`:
 ```go
 // StartTopUp records a top-up under our key, then asks the provider to charge the card, with the
 // same key. Calling it again with the key, after a timeout or a crash, charges the card once. The
-// money moves only when the provider's webhook says the charge succeeded. A top-up with no key, or of
-// a wallet that isn't in the provider account's currency, is refused before the card is charged.
+// money moves only when the provider's webhook says the charge succeeded. A top-up is refused before
+// the card is charged if it has no key, if its account isn't a wallet (credit-normal, and never
+// overdrawn, as CreateWallet makes them), or if the wallet isn't in the provider account's currency.
 //
 // TODO (Step 3): send the key as the charge's reference too. Hold no transaction open while the
 // provider works.
@@ -331,11 +332,11 @@ go test -run TestStartTopUpOnce ./...
 
 The test loses the provider's answer once: the provider made the charge, and the retry must find it, not make a second. It also sends ten copies of a new top-up at once, as a double-click would, and expects one payment and one charge. A call for a payment that already has a charge id must not ask the provider again: a real provider forgets keys after a while (Stripe's v1 API after 24 hours), and then a late retry would charge the card twice. Pass the key as `Charge`'s `reference` as well: Step 4's webhooks find the payment by it.
 
-Before you charge the card, check that there's a key, that the wallet exists, and that it's in the same currency as `provider:fake`. The ledger can't credit dollars to a wallet in euros, so its webhook would fail every time, with the card already charged. And hold no transaction open during the call to the provider. The test counts the database connections in use meanwhile: a provider that takes ten seconds would keep one from everyone else for ten seconds.
+Before you charge the card, check that there's a key, that the account exists and is a wallet, and that it's in the same currency as `provider:fake`. A top-up of one of our own accounts, such as `bank:operating`, would charge the customer and credit nobody's wallet. Every transfer would still sum to zero, so `Check` would find nothing. The ledger can't credit dollars to a wallet in euros, so its webhook would fail every time, with the card already charged. And hold no transaction open during the call to the provider. The test counts the database connections in use meanwhile: a provider that takes ten seconds would keep one from everyone else for ten seconds.
 
 <details><summary>Hint 1: the order of the work</summary>
 
-Check the key and the wallet's currency. Insert the payment with `ON CONFLICT (key) DO NOTHING`, and read it back with `paymentByKey`. A different wallet or amount means `ErrKeyReused`. If it has a charge id, return it. Otherwise call `provider.Charge` with the same key, and on success record the charge id. Set the status to `pending` only if it's still `created`: a webhook may already have moved it on.
+Check the key, that the account is a wallet, and its currency. Insert the payment with `ON CONFLICT (key) DO NOTHING`, and read it back with `paymentByKey`. A different wallet or amount means `ErrKeyReused`. If it has a charge id, return it. Otherwise call `provider.Charge` with the same key, and on success record the charge id. Set the status to `pending` only if it's still `created`: a webhook may already have moved it on.
 
 </details>
 

@@ -16,7 +16,8 @@ for path in sorted(pathlib.Path('book').rglob('*.md')):
         continue
     text = path.read_text()
     text = re.sub(r'```.*?```', '', text, flags=re.S)
-    text = re.sub(r'<[^>]+>', ' ', text)
+    # Tags go, but not inside inline code, where `<= 34 ... <id>` isn't one.
+    text = re.sub(r'(`+)(?!`).+?(?<!`)\1(?!`)|<[^>]+>', lambda m: m[0] if m[1] else ' ', text)
     text = re.sub(r'!\[[^\]]*\]\([^)]*\)', '', text)
     text = re.sub(r'\[([^\]]*)\]\([^)]*\)', r'\1', text)
     for line in text.split('\n'):

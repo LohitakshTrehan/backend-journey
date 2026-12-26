@@ -263,7 +263,7 @@ ERRATA's "Not yet verified" section lists what needs the owner's Mac: the instal
 
 ## The pictures
 
-Chapters gained interactive pictures on 2026-12-25 (`prompts/visuals-plan-parts-3-7.md`; widget ids in AGENTS.md's tab list; the owner chose to build them before this audit). Each reviewer checks them with the chapter: every label, number and order of events against the text and the code, in every state, with `tools/widget_shots.mjs`. When a fix changes a fact a picture shows, change the picture in the same commit, and its image in `book/images/`.
+Chapters gained interactive pictures on 2026-12-25 (`prompts/visuals-plan-parts-3-7.md`; widget ids in AGENTS.md's tab list; the owner chose to build them before this audit). Each reviewer checks them with the chapter: every label, number and order of events against the text and the code, in every state, with `tools/widget_shots.mjs`. When a fix changes a fact a picture shows, change the picture in the same commit, and its image in `book/images/`. Known: Chapter 56's skipped-call picture (`1117c684-3335`) sets its code font as an attribute, which the doc ignores. Set it in `style`, as Chapter 45's schema picture does since 2026-12-26, then rebuild its page and image.
 
 ## Standing rules (the owner's)
 
