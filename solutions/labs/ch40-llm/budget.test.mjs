@@ -43,6 +43,8 @@ test('the kept history starts with a user message, and nothing older than a mess
   assert.deepEqual(kept, ['rule', 'y'], 'x would fit, but the answer after it is gone, so x must go too');
   const twoAnswers = [conversation[0], conversation[1], conversation[2], { role: 'assistant', content: words(16, 'a2') }, { role: 'user', content: words(6, 'q') }];
   assert.deepEqual(fitToBudget(twoAnswers, { contextTokens: 80, count }).messages.map((m) => m.content.split(' ')[0]), ['rule', 'q'], 'every leading assistant message goes, not just the first');
+  const greeting = [{ role: 'assistant', content: 'hello' }, { role: 'user', content: 'hi' }];
+  assert.deepEqual(fitToBudget(greeting, { contextTokens: 1000, count }), { messages: [greeting[1]], dropped: 1, tokens: 5 }, 'even when everything fits: a greeting before the first question goes');
 });
 
 test('system messages are kept wherever they are, and perMessage counts the template', () => {
@@ -51,7 +53,7 @@ test('system messages are kept wherever they are, and perMessage counts the temp
   assert.deepEqual(messages.map((m) => m.content), ['be brief', 'now'], 'system 4 + question 3 = 7; old (3) would make 10');
   assert.equal(tokens, 7);
   const late = [{ role: 'user', content: words(5, 'old') }, { role: 'system', content: words(6, 'rule') }, { role: 'user', content: words(6, 'now') }];
-  assert.equal(fitToBudget(late, { contextTokens: 1000, count }).dropped, 0, 'a system message in the middle does not stop the search');
+  assert.deepEqual(fitToBudget(late, { contextTokens: 1000, count }).messages, late, 'a system message in the middle does not stop the search, and stays where it was');
 });
 
 test('a system message and question that cannot fit is an error', () => {

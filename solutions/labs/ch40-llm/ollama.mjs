@@ -1,6 +1,7 @@
 // A small client for Ollama's API (Chapter 40), with plain fetch. Ollama listens on
 // http://localhost:11434 unless OLLAMA_HOST says otherwise. Chapter 41 puts a client like this behind
-// an interface, with streaming, timeouts and retries; the experiments only need one answer at a time.
+// an interface, passes each answer on as it's written, and adds timeouts and retries; the experiments
+// only need whole answers, one at a time.
 
 export const OLLAMA = process.env.OLLAMA_URL ?? 'http://localhost:11434';
 
@@ -19,16 +20,19 @@ async function post(path, body, { host = OLLAMA, signal } = {}) {
     } catch {}
     throw Object.assign(new Error(`ollama ${path}: ${res.status} ${message}`), { status: res.status, ollamaError: message });
   }
-  return JSON.parse(text);
+  return text;
 }
 
-// One answer, not streamed. options are the model's settings: temperature, top_k, top_p, seed,
-// num_predict (the most tokens to write) and num_ctx (the context window to load the model with).
+// One answer. It's streamed, one line of JSON per piece, and joined here into the object that
+// stream: false returns: without streaming, Ollama sends nothing until the last token is written, and
+// Node's fetch gives up on a response that hasn't started after 300 seconds.
+// options are the model's settings: temperature, top_k, top_p, seed, num_predict (the most tokens to
+// write) and num_ctx (the context window to load the model with).
 // raw: true sends the prompt as it is, without the chat template, so prompt_eval_count counts only its
 // own tokens (plus a start token for some models). think turns a thinking model's reasoning on or off.
 // keepAlive: 0 unloads the model straight after, to free its memory.
-export function generate({ model, prompt, system, images, raw, think, options, keepAlive, logprobs, topLogprobs }, opts) {
-  const body = { model, prompt, stream: false };
+export async function generate({ model, prompt, system, images, raw, think, options, keepAlive, logprobs, topLogprobs }, opts) {
+  const body = { model, prompt, stream: true };
   if (system !== undefined) body.system = system;
   if (images) body.images = images;
   if (raw !== undefined) body.raw = raw;
@@ -37,7 +41,18 @@ export function generate({ model, prompt, system, images, raw, think, options, k
   if (keepAlive !== undefined) body.keep_alive = keepAlive;
   if (logprobs) body.logprobs = true;
   if (topLogprobs) body.top_logprobs = topLogprobs;
-  return post('/api/generate', body, opts);
+  const lines = (await post('/api/generate', body, opts)).trim().split('\n').map((line) => JSON.parse(line));
+  const last = lines.at(-1);
+  if (!last.done) {
+    const message = last.error ?? 'the answer stopped before its last line';
+    throw Object.assign(new Error(`ollama /api/generate: ${message}`), { status: 500, ollamaError: message });
+  }
+  const answer = { ...last, response: lines.map((line) => line.response ?? '').join('') };
+  const thinking = lines.map((line) => line.thinking ?? '').join('');
+  const tokens = lines.flatMap((line) => line.logprobs ?? []);
+  if (thinking) answer.thinking = thinking;
+  if (tokens.length) answer.logprobs = tokens;
+  return answer;
 }
 
 // The models loaded now, with the memory each takes (size, in bytes).

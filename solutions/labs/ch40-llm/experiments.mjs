@@ -151,9 +151,16 @@ for (const model of MODELS) {
   }
   for (const name of chosen) {
     console.error(`${model}: ${name}`);
-    await experiments[name](model, ctx);
+    try {
+      await experiments[name](model, ctx);
+    } catch (err) {
+      // The other experiments still run, and the tables made so far are still printed.
+      console.error(`${model}: ${name} failed: ${err.ollamaError ?? err.message}`);
+      process.exitCode = 1;
+    }
   }
-  await unload(model); // one model in memory at a time
+  // One model in memory at a time.
+  await unload(model).catch((err) => console.error(`${model} wasn't unloaded: ${err.ollamaError ?? err.message}`));
 }
 
 const table = (head, rows) => [`| ${head.join(' | ')} |`, `| ${head.map(() => '---').join(' | ')} |`, ...rows.map((r) => `| ${r.join(' | ')} |`)].join('\n');
