@@ -74,7 +74,7 @@ Half a million users is 5% of the 10 million daily users, asking 3 questions eac
 
 - **Model servers.** One GPU server answering with Gemma 4 E2B, batching requests, handles about 1.5 answers a second at a 10-second answer (an assumption: measure it with a load test before buying anything). At the peak that's 35 servers' worth; run at 70%, 50, and with two spares, 52.
 - **Tokens.** Each question sends about 2,300 tokens (five sources of about 400 tokens, the instructions and the question) and gets about 200 back: 3.5 billion input tokens and 300 million output tokens a day.
-- **Cost.** On a hosted model at Gemini 3.1 Flash-Lite's prices, $0.25 per million input tokens and $1.50 per million output, that's about $860 and $450 a day: $1,310 a day, about $0.0009 a question. Fifty-two GPU servers at an assumed $0.70 an hour each cost about $870 a day, $0.0006 a question, but run whether or not anyone asks. Logging every answer adds 1.5 million rows of about 3 KB a day: 4.5 GB a day, 1.2 TB over 90 days with three copies.
+- **Cost.** On a hosted model at Gemini 3.1 Flash-Lite's December 2026 prices, $0.25 per million input tokens and $1.50 per million output, that's about $860 and $450 a day: $1,310 a day, about $0.0009 a question. Fifty-two GPU servers at an assumed $0.70 an hour each cost about $870 a day, $0.0006 a question, but run whether or not anyone asks. Logging every answer adds 1.5 million rows of about 3 KB a day: 4.5 GB a day, 1.2 TB over 90 days with three copies.
 
 ## Design
 

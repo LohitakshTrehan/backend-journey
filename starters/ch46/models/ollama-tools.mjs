@@ -25,8 +25,9 @@ export function createOllamaChat({ url = 'http://localhost:11434', model, price 
     // string that doesn't parse is a model_error); usage is { inputTokens: prompt_eval_count,
     // cachedInputTokens: 0, outputTokens: eval_count, thinkingTokens: 0 }; finishReason is done_reason.
     // Errors are ModelErrors, as Chapter 41's adapter throws them: errorFromResponse for a response that
-    // isn't 2xx, networkError for no response (an abort rejects with the signal's own reason), and
-    // model_error for a body with an "error" field or no message.
+    // isn't 2xx (its status counts even if its body breaks off), networkError for no response (an abort
+    // rejects with the signal's own reason), a retryable 'incomplete' for a reply that breaks off, and
+    // model_error for a body that isn't JSON, has an "error" field or has no message.
     //
     // TODO (Step 1).
     async chat({ system, messages, tools = [], maxTokens = 512, signal }) {

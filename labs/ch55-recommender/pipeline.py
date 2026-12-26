@@ -9,6 +9,7 @@ ever sees a rating from the window it's judged on (Chapter 50's leaks, in time).
 """
 
 import dataclasses
+import errno
 import json
 import math
 import os
@@ -16,6 +17,7 @@ import pathlib
 import pickle
 import secrets
 import shutil
+import sys
 
 import numpy as np
 import torch
@@ -139,6 +141,22 @@ def reference(X):
     return ref
 
 
+def to_disk(fd):
+    """Makes the disk keep what was written to fd, an open file or folder (Chapter 53's to_disk).
+
+    On a Mac, fsync stops at the drive's own cache, and a power cut can lose what's in it (Chapter
+    16). F_FULLFSYNC goes on to the disk itself. A network share may not support it: fsync has to do.
+    """
+    os.fsync(fd)
+    if sys.platform == "darwin":
+        import fcntl
+        try:
+            fcntl.fcntl(fd, fcntl.F_FULLFSYNC)
+        except OSError as e:
+            if e.errno != errno.ENOTSUP:
+                raise
+
+
 def replace_file(target, write):
     """Writes target's new content beside it (write gets the open file), syncs it to disk, then moves
     it into place with os.replace, so a reader finds the old file or the new one, never half of one."""
@@ -148,7 +166,7 @@ def replace_file(target, write):
         with open(building, "wb") as f:
             write(f)
             f.flush()
-            os.fsync(f.fileno())
+            to_disk(f.fileno())
         os.replace(building, target)
     finally:
         building.unlink(missing_ok=True)
@@ -158,7 +176,7 @@ def sync_folder(folder):
     """Syncs a folder's entries (its renames and new files) to disk."""
     fd = os.open(folder, os.O_RDONLY)
     try:
-        os.fsync(fd)
+        to_disk(fd)
     finally:
         os.close(fd)
 

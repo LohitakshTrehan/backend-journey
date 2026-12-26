@@ -2,6 +2,7 @@
 // order, and marks them published. Run it as its own process next to the app:
 //   DATABASE_URL=... REDIS_URL=... node relay.mjs
 // or, in week 2, with KAFKA_BROKERS=localhost:9092 to publish to Kafka instead.
+import { realpathSync } from 'node:fs';
 import { toEvent } from './outbox.mjs';
 import { servicePool } from './pools.mjs';
 
@@ -51,7 +52,7 @@ export function createPollingRelay({ pool, bus, batchSize = 100, intervalMs = 10
 
 // Run directly: picks Kafka when KAFKA_BROKERS is set, Redis otherwise. With --cdc, it streams
 // the outbox from the write-ahead log instead of polling (relay-cdc.mjs).
-if (import.meta.filename === process.argv[1]) {
+if (process.argv[1] && import.meta.filename === realpathSync(process.argv[1])) { // also through a symbolic link
   const { busFromEnv } = await import('./buses.mjs');
   const bus = await busFromEnv(process.env);
   // Ends the process within 10 s of a signal, even when Redis or Kafka hangs. An event whose publish

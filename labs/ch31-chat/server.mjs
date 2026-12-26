@@ -1,6 +1,6 @@
 import http from 'node:http';
 import { randomUUID } from 'node:crypto';
-import { pathToFileURL } from 'node:url';
+import { realpathSync } from 'node:fs';
 import pg from 'pg';
 import { createClient } from 'redis';
 import { WebSocketServer } from 'ws';
@@ -266,7 +266,7 @@ export async function startServer({
 }
 
 // node server.mjs: one chat server. Run two, on two ports, to chat across them.
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.filename === realpathSync(process.argv[1])) { // also through a symbolic link
   const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL ?? 'postgres://localhost/chat' });
   // Without these, one connection Postgres ends crashes the server: an idle one, then one a query is using.
   pool.on('error', (err) => console.error(`idle database client failed: ${err.message}`));

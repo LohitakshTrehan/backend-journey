@@ -166,7 +166,7 @@ Here is that question, and one user's day of such questions, with a budget of 3,
 
 Two requests from one user at once are Chapter 33's oversell again: both read "spent 0" and both reserve. So `reserve` locks the user's row in `ai_budgets` with `FOR UPDATE` before it reads, and the second request waits until the first has reserved. Budgets reset at midnight UTC, and a refusal is a 429 whose `Retry-After` counts the seconds until then. If the server crashes between the two steps, or a deploy stops it mid-answer, the reservation is never settled. So a user's next `reserve` first settles any of theirs older than 15 minutes, as failed, at all it had reserved: nobody can say what that call used, and the budget errs toward refusing rather than overspending.
 
-A local model costs nothing per token, but a budget with a price of zero limits nothing. So the lab charges local models a *shadow price*: what the same tokens would cost on `gemini-3.1-flash-lite`, $0.25 per million in and $1.50 per million out. The budget then behaves as it will in production, and the usage table shows what a hosted model would have cost.
+A local model costs nothing per token, but a budget with a price of zero limits nothing. So the lab charges local models a *shadow price*: what the same tokens cost on `gemini-3.1-flash-lite` in December 2026, $0.25 per million in and $1.50 per million out. Google retires that model in May 2027, but its price stays as the yardstick, so your costs compare with the ones this book quotes. The budget then behaves as it will in production, and the usage table shows what a hosted model would have cost.
 
 ## What the lab builds
 
@@ -491,7 +491,7 @@ read -rs GEMINI_API_KEY && export GEMINI_API_KEY
 AI=true MODEL_PROVIDER=gemini SECURE_COOKIES=false DATABASE_URL=postgres://localhost/notes_dev node server.mjs
 ```
 
-Ask only about notes with public text: on the free tier, Google may use them.
+Ask only about notes with public text: on the free tier, Google may use them. The default model is `gemini-3.5-flash-lite`. If Google has retired it by the time you get here, set `MODEL_NAME` to a newer one and add its price to `PRICES` in `models/index.mjs`: a model with no price there stops the app at its start, because nothing could be budgeted.
 
 ## Break it
 

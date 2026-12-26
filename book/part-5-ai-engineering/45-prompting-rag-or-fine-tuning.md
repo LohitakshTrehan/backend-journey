@@ -61,7 +61,7 @@ The long way in the experiment puts the chapter that holds a question's answer i
 
 Long prompts trade retrieval's failures for three costs:
 
-- **Tokens.** Every question pays for the whole text. Chapter 40's arithmetic applies: 9,000 input tokens at Gemini 3.1 Flash-Lite's $0.25 per million is about 0.23 cents a question, against 0.05 cents for a RAG prompt of 2,000.
+- **Tokens.** Every question pays for the whole text. Chapter 40's arithmetic applies: 9,000 input tokens at Gemini 3.1 Flash-Lite's $0.25 per million (December 2026) is about 0.23 cents a question, against 0.05 cents for a RAG prompt of 2,000.
 - **Time.** The model reads every token before it writes one. Reading is faster than writing (Chapter 40 measured E2B reading about 337 tokens a second on the sandbox's CPU, and writing about 8), but 9,000 tokens is still about 27 seconds there before the first word of the answer.
 - **Attention.** Models use the start and the end of a long context better than the middle, and a fact buried in 9,000 tokens can be missed; the paper that measured this called it "lost in the middle".
 

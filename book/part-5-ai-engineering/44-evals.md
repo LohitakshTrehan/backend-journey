@@ -392,7 +392,7 @@ Then the full run, answered by `gemma4:e2b-it-q4_K_M` and judged by `gemma4:e4b-
 DATABASE_URL=postgres://localhost/notes_dev SEARCH_DATABASE_URL=postgres://localhost/notes_search VECTORS_DATABASE_URL=postgres://postgres:dev@localhost:5442/notes_vectors OWNER_EMAIL=corpus@example.com MODEL_PROVIDER=ollama MODEL_NAME=gemma4:e2b-it-q4_K_M JUDGE_PROVIDER=ollama JUDGE_MODEL=gemma4:e4b-it-q4_K_M node evals/run.mjs
 ```
 
-To judge with Gemini instead, make a key in Google AI Studio and set `JUDGE_PROVIDER=gemini JUDGE_MODEL=gemini-3.1-flash-lite`, with `GEMINI_API_KEY` read into the shell as in Chapter 41's Step 6 (`read -rs`), not typed on the command line. On the free tier your prompts may be used to improve Google's products, so send only public text: this book and the write-ups in your public repo qualify.
+To judge with Gemini instead, make a key in Google AI Studio and set `JUDGE_PROVIDER=gemini JUDGE_MODEL=gemini-3.5-flash-lite`, with `GEMINI_API_KEY` read into the shell as in Chapter 41's Step 6 (`read -rs`), not typed on the command line. On the free tier your prompts may be used to improve Google's products, so send only public text: this book and the write-ups in your public repo qualify.
 
 Then:
 

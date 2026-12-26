@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
+import { mkdtemp, rm, symlink } from 'node:fs/promises';
 import net from 'node:net';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import pg from 'pg';
 import { cuttableRedis, fakeServer, freshDatabase, rawSocket, rawUpgrade, sleep, testRedis, waitFor, TEST_REDIS_URL } from './helpers.mjs';
 import { createStore, migrate } from './store.mjs';
@@ -749,8 +752,12 @@ test('end to end: three clients on two servers each see every message once, in o
 test('end to end: a server process dies, and no message is lost or doubled', T, async () => {
   const children = [];
   later(() => children.forEach((child) => child.kill('SIGKILL')));
-  async function serverProcess(serverId) {
-    const child = spawn(process.execPath, [new URL('./server.mjs', import.meta.url).pathname], {
+  // Server B starts through a symbolic link, as a deploy's "current" folder is.
+  const dir = await mkdtemp(path.join(tmpdir(), 'ch31-'));
+  later(() => rm(dir, { recursive: true, force: true }));
+  await symlink(import.meta.dirname, path.join(dir, 'current'));
+  async function serverProcess(serverId, folder = import.meta.dirname) {
+    const child = spawn(process.execPath, [path.join(folder, 'server.mjs')], {
       env: { ...process.env, PORT: '0', DATABASE_URL: databaseUrl, PGAPPNAME: serverId, REDIS_URL: TEST_REDIS_URL, PREFIX: prefix, SERVER_ID: serverId, PRESENCE_TTL_MS: '500' },
       stdio: ['ignore', 'pipe', 'inherit'],
     });
@@ -759,10 +766,10 @@ test('end to end: a server process dies, and no message is lost or doubled', T, 
     child.stdout.on('data', (chunk) => {
       out += chunk;
     });
-    const url = await waitFor(() => out.match(/listening on (ws:\S+)/)?.[1], `server ${serverId} to start`, 10_000);
+    const url = await waitFor(() => out.match(/listening on (ws:\S+)/)?.[1], `server ${serverId} to start${folder === import.meta.dirname ? '' : ' through a symbolic link'}`, 10_000);
     return { child, url };
   }
-  const [pa, pb] = [await serverProcess('PA'), await serverProcess('PB')];
+  const [pa, pb] = [await serverProcess('PA'), await serverProcess('PB', path.join(dir, 'current'))];
   const [ann, bo, fay] = [user('ann'), user('bo'), user('fay')];
   const id = await store.createConversation('crash', [ann, bo]);
   const boInbox = [];
