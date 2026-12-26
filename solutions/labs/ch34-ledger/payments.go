@@ -26,19 +26,22 @@ type Charger interface {
 
 // StartTopUp records a top-up under our key, then asks the provider to charge the card, with the
 // same key. Calling it again with the key, after a timeout or a crash, charges the card once. The
-// money moves only when the provider's webhook says the charge succeeded. A top-up with no key, or of
-// a wallet that isn't in the provider account's currency, is refused before the card is charged.
+// money moves only when the provider's webhook says the charge succeeded. A top-up is refused before
+// the card is charged if it has no key, if its account isn't a wallet (credit-normal, and never
+// overdrawn, as CreateWallet makes them), or if the wallet isn't in the provider account's currency.
 func StartTopUp(ctx context.Context, db *pgxpool.Pool, provider Charger, wallet string, amount int64, key string) (Payment, error) {
 	if key == "" {
 		return Payment{}, errors.New("a top-up needs a key")
 	}
-	// Post would refuse to credit a wallet in another currency, and by then the card is charged.
+	// Post would refuse to credit a wallet in another currency, and by then the card is charged. And it
+	// would credit one of our own accounts: the books would balance, with the customer's money in none.
 	var sameCurrency bool
 	err := db.QueryRow(ctx, `
-		SELECT currency = (SELECT currency FROM accounts WHERE id = $2) FROM accounts WHERE id = $1`,
+		SELECT currency = (SELECT currency FROM accounts WHERE id = $2)
+		FROM accounts WHERE id = $1 AND normal = 'credit' AND no_overdraft`,
 		wallet, ProviderAccount).Scan(&sameCurrency)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return Payment{}, fmt.Errorf("%w: %s", ErrUnknownAccount, wallet)
+		return Payment{}, fmt.Errorf("%w: no wallet %s", ErrUnknownAccount, wallet)
 	}
 	if err != nil {
 		return Payment{}, err

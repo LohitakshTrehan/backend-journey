@@ -45,6 +45,9 @@ export async function startServer({
   // A conversation's id is a whole number, sent as a string such as '42'. Any other value names no
   // conversation, so nobody is a member of it.
   const isConversationId = (id) => typeof id === 'string' && /^[1-9]\d{0,17}$/.test(id);
+  // The seq of the last message a client has, 0 for none. Anything but a whole number would fail in
+  // Postgres as an internal error, which a client tries again, forever.
+  const isSeq = (seq) => Number.isSafeInteger(seq) && seq >= 0;
   const channel = (conversationId) => `${prefix}conversation:${conversationId}`;
   const presenceKey = (userId) => `${prefix}presence:${userId}`;
 
@@ -141,6 +144,10 @@ export async function startServer({
       case 'sync':
         if (!isConversationId(frame.conversationId)) {
           sendFrame(ws, errorFor(frame, 'not_a_member'));
+          return;
+        }
+        if (frame.afterSeq !== undefined && !isSeq(frame.afterSeq)) { // left out: the whole history
+          sendFrame(ws, errorFor(frame, 'bad_sync'));
           return;
         }
         return onSync(ws, userId, frame);

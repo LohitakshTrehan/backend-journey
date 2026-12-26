@@ -134,11 +134,11 @@ export function createChatClient({
   }
 
   // A failed sync frees the conversation for the next one: try again after a backoff, unless the
-  // user isn't a member, which no retry will change.
+  // server refused it, which no retry will change.
   function onSyncError(frame) {
     const { conversationId } = frame;
     syncing.delete(conversationId);
-    if (frame.code === 'not_a_member') {
+    if (frame.code === 'not_a_member' || frame.code === 'bad_sync') {
       resync.delete(conversationId);
       return;
     }

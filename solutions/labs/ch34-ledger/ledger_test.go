@@ -303,14 +303,18 @@ func TestStartTopUpOnce(t *testing.T) {
 	ctx := reset(t)
 	p := NewProvider(func() time.Time { return t0 })
 	// Refused before the card is charged: a wallet in euros, which the provider's dollars can't be
-	// credited to, a wallet that doesn't exist, and a top-up with no key.
+	// credited to, a wallet that doesn't exist, one of our own accounts, and a top-up with no key.
 	for _, c := range []struct{ what, wallet, key string }{
 		{"a top-up of a wallet in euros", "wallet:dana", "topup-0"},
 		{"a top-up of a wallet that doesn't exist", "wallet:zoe", "topup-0"},
+		{"a top-up of our bank account", BankAccount, "topup-0"},
+		{"a top-up of the provider's account", ProviderAccount, "topup-0"},
+		{"a top-up of the fees account", FeesAccount, "topup-0"},
+		{"a top-up of the suspense account", SuspenseAccount, "topup-0"},
 		{"a top-up with no key", "wallet:alice", ""},
 	} {
 		if _, err := StartTopUp(ctx, db, p, c.wallet, 700, c.key); err == nil || p.Calls() != 0 {
-			t.Fatalf("%s got %v, and the provider was asked %d times, want an error and none: check the key, the wallet and its currency before you charge the card", c.what, err, p.Calls())
+			t.Fatalf("%s got %v, and the provider was asked %d times, want an error and none: check the key, that the account is a wallet, and its currency before you charge the card", c.what, err, p.Calls())
 		}
 	}
 	idle := &idleCheck{Charger: p}
