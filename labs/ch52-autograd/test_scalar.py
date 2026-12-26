@@ -66,6 +66,14 @@ def test_a_value_used_twice_gets_both_gradients():
         f"c + 2c with c = x * x has gradient 6x = 18, got {x.grad}: c feeds the output directly and through "
         "c * 2, so it must wait for c * 2. Mark a value seen when you visit it, not when you put it on the stack"
     )
+    x = Value(3.0)
+    h = x * x
+    (h * 2).backward()
+    (h * 5).backward()
+    assert x.grad == 42.0, (
+        f"2h, then 5h, with h = x * x: x adds 12 and 30 to get 42, got {x.grad}. x keeps its grad between calls "
+        "of backward(), but h, made by an operation, must go back to 0 first, or it passes the first call's on again"
+    )
     assert (5 - Value(2.0)).data == 3.0, "5 - v is 5 minus v, not v minus 5"
     v = Value(0.5)
     f = v.tanh() * v.exp() + v.tanh() + v.exp() + v.relu() * 3 + v**3 * v
@@ -87,8 +95,18 @@ def test_relu_tanh_and_powers_at_their_edges():
     z = Value(0.0)
     z.relu().backward()
     assert z.grad == 0.0, "relu passes no gradient at exactly 0"
-    big = Value(30.0)
-    big.tanh().backward()
+    down = Value(2.0)
+    (down.relu() * -3).backward()
+    assert down.grad == -3.0, "relu passes a negative gradient on too, wherever its input is above 0"
+    assert math.isnan(Value(math.nan).relu().data), (
+        "relu(nan) must be nan, or it hides the bug that made it. Python's max(0.0, x) is 0.0 for a nan x: "
+        "write max(x, 0.0)"
+    )
+    zero = Value(0.0)
+    (zero**2 + zero * 3).backward()  # a slope worked out as the output over the input divides by 0 here
+    assert zero.grad == 3.0, "at 0, x ** 2 has slope 0 and 3x has slope 3"
+    big = Value(1000.0)
+    big.tanh().backward()  # an OverflowError here: use math.tanh, not exp
     assert big.tanh().data == 1.0 and big.grad == 0.0
     with pytest.raises(TypeError):
         Value(2.0) ** Value(3.0)

@@ -38,7 +38,8 @@ class Value:
         raise NotImplementedError("__pow__: not written yet (Step 1)")
 
     def tanh(self):
-        """tanh(self). d(tanh x)/dx = 1 - tanh(x) ** 2, which reuses the output."""
+        """tanh(self), from math.tanh: written out with exp, it overflows for x above 355.
+        d(tanh x)/dx = 1 - tanh(x) ** 2, which reuses the output."""
         raise NotImplementedError("tanh: not written yet (Step 1)")
 
     def exp(self):
@@ -46,14 +47,18 @@ class Value:
         raise NotImplementedError("exp: not written yet (Step 1)")
 
     def relu(self):
-        """max(0, self). The gradient passes through where self > 0, and is 0 elsewhere (at 0 too)."""
+        """max(0, self). The gradient passes through where self > 0, and is 0 elsewhere (at 0 too).
+        nan must stay nan, and Python's max(0.0, nan) is 0.0: write max(nan, 0.0), which is nan."""
         raise NotImplementedError("relu: not written yet (Step 1)")
 
     def backward(self):
         """Fills in grad for every Value this one depends on.
 
         Order the graph topologically, inputs before the Values made from them, with each Value
-        once even when it's used many times. Set this Value's grad to 1, then call _backward on each
+        once even when it's used many times. Set the grad of every Value an operation made (one
+        with inputs in _prev) to 0: otherwise a second backward() through the same Values would pass
+        the first one's gradients on again. A Value you made yourself keeps its grad, so that
+        gradients add up across calls. Set this Value's grad to 1, then call _backward on each
         Value in reverse order, so a Value passes its gradient on only after every Value made from
         it has added to it. Don't recurse: a chain of thousands of operations would pass Python's
         recursion limit. Use your own stack.

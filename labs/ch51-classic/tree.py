@@ -52,7 +52,9 @@ def best_split(X, y, min_samples_leaf=1, n_classes=None):
 
     The gain is how much the split lowers the node's impurity, summed over rows:
     - regression (n_classes None): the squared error. With s and n each side's sum of y and row
-      count, the gain is s_left ** 2 / n_left + s_right ** 2 / n_right - s ** 2 / n.
+      count, the gain is s_left ** 2 / n_left + s_right ** 2 / n_right - s ** 2 / n. Make y floats
+      first: with whole numbers, such as prices in cents, a squared sum can overflow 64 bits, and
+      NumPy gives a wrong number without an error.
     - classification (n_classes classes, y holding 0 to n_classes - 1): n * gini(node) minus
       n_left * gini(left) and n_right * gini(right).
 

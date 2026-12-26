@@ -38,6 +38,10 @@ def test_best_split_by_hand():
     assert huge.threshold == 1e308 / 2 + 1.7e308 / 2, "(a + b) / 2 overflows to inf here: a / 2 + b / 2 doesn't"
     level = best_split(np.array([[1.0], [2.0], [3.0], [4.0]]), np.array([1.0, 5.0, 5.0, 1.0]))
     assert level.threshold == 1.5, "1.5 and 3.5 gain the same: a tie keeps the lower threshold"
+    cents = best_split(X, np.array([3_000_000_000, 3_000_000_000, 7_000_000_000, 7_000_000_000]))
+    assert cents.threshold == 2.5 and np.isclose(cents.gain, 1.6e19), (
+        f"whole-number targets: a squared sum overflows int64, so make y floats first: {cents}"
+    )
     flat = best_split(np.array([[7.0, 1.0], [7.0, 2.0], [7.0, 3.0], [7.0, 4.0]]), y)
     assert flat is not None and (flat.feature, flat.threshold) == (1, 2.5), (
         "a feature with one value has no split: skip it and go on to the next"
@@ -54,6 +58,9 @@ def test_a_value_at_the_threshold_goes_left():
     assert predict(tree, np.array([[a], [b]])).tolist() == [0.0, 1.0], "two neighboring floats, split apart"
     close = fit_tree(np.array([[0.0], [1.0]]), np.array([5.0, 5.00001]))
     assert len(leaves(close)) == 2, "5.0 and 5.00001 are different targets: only targets exactly equal make a leaf"
+    root = fit_tree(X, np.array([1.0, 1.0, 5.0, 5.0]), max_depth=0)
+    assert root.is_leaf, "max_depth=0 is a limit too: one leaf. Only None means no limit"
+    assert np.array_equal(predict(root, X), [3.0] * 4), "a tree of one leaf still predicts one number per row"
     root = fit_tree(X, np.array([1.0, 1.0, 5.0, 5.0]))
     assert root.value == 3.0 and root.n == 4, "every node, leaf or not, records leaf_value of its rows and their count"
 
@@ -74,14 +81,18 @@ def test_regression_tree_matches_scikit_learn(max_depth, min_leaf):
     tiny = fit_tree(X, y * 1e-6, max_depth=max_depth, min_samples_leaf=min_leaf)
     tiny_theirs = DecisionTreeRegressor(max_depth=max_depth, min_samples_leaf=min_leaf, random_state=0).fit(X, y * 1e-6)
     assert len(leaves(tiny)) == tiny_theirs.get_n_leaves(), "targets a million times smaller still split: any gain above 0"
-    same = fit_tree(np.arange(8.0)[:, None], np.full(8, 5.00001))
-    assert same.is_leaf, "every target the same: a leaf, though rounding can give a split a gain of 3e-14"
+    same = fit_tree(np.arange(10.0)[:, None], np.full(10, 5.00001))
+    assert same.is_leaf, (
+        "every target the same: a leaf, though rounding gives a split a gain of 6e-14, and np.var(y) isn't 0 either. "
+        "Compare the targets themselves"
+    )
 
 
 def test_classification_tree_matches_scikit_learn():
     X, y = make_classification(n_samples=400, n_features=6, n_informative=4, n_classes=3, random_state=4)
     ours = fit_tree(X, y, max_depth=4, n_classes=3)
     theirs = DecisionTreeClassifier(max_depth=4, random_state=0).fit(X, y)
+    assert np.allclose(ours.value, np.bincount(y) / 400), "a node that splits records its class shares too"
     test, _ = make_classification(n_samples=100, n_features=6, n_informative=4, n_classes=3, random_state=5)
     p = predict(ours, test)
     assert p.shape == (100, 3) and np.allclose(p.sum(axis=1), 1), "each row: a share for every class"

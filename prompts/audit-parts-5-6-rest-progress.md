@@ -34,11 +34,11 @@ Order of work: the clarity reviews of all three groups and Chapter 40's technica
 - [x] Reviewers started: 49 with 50, 51 with 52, 40 alone, and two for clarity (49 with 50, 51 with 52)
 - [x] Chapter 49: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [x] Chapter 50: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
-- [ ] Chapter 51: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
-- [ ] Chapter 52: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
+- [x] Chapter 51: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
+- [x] Chapter 52: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [x] Chapter 40: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
-- [ ] Group C clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
-- [ ] Group C rerun: every count as AGENTS.md lists, every Break it reproduced
+- [x] Group C clarity review (49: 27 terms, 19 passages; 50: 23 and 12; 51: 24 and 14; 52: 22 and 15; 40: 26 and 12): every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
+- [x] Group C rerun: every count as AGENTS.md lists, every Break it reproduced
 
 ## Wrap-up
 

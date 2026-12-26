@@ -7,7 +7,7 @@ For tables of numbers, the models that win are still trees: one tree is a readab
 | On the frontend | In machine learning |
 | --- | --- |
 | A feature flag's rules: if country is IN and plan is free, then variant B | A decision tree: questions about one feature at a time, ending in a leaf with an answer |
-| CSS breakpoints: `@media (max-width: 768px)` | A split: "is MedInc at most 5.04?", a threshold on one feature |
+| CSS breakpoints: `@media (max-width: 768px)` | A split: "is MedInc, the median income, at most 5.04?", a threshold on one feature |
 | Timing a page five times and taking the median | A random forest: many slightly different trees, averaged |
 | A hotfix on top of last week's release, fixing what it got wrong | Boosting: each new tree fits what the trees before it still miss |
 | Grouping sessions into cohorts by behavior, with no labels | Clustering: k-means finds groups of similar rows by itself |
@@ -15,7 +15,7 @@ For tables of numbers, the models that win are still trees: one tree is a readab
 
 ## The data, and a baseline first
 
-The lab's data is California housing: 20,640 block groups, the smallest areas for which the census published sample data, from the 1990 census, assembled by Pace and Barry and published in 1997. Each row has 8 features: the median income (`MedInc`, in tens of thousands of dollars), the median house age, average rooms, bedrooms and occupants per household, the population, and the latitude and longitude. The target is the median house value, in hundreds of thousands of dollars. `fetch.py` downloads the same archive scikit-learn's `fetch_california_housing` uses, and checks two SHA-256 hashes, the archive's and the data file's.
+The lab's data is California housing: 20,640 block groups, the smallest areas for which the census published sample data, from the 1990 census, assembled by Pace and Barry and published in 1997. Each row has 8 features: the median income (`MedInc`, in tens of thousands of dollars), the median house age, average rooms, bedrooms and occupants per household, the population, and the latitude and longitude. The target is the median house value, in hundreds of thousands of dollars. `fetch.py` downloads the same archive scikit-learn's `fetch_california_housing` uses, and checks two SHA-256 hashes, the archive's and the data file's. The table's last column is each feature's *correlation* with the target, a number from -1 to +1 that says how closely the two follow a straight line. At +1 all the points lie on a rising line, at -1 on a falling one, and at 0 there's no straight-line pattern at all. It misses every other pattern: AveOccup, the average number of people per household, scores -0.02, yet the forest later in this chapter leans on it.
 
 | Column | Min | Median | Max | Correlation with the value |
 | --- | --- | --- | --- | --- |
@@ -28,21 +28,23 @@ The lab's data is California housing: 20,640 block groups, the smallest areas fo
 
 Two oddities matter. Some averages are absurd, such as 1,243 people per household, from block groups with few households, so a feature's maximum can be far from its typical value. And 965 block groups, 4.7%, have a value of exactly 5.00001: every value of $500,001 or more was recorded as $500,001 (27 more sit at exactly 5.0). That's a *censored* target, a ceiling, not a price, and no model trained on it will predict a house worth a million.
 
-Before any model, measure the baselines. Predicting the training mean for every test row gives an RMSE of 1.129, and Chapter 49's linear regression gets 0.727. Anything more complex has to beat those, or it isn't worth its cost.
+Before any model, measure the baselines. Predicting the training mean for every test row gives an RMSE (*root mean squared error*, a typical miss) of 1.129, or about $112,900, and Chapter 49's linear regression gets 0.727. Anything more complex has to beat those, or it isn't worth its cost. The table has three ways to say how good a model is. R squared, the last, compares the two baselines directly: `1 - 0.727**2 / 1.129**2 = 0.585`, so the line removes 58.5% of the squared error that guessing the mean leaves.
 
 | Measure | Formula | Pros | Cons |
 | --- | --- | --- | --- |
-| RMSE | The square root of the mean squared error | In the target's units; the loss most models train on | A few big misses dominate it |
-| MAE | The mean absolute error | In the target's units; every miss counts by its size | Not smooth at 0, so harder to train on directly |
+| RMSE | The square root of the mean squared error | In the target's units; lowest where the squared error, the loss most regression models train on, is lowest | A few big misses dominate it |
+| MAE | The *mean absolute error*: the average miss, ignoring its sign | In the target's units; every miss counts by its size | Harder to train on directly: its slope is as steep for a tiny miss as for a huge one, and flips at 0, so gradient descent's steps don't shrink near the answer |
 | R squared | 1 minus the squared error over the error of predicting the mean | Unitless: 0 is the mean, 1 is perfect | Says nothing about the size of a miss in dollars |
 
 ## Decision trees
 
-A tree asks one question at each node: "is feature f at most t?" Rows that answer yes go left, the rest go right, until they reach a leaf, which predicts the mean target of the training rows that landed there. To grow one, try every feature and every threshold between two neighboring values, and keep the split that lowers the squared error the most. For a node with n rows summing to s, split into sides with `n_left`, `s_left` and `n_right`, `s_right` rows and sums, that reduction is:
+A tree asks one question at each node, starting at the top one, its *root*: "is feature f at most t?" Rows that answer yes go left, the rest go right, until they reach a leaf, which predicts the mean target of the training rows that landed there. To grow one, try every feature and every threshold between two neighboring values, and keep the split that lowers the squared error the most. For a node with n rows summing to s, split into sides with `n_left`, `s_left` and `n_right`, `s_right` rows and sums, that reduction is:
 
 ```python
 gain = s_left ** 2 / n_left + s_right ** 2 / n_right - s ** 2 / n
 ```
+
+The formula comes from a shortcut. When rows predict their own mean, their squared errors add up to `sum(y ** 2) - s ** 2 / n`. A split changes no `y`, so `sum(y ** 2)` is the same before and after and cancels out. What's left is the three terms above.
 
 Here is that search on one feature and eight neighborhoods. Slide the **Threshold** and watch the sticks, each point's distance from its side's mean: the gain is how much smaller the sum of their squares is than with no split, when all eight share one mean. A real tree tries every feature this way, and every gap between values; on the 16,512 training rows, the winner was income at 5.04.
 
@@ -50,7 +52,9 @@ Here is that search on one feature and eight neighborhoods. Slide the **Threshol
 
 *[Click here to play with this interaction](../assets/ch51-best-threshold/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#7a0239c9-3e1d).*
 
-Sort the rows by a feature once, and running sums give every threshold's gain in one pass. Then split, and repeat on each side. For classes, the same search lowers *Gini impurity* instead: 1 minus the sum of each class's share squared, 0 for a node of one class. A tree needs no scaling, since a threshold doesn't care about units, and it finds interactions on its own: a split on income, then on location, is "rich and coastal".
+Sort the rows by a feature once, and running sums give every threshold's gain in one pass: moving the threshold past one more row only takes that row's target from `s_right` and adds it to `s_left`. Then split, and repeat on each side. The search is *greedy*: it takes the best split now, and never checks whether a worse one would allow two better ones below it, because trying every whole tree would take far too long. The clearest case is a target that's 1 only when two yes-or-no features differ. If every combination is equally common, neither question alone lowers the error, so the lab's tree stops at one leaf, though two questions would fit the target exactly. (scikit-learn's tree makes a split even when it gains nothing, so it gets there.)
+
+For classes, the same search lowers *Gini impurity* instead: 1 minus the sum of each class's share squared, 0 for a node of one class. It's the chance that two random draws from the node, the first row put back before the second, differ in class. For 8 spam and 2 ham that's `1 - (0.8**2 + 0.2**2) = 0.32`, and for an even mix 0.5. A tree needs no scaling, since a threshold doesn't care about units, and it finds *interactions*, effects that need two features together, as long as its first question helps by itself: a split on income, then on location, is "rich and coastal".
 
 Here is the same search on the 16,512 training rows, stopped at *depth* 2: no more than two questions on the way from the top to a leaf. The questions are in blue, and the first is the 5.04 from above.
 
@@ -69,23 +73,25 @@ The depth-2 tree asked only about income, three times: it's the strongest single
 | 15 | 5,662 | 0.211 | 0.712 |
 | No limit (depth 37) | 15,800 | 0.000 | 0.728 |
 
-Training error falls forever; test error falls until depth 8, then rises. With no limit, the tree gives almost every training row its own leaf and memorizes it exactly. That's Chapter 50's bias and variance again, in one knob. A depth limit, or a minimum number of rows per leaf, stops the memorizing.
+Training error falls forever; test error falls until depth 8, then rises. With no limit, the tree gives almost every training row its own leaf and memorizes it exactly. That's Chapter 50's bias and variance again, in one knob: a shallow tree can't fit the pattern (bias), and a deep one fits the noise too (variance). A depth limit (`max_depth`), or a minimum number of rows per leaf (`min_samples_leaf`), stops the memorizing.
 
 The lab's tree matches scikit-learn's on the tests' data to 10 decimal places. On the housing data, the models experiment's depth-8 tree (`min_samples_leaf=5`) differs on 2 of 20,640 predictions: scikit-learn stores features as 32-bit floats, so its thresholds sit a hair away from ours, and a row on the edge lands on the other side. Round the features to 32 bits first, and none differ. Trees with one-row leaves differ more, 46 rows at depth 10: when two splits gain the same, scikit-learn keeps the first in a random order of the features, and ours the lower feature.
 
 ## Many trees: forests and boosting
 
-One tree is unstable: change a few training rows and the top split can change, and everything below it. Two ways of combining many trees fix that from opposite sides:
+One tree is unstable: change a few training rows and the top split can change, and everything below it. A model made of many smaller ones is an *ensemble*, and two ways of combining trees fix that from opposite sides:
 
 | Model | How it works | Example | Pros | Cons |
 | --- | --- | --- | --- | --- |
 | One tree | Questions down to a leaf | The depth-2 tree above | Readable; fast; no scaling | High variance deep, high bias shallow |
 | Random forest | Many deep trees, each on a bootstrap sample of the rows (drawn with replacement) and a random subset of features at each split; predictions averaged | `RandomForestRegressor(n_estimators=200, max_features="sqrt")` | Hard to get wrong; little tuning; trees train in parallel | Large to store; averaging can't fix a bias all trees share |
 | Gradient boosting | Shallow trees in sequence, each fit to what the sum so far misses | The lab's `fit_boosting`, `GradientBoostingRegressor` | Usually the most accurate on tables | Sequential; needs a learning rate and a stopping point; can overfit |
-| Histogram boosting | Boosting on features bucketed into at most 255 bins | `HistGradientBoostingRegressor`, LightGBM, XGBoost | Tens of times faster on large data; handles missing values | Bucketing loses a little precision |
-| Linear model | A weighted sum | Chapter 49's line | Fast; extrapolates; easy to explain | Misses interactions and curves unless you build them as features |
+| Histogram boosting | Boosting on features bucketed into bins, at most 255 or 256 by default | `HistGradientBoostingRegressor`, LightGBM, XGBoost | Tens of times faster on large data; handles missing values (each split learns which side they go) | Bucketing loses a little precision |
+| Linear model | A weighted sum | Chapter 49's line | Fast; *extrapolates* (predicts beyond the values it trained on); easy to explain | Misses interactions and curves unless you build them as features |
 
-A forest lowers variance: its trees overfit in different directions, and the average cancels much of it. Boosting lowers bias: start from the mean, fit a small tree to the *residuals* (the target minus the prediction so far), add a fraction of it (the learning rate), and repeat. For squared error, the residuals are the negative gradient of the loss, so each tree is a step of Chapter 49's gradient descent, taken in the space of functions instead of weights. That's the whole of the lab's `fit_boosting`:
+A forest lowers variance: its trees overfit in different directions, and the average cancels much of it. Averaging only cancels mistakes the trees don't share, so a forest makes its trees differ, in two ways. First, each trains on a *bootstrap sample*: as many draws as there are rows, each from all of them, so some rows come up twice or more, and about 37% never do. That alone is *bagging*, short for bootstrap aggregating. Second, each split may choose only among a few features, picked at random.
+
+Boosting lowers bias: start from the mean, fit a small tree to the *residuals* (the target minus the prediction so far), add a fraction of it (the learning rate), and repeat. For squared error, the residuals are the negative gradient of the loss, so each tree is a step of Chapter 49's gradient descent, taken in the space of functions instead of weights. To see it, take half the squared error of one row, `(y - F) ** 2 / 2`. Its slope with respect to the prediction F is `F - y`, so downhill is `y - F`: the residual. Chapter 49 moved weights downhill. Boosting has none, so it moves the predictions themselves, and each step is one small function, a tree. A tree answers for any row, so the step also carries over to rows it never trained on. That's the whole of the lab's `fit_boosting`:
 
 ```python
 F = mean(y)
@@ -114,7 +120,7 @@ The models experiment ran each on the same random 80/20 split; fit seconds are t
 | `HistGradientBoostingRegressor`, defaults | 0.470 | 0.314 | 0.827 | 0.24 to 0.25 |
 | The same, up to 1,000 rounds with early stopping (172 used) | 0.458 | 0.304 | 0.835 | 0.32 to 0.49 |
 
-The single trees used `min_samples_leaf=5`, the forests 2, and the boostings 1. scikit-learn's `RandomForestRegressor` considers every feature at every split unless told otherwise, which is plain bagging; `max_features="sqrt"` gives each split 2 of the 8, which scored better and fit three times faster. The lab's boosting matched scikit-learn's to the last digit shown, and was only a little slower: both sort every feature at every node. The histogram version sorts nothing. It buckets each feature into at most 255 bins once, then counts per bin, which made it 20 to 40 times faster here, over several runs. It was also more accurate, with different settings: it grows each tree leaf by leaf, splitting the most useful leaf next, up to 31 leaves, where ours grew 8 leaves level by level. Its `early_stopping` holds out 10% of the training rows and stops adding trees once their error stops falling: the boosting version of Chapter 50's validation set. With more than 10,000 training rows it's on by default, so the defaults row held out 10% too, and used all 100 rounds it was allowed; the second row raised the cap to 1,000. On tables like this one, histogram boosting is the usual first choice; a 2022 study found tree ensembles still beat deep learning on most such tables (Go deeper).
+The single trees used `min_samples_leaf=5`, the forests 2, and the boostings 1. scikit-learn's `RandomForestRegressor` considers every feature at every split unless told otherwise, which is plain bagging. With `max_features="sqrt"`, each split gets a random 2 of the 8 (the square root of 8, rounded down), which scored better and fit three times faster. The lab's boosting matched scikit-learn's to the last digit shown, and was only a little slower: both sort every feature at every node. The histogram version sorts nothing. It cuts each feature's values into at most 255 *bins* once, each a range of neighboring values, then counts per bin, which made it 20 to 40 times faster here, over several runs. It was also more accurate, with different settings: it grows each tree leaf by leaf, splitting the most useful leaf next, up to 31 leaves, where ours grew 8 leaves level by level. Its `early_stopping` holds out 10% of the training rows and stops adding trees once their error stops falling: the boosting version of Chapter 50's validation set. With more than 10,000 training rows it's on by default, so the defaults row held out 10% too, and used all 100 rounds it was allowed, one tree a round; the second row raised the cap to 1,000. On tables like this one, histogram boosting is the usual first choice, from scikit-learn or from a library of its own, [XGBoost](https://xgboost.readthedocs.io/en/stable/) or [LightGBM](https://lightgbm.readthedocs.io/en/stable/); a 2022 study found tree ensembles still beat deep learning on most such tables (Go deeper).
 
 ## Which features matter
 
@@ -132,6 +138,8 @@ A model that matters gets asked "why?" Two common answers disagree. *Impurity im
 | Population | 0.028 | 0.011 |
 | Noise (random) | 0.018 | -0.000 |
 
+The first column is each feature's share of all the error the splits removed, so it adds up to 1. The second is how far R squared fell. The forest scored 0.80 on the test set, so losing 0.81 with MedInc shuffled left it no better than guessing the mean.
+
 Impurity importance gave the random column 0.018, two thirds of what Population and AveBedrms got: deep trees split on noise to fit training rows, and get credit for it. Permutation importance, on held-out rows, gave the noise nothing. It also ranked location far higher: shuffle latitude and the model loses 0.43 of R squared. Two traps remain in both kinds. Correlated features share the credit (in Hard problem 5, a near-copy of MedInc cuts its permutation importance from about 0.8 to about 0.15), and importance says what the model uses, not what causes prices.
 
 ## A random split can still leak
@@ -147,11 +155,11 @@ Neighboring block groups are alike. With a random split, almost every test row h
 | 2 | Random rows | 0.459 | 0.838 |
 | 2 | Whole areas held out | 0.493 | 0.770 |
 
-New areas were harder every time. R squared also depends on how spread out each test set's prices are, so it can rise between seeds while the error does too. This is Chapter 50's copies, in space: when rows are related, by user, by time or by place, split by the relation, or the test set flatters the model.
+New areas were harder every time. R squared also depends on how spread out each test set's prices are, so it can rise between seeds while the error does too: from seed 0 to seed 1, the held-out areas' RMSE rose from 0.487 to 0.566, and their R squared from 0.765 to 0.786. This is Chapter 50's copies, in space: when rows are related, by user, by time or by place, split by the relation, or the test set flatters the model.
 
 ## Clustering with k-means
 
-Everything so far learned from labels: *supervised* learning. *Clustering* finds groups without them, which is *unsupervised* learning. k-means picks k centers, assigns every row to its nearest center, moves each center to the mean of its rows, and repeats until no row changes center. It lowers the *inertia*, the total squared distance from rows to their centers, at every step, so it always stops, but only at a local minimum that depends on the start. *k-means++* starts well: the first center is a random row, and each next one is drawn with probability proportional to its squared distance from the nearest center so far, so the centers spread out. Running several starts and keeping the lowest inertia does the rest.
+Everything so far learned from labels: *supervised* learning. *Clustering* finds groups without them, which is *unsupervised* learning. k-means picks k centers, assigns every row to its nearest center, moves each center to the mean of its rows, and repeats until no row changes center. That loop is *Lloyd's algorithm*, the lab's `lloyd`. It lowers the *inertia*, the total squared distance from rows to their centers, at every step. Assigning gives each row its nearest center, and the mean is the point with the smallest total squared distance to its rows, which is why a tree's leaf predicts it too. There are only so many ways to assign the rows, so it always stops, but only at a *local minimum* that depends on the start: a result neither step can improve, though a better one may exist. *k-means++* starts well: the first center is a random row, and each next one is drawn with probability proportional to its squared distance from the nearest center so far. A row three times as far is nine times as likely, so the centers spread out. Running several starts and keeping the lowest inertia does the rest.
 
 The picture opens where **Start B** stopped, at a local minimum: neither assigning nor moving lowers the inertia any further, though better groups exist. Press **Start A** and step through it with **Next**, then do the same with **Start B**. The rules are the same, and only the first three centers differ.
 
@@ -171,22 +179,24 @@ The clusters experiment ran it on each block group's latitude and longitude:
 | 8 | 6,044 | 6,047 |
 | 10 | 4,783 | 4,785 |
 
-The two agree up to k of 6. Above that, scikit-learn's k-means++ draws 2 + int(ln k) candidates for each new center and keeps the one that lowers inertia most, so its starts, and sometimes its result, differ. Inertia always falls as k grows, so the lowest is no guide. The *elbow*, where adding a center stops paying much, is one; a number of groups a product can use is another. With 5, k-means found five regions, named here by their biggest cities, though the borders are rough. They are Los Angeles (8,973 block groups, centered at 34.02, -118.14), the Bay Area with Sacramento (6,765), San Diego with the inland desert (2,174), the Central Valley (1,716) and the north (1,012). Their mean values were 2.31, 2.25, 1.78, 1.11 and 0.95, though it never saw a price. With k of 4 on all 8 features, scaled to mean 0 and spread 1, the same algorithm put one block group in a cluster of its own, the one with 1,243 people per household: squared distance lets one outlier claim a center.
+The two agree up to k of 6. Above that, scikit-learn's k-means++ draws 2 + int(ln k) candidates for each new center and keeps the one that lowers inertia most, so its starts, and sometimes its result, differ. Inertia always falls as k grows, so the lowest is no guide. One guide is the *elbow*, the k where adding a center stops paying much. Here the third center removed 8,337, the fourth 4,024, the fifth 3,923 and the sixth 2,318, and the next two about 989 each, so the bend is around 5 or 6, and a soft one. Another guide is the number of groups a product can use.
+
+With 5, k-means found five regions, named here by their biggest cities, though the borders are rough. They are Los Angeles (8,973 block groups, centered at 34.02, -118.14), the Bay Area with Sacramento (6,765), San Diego with the inland desert (2,174), the Central Valley (1,716) and the north (1,012). Their mean values were 2.31, 2.25, 1.78, 1.11 and 0.95, though it never saw a price. All 8 features together need Chapter 49's scaling, because k-means compares distances: unscaled, with k of 4, it only cut the population, the feature with the largest numbers, into four ranges. Scaled to mean 0 and spread 1, the same algorithm put one block group in a cluster of its own, the one with 1,243 people per household: squared distance lets one outlier claim a center. That block group is 119 standard deviations from the average household size, and squaring turns that into about 14,000, nearly 9% of the squared distances from the mean of all 20,640 block groups, added up.
 
 | Method | Example | Pros | Cons |
 | --- | --- | --- | --- |
 | k-means | Regions from latitude and longitude | Fast; simple; centers are easy to explain | You choose k; assumes round clusters of similar size; outliers pull centers |
 | Hierarchical | Merge the two closest groups, again and again, into a tree of groups | No k up front; shows groups within groups | Slow beyond tens of thousands of rows |
-| DBSCAN | Dense regions are clusters; sparse points are noise | Any shape; finds outliers; no k | Needs a density setting that suits every region |
-| Gaussian mixture | Each cluster an oval with its own spread | Clusters of different shapes; a probability per cluster | Slower; can fail to converge |
+| [DBSCAN](https://scikit-learn.org/stable/modules/clustering.html#dbscan) (density-based spatial clustering of applications with noise) | Dense regions are clusters; sparse points are noise | Any shape; finds outliers; no k | Needs one density setting (how many neighbors, within what distance) that suits every region |
+| Gaussian mixture | Each cluster is a *Gaussian*, a bell curve in several dimensions: an oval cloud, densest at its center, with its own spread | Clusters of different shapes; a probability per cluster | Slower; can fail to converge |
 
 ## In production
 
-- **Trees serve fast, and big.** A prediction walks one path per tree, a handful of nodes, cheap enough for a request path, but a few hundred trees of up to 31 leaves is a file to version and load. Many teams export them to a portable format such as ONNX (Chapter 55's Hard problem 1).
+- **Trees serve fast, and big.** A prediction walks one path per tree, a handful of nodes, cheap enough for a request path, but a few hundred trees of up to 31 leaves is a file to version and load. Many teams export them to a portable format such as ONNX, Chapter 43's file format for trained models (Chapter 55's Hard problem 1).
 - **The same features, the same way.** "Average rooms per household" must be computed at serving time exactly as in training, from the same source and with the same handling of a household count of zero: training-serving skew again.
 - **Trees don't extrapolate.** A tree predicts the mean of some training leaf, so it can't predict above the highest value it saw: here, never above $500,001, and neither can a forest, which averages trees. Boosting adds trees' outputs, so it can overshoot a little, but it can't follow a trend past the data either. A linear model extrapolates, often badly. Know which you have when inputs drift past the training range.
 - **Watch the inputs.** Incomes rise every year, so a model trained on old data meets values it never saw, and its accuracy decays without any error. Monitor each feature's distribution against training, which Chapter 55 builds, and retrain on a schedule.
-- **Explanations.** A single tree is its own explanation. For a forest or boosted trees, permutation importance explains the model as a whole; per-prediction explanations, such as SHAP values, explain one decision, which regulated products often need.
+- **Explanations.** A single tree is its own explanation. For a forest or boosted trees, permutation importance explains the model as a whole; per-prediction explanations, such as [SHAP](https://shap.readthedocs.io/en/latest/) values, explain one decision, which regulated products often need. SHAP (SHapley Additive exPlanations) splits the gap between one prediction and the average prediction among the features. For a made-up house priced $60,000 above the average, income might add $75,000 and age take off $15,000.
 
 ## What the lab builds
 
@@ -253,7 +263,9 @@ def best_split(X, y, min_samples_leaf=1, n_classes=None):
 
     The gain is how much the split lowers the node's impurity, summed over rows:
     - regression (n_classes None): the squared error. With s and n each side's sum of y and row
-      count, the gain is s_left ** 2 / n_left + s_right ** 2 / n_right - s ** 2 / n.
+      count, the gain is s_left ** 2 / n_left + s_right ** 2 / n_right - s ** 2 / n. Make y floats
+      first: with whole numbers, such as prices in cents, a squared sum can overflow 64 bits, and
+      NumPy gives a wrong number without an error.
     - classification (n_classes classes, y holding 0 to n_classes - 1): n * gini(node) minus
       n_left * gini(left) and n_right * gini(right).
 
@@ -317,9 +329,10 @@ Write `fit_boosting` and `predict_boosting` in `boost.py`:
 def fit_boosting(X, y, n_trees=100, learning_rate=0.1, max_depth=3, min_samples_leaf=1):
     """Fits n_trees regression trees in sequence.
 
-    F starts as the mean of y everywhere. For each tree: fit_tree on (X, y - F) with max_depth and
-    min_samples_leaf, then F += learning_rate * predict(tree, X). Record mean((y - F) ** 2) before
-    the first tree and after each. Returns Boosted.
+    F starts as the mean of y everywhere, an array of floats even if y holds whole numbers. For each
+    tree: fit_tree on (X, y - F) with max_depth and min_samples_leaf, then
+    F += learning_rate * predict(tree, X). Record mean((y - F) ** 2) before the first tree and after
+    each. Returns Boosted.
     """
     raise NotImplementedError("fit_boosting: not written yet (Step 4)")
 ```
@@ -328,7 +341,7 @@ def fit_boosting(X, y, n_trees=100, learning_rate=0.1, max_depth=3, min_samples_
 uv run pytest test_boost.py
 ```
 
-One test requires your 25 trees to predict what scikit-learn's `GradientBoostingRegressor` does with the same settings, to 9 decimal places, and the first 10 to match its `staged_predict`.
+One test requires your 25 trees to predict what scikit-learn's `GradientBoostingRegressor` does with the same settings, to 9 decimal places, and the first 10 to match its `staged_predict`, which gives the predictions after one tree, after two, and so on.
 
 ### Step 5: k-means
 
@@ -341,7 +354,8 @@ def kmeans_plus_plus(X, k, rng):
     The first is X[rng.integers(len(X))]. Each next one is a row drawn with
     rng.choice(len(X), p=d2 / d2.sum()), where d2 is each row's squared distance to its nearest
     center chosen so far: far rows are likely, rows already at a center never are. Returns a
-    (k, d) array, a copy of those rows.
+    (k, d) array, a copy of those rows. With fewer distinct rows than k, every distance reaches 0
+    and rng.choice raises ValueError: pick a smaller k.
     """
     raise NotImplementedError("kmeans_plus_plus: not written yet (Step 5)")
 ```
@@ -350,10 +364,11 @@ def kmeans_plus_plus(X, k, rng):
 def lloyd(X, centers, max_iter=300):
     """Runs k-means from these centers (Lloyd's algorithm).
 
-    Each iteration: assign every row, then move each center to the mean of its rows; a center with
-    no rows stays where it is. Stop after the first iteration whose assignment is the same as the
-    previous one's, or after max_iter. Returns Clustering with the final centers, the assignment
-    to them, its inertia, and the number of iterations run.
+    Work on a copy of centers, as floats: the caller's array must not change, and a mean must not be
+    cut to a whole number. Each iteration: assign every row, then move each center to the mean of
+    its rows; a center with no rows stays where it is. Stop after the first iteration whose
+    assignment is the same as the previous one's, or after max_iter. Returns Clustering with the
+    final centers, the assignment to them, its inertia, and the number of iterations run.
     """
     raise NotImplementedError("lloyd: not written yet (Step 5)")
 ```
@@ -454,13 +469,13 @@ Bagging alone helps most: in the sandbox, with `min_samples_leaf=2` and no depth
 
 </details>
 
-**2. Kaggle: House Prices.** Kaggle's [House Prices - Advanced Regression Techniques](https://www.kaggle.com/competitions/house-prices-advanced-regression-techniques) has 79 features per house, many of them categories and many missing. It needs a free Kaggle account, and the competition's rules accepted, to download. `HistGradientBoostingRegressor`'s categorical support reads pandas' category columns, so `uv add pandas` first. Read its evaluation page for the metric, then train `HistGradientBoostingRegressor` with its categorical support and early stopping, using cross-validation to choose the learning rate and number of leaves, and submit. Done when your write-up compares your cross-validated score with your leaderboard score, and lists the five features your permutation importance ranks highest.
+**2. Kaggle: House Prices.** Kaggle's [House Prices - Advanced Regression Techniques](https://www.kaggle.com/competitions/house-prices-advanced-regression-techniques) has 79 features per house, many of them *categorical* (a name from a list, such as a neighborhood, instead of a number) and many missing. It needs a free Kaggle account, and the competition's rules accepted, to download. `HistGradientBoostingRegressor` can split on names without turning them into numbers first. It reads them from the category columns of [pandas](https://pandas.pydata.org/), Python's library for tables with named columns, so `uv add pandas` first. Read its evaluation page for the metric, then train `HistGradientBoostingRegressor` with its categorical support and early stopping, using cross-validation to choose the learning rate and number of leaves, and submit. Done when your write-up compares your cross-validated score with your leaderboard score, and lists the five features your permutation importance ranks highest.
 
-**3. Histogram splits.** Make your boosting fast: bucket each feature into at most 255 bins by its training quantiles, once; then in `best_split`, count each bin's rows and sum of residuals with `np.bincount`, and take running sums over bins instead of sorted rows. Done when 300 trees train at least 10 times faster than your exact version, with test RMSE within 0.01 of it.
+**3. Histogram splits.** Make your boosting fast: bucket each feature into at most 255 bins by its training *quantiles*, once. (They're cut points like Chapter 1's percentiles, which put about as many rows in each bin.) Then in `best_split`, count each bin's rows and sum of residuals with `np.bincount`, and take running sums over bins instead of sorted rows. Done when 300 trees train at least 5 times faster than your exact version, with test RMSE within 0.01 of it.
 
 <details><summary>Answer</summary>
 
-Sorting costs n log n per feature per node; counting into bins costs n, and the search then runs over 255 bins, not n rows. It's what `HistGradientBoostingRegressor`, LightGBM and XGBoost's `hist` method do. A further trick halves the work: a child's histogram is its parent's minus its sibling's, so only the smaller child is counted. Quantile bins lose little: a threshold can only fall between bins, and with 255 of them the best one is rarely far from the exact best.
+Sorting costs n log n per feature per node; counting into bins costs n, and the search then runs over 255 bins, not n rows. It's what `HistGradientBoostingRegressor`, LightGBM and XGBoost's `hist` method do. A further trick halves the work: a child's histogram is its parent's minus its sibling's, so only the smaller child is counted. In the sandbox, by CPU time, 300 trees built as the problem describes took about a ninth of the exact version's time, for a test RMSE of 0.482 against 0.484. With that trick, and one `np.bincount` over all 8 features at once, they took about a seventeenth. Quantile bins lose little: a threshold can only fall between bins, and with 255 of them the best one is rarely far from the exact best.
 
 </details>
 

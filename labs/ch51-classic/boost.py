@@ -22,9 +22,10 @@ class Boosted(NamedTuple):
 def fit_boosting(X, y, n_trees=100, learning_rate=0.1, max_depth=3, min_samples_leaf=1):
     """Fits n_trees regression trees in sequence.
 
-    F starts as the mean of y everywhere. For each tree: fit_tree on (X, y - F) with max_depth and
-    min_samples_leaf, then F += learning_rate * predict(tree, X). Record mean((y - F) ** 2) before
-    the first tree and after each. Returns Boosted.
+    F starts as the mean of y everywhere, an array of floats even if y holds whole numbers. For each
+    tree: fit_tree on (X, y - F) with max_depth and min_samples_leaf, then
+    F += learning_rate * predict(tree, X). Record mean((y - F) ** 2) before the first tree and after
+    each. Returns Boosted.
     """
     raise NotImplementedError("fit_boosting: not written yet (Step 4)")
 
