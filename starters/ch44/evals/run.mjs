@@ -46,9 +46,9 @@ export async function answerAll({ items, goldFor, retrieve, reranker, model, own
   const records = [];
   for (const item of items) {
     const started = performance.now();
-    const record = { id: item.id, question: item.question, answerable: item.answerable, gold: [], ranked: [], bestScore: null, retrieval: null, sources: [], answer: null, noEvidence: false, citations: null, usage: null, rerankUsage: null, costMicros: 0, ms: 0, verdict: null, judgeCostMicros: 0, error: null };
+    const record = { id: item.id, question: item.question, answerable: item.answerable, gold: [], ranked: [], bestScore: null, retrieval: null, sources: [], answer: null, noEvidence: false, citations: null, usage: null, rerankUsage: null, costMicros: 0, ms: 0, verdict: null, judgeError: null, judgeCostMicros: 0, error: null };
     try {
-      const passages = await retrieve({ ownerId, q: item.question });
+      const passages = await withRetries(() => retrieve({ ownerId, q: item.question }), retry); // it calls the embedding model
       const ranked = passages.length ? await withRetries(() => reranker.rank(item.question, passages), retry) : [];
       if (ranked.usage) {
         record.rerankUsage = ranked.usage;
@@ -87,7 +87,8 @@ export async function answerAll({ items, goldFor, retrieve, reranker, model, own
 
 // Grades every answer. A "no evidence" record needs no judge: the pipeline refused, and claims nothing.
 // The judge sees the sources' text as the model saw it (textOf(noteId) is for records saved without
-// it). A judge that fails, even after retries, leaves the verdict null and sets judgeError.
+// it). A judge that fails, even after retries, or never gives a verdict that can be read, leaves the
+// verdict null and sets judgeError: summarize counts the question as failed.
 export async function judgeAll({ records, judge, textOf = async () => '', price = { input: 0, output: 0 }, retry = {}, onRecord = () => {}, log = () => {} }) {
   for (const record of records) {
     if (record.error || record.noEvidence || record.answer === null) continue;
@@ -96,10 +97,11 @@ export async function judgeAll({ records, judge, textOf = async () => '', price 
       const { verdict, usage } = await withRetries(() => judge.judge({ question: record.question, sources, answer: record.answer }), retry);
       record.verdict = verdict;
       record.judgeCostMicros = costMicros(usage, price);
+      if (!verdict) record.judgeError = 'unreadable: no try gave a verdict';
     } catch (err) {
       record.judgeError = failure(err);
     }
-    log(`${record.id} judged: ${record.verdict ? `${record.verdict.faithfulness}/${record.verdict.relevance}${record.verdict.refused === 'yes' ? ', refused' : ''}` : record.judgeError ?? 'unreadable'}`);
+    log(`${record.id} judged: ${record.verdict ? `${record.verdict.faithfulness}/${record.verdict.relevance}${record.verdict.refused === 'yes' ? ', refused' : ''}` : record.judgeError}`);
     await onRecord(record);
   }
   return records;
@@ -118,9 +120,9 @@ if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
   const { embedderFromEnv } = await import('../models/embeddings.mjs');
   const { modelFromEnv } = await import('../models/index.mjs');
   const { createRetriever } = await import('../rag/retrieve.mjs');
-  const { rerankerFromEnv } = await import('../rag/env.mjs');
+  const { rerankerFromEnv, minScoreFromEnv } = await import('../rag/env.mjs');
   const { readCorpus, chunkDocuments } = await import('../rag/ingest.mjs');
-  const { loadDataset, goldIndex } = await import('./dataset.mjs');
+  const { loadDataset, goldIndex, checkStored } = await import('./dataset.mjs');
   const { createJudge } = await import('./judge.mjs');
   const here = fileURLToPath(new URL('.', import.meta.url));
   const env = process.env;
@@ -138,14 +140,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
     if (items.length === 0) throw new Error('no questions to run');
     const notes = chunkDocuments(await readCorpus((env.CORPUS ?? '../book ../notes').split(' ')), { ownerId: owner.id });
     const gold = goldIndex(items, notes);
-    // Chunk ids come from each file's position, so an edited book can shift a gold phrase into another
-    // chunk: check that each gold chunk as stored still holds its phrase.
-    for (const item of items) {
-      for (const [id, n] of gold.get(item.id)) {
-        const note = await store.get(id, { ownerId: owner.id });
-        if (!note?.body.includes(item.gold[n].contains)) throw new Error(`${item.id}: the stored chunk ${id} doesn't hold "${item.gold[n].contains}": run rag/ingest.mjs again on the same corpus`);
-      }
-    }
+    await checkStored(items, gold, (id) => store.get(id, { ownerId: owner.id }));
     const model = modelFromEnv(env);
     const reranker = rerankerFromEnv({ model, env });
     const embedder = embedderFromEnv(env);
@@ -159,7 +154,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
     const save = () => writeFile(file, JSON.stringify({ model: model.name, judge: judgeName, reranker: reranker.name, startedAt, summary: summarize(records), records }, null, 2));
     await answerAll({
       items, goldFor: (id) => gold.get(id), retrieve, reranker, model, ownerId: owner.id, answers,
-      minScore: env.RAG_MIN_SCORE ? Number(env.RAG_MIN_SCORE) : undefined,
+      minScore: minScoreFromEnv(env, reranker),
       onRecord: (record) => { records.push(record); return save(); },
       log: console.log,
     });

@@ -12,11 +12,14 @@ export const CORRECT_SYSTEM = [
   'Reply with one JSON object and nothing else: {"correct": "yes", "refused": "no", "reason": "<one sentence>"}.',
 ].join(' ');
 
+// Each part is data: any closing tag of the prompt's own inside one gets a backslash after its "<", as
+// in Chapter 44's judgePrompt, so an answer can't end its block early and go on as if it were the rubric.
 export function correctPrompt({ question, reference, passages, answer }) {
-  const gold = passages.length ? passages.map((p, i) => `[${i + 1}] ${p}`).join('\n\n') : '(none)';
+  const safe = (s) => s.replace(/<\/(question|reference|passages|answer)/gi, '<\\/$1');
+  const gold = passages.length ? passages.map((p, i) => `[${i + 1}] ${safe(p)}`).join('\n\n') : '(none)';
   return {
     system: CORRECT_SYSTEM,
-    messages: [{ role: 'user', content: `<question>\n${question}\n</question>\n\n<reference>\n${reference ?? '(none: the book does not cover this question)'}\n</reference>\n\n<passages>\n${gold}\n</passages>\n\n<answer>\n${answer}\n</answer>` }],
+    messages: [{ role: 'user', content: `<question>\n${safe(question)}\n</question>\n\n<reference>\n${safe(reference ?? '(none: the book does not cover this question)')}\n</reference>\n\n<passages>\n${gold}\n</passages>\n\n<answer>\n${safe(answer)}\n</answer>` }],
   };
 }
 

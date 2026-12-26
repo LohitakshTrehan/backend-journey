@@ -28,9 +28,10 @@ export function createOpenAiModel({ url, model, label, apiKey = null, temperatur
     // hold the reply to, where it supports one). Yields { type: 'text', text } for each
     // non-empty delta.content (never a delta's reasoning: that's thinking, not the answer), then one
     // { type: 'done', usage, finishReason } when the "data: [DONE]" event arrives. usage comes from the
-    // chunk that has one (its choices are empty): inputTokens is prompt_tokens, cachedInputTokens
-    // prompt_tokens_details.cached_tokens, thinkingTokens completion_tokens_details.reasoning_tokens,
-    // and outputTokens the rest of completion_tokens; every count is 0 when the server sent no usage.
+    // chunk that has one (its choices are empty), the last if several do: inputTokens is prompt_tokens,
+    // cachedInputTokens prompt_tokens_details.cached_tokens, thinkingTokens
+    // completion_tokens_details.reasoning_tokens, and outputTokens the rest of completion_tokens; every
+    // count is 0 when the server sent no usage.
     // finishReason is the last finish_reason seen, or 'stop'.
     // Errors are ModelErrors, as Chapter 41's adapters throw them: a response that isn't 2xx is
     // errorFromResponse's; a failure before any response is networkError's; a chunk with an "error"

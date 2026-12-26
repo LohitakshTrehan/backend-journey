@@ -17,9 +17,9 @@ export function formTable(runs) {
 
 export function knowledgeTable(runs) {
   return [
-    '| Way | Model | Correct | Partly | Answerable refused | Off-topic refused | p50 (s) | Mean tokens in | Cost (µ$) |',
-    '| --- | --- | --- | --- | --- | --- | --- | --- | --- |',
-    ...runs.map(({ way, model, summary: s }) => `| ${way} | ${model} | ${pct(s.correct)} | ${pct(s.partly)} | ${pct(s.refusedAnswerable)} | ${pct(s.refusedOffTopic)} | ${secs(s.p50Ms)} | ${Math.round(s.meanInputTokens ?? 0)} | ${s.costMicros} |`),
+    '| Way | Model | Correct | Partly | Answerable refused | Off-topic refused | p50 (s) | Mean tokens in | Cost (µ$) | Failed |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+    ...runs.map(({ way, model, summary: s }) => `| ${way} | ${model} | ${pct(s.correct)} | ${pct(s.partly)} | ${pct(s.refusedAnswerable)} | ${pct(s.refusedOffTopic)} | ${secs(s.p50Ms)} | ${Math.round(s.meanInputTokens ?? 0)} | ${s.costMicros} | ${s.failed.length} |`),
   ].join('\n');
 }
 

@@ -18,7 +18,7 @@ export function words(text) {
 
 // The set of a text's word n-grams: every run of n consecutive words, joined by one space. A text of
 // fewer than n words has one n-gram, all its words, so a short text can still match; an empty text
-// has none.
+// has none. Throws a RangeError when n isn't a whole number, 1 or more.
 //
 // TODO (Step 2).
 export function ngrams(text, n) {
@@ -40,7 +40,8 @@ export function contaminated(text, against, { n = 6 } = {}) {
 // side: pairs written from one chunk of the book are near copies of each other, and one in train with
 // its sibling in valid would make validation loss look better than it is. A group goes to valid when
 // the first 4 bytes of the SHA-256 of its key, read as an unsigned number and divided by 2^32, fall
-// below validShare: the same key always lands on the same side, on every machine and run.
+// below validShare: the same key always lands on the same side, on every machine and run. Throws a
+// RangeError when validShare isn't a number from 0 to 1.
 //
 // TODO (Step 2).
 export function splitByGroup(items, { key, validShare = 0.05 }) {

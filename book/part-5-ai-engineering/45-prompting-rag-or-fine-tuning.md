@@ -1,6 +1,6 @@
 # 45 · Prompting, RAG or fine-tuning?
 
-There are three ways to make a model do what a feature needs: tell it in the prompt, hand it the facts when it's asked, or change its weights. You'll try all three on two tasks, answering questions from this book and turning a note into strict JSON, and see that each one fixes a different kind of problem.
+There are three ways to make a model do what a feature needs: tell it in the prompt, hand it the facts when it's asked, or change its weights, the numbers it computes with. You'll try all three on two tasks, answering questions from this book and turning a note into strict JSON, and see that each one fixes a different kind of problem.
 
 ## You already know the other end
 
@@ -24,7 +24,7 @@ A feature asks a model for two different things, and they need different fixes.
 - **Knowledge:** facts the model must state, such as "Cloud Run waits 10 seconds after SIGTERM". The model either has them in front of it or it doesn't; a model that doesn't will often invent an answer that sounds right.
 - **Behavior:** how it answers, such as replying with one JSON object and nothing else, using only the tags in a list, or writing in your product's voice. The model may know how, and still not do it reliably.
 
-Prompting can steer behavior, and can carry a little knowledge. RAG and long prompts carry knowledge, fetched or pasted in at question time. Fine-tuning changes behavior well, and knowledge badly. A 2023 study compared RAG with unsupervised fine-tuning, which trains on the documents' own text. RAG did better, for facts the model had seen in pretraining and for new ones, and a model learned a new fact from fine-tuning far better when it saw the fact stated many ways. This chapter fine-tunes on questions and answers written from each passage, rather than on the passages' text (Hard problem 3 adds the many restatements the study recommends). It tries both kinds of problem on two tasks: the knowledge task is Chapter 44's 53 questions about the book, and the form task turns a free-text note into JSON.
+Prompting can steer behavior, and can carry a little knowledge. RAG and long prompts carry knowledge, fetched or pasted in at question time. Fine-tuning changes behavior well, and knowledge badly. A 2023 study compared RAG with unsupervised fine-tuning, which trains on the documents' own text. RAG did better, for facts the model had seen in *pretraining* (Chapter 40's first round of training, on trillions of tokens) and for new ones, and a model learned a new fact from fine-tuning far better when it saw the fact stated many ways. This chapter fine-tunes on questions and answers written from each passage, rather than on the passages' text (Hard problem 3 adds the many restatements the study recommends). It tries both kinds of problem on two tasks: the knowledge task is Chapter 44's 53 questions about the book, and the form task turns a free-text note into JSON.
 
 | Option | Example | Pros | Cons |
 | --- | --- | --- | --- |
@@ -33,17 +33,17 @@ Prompting can steer behavior, and can carry a little knowledge. RAG and long pro
 | Structured output | The server holds the reply to a JSON schema | Parses unless cut off at the token limit; no wasted calls | Only the schema's rules; not every server or model offers it |
 | Long prompt | The chapters the answer is in, then the question | No retrieval to build; the model sees the context around each fact | Costs and reads the whole text on every call; needs a big context window |
 | RAG | Chapter 43: five passages, then the question | Fresh facts, cited, at a fraction of a long prompt's tokens | Retrieval can miss; more moving parts |
-| Fine-tuning (LoRA) | A small model trained on 500 labeled notes | Consistent behavior from a small, cheap, fast model | Needs data and training runs; poor at new facts; must be redone for a new base model |
+| Fine-tuning (by LoRA, a cheap way explained below) | A small model trained on 500 labeled notes | Consistent behavior from a small, cheap, fast model | Needs data and training runs; poor at new facts; must be redone for a new base model |
 
 ## Prompting, before anything else
 
 Prompting is the first thing to try, because a prompt is free to change and to roll back. Three techniques matter here.
 
-**Zero-shot.** The instructions alone. The form task's prompt, `FORM_SYSTEM`, names the three keys, says what goes in each, and says how to resolve "tomorrow" or "March 14" against today's date; the user's message gives today's date, the user's tags, each with what it's for, and the note. Models follow it unevenly: in the sandbox, every model, E4B included, wrapped its JSON in a Markdown fence, and a 1B model also added tags that aren't in the list and got dates wrong.
+**Zero-shot.** The instructions alone. A *shot* is a worked example, and here there are none. The form task's prompt, `FORM_SYSTEM`, names the three keys, says what goes in each, and says how to resolve "tomorrow" or "March 14" against today's date; the user's message gives today's date, the user's tags, each with what it's for, and the note. Models follow it unevenly: in the sandbox, every model, E4B included, wrapped its JSON in a Markdown fence, and a 1B model also added tags that aren't in the list and got dates wrong.
 
 **Few-shot.** The same instructions, then a few worked examples as earlier turns of the conversation: a note as the user's message, and its correct JSON as the assistant's. Examples show the format more precisely than any description, and they show the hard cases, such as a note with two dates or none. The cost is input tokens on every call: the form task's three examples, each with its own copy of the tag list, add about 740 tokens to a prompt of about 350.
 
-**Structured output.** The server can hold the model's reply to a JSON schema. At each step of generation, it allows only the tokens that keep the output valid: after `{"tags": [`, only a quote or a closing bracket, then only the tags the schema's `enum` lists. This is constrained decoding, and it works on Chapter 40's sampling step: the tokens the schema forbids get a probability of 0 before one is drawn. OpenAI's API calls it `response_format`, and the servers that copy its API (Ollama's `/v1`, llama.cpp's server, vLLM) accept it; Gemini's API takes a response schema; Ollama's own API takes `format`. A schema guarantees the reply parses and has the right shape. It can't say "sorted" or "a real date", and it can't make the content right: a model forced into valid JSON can still put the wrong date in it. So the reply is still validated, as the form task's `validateNote` does.
+**Structured output.** The server can hold the model's reply to a JSON schema. At each step of generation, it allows only the tokens that keep the output valid: after `{"tags": [`, only a quote or a closing bracket, then only the tags the schema's `enum` lists. This is constrained decoding, and it works on Chapter 40's sampling step: the tokens the schema forbids get a probability of 0 before one is drawn. OpenAI's API calls it `response_format`, and the servers that copy its API (Ollama's `/v1`, llama.cpp's server, and vLLM, which serves models to many users at once) accept it; Gemini's API takes a response schema; Ollama's own API takes `format`. A schema guarantees the reply parses and has the right shape. It can't say "sorted". JSON Schema has a `date` format, but a server that supports it, such as llama.cpp's, checks the shape and not the calendar: 2027-02-30 passes. And a schema can't make the content right: a model forced into valid JSON can still put the wrong date in it. So the reply is still validated, as the form task's `validateNote` does.
 
 In the picture, a reply is about to name its first tag. `bills` can't be written, because it isn't on the user's list, but `health` can, and it's wrong. Press **Next** to see that, or **Back** twice to start from an empty reply.
 
@@ -69,18 +69,24 @@ Prompt caching softens the first two: a provider that has seen the same prefix r
 
 ## Fine-tuning: changing the weights
 
-Fine-tuning continues a model's training on your examples. Each example is a conversation whose last turn is the answer you want; training nudges the weights so that, given the earlier turns, that answer becomes more likely. How the nudge is computed, gradient descent on the loss, is Part VI's subject; here it's enough to know the loss: how surprised the model is by each token of the right answer, on average. Training lowers it on the training examples, and you watch it on held-out examples, the validation set, to see whether the model learned the pattern or only memorized the examples.
+Fine-tuning continues a model's training on your examples. Each example is a conversation whose last turn is the answer you want; training nudges the weights so that, given the earlier turns, that answer becomes more likely. How the nudge is computed, gradient descent on the loss, is Part VI's subject; here it's enough to know the *loss*: how surprised the model is by each token of the right answer, on average.
 
-The ways to fine-tune differ in what they change:
+The surprise at one token is its log probability (Chapter 40) with the sign turned around: 0 when the model was certain of it, and larger the less likely it thought it. The form task below starts at a loss of 3.47, which means that a typical right token got about a 3% chance. It ends at 0.19, about 83%.
+
+Training lowers the loss on the training examples. You also watch it on examples held out of training, the *validation set*, to see whether the model learned the pattern or only memorized the examples.
+
+Training takes more memory than answering does. For each weight it changes, it works out a *gradient*: how much the loss would move if that weight moved a little. Then an *optimizer*, the code that turns gradients into changes, nudges the weight. Adam, the usual one, also remembers two running averages for each weight, one of its gradients and one of their squares.
+
+A model keeps its weights in *matrices*: grids of numbers, in rows and columns. The ways to fine-tune differ in what they change:
 
 | Option | Example | Pros | Cons |
 | --- | --- | --- | --- |
 | Full fine-tune | Every one of Gemma 3 1B's billion or so weights | The most capacity to change | Memory for the weights, their gradients and the optimizer's state (Adam keeps two running averages per weight): several times the model's size; a full copy of the model per task |
 | LoRA | Two small matrices beside each chosen weight matrix, about 4 million numbers in all | Trains on a laptop; the result is a file of about 16 MB, swapped in at load time | Less capacity than a full fine-tune; one more file to version |
 | QLoRA | LoRA on a base model stored in 4 bits | A bigger model fits in the same memory | Slower steps; a little quality lost to the 4-bit base |
-| Hosted fine-tuning | OpenAI's fine-tuning API, or Vertex AI's supervised tuning for Gemini, trains on your uploaded data | No hardware | Your data leaves; the model lives with the provider; the Gemini API itself stopped offering it in 2025 |
+| Hosted fine-tuning | Supervised tuning for Gemini on Google Cloud (the platform that was called Vertex AI until 2026) trains on your uploaded data | No hardware | Your data leaves; the model lives with the provider, who can end the service: the Gemini API stopped offering it in 2025, and OpenAI closed its self-serve fine-tuning API in December 2026 |
 
-**LoRA**, for low-rank adaptation, is what this chapter uses. A weight matrix W in a layer is, say, 1,152 numbers by 6,912. A full fine-tune would learn a change to every one of its 8 million numbers. LoRA learns the change as the product of two thin matrices: B, 1,152 by r, and A, r by 6,912, with a rank r of 8. That's 64,512 numbers instead of 8 million, and the layer computes W·x plus a scaled B·A·x. Training changes only A and B; W stays frozen. Across every linear layer of the last 16 of Gemma 3 1B's 26 blocks, that's about 4.0 million trainable numbers, 0.4% of the model. B starts at zero, so before training the adapter changes nothing.
+**LoRA**, for low-rank adaptation, is what this chapter uses. A weight matrix W in a layer is, say, 1,152 numbers by 6,912: 1,152 rows of 6,912. The layer takes in a vector x of 6,912 numbers, and each row's dot product with x (Chapter 42) gives one of the 1,152 numbers that come out. That's written W·x. A full fine-tune would learn a change to every one of W's 8 million numbers. LoRA learns the change as the product of two thin matrices: B, 1,152 by r, and A, r by 6,912, with a *rank* r of 8. At rank 1, B is one column and A is one row, and their product is a multiplication table: a column of 1 and 2 with a row of 3 and 4 makes the grid 3, 4 over 6, 8. A higher rank adds up that many such grids. At rank 8, that's 64,512 numbers to learn instead of 8 million, and the layer computes W·x plus a scaled B·A·x. Training changes only A and B; W stays *frozen*, as it was. All the pairs of A and B together are called an *adapter*, which has nothing to do with Chapter 41's adapters, the modules that call a model's API. A *linear layer* is one multiplication by a weight matrix, and a *block* is one of Chapter 40's layers: attention, then a small network, each with a few linear layers inside. Across every linear layer of the last 16 of Gemma 3 1B's 26 blocks, that's about 4.0 million trainable numbers, 0.4% of the model. B starts at zero, so before training the adapter changes nothing.
 
 ![LoRA learns the change to W as two thin matrices, B times A](../images/ch45-lora.png)
 
@@ -92,14 +98,14 @@ How can so few numbers change 8 million? Each row of B·A is a mix of A's rows, 
 
 *[Click here to play with this interaction](../assets/ch45-rank/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#641c1c13-083a).*
 
-**QLoRA** stores the frozen W in 4 bits while A and B train as 32-bit floats. On a Mac, MLX trains a LoRA on a 4-bit model this way: `mlx-community/gemma-3-1b-it-qat-4bit` is Gemma 3 1B quantized with quantization-aware training, which Google ran so that the 4-bit model loses little against the 16-bit one.
+**QLoRA** stores the frozen W in 4 bits while A and B train as 32-bit floats. On a Mac, MLX trains a LoRA on a 4-bit model this way: `mlx-community/gemma-3-1b-it-qat-4bit` is Gemma 3 1B quantized with *quantization-aware training*. Google trained the model a little longer while imitating the rounding to 4 bits, so it learned weights that survive the rounding, and the 4-bit model loses little against the 16-bit one.
 
-The settings that matter, with the values the lab uses:
+Training goes in *steps*. Each one takes a few examples, a *batch*, works out their average loss and its gradients, and moves the adapter's numbers once. The settings that matter, with the values the lab uses:
 
 | Setting | Lab's value | What it does |
 | --- | --- | --- |
 | Rank | 8 | The thin matrices' width: more capacity, more memory |
-| Scale | 20 | How strongly the adapter's output is added (MLX's default; Hugging Face's PEFT library calls it alpha, with alpha divided by rank equal to MLX's scale) |
+| Scale | 20 | How strongly the adapter's output is added (MLX's default; Hugging Face's PEFT library, for *parameter-efficient fine-tuning*, sets it through a number called alpha, with alpha divided by rank equal to MLX's scale) |
 | Layers | The last 16 of 26 | Which blocks get adapters |
 | Learning rate | 1e-4 | How far each step moves the adapter's weights |
 | Batch size | 4 | Examples per step |
@@ -117,7 +123,7 @@ A fine-tune is only as good as its examples, and they come from four places:
 | Written by hand | You label 300 notes | The best quality | Slow, and you can't write thousands |
 | From your product's logs | Notes users corrected by hand | Real inputs, real corrections | Needs users, their consent and cleaning; private data |
 | Generated by a model | A model writes questions about each chunk of the book | Thousands, fast | The model's mistakes become training data |
-| Distillation | A big model labels inputs, and a small one learns from its labels | A small model that behaves like a big one on one task | The student learns the teacher's mistakes; check the teacher's labels by hand first |
+| Distillation | A big model, the *teacher*, labels inputs, and a small one, the *student*, learns from its labels | A small model that behaves like a big one on one task | The student learns the teacher's mistakes; check the teacher's labels by hand first |
 
 Check the teacher's terms before you distill: some providers forbid training other models on their outputs. Gemma 4, the lab's teacher, is under the Apache 2.0 license, which puts no limit on training with its outputs. Gemma 3, the student, is under Google's Gemma Terms of Use: a fine-tune of it is a Model Derivative, and so is a model trained on Gemma 3's outputs to perform like it. Either way, the terms' use restrictions travel with the new model.
 
@@ -140,7 +146,7 @@ Split training data from validation data by its source, not by the example: the 
 
 ## Training on a laptop, and serving the result
 
-**MLX** is Apple's array library for Apple silicon, and `mlx-lm` adds training and serving for language models. On a Mac with an M1 and 16 GB, a LoRA on a 1B 4-bit model fits comfortably; Gemma 4 E2B's would be tight, which is why it's Hard problem 1. MLX needs a native Python 3.11 or later and macOS 15 or later.
+**MLX** is Apple's array library for Apple silicon: it does arithmetic on large grids of numbers, on the Mac's CPU and GPU. Its companion `mlx-lm` adds training and serving for language models. On a Mac with an M1 and 16 GB, a LoRA on a 1B 4-bit model fits comfortably; Gemma 4 E2B's would be tight, which is why it's Hard problem 1. MLX needs macOS 15 or later and a *native* Python 3.11 or later, one built for the Mac's ARM processor rather than for Intel's.
 
 Training reads a folder with `train.jsonl` and `valid.jsonl`, one conversation a line, and writes an adapter to a folder:
 
@@ -156,16 +162,16 @@ mlx_lm.lora --model mlx-community/gemma-3-1b-it-qat-4bit --train --data finetune
 mlx_lm.server --model mlx-community/gemma-3-1b-it-qat-4bit --adapter-path finetune/adapters/form --port 8080
 ```
 
-That format is why the lab adds `models/openai.mjs`: the same adapter reaches `mlx_lm.server`, llama.cpp's `llama-server`, vLLM, LM Studio and Ollama's `/v1` routes, and the adapter has the same `stream` as Chapter 41's, so any route or eval can take it; this chapter's commands choose it through `finetune/model.mjs`. One trap: `mlx_lm.server` applies `--adapter-path` only to requests that name the model `default_model`. A request that names the base model by its path gets the base model, without the adapter, and no error. The lab sets `MODEL_NAME=default_model`, and `MODEL_LABEL` to the name its reports should show.
+That format is why the lab adds `models/openai.mjs`: one module reaches `mlx_lm.server`, llama.cpp's `llama-server`, vLLM, LM Studio (a desktop app that runs models) and Ollama's `/v1` routes. It has the same `stream` as Chapter 41's adapters, so any route or eval can take it; this chapter's commands choose it through `finetune/model.mjs`. One trap: `mlx_lm.server` applies `--adapter-path` only to requests that name the model `default_model`. A request that names the base model by its path gets the base model, without the adapter, and no error. The lab sets `MODEL_NAME=default_model`, and `MODEL_LABEL` to the name its reports should show.
 
 Two other routes for a fine-tuned model, and why the lab doesn't take them:
 
-- **Ollama.** It imports GGUF files, and safetensors (Hugging Face's file format for weights, which MLX's adapters use too) for some architectures. `mlx_lm.fuse --export-gguf` writes GGUF only for unquantized Llama, Mistral and Mixtral models, and Ollama 0.40 refused to import Gemma 3 1B from safetensors (`unsupported MLX architecture: Gemma3ForCausalLM`).
+- **Ollama.** It imports GGUF files (Chapter 40's one-file format), and safetensors (Hugging Face's file format for weights, which MLX's adapters use too) for some architectures. `mlx_lm.fuse` adds an adapter's changes into the base model's own weights, which makes one ordinary model of the two. But its `--export-gguf` writes GGUF only for unquantized Llama, Mistral and Mixtral models, and Ollama 0.40 refused to import Gemma 3 1B from safetensors (`unsupported MLX architecture: Gemma3ForCausalLM`).
 - **A free GPU.** Google Colab and Kaggle notebooks give free GPU time, enough for a LoRA on a bigger model, or a full fine-tune of a small one, with Hugging Face's PEFT library (Hard problem 5). Only public data can go to someone else's notebook, and the free time runs out, so the lab trains on your own machine.
 
 The book's own runs didn't use MLX, which needs Apple silicon for real speed: in the sandbox, on a CPU, MLX trained at 1 to 3 tokens a second. They used Hugging Face's PEFT, with the same recipe (the same data, rank, scale, layers, learning rate, batch size, iterations and prompt masking) on `unsloth/gemma-3-1b-it`, a copy of Gemma 3 1B in 16 bits that downloads without first accepting Google's license on Hugging Face (the license still applies). Your MLX numbers will differ in speed, and a little in quality, since your base is 4-bit: record them in your write-up.
 
-The form task's results, from the sandbox: Gemma 3 1B prompted three ways and fine-tuned, beside Ollama's build of the same model and Gemma 4 E2B and E4B, on the 100 test notes, every one at temperature 0. "All right" needs a reply that is valid JSON with every field right. "Past the fence" scores the same replies with a Markdown fence around the whole reply read past, much as Chapter 47's `parseObject` will in production:
+The form task's results, from the sandbox: Gemma 3 1B prompted three ways and fine-tuned, beside Ollama's build of the same model and Gemma 4 E2B and E4B, on the 100 test notes, every one at temperature 0. "Valid JSON" means that the reply parses. "Valid object" means that it also keeps the rules: exactly the three keys, a title of at most 8 words, tags from the list, and real dates in order. Neither says that the content is right. "All right" needs a valid object with every field right, the title included: it must name what the note is about. "Past the fence" scores the same replies with a Markdown fence around the whole reply read past, much as Chapter 47's `parseObject` will in production:
 
 | Model | Valid JSON | Valid object | Tags | Dates | All right | All right past the fence | Median time (s) | Tokens in |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -203,9 +209,9 @@ The chart draws the Correct column. Compare the hollow dots first: fine-tuning a
 
 What the rows of the table say:
 
-- **The fine-tune learned the book's voice, not its facts.** Asked plainly, it answered in one confident sentence, with a number where the book has one. The number was usually wrong: a new TCP connection "can send up to 1,024 packets" (the book says about 10), and Cloud Run "waits 100 ms" (10 seconds). It got no more right than the base model: 2 of 45 against 6, a gap no bigger than the one called chance below. Its validation loss fell from 6.7 to 2.4 in the first 200 steps, and only to 2.3 in the next 800: the facts in the answers stayed hard to predict. What it did learn was a behavior, refusing a question the book doesn't cover (7 of 8, against the base model's 3), which the 55 refusals in its training set showed it (the other 5 of the 60 went to validation).
+- **The fine-tune learned the book's voice, not its facts.** Asked plainly, it answered in one confident sentence, with a number where the book has one. The number was usually wrong: a new TCP connection "can send up to 1,024 packets" (the book says about 10), and Cloud Run "waits 100 ms" (10 seconds). It got no more right than the base model: 2 of 45 against 6, a gap no bigger than the one called chance below. Its validation loss fell from 6.7 to 2.4 in the first 200 steps, and only to 2.3 in the next 800. At 2.3, a typical right token still gets only about a 10% chance: the facts in the answers stayed hard to predict. What it did learn was a behavior, refusing a question the book doesn't cover (7 of 8, against the base model's 3), which the 55 refusals in its training set showed it (the other 5 of the 60 went to validation).
 - **Without sources, a small model guesses.** The base 1B refused few of the questions it couldn't answer, and guessed instead, naming the winner of a football final the book never mentions. E2B, a bigger model, mostly refused instead, two thirds of the answerable ones: honest, though it still got only 18% right.
-- **Sources did the work.** RAG took the 1B model from 13% to 53%, and E2B from 18% to 91%. The fine-tune plus RAG got 62%, 4 questions of 45 ahead of RAG alone (10 questions improved and 6 got worse): few enough to be chance (Check 4), so it's no evidence that fine-tuning for facts pays.
+- **Sources did the work.** RAG took the 1B model from 13% to 53%, and E2B from 18% to 91%. The fine-tune plus RAG got 62%, 4 questions of 45 ahead of RAG alone (10 questions improved and 6 got worse): few enough to be chance (Check 4). If each of those 16 changes were a coin flip, a split at least as uneven as 10 to 6 would come up about 45% of the time. So it's no evidence that fine-tuning for facts pays.
 - **The long prompt cost more for no more.** It got 49% right against RAG's 53%, 2 questions apart, while it read about 9,600 tokens a question, nearly eight times RAG's, and took nearly three times as long at the median. Given an off-topic question and the chapter retrieval ranked first, it refused only half the time: the 1B model found something to say. It did get the most answers partly right, 18%.
 
 Knowledge training took 54 minutes on the same CPU, 1,120 steps at about 154 tokens a second; the best validation loss came at step 1,000, the adapter served here. The judge wasn't calibrated against a person's labels, and it's also the model that wrote the training answers, so treat a difference of a few questions as noise, and only the large ones as findings.
@@ -229,7 +235,7 @@ A fine-tune that holds facts is derived data, like a search index or a cache: bu
 **Core, this week:**
 
 - **DDIA** chapter 12, "Combining Specialized Tools by Deriving Data", page 490-494: a fine-tune is data derived from the book, like a search index.
-- **AlgoMaster** AI Engineering: [What is RAG?](https://algomaster.io/learn/ai-engineering/what-is-rag), for its "Three Approaches to Grounding Models" and "When RAG Is Not the Right Choice"; [Anatomy of an Effective Prompt](https://algomaster.io/learn/ai-engineering/anatomy-of-an-effective-prompt), on few-shot examples; and [Structured Output from LLMs](https://algomaster.io/learn/ai-engineering/structured-output-from-llms). The course has no lesson on fine-tuning: the newsletter's [How LLMs are Actually Trained](https://blog.algomaster.io/p/how-llms-are-actually-trained) shows where LoRA fits.
+- **AlgoMaster** AI Engineering: [What is RAG?](https://algomaster.io/learn/ai-engineering/what-is-rag), for its "Three Approaches to Grounding Models" and "When RAG Is Not the Right Choice"; [Anatomy of an Effective Prompt](https://algomaster.io/learn/ai-engineering/anatomy-of-an-effective-prompt), on few-shot examples; and [Structured Output from LLMs](https://algomaster.io/learn/ai-engineering/structured-output-from-llms). The course has no lesson on running a fine-tune: the newsletter's [How LLMs are Actually Trained](https://blog.algomaster.io/p/how-llms-are-actually-trained) shows where LoRA fits.
 - **Stanford CS329Z:** "Optimization" ([slides](https://web.stanford.edu/class/cs329z/slides/lecture09.pdf), [video](https://www.youtube.com/watch?v=e_m99aR7_3Q)), on changing the prompt against changing the weights.
 - **Papers:** [Fine-Tuning or Retrieval? Comparing Knowledge Injection in LLMs](https://arxiv.org/abs/2312.05934), a comparison like this chapter's, with unsupervised fine-tuning, and [LoRA: Low-Rank Adaptation of Large Language Models](https://arxiv.org/abs/2106.09685).
 - **Free:** MLX's [LoRA guide](https://github.com/ml-explore/mlx-lm/blob/main/mlx_lm/LORA.md), for the lab's commands, and Google's [Fine-tune Gemma 4 models](https://gemma.ai/tuning/), whose "RAG, LoRA, or full fine-tuning" section makes the same choice.
@@ -271,9 +277,10 @@ Write `stream` in `models/openai.mjs`. It's Chapter 41's Gemini adapter with a d
     // hold the reply to, where it supports one). Yields { type: 'text', text } for each
     // non-empty delta.content (never a delta's reasoning: that's thinking, not the answer), then one
     // { type: 'done', usage, finishReason } when the "data: [DONE]" event arrives. usage comes from the
-    // chunk that has one (its choices are empty): inputTokens is prompt_tokens, cachedInputTokens
-    // prompt_tokens_details.cached_tokens, thinkingTokens completion_tokens_details.reasoning_tokens,
-    // and outputTokens the rest of completion_tokens; every count is 0 when the server sent no usage.
+    // chunk that has one (its choices are empty), the last if several do: inputTokens is prompt_tokens,
+    // cachedInputTokens prompt_tokens_details.cached_tokens, thinkingTokens
+    // completion_tokens_details.reasoning_tokens, and outputTokens the rest of completion_tokens; every
+    // count is 0 when the server sent no usage.
     // finishReason is the last finish_reason seen, or 'stop'.
     // Errors are ModelErrors, as Chapter 41's adapters throw them: a response that isn't 2xx is
     // errorFromResponse's; a failure before any response is networkError's; a chunk with an "error"
@@ -309,7 +316,7 @@ Write the three functions in `finetune/data.mjs`:
 ```js
 // The set of a text's word n-grams: every run of n consecutive words, joined by one space. A text of
 // fewer than n words has one n-gram, all its words, so a short text can still match; an empty text
-// has none.
+// has none. Throws a RangeError when n isn't a whole number, 1 or more.
 //
 // TODO (Step 2).
 export function ngrams(text, n) {
@@ -335,7 +342,8 @@ export function contaminated(text, against, { n = 6 } = {}) {
 // side: pairs written from one chunk of the book are near copies of each other, and one in train with
 // its sibling in valid would make validation loss look better than it is. A group goes to valid when
 // the first 4 bytes of the SHA-256 of its key, read as an unsigned number and divided by 2^32, fall
-// below validShare: the same key always lands on the same side, on every machine and run.
+// below validShare: the same key always lands on the same side, on every machine and run. Throws a
+// RangeError when validShare isn't a number from 0 to 1.
 //
 // TODO (Step 2).
 export function splitByGroup(items, { key, validShare = 0.05 }) {
@@ -356,19 +364,19 @@ node finetune/knowledge.mjs
 It asks no model: it builds the training files from the pairs already in `pairs.jsonl`. In the sandbox it printed:
 
 ```text
-1584 chunks, 3 with no pairs: building from the pairs already asked for (ASK=1 asks about them)
+1584 chunks, 3 new, changed or failed: building from the pairs already asked for (ASK=1 asks about them)
 4776 pairs kept: 4486 to train, 290 to validate; 3 dropped as near copies of eval questions (dropped.jsonl); 3 chunks failed
 ```
 
-Your first count will be higher: the book has grown since the pairs were made, and the chunks written since have no pairs. The 3 that failed are chunks E4B never answered with a list `parsePairs` could read, in several tries; `pairs.jsonl` keeps the start of each reply.
+Your first two counts will be higher: the book has grown since the pairs were made, and the chunks written or changed since have none. The old pairs still train the model, because each is still a question with its answer, whatever became of its passage. Of the 3 chunks that failed, two are ones E4B never answered with a list `parsePairs` could read, in several tries, and `pairs.jsonl` keeps the start of each reply. The third failed because Ollama had stopped.
 
-Read `finetune/data/knowledge/dropped.jsonl`: each line is a training question and the eval question it nearly copies. Then read 20 lines of `pairs.jsonl` at random and note how many answers are wrong or vague: E4B wrote them, and the fine-tune will learn its mistakes. To see the generation itself, run it on a few chunks of your own, which asks E4B about each chunk not already in the cache (time it: E4B writes about 200 tokens a chunk):
+Read `finetune/data/knowledge/dropped.jsonl`: each line is a training question and the eval question it nearly copies. Then read 20 lines of `pairs.jsonl` at random and note how many answers are wrong or vague: E4B wrote them, and the fine-tune will learn its mistakes. To see the generation itself, run it on a few chunks of your own, which asks E4B about each chunk whose text isn't in the cache yet (time it: E4B writes about 200 tokens a chunk):
 
 ```bash
 ASK=1 MODEL_PROVIDER=ollama MODEL_NAME=gemma4:e4b-it-q4_K_M LIMIT=5 CORPUS="../notes" node finetune/knowledge.mjs
 ```
 
-It adds the new pairs to `pairs.jsonl` and rebuilds the training files from the whole cache, so your notes' pairs would join Step 6's training. Put the committed files back afterward with `git checkout finetune/data/knowledge`, then run `node finetune/knowledge.mjs` again: the training files it rebuilt aren't committed, so only a rebuild takes your notes' pairs out of them.
+It adds the new pairs to `pairs.jsonl` and rebuilds the training files from the whole cache, so your notes' pairs would join Step 6's training. Afterward, put the starter's pairs back with `cp ../starters/ch45/finetune/data/knowledge/pairs.jsonl finetune/data/knowledge/`. Then run `node finetune/knowledge.mjs` again: only a rebuild takes your notes' pairs out of the training files.
 
 <details><summary>Hint 1: a short text</summary>
 
@@ -564,7 +572,7 @@ MODEL_PROVIDER=openai OPENAI_URL=http://localhost:11434 MODEL_REASONING_EFFORT=n
 MODEL_PROVIDER=openai OPENAI_URL=http://localhost:11434 MODEL_REASONING_EFFORT=none MODEL_NAME=gemma4:e2b-it-q4_K_M WAY=rag node finetune/compare.mjs
 ```
 
-A plain answer has no sources, so Chapter 44's judge, which grades faithfulness to the sources, can't grade it. `finetune/correct.mjs` is a correctness judge instead: it reads the question, Chapter 44's reference answer and the gold passages, and grades the answer `correct` (yes, partly or no) and `refused` (yes or no). It runs on E4B at temperature 0, and, unlike Chapter 44's judge, nobody calibrated it against a person's labels: treat its grades as a measurement with an unknown error. Grade every run with it (one Ollama model at a time; `mlx_lm.server` keeps its 1B loaded, about 1 GB), by adding `JUDGE_PROVIDER=openai JUDGE_URL=http://localhost:11434 JUDGE_REASONING_EFFORT=none JUDGE_MODEL=gemma4:e4b-it-q4_K_M` to each command (it grades after it answers), and print them side by side:
+A plain answer has no sources, so Chapter 44's judge, which grades faithfulness to the sources, can't grade it. `finetune/correct.mjs` is a correctness judge instead: it reads the question, Chapter 44's reference answer and the gold passages, and grades the answer `correct` (yes, partly or no) and `refused` (yes or no). It runs on E4B at temperature 0, and, unlike Chapter 44's judge, nobody calibrated it against a person's labels: treat its grades as a measurement with an unknown error. Grade every run with it (one Ollama model at a time; `mlx_lm.server` keeps its 1B loaded, about 1 GB), by adding `JUDGE_PROVIDER=openai JUDGE_URL=http://localhost:11434 JUDGE_REASONING_EFFORT=none JUDGE_MODEL=gemma4:e4b-it-q4_K_M` to each command (it grades after it answers), and print them side by side. Without a judge, the Correct and Partly columns stay empty, and the refusals are only the pipeline's own. An answer the judge couldn't grade counts under Failed, not as a wrong one:
 
 ```bash
 node finetune/report.mjs finetune/runs/knowledge-*.json
@@ -578,7 +586,7 @@ Write down, for each run: training time, tokens a second, the lowest validation 
 
 ## Break it
 
-1. **Split by pair.** In `splitByGroup`, hash `JSON.stringify(item)` instead of the item's key. The test fails with `group book/ch4.md#4 is on both sides`: pairs from one chunk now land in both sets, and validation loss would measure how well the model remembers its training data.
+1. **Split by pair.** In `splitByGroup`, hash `JSON.stringify(item)` instead of the item's key. Two tests fail: `splitByGroup`'s with `group book/ch4.md#4 is on both sides`, and the knowledge set's with `an old line and a new one of the same name always go to the same side`. Pairs from one chunk now land in both sets, and validation loss would measure how well the model remembers its training data.
 2. **Trust the end of the loop.** In `stream`, drop the check that `[DONE]` arrived. The test fails with `eof: the stream should have thrown`: a server that crashed and closed the connection cleanly now looks like a model that finished, and the route would show half an answer as a whole one.
 3. **Forgive the fence.** In `scoreNote`, strip a Markdown fence before parsing. Two tests fail: `scoreNote`'s with `a fence is not JSON: a program reading it fails too`, and the form run's, which now scores a fenced reply as exact (`[ true, true, null ]` where it expected `[ true, false, null ]`). The score now says a model follows "JSON only" when it doesn't, and the zero-shot rows in your table would look better than a program reading them would find them.
 4. **Learn too fast.** Train the form adapter with `--learning-rate 1e-2 --iters 30 --steps-per-eval 10` and a new `--adapter-path`. Nothing fails: the losses MLX prints go the wrong way. In the sandbox's PEFT run of the same recipe, measured on 32 of the 50 validation examples, validation loss went from 3.56 before training to 17.7 after 10 steps, far worse than the untrained model, and was still 7.7 after 30. At `1e-3` it reached 0.65 at step 10 and then rose; at `1e-5` it fell slowly, to 0.52 at step 30; and at `1e-4` it fell at every evaluation, to 0.35. A rate too high moves the weights past the low point and up the other side. Your numbers will differ, since your base is 4-bit, but expect the same shape.
@@ -627,11 +635,11 @@ When the prompt that works is long, the volume is high, and the behavior is stab
 
 ## Hard problems
 
-**1. A LoRA on Gemma 4 E2B.** Fine-tune `mlx-community/gemma-4-e2b-it-4bit` on the form task, with the same data and settings, and compare it with the 1B fine-tune. Done when your write-up gives both models' scores, their training time and peak memory (Activity Monitor's "Memory" for the Python process), and says whether the bigger model was worth it. On a 16 GB M1 this may not fit with other apps open: close everything, use `--batch-size 1` and `--grad-checkpoint`, and stop if the machine starts swapping. If your M1 can't fit it, run the same LoRA on Hard problem 5's free GPU instead, with Hugging Face's PEFT in a Kaggle or Colab notebook.
+**1. A LoRA on Gemma 4 E2B.** Fine-tune `mlx-community/gemma-4-e2b-it-4bit` on the form task, with the same data and settings, and compare it with the 1B fine-tune. Done when your write-up gives both models' scores, their training time and peak memory (Activity Monitor's "Memory" for the Python process), and says whether the bigger model was worth it. On a 16 GB M1 this may not fit with other apps open: close everything, and use `--batch-size 1` and `--grad-checkpoint`, which saves memory by computing some values a second time instead of keeping them. Stop if the machine starts *swapping*: moving memory out to the disk and back, which is far slower. If your M1 can't fit it, run the same LoRA on Hard problem 5's free GPU instead, with Hugging Face's PEFT in a Kaggle or Colab notebook.
 
 <details><summary>Answer</summary>
 
-E2B has about 5 billion parameters counting its per-layer embeddings, five times Gemma 3 1B's, so its 4-bit weights alone take about 3.5 GB, the size of mlx-community's build. Chapter 40's 1.5 GB is what decode reads for each token, without the per-layer embedding tables and the image and audio encoders. Training needs more again, for activations, the values each layer computes, kept for the backward pass. Expect a better zero-shot score than 1B's, and a smaller gain from fine-tuning, since there's less to fix. If the fine-tuned 1B matches the fine-tuned E2B, the 1B wins on speed and memory at serving time, which is distillation's point.
+E2B has about 5 billion parameters counting its per-layer embeddings, five times Gemma 3 1B's, so its 4-bit weights alone take about 3.5 GB, the size of mlx-community's build. Chapter 40's 1.5 GB is what decode reads for each token, without the per-layer embedding tables and the image and audio encoders. Training needs more again, for *activations*, the values each layer computes. They're kept for the *backward pass*, which works out the gradients from the last layer back to the first. Expect a better zero-shot score than 1B's, and a smaller gain from fine-tuning, since there's less to fix. If the fine-tuned 1B matches the fine-tuned E2B, the 1B wins on speed and memory at serving time, which is distillation's point.
 
 </details>
 
