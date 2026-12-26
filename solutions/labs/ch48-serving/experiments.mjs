@@ -45,7 +45,7 @@ const experiments = {
       }));
   },
   batching() {
-    const requests = makeRequests({ count: 1000, perSecond: 15, promptTokens: [100, 2000], outputTokens: [20, 800] });
+    const requests = makeRequests({ count: 1000, perSecond: 12, promptTokens: [100, 2000], outputTokens: [20, 800] });
     const rows = [1, 32, 128].map((size) => {
       const { served, passes } = serveFixed(requests, { ...machine, size });
       return [size === 1 ? 'One at a time' : `Fixed, ${size}`, ...measured(served), inUse(passes, size)];

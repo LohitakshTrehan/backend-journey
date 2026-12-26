@@ -19,6 +19,9 @@ export function check(markdown) {
   for (const [name, value] of Object.entries(inputs)) {
     if (typeof value !== 'number') throw new Error(`inputs.${name} needs a number`);
   }
+  if (inputs.sharedTokens > inputs.promptTokens) {
+    throw new Error("inputs.sharedTokens can't be more than inputs.promptTokens: the shared start is part of the prompt");
+  }
   if (Object.keys(claims).length === 0) throw new Error('no claims to check: add the numbers you worked out');
   const computed = plan(inputs);
   return Object.entries(claims).map(([name, claimed]) => {
