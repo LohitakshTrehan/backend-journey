@@ -14,8 +14,9 @@ export function seededRandom(seed) {
 
 // count requests, arriving at random at perSecond on average, as independent users do. promptTokens and
 // outputTokens are [least, most]. sharedTokens is how many tokens every prompt starts with, the same
-// for all, as a system message is; they come on top of promptTokens. With longEvery, every request of
-// that number brings a prompt of longTokens instead, such as a pasted document.
+// for all, as a system message is; they come on top of promptTokens, while plan.mjs counts them inside
+// its promptTokens. With longEvery, every request of that number brings a prompt of longTokens instead,
+// such as a pasted document.
 export function makeRequests({ count, perSecond, seed = 48, promptTokens, outputTokens, sharedTokens = 0, longEvery = 0, longTokens = 0 }) {
   const random = seededRandom(seed);
   const between = ([least, most]) => least + Math.floor(random() * (most - least + 1));

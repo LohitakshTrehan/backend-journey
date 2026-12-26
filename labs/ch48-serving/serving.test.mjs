@@ -80,8 +80,8 @@ test('one at a time: the second question waits for the whole of the first answer
   // Request 0: its prompt is 20 tokens, so 20 ms; then 10 ms and its 20 cached tokens, 0.2; then 21 cached.
   close(times(result, 0), [20, 30.2, 40.41], 'request 0');
   close(times(result, 1), [50.41, 60.46], 'request 1');
-  const late = serveFixed([request(0, 5, 1), request(1, 5, 1, 500)], { ...toy, size: 1 });
-  close(times(late, 1), [510], 'a request that arrives at 500 ms, with the GPU idle');
+  const late = serveFixed([request(0, 5, 1), request(1, 5, 1, 500.25)], { ...toy, size: 1 });
+  close(times(late, 1), [510.25], 'a request that arrives at 500.25 ms, with the GPU idle');
 });
 
 test('a fixed batch shares its passes, and nobody joins until the longest answer is done', () => {
@@ -175,6 +175,13 @@ test('a prefix is shared once it has been read, block by block from the start', 
   chain.admit('b', [9, 9, 3, 4, 7, 7]);
   chain.commit('b', 6);
   assert.equal(chain.admit('c', [1, 2, 3, 4, 7, 7, 0]), 4, "7, 7 after 9, 9, 3, 4 isn't 7, 7 after 1, 2, 3, 4");
+  const on = createCache({ blocks: 30, blockTokens: 2 });
+  on.admit('a', [1, 2, 3, 4, 0]);
+  on.commit('a', 5);
+  assert.equal(on.admit('b', [1, 2, 3, 4, 5, 6, 0]), 4);
+  on.commit('b', 7);
+  assert.equal(on.admit('c', [1, 2, 3, 4, 5, 6, 9]), 6, 'what request b read after the part it shared can be shared too');
+  assert.equal(on.admit('d', [5, 6, 9]), 0, 'and 5, 6 at the start of a prompt is another block than 5, 6 after 1, 2, 3, 4');
   const tight = createCache({ blocks: 4, blockTokens: 4 });
   tight.admit('a', words(9));
   tight.commit('a', 9);
@@ -228,12 +235,14 @@ test('when the cache is full, the request admitted last pauses, and loses no tok
   assert.deepEqual(passesOf([request(0, 9, 4, 38), request(1, 1, 2, 56)], 6, 2), ['9/1 1/1 1/1 1/1 1/1 1/1', 0], 'a writer gets its room before anyone is admitted');
   assert.deepEqual(passesOf([request(0, 3, 4), request(1, 3, 8, 18)], 5, 2), ['3/1 1/1 4/2 2/2 1/1 1/1 1/1 1/1 1/1 1/1', 0], 'a finished request gives its cache back at the end of its pass, not later');
   assert.deepEqual(passesOf([request(0, 4, 3), request(1, 2, 3), request(2, 1, 2)], 8, 1), ['7/3 2/2 1/1 4/2', 2], 'request 2 pauses, then request 1, and request 1 is first in the queue again');
+  assert.deepEqual(passesOf([request(0, 6, 5), request(1, 6, 3), request(2, 2, 3, 8), request(3, 4, 5, 10)], 6, 4), ['12/2 8/4 3/3 7/3 2/2 1/1 1/1', 1], 'it comes back while others are still writing, once there is room');
   assert.deepEqual(
     passesOf([request(0, [0, 1, 1000, 1001], 7), request(1, [0, 1, 2000, 2001, 2002, 2003, 2004, 2005], 5)], 7, 2, { maxRunning: 2 }),
     ['12/2 2/2 2/2 1/1 1/1 1/1 1/1 5/1 1/1', 2], 'a paused request comes back as soon as it fits: here the first time in the pass that paused it',
   );
   assert.throws(() => serve([request(0, 7, 20)], { ...toy, cache: createCache({ blocks: 3, blockTokens: 4 }) }), RangeError, 'an answer longer than the whole cache');
-  assert.throws(() => serve([request(0, 30, 1)], { ...toy, cache: createCache({ blocks: 3, blockTokens: 4 }) }), RangeError, 'a prompt longer than the whole cache');
+  const tooLong = () => serve([request(0, 5, 1), request(1, 30, 1), request(2, 5, 1)], { ...toy, cache: createCache({ blocks: 3, blockTokens: 4 }) });
+  assert.throws(tooLong, { name: 'RangeError', message: /request 1\b/ }, 'a prompt longer than the whole cache: the message names the request');
 });
 
 test('shared prefixes save the reading, not the answer', () => {
@@ -273,6 +282,7 @@ test('what is left of a pass goes to prompts in order, and writers never miss a 
   const full = serve([request(0, 1, 3), request(1, 1, 3), request(2, 1, 1)], { ...toy, passTokens: 2 });
   assert.deepEqual(full.passes.map((p) => [p.tokens, p.running]), [[2, 2], [2, 2], [2, 2], [1, 1]], 'two writers fill a pass of 2, and request 2 waits');
   assert.deepEqual(passesOf([request(0, 6, 5), request(1, 4, 4)], 5, 2, { passTokens: 9 }), ['9/2 1/1 1/1 1/1 1/1 4/1 1/1 1/1 1/1', 1], 'the one admitted last pauses even when it is still reading');
+  assert.deepEqual(passesOf([request(0, 1, 4), request(1, 6, 2)], 3, 3, { passTokens: 3 }), ['3/2 3/2 3/2 1/1 3/1 1/1', 1], 'a paused request is read again in parts too: 3 of its 7 tokens are still there, and it reads the other 4 once each, 3 and then 1');
   assert.deepEqual(passesOf([request(0, 1, 5, 48), request(1, 6, 5, 52), request(2, 4, 1, 52)], 5, 3, { passTokens: 5 }), ['1/1 5/2 5/3 2/2 2/2 5/2 1/1', 1], 'and only as many as it takes');
   const start = words(6);
   const both = serve([request(0, [...start, ...words(5, 1000)], 2, 12), request(1, [...start, ...words(2, 2000)], 1, 12)], { ...toy, maxRunning: 2, passTokens: 3, cache: createCache({ blocks: 8, blockTokens: 2 }) });
@@ -378,4 +388,6 @@ test("the worked estimate's numbers are what your plan says", () => {
   const claims = (questionsPerSecond) => check(`\`\`\`json\n${JSON.stringify({ inputs, claims: { questionsPerSecond } })}\n\`\`\``)[0];
   for (const claimed of [9, 11]) assert.ok(claims(claimed).ok, `check.mjs refused ${claimed}, exactly 10% off 10`);
   for (const claimed of [8.99, 11.01]) assert.ok(!claims(claimed).ok, `check.mjs accepted ${claimed}, more than 10% off 10`);
+  inputs.sharedTokens = 81;
+  assert.throws(() => claims(10), /sharedTokens/, 'check.mjs must refuse 81 shared tokens in a prompt of 80');
 });

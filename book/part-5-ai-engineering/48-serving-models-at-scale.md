@@ -4,7 +4,7 @@ One GPU can answer hundreds of people at once, if their requests share its work 
 
 ## You already know the other end
 
-A browser's main thread is one expensive worker that everyone wants. So is a GPU, and the tricks are the same:
+A browser's main thread is one expensive worker that everyone wants. So is a GPU. The program in charge of it is a *model server*: it loads a model and answers requests for it, as Chapter 40's Ollama does. Its *scheduler* decides whose work the GPU does next, and its tricks are ones you know:
 
 | On the frontend | In a model server |
 | --- | --- |
@@ -18,21 +18,21 @@ A browser's main thread is one expensive worker that everyone wants. So is a GPU
 
 Chapter 40 split an answer into two phases. *Prefill* reads the whole prompt in one pass through the model, and *decode* writes one token per pass. It ran them for one person. This chapter calls them *reading* a prompt and *writing* an answer, and asks what happens when thousands of people want both at once.
 
-A GPU (graphics processing unit) is the chip that runs most large models: thousands of small arithmetic units, with fast memory of its own. Before a unit can use a number, the GPU has to *fetch* it from that memory. This chapter uses one GPU and one model for every number: NVIDIA's H100, a common server GPU, and Meta's Llama 3.1 8B, whose 8.03 billion weights are published for anyone to run. By its [datasheet](https://www.nvidia.com/en-us/data-center/h100/), an H100 SXM has 80 GB of memory, and fetches 3.35 TB a second from it. It does about 990 trillion 16-bit operations a second. (The datasheet says 1,979 teraFLOPS, trillions of operations a second, but that counts a trick that skips zeros.)
+A GPU (graphics processing unit) is the chip that runs most large models: thousands of small arithmetic units, with fast memory of its own. Before a unit can use a number, the GPU has to *fetch* it from that memory. This chapter uses one GPU and one model for every number: NVIDIA's H100, a common server GPU, and Meta's Llama 3.1 8B, whose 8.03 billion weights are published for anyone to run. By its [datasheet](https://www.nvidia.com/en-us/data-center/h100/), an H100 SXM has 80 GB of memory, and fetches 3.35 TB a second from it. (SXM is the version built into servers of four or eight GPUs. The one sold as a plug-in card has other numbers.) It does about 990 trillion 16-bit operations a second. (The datasheet says 1,979 teraFLOPS, trillions of operations a second, but that counts *sparsity*, a trick that skips multiplications by zero.)
 
 Now write one token for one person. The pass needs two things from the GPU:
 
 - **Fetching the weights from memory.** At 2 bytes a weight they're 16 GB, so fetching them all takes 16 GB ÷ 3.35 TB a second = 4.8 ms.
-- **The arithmetic.** Each token takes about 2 operations per weight, a multiplication and an addition: 16 billion, or 0.016 ms.
+- **The arithmetic.** The model multiplies each weight by one of the token's numbers (Chapter 40's vector), and adds the product to a running sum. So each token takes about 2 operations per weight, a multiplication and an addition: 16 billion, or 0.016 ms.
 
-The arithmetic units are done in a third of a percent of the time, and then they wait for memory. A second person's token needs the same weights, already on their way past, so its arithmetic fits into the wait. So does a third's. By this count, about 295 tokens fit into one fetch of the weights before arithmetic becomes the slower part.
+The arithmetic units are done in a third of a percent of the time, and then they wait for memory. A second person's token needs the same weights, already on their way past, so its arithmetic fits into the wait. So does a third's. Divide the two times, 4.79 ms by 0.0162 ms: about 295 tokens fit into one fetch of the weights before arithmetic becomes the slower part.
 
 What each person does add is their own KV cache (Chapter 40): what the model worked out about every token so far, kept so that it isn't worked out again. Every pass looks back through it. So the least time a pass can take is
 
 - the time to fetch everyone's cache,
 - plus the slower of two things that happen at once: fetching the weights once, or the arithmetic for all the pass's tokens.
 
-The cache is counted on its own because looking back is a separate step, with so little arithmetic for each number fetched that memory is always its slower half.
+The cache is counted on its own because looking back is a separate step. To write one token, it does so little arithmetic for each number it fetches that memory is its slower half. Batching doesn't shorten it, either. A weight fetched once serves everyone's token, but a cached number serves only the conversation it belongs to.
 
 That's the formula in [All About Transformer Inference](https://jax-ml.github.io/scaling-book/inference/), a chapter of Google DeepMind's free book on scaling models, and it's the lab's `passMs`. With 2,000 tokens of conversation each:
 
@@ -47,9 +47,11 @@ That's the formula in [All About Transformer Inference](https://jax-ml.github.io
 
 With 64 people on it, the GPU writes 32 times as much, and each of them still gets 102 tokens a second, far faster than anyone reads. That's why one person per GPU is the most expensive way to run a model, and why every large service batches. (213 is as many as fit in the memory, as a later section works out.)
 
+To check a row by hand, take 32 people. One token's cache is 128 KiB, as the same section works out, and a KiB is 1,024 bytes. So 32 conversations of 2,000 tokens are 8.4 GB, and fetching them takes 2.5 ms. Fetching the weights takes 4.8 ms. The arithmetic for 32 tokens, 0.5 ms, happens during that fetch, so it adds nothing. The pass takes 7.3 ms, and 137 of those fit in a second. Each person gets 137 tokens, and all of them together get 32 times that.
+
 These numbers are a floor, the least a pass can take. A real server also schedules, copies and waits, and gets less. The lab uses the floor because it's simple and its trade-offs are the real ones; Step 7 measures a real server.
 
-Two things are left out. The arithmetic of looking back grows with the square of the prompt: at 2,000 tokens it adds 3%, but at 50,000 it nearly doubles the time to read them. And some models use only a part of their weights for each token (*mixture of experts*), so for them, 2 operations per weight is too many.
+Two things are left out. When a pass reads a prompt, all its tokens look back at once, and the arithmetic of that grows with the square of the prompt. Twice the prompt has twice the tokens, and each of them has twice as many before it to look at, so it's four times the work. At 2,000 tokens it adds 3%, but at 50,000 it nearly doubles the time to read them. And some models use only a part of their weights for each token. In a *mixture of experts*, a layer holds many small networks and sends each token to a few of them. So for these models, 2 operations per weight is too many.
 
 ## Three ways to batch
 
@@ -61,7 +63,7 @@ A *batch* is the set of requests that share a pass. The question is who decides 
 | Fixed batches | Take up to a set number of waiting requests, run them together, and take the next lot when all are done | Easy to build; shares every pass. An offline job, where nobody is waiting, can live with it | A finished answer's slot stays empty until the longest one ends, and a new request waits for the whole batch |
 | Continuous batching | Decide again before every pass: finished requests leave, waiting ones join | No slot waits for somebody else's answer, and a new request starts within a pass or two | The server has to track every request's memory, and reading a new prompt slows the answers already running |
 
-The third is what model servers do today. It comes from [Orca](https://www.usenix.org/conference/osdi22/presentation/yu), a 2022 paper that called it iteration-level scheduling; NVIDIA calls it in-flight batching. Because answers vary so much in length, the difference is large: on a 175-billion-weight model, Orca reported 36.9 times the throughput of NVIDIA's fixed-batch server at the same latency.
+The third is what model servers do today. It comes from [Orca](https://www.usenix.org/conference/osdi22/presentation/yu), a 2022 paper that called it iteration-level scheduling (its iteration is one pass); NVIDIA calls it in-flight batching. Because answers vary so much in length, the difference is large: on a 175-billion-weight model, Orca reported 36.9 times the throughput of NVIDIA's fixed-batch server at the same latency.
 
 The same six requests go to a fixed server and to a continuous one. Each server has three *slots*, places in the batch for one request. Press **Start again**, go through it a pass at a time with **Next** and **Back**, then try **All the same length**.
 
@@ -69,25 +71,25 @@ The same six requests go to a fixed server and to a continuous one. Each server 
 
 *[Click here to play with this interaction](../assets/ch48-batching/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#9a1ca13e-02ae).*
 
-The lab runs all three on the same thousand requests, 15 a second, with prompts of 100 to 2,000 tokens and answers of 20 to 800:
+The lab runs all three on the same thousand requests, 12 a second, with prompts of 100 to 2,000 tokens and answers of 20 to 800:
 
 | Server | Tokens a second | Wait for the first token, median |
 | --- | --- | --- |
-| One at a time | 205 | 941 s |
-| Fixed batches of 128 | 5,330 | 5.7 s |
-| Continuous, up to 128 | 5,761 | 0.028 s |
+| One at a time | 205 | 932 s |
+| Fixed batches of 128 | 4,460 | 4.5 s |
+| Continuous, up to 128 | 4,684 | 0.025 s |
 
-The last two write nearly as many tokens, because both keep up with the load. But the median wait falls from 5.7 seconds to under 30 milliseconds, with the same GPU and the same 128 slots. The fixed server isn't short of arithmetic. Of its 128 places, 59 sit empty on average: their answers are done, or nobody was there to take them when the batch began. A new request may not sit down until the last answer of the batch is written.
+Twelve answers a second, of about 400 tokens each, is about 4,900 tokens a second, and no server can write more than it's asked for. The first writes 205, so its queue grows for as long as requests arrive. The last two write nearly as many tokens as each other, because both keep up with the load. (They're a little under 4,900, because the clock runs until the last answer ends, after requests have stopped arriving.) But the median wait falls from 4.5 seconds to 25 milliseconds, with the same GPU and the same 128 slots. The fixed server isn't short of arithmetic. Of its 128 places, 81 sit empty on average: their answers are done, or nobody was there to take them when the batch began. A new request may not sit down until the last answer of the batch is written.
 
 ## What fills the memory
 
 So put everyone in one batch? Memory stops you first. Two things live in it: the weights, once, and a cache for each conversation.
 
-What is in one token's cache? A model is a stack of identical *layers*. In each one, the new token searches the conversation for what matters to it, and it runs several searches at once, called *heads*. For each search, every earlier token keeps two short lists of numbers: a *key*, which says what the token has to offer, and a *value*, which it hands over when the search picks it. Those keys and values are the KV cache. The search's own side is the *query*, and it isn't kept. Chapter 54 builds all three.
+What is in one token's cache? A model is a stack of identical *layers*. In each one, the new token searches the conversation for what matters to it, and it runs several searches at once, called *heads*. For each search, every earlier token keeps two short lists of numbers: a *key*, which says what the token has to offer, and a *value*, which it hands over when the search picks it. Those keys and values are the KV cache. The search's own side is the *query*, and it isn't kept. In Chapter 40's "the river bank", `bank` sends out a query, the key of `river` fits it best, and `bank` takes in the value of `river`. Chapter 54 builds all three.
 
-Llama 3.1 8B has 32 layers, keeps 8 sets of keys and values in each, and every key and value is 128 numbers of 2 bytes. So that's 2 × 32 × 8 × 128 × 2 = 131,072 bytes: 128 KiB for one token. A conversation of 8,000 tokens takes 1 GB, for one person.
+Llama 3.1 8B has 32 layers, keeps 8 sets of keys and values in each, and every key and value is 128 numbers of 2 bytes. So that's 2 × 32 × 8 × 128 × 2 = 131,072 bytes: 128 KiB for one token. The first 2 is for a key and a value, and the last is for the bytes in a number. A conversation of 8,000 tokens takes 1 GB, for one person.
 
-A server keeps some memory back for its working buffers. If it may use 90% of the 80 GB, 56 GB is left beside the weights: room for about 427,000 tokens of cache, however they're shared out.
+A server keeps some memory back for its *working buffers*: the numbers a pass works out on the way and then throws away. If it may use 90% of the 80 GB, that's 72 GB, and 56 GB is left beside the weights: room for about 427,000 tokens of cache, however they're shared out.
 
 The bar is one GPU's memory: 8 GB kept back for the working buffers, then the weights, then a blue slice for each person's cache. Drag **Tokens in each conversation**, then try **4-bit weights**. Last, try **32 key-value heads**: one set of keys and values for each of the model's 32 searches in a layer.
 
@@ -112,9 +114,9 @@ The first two are the server's job, and the lab builds both.
 
 **Blocks.** When a request arrives, nobody knows how long its answer will be. Older servers reserved one piece of memory for the longest answer allowed, and most of it was never used. The [vLLM paper](https://arxiv.org/abs/2309.06180) measured systems where only 20% to 38% of the cache memory held real tokens. vLLM, an open-source model server that many teams run, borrowed the fix from operating systems. It cuts the memory into small blocks, of 16 tokens in the lab, and hands them out one at a time. It's what an operating system does for programs: it gives them *pages*, small pieces of a fixed size, which needn't sit next to each other. vLLM calls its version *PagedAttention*. The most a conversation can waste is the end of its last block.
 
-**Sharing the start.** Most prompts from one product begin the same way: the system message, the tool definitions, a few examples. A token's cache depends only on the tokens up to it, so two prompts that start with the same 3,000 tokens have the same cache for them. The server stores those blocks once, and reads them once. This is *prefix caching*, and it's behind the lower price of Chapter 40's cached input tokens.
+**Sharing the start.** Most prompts from one product begin the same way: the system message, the definitions of the tools it may call (Chapter 46), a few examples. A token's cache depends only on the tokens up to it, so two prompts that start with the same 3,000 tokens have the same cache for them. The server stores those blocks once, and reads them once. This is *prefix caching*, and it's behind the lower price of Chapter 40's cached input tokens.
 
-To find a shared block, the server gives each full block a key: a hash of its own tokens and the key of the block before it. It's how Git names a commit, by its content and its parent. So two blocks have the same key only when everything before them is the same too, and one different token near the start changes every key after it. The lab runs this twice. First, every prompt starts with the same 3,000-token system message. Then one extra token goes in front of it, different for each request, as a timestamp or a user's name would be:
+To find a shared block, the server gives each full block a name, its key: a hash of its own tokens and the key of the block before it. It's how Git names a commit, by its content and its parent. (These keys have nothing to do with the keys inside the cache.) So two blocks have the same key only when everything before them is the same too, and one different token near the start changes every key after it. The lab runs this twice. First, every prompt starts with the same 3,000-token system message. Then one extra token goes in front of it, different for each request, as a request ID or an exact timestamp would be:
 
 | 3,000 shared tokens | Prompt tokens read | Tokens a second | Wait for the first token, median |
 | --- | --- | --- | --- |
@@ -123,7 +125,7 @@ To find a shared block, the server gives each full block a key: a hash of its ow
 
 One misplaced token, and the GPU goes from comfortable to drowning. So put what never changes first, and what changes most last. One warning: a prompt that shares a prefix gets its first token sooner, so timing can tell one customer that another has sent the same text. vLLM lets you mix a secret into each customer's keys, a *salt*, so that nobody shares with anyone else.
 
-**When it runs out.** Answers grow, so a server that fits everyone now may not in ten seconds. When a conversation needs a block and there is none, somebody has to give theirs up. The usual choice is the request admitted last, because the others have waited longer. The server can copy its cache out to the computer's ordinary memory and back later (*swapping*), or throw it away and read the prompt again, with the part of the answer already written, when there's room (*recomputing*). vLLM recomputes by default. The user sees the answer stop, then go on; no token is lost or written twice. In the lab's `pausing` experiment, a cache of only 80,000 tokens causes 284 pauses over a thousand requests, and the longest stop is half a second.
+**When it runs out.** Answers grow, so a server that fits everyone now may not in ten seconds. When a conversation needs a block and there is none, somebody has to give theirs up. The usual choice is the request admitted last, because the others have waited longer. The server can copy its cache out to the computer's ordinary memory and back later (*swapping*), or throw it away and read the prompt again, with the part of the answer already written, when there's room (*recomputing*). vLLM recomputes by default, because, its docs say, that has the lower overhead. By this chapter's numbers, reading 2,000 tokens again takes about 32 ms. The user sees the answer stop, then go on; no token is lost or written twice. In the lab's `pausing` experiment, a cache of only 80,000 tokens causes 284 pauses over a thousand requests, and the longest stop is half a second.
 
 ## What each user feels
 
@@ -151,7 +153,7 @@ Here 64 people share a GPU, each with an answer being written, when somebody sen
 | 1,024 | 25.2 ms | 26.7 ms | 1.1 s |
 | 512 | 16.7 ms | 18.0 ms | 1.5 s |
 
-The freeze is gone, and the long prompts pay with a later first token.
+The freeze is gone, and the long prompts pay with a later first token. Each extra pass fetches every cache again, the long prompt's own included.
 
 The second row holds a trap: the p99 got worse while the longest gap got ten times better. Without a limit, about 1 gap in 200 is a slow one, too few for the p99 to notice, but the worst of them last 0.8 seconds. At 4,096, each long prompt becomes 13 passes of about 70 ms. Now 1 gap in 25 is a little slow, so the p99 sees them, and nobody freezes. So decide what your users must never see, and measure that, not the number that's easiest to improve.
 
@@ -162,7 +164,9 @@ Two more ways to help, each with its price:
 | Separate GPUs for reading and writing | One group of GPUs reads prompts, and sends each finished cache over the network to another group that only writes | A long prompt can't slow anyone's writing; each group is sized for its own job | Two groups to balance, and a gigabyte to move for every 8,000 tokens; the [DistServe](https://arxiv.org/abs/2401.09670) paper studies when it pays |
 | Speculative decoding | A small *draft* model guesses the next few tokens, and the big one checks them all in one pass, keeping the ones it agrees with | Two to three times faster in the [paper that proposed it](https://arxiv.org/abs/2211.17192), and the text stays as good as the big model's own | It spends arithmetic to save fetching. When hundreds of short conversations keep the arithmetic busy already, every wrong guess slows everyone down |
 
-Speculative decoding works for the reason batching does: checking four guesses costs one fetch of the weights, as one token does.
+Speculative decoding works for the reason batching does: checking four guesses costs one fetch of the weights, as one token does. It's like an optimistic update: go ahead with the likely result, and let the slow side correct it.
+
+Say the text so far is "The cat", and the draft model guesses `sat`, `on`, `the`, `sofa`. The big model reads `cat` and all four guesses in one pass, which gives its own choice after each word. It agrees with `sat`, `on` and `the`, but after them it would have written `mat`. So the server keeps the first three, writes `mat` in place of the fourth, and has four tokens from one pass of the big model. If the first guess had been wrong, it would still have one. When answers are sampled (Chapter 40), a guess is kept or refused by a rule of chance, and the paper shows that the rule changes no token's probability.
 
 ## One model on several GPUs
 
@@ -177,7 +181,7 @@ Here are three ways to use the same four GPUs. The picture opens on **Split ever
 | Way | How it works | Use it when | Costs |
 | --- | --- | --- | --- |
 | Copies (*replicas*) | Each GPU holds the whole model and serves its own users, behind a load balancer | The model fits on one GPU | The weights are stored once per copy; each copy has a cache of its own |
-| Split every layer (*tensor parallelism*) | Each GPU holds a slice of every layer. All of them work on the same pass, and swap results inside every layer | The model doesn't fit on one GPU, or one answer must be faster | They wait for each other many times a pass, so they need very fast links, such as NVIDIA's NVLink inside one machine |
+| Split every layer (*tensor parallelism*; a tensor is a grid of numbers, such as a layer's weights) | Each GPU holds a slice of every layer. All of them work on the same pass, and swap results inside every layer | The model doesn't fit on one GPU, or one answer must be faster | They wait for each other many times a pass, so they need very fast links, such as NVIDIA's NVLink inside one machine |
 | Divide the layers (*pipeline parallelism*) | The first GPU holds the first layers, the next one the next, and each hands its result on | The model doesn't fit in one machine, or can't be cut evenly for the GPUs you have | One answer gets no faster, because it still visits every layer in turn; GPUs sit idle unless there are enough batches to keep each one busy |
 
 [vLLM's advice](https://docs.vllm.ai/en/latest/serving/parallelism_scaling.html) is the table read from the top: don't split a model that fits; split every layer across the GPUs of one machine; and divide the layers between machines. Inside one machine, it says to try dividing the layers when the heads can't be shared out evenly, such as 32 heads on three GPUs, or when the GPUs have no fast links. Big services mix them: many copies, each split over a few GPUs.
@@ -191,10 +195,10 @@ Fitting isn't enough, though. Llama 3.1 70B, the same model with nearly nine tim
 Take the first. The lab's `estimates/million-users.md` works it out in five steps, each a line of arithmetic from Chapter 25:
 
 1. **Questions.** A person asks, reads and thinks, so say one question every 2 minutes. A million people ask 8,333 a second.
-2. **Answers one GPU can hold.** You promise 25 tokens a second, faster than people read. With 1,000 shared tokens stored once, and 1,400 of each answer's own, the cache has room for 304. But with 304 in every pass, each gets 30 tokens a second by the arithmetic, and a real server is slower than the arithmetic. Say it reaches half. Then one GPU can keep 161 answers at 25 tokens a second. Speed is the limit here, not memory.
+2. **Answers one GPU can hold.** You promise 25 tokens a second, faster than people read. Say a prompt is 2,000 tokens, the first 1,000 of them the same for everyone, and an answer is 400. With the shared ones stored once, and 1,400 of each answer's own, the cache's 427,000 tokens have room for 304. But with 304 in every pass, each gets 30 tokens a second by the arithmetic of `passMs`, and a real server is slower than that floor. Say it reaches half. At 25 tokens a second, a pass may take 40 ms, so by `passMs` it must take no more than 20. The weights take 4.8 of those. Each answer's 2,400 tokens of cache take 0.094, because every answer looks back through the shared tokens too, though they're stored once. The 15.2 ms that are left hold 161 answers. Speed is the limit here, not memory.
 3. **Answers in flight.** At that speed, 400 tokens take 16 seconds. By Little's law, 8,333 a second × 16 seconds = about 133,000 answers are being written at any moment, when every GPU is as full as it can be.
-4. **GPUs.** At 161 on each, that's 825 GPUs for writing. Reading the prompts, less the 1,000 tokens everybody shares, keeps 270 more busy.
-5. **Room for bursts.** Add the two and run them at 70% of what they can do: 1,095 ÷ 0.7 is 1,565.
+4. **GPUs.** At 161 on each, that's 825 GPUs for writing. Reading the prompts, less the 1,000 tokens everybody shares, keeps 270 more busy. That's 8.3 million new tokens a second, each with 2 operations for every weight, on GPUs that reach half of their 990 trillion.
+5. **Room for bursts.** Add the two and run them at 70% of what they can do, because queues grow quickly above that (Chapter 25): 1,095 ÷ 0.7 is 1,565.
 
 Change one assumption at a time, and see which ones matter:
 
@@ -209,7 +213,7 @@ Change one assumption at a time, and see which ones matter:
 
 All approximate, and two of the inputs are guesses: how often people ask, and how much of the arithmetic's speed a server reaches. The answer follows both closely, so measure them before anything else. Prompt length counts twice, in the caches that every pass fetches and in the reading, so the retrieved text you add in Chapter 43 has a price in GPUs.
 
-A sum like this can also be checked by running it. The last row says that each of its GPUs, flat out, takes 16.6 questions a second. The lab sends that load to the server you build, and it keeps up, with 142 answers being written on average. Sent 70% of it, 49 are, and each of them gets its words twice as fast. So the spare 30% isn't only for bursts: it's also what makes every ordinary answer quick.
+A sum like this can also be checked by running it. The last row says that each of its GPUs, flat out, takes 16.6 questions a second. The lab sends that load to the server you build, and it keeps up, with about 140 answers being written on average. Sent 70% of it, 49 are, and each of them gets its words twice as fast. So the spare 30% isn't only for bursts: it's also what makes every ordinary answer quick.
 
 This is the way from a million people to the GPUs, with the numbers that size it. The *front door* is the server every question reaches first, and it refuses some when it has too many. The *router* chooses which copy of the model answers.
 
@@ -236,12 +240,12 @@ The middle one has a break-even you can work out. On December 25, 2026, one H100
 
 | Way | Price | One answer |
 | --- | --- | --- |
-| A rented H100, at the 21 answers a second the lab's server can reach | $4.60 an hour, for 75,600 answers | $0.00006 |
+| A rented H100, at the 21 answers a second the lab's server can reach with 256 slots | $4.60 an hour, for 75,600 answers | $0.00006 |
 | `gemini-2.5-flash-lite`, at Chapter 40's prices | By the token | $0.00027 |
 
-So the rented GPU is cheaper only if it does more than about a quarter of that work, averaged over every hour of the month. A server that reaches half the floor when it's busy must be busy for almost half of all hours, nights included. And this compares price only, of two different models: check with Chapter 44's evals that both answer well enough.
+For the $4.60 an hour, you could buy about 17,000 hosted answers. So the rented GPU is cheaper only if it does more than about a quarter of that work, averaged over every hour of the month. A server that reaches half the floor's speed when it's busy must be busy for almost half of all hours, nights included. And this compares price only, of two different models: check with Chapter 44's evals that both answer well enough.
 
-Chapter 47's pitch assumed that one GPU server finishes 1.5 answers a second. Now you can work that number out. On this chapter's GPU and model, its 2,300 tokens read and 200 written come to about 16 answers a second, at the floor. The pitch assumed a smaller model on a server at $0.70 an hour, about a sixth of an H100's price, and a real server falls short of the floor. Its guess may still be low, and a load test would tell.
+Chapter 47's pitch assumed that one GPU server finishes 1.5 answers a second. Now you can work that number out. On this chapter's GPU and model, its 2,300 tokens read and 200 written come to about 16 answers a second, at the floor. Reading takes 37 ms of arithmetic. Writing fetches a cache of about 2,400 tokens 200 times, which is another 19 ms. Each of those 200 passes also fetches the weights, but the memory holds 170 such answers, and one answer's share of that is under 6 ms. Together that's about 62 ms of the GPU for each answer. The pitch assumed a smaller model on a server at $0.70 an hour, about a seventh of an H100's price, and a real server is slower than the floor. Its guess may still be low, and a load test would tell.
 
 ## What the lab builds
 
@@ -534,6 +538,8 @@ A block is in use, idle or free. `users` counts who uses it, and it moves to ano
 
 In `admit`, find the shared blocks first, without touching their counts, and work out how many new ones you need. The new ones can come from the free blocks and the idle ones, except for idle blocks you're about to share. If that's too few, return `null` before you change anything.
 
+When it does fit, `commit` goes on from where the shared blocks end. So the request's record needs how many you shared, `committed`, and the key of the last one, `parent`, which the next block's key is made from.
+
 </details>
 
 <details><summary>Hint 3: pausing</summary>
@@ -652,9 +658,9 @@ brew services start ollama
 ## Break it
 
 1. **Let the short ones go first.** In `serve`, when the oldest waiting request doesn't fit in the cache, admit the first waiting one that does. Two tests fail, the one of any load with `seed 1: first tokens come in the order of arrival`. Then run `node experiments.mjs pausing`. In its first row the median wait falls from 665 ms to 82 ms, which looks like a win, while the p99 rises from 2.8 s to 13 s, and pauses go from 177 to 461. The long prompts are paying for it: something short always fits first.
-2. **Read before you write.** In rule 3, give `passTokens` to the prompts first, and what's left to the writers. Tests 14 and 15 fail, the first with `request 0 writes 1, and 10 are left for the prompt`. In `node experiments.mjs chunks`, a limit of 1,024 now makes the longest gap 1.1 s, worse than the 842 ms of no limit at all.
+2. **Read before you write.** In rule 3, give `passTokens` to the prompts first, and what's left to the writers. Tests 14 and 15 fail, the first with `request 0 writes 1, and 10 are left for the prompt`. In `node experiments.mjs chunks`, a limit of 1,024 now makes the longest gap 1.1 s, worse than the 842 ms of no limit at all. A prompt of 50,000 tokens fills 48 passes in a row, and the writers get nothing until it's done.
 3. **Plan for the prompt and forget the answer.** In `experiments.mjs`, change the three cache sizes in `pausing()` to one, `[2_000]`: room for the longest prompt, and nothing for its answer. The run stops with your `RangeError`, at request 8: ours says `request 8 needs more cache than the GPU has`. That request read its prompt, started its answer, and could never finish it.
-4. **Send twice as much.** In `experiments.mjs`, change `perSecond: 15` to `perSecond: 30` in `batching()`. The best server writes only a third more, 7,615 tokens a second instead of 5,761, because that's all it can do. The median wait goes from 28 ms to 6.3 s, and with a longer run it would keep growing. No scheduler fixes that. More GPUs do, or Chapter 28's load shedding.
+4. **Send three times as much.** In `experiments.mjs`, change `perSecond: 12` to `perSecond: 36` in `batching()`. The best server writes less than two thirds more, 7,680 tokens a second instead of 4,684, because that's all it can do. The median wait goes from 25 ms to 8.6 s, and with a longer run it would keep growing. No scheduler fixes that. More GPUs do, or Chapter 28's load shedding.
 
 ## Check
 
@@ -666,11 +672,11 @@ From time the GPU spent waiting. For one user, a pass is nearly all fetching: th
 
 </details>
 
-**2. Your product's system message is 3,000 tokens and starts with the current time, to the second. What does that cost, and what's the fix?**
+**2. Your product's system message is 3,000 tokens and starts with a request ID. What does that cost, and what's the fix?**
 
 <details><summary>Answer</summary>
 
-A block's key depends on every token before it. The time changes every second, so no two prompts have the same first block, and nothing after it can be shared either: the server reads and stores all 3,000 tokens for every request. Move the time to the end of the message, or after it, next to the question. What never changes goes first.
+A block's key depends on every token before it. The ID is different every time, so no two prompts have the same first block, and nothing after it can be shared either: the server reads and stores all 3,000 tokens for every request. Move the ID to the end of the message, or leave it out, because the model has no use for it. What never changes goes first. (The current time, to the second, is a smaller mistake: prompts sent in the same second still share. In the lab's load of 10 a second, it makes the server read a third more prompt tokens, not four times as many.)
 
 </details>
 
@@ -700,7 +706,7 @@ How often each person asks, which turns people online into questions a second. H
 
 ## Hard problems
 
-**1. A router that knows what's cached.** Run four copies, each with its own `createCache` and `serve`. Write your own version of `makeRequests`, because it gives everyone the same start: 1,200 requests, 60 a second, from 200 customers. Each customer has a 6,000-token system message of their own. Questions are 100 to 500 tokens, and answers 20 to 400. Split them over the copies in turn, then by a hash of the customer. Then let one customer send half of all the requests. Done when your write-up compares prompt tokens read, and the first token's p50 and p99, for both ways of routing, and for a third of your own. With the busy customer, yours must do two things at once: read less than three quarters of the prompt tokens that taking turns reads, and keep its p99 under half of the hash's.
+**1. A router that knows what's cached.** Run four copies, each with its own `createCache` and `serve`. Write your own version of `makeRequests`, because it gives everyone the same start: 1,200 requests, 60 a second, from 200 customers. Each customer has a 6,000-token system message of their own. Questions are 100 to 500 tokens, and answers 20 to 400. Split them over the copies in turn, then by a hash of the customer: hash the customer's number, as Chapter 20 hashes a key, and let the result choose the copy, so one customer always gets the same one. Then let one customer send half of all the requests. Done when your write-up compares prompt tokens read, and the first token's p50 and p99, for both ways of routing, and for a third of your own. With the busy customer, yours must do two things at once: read less than three quarters of the prompt tokens that taking turns reads, and keep its p99 under half of the hash's.
 
 <details><summary>Answer</summary>
 
@@ -716,7 +722,7 @@ In our run the p99 gap fell from 34 ms to 10, and the median first token rose fr
 
 </details>
 
-**3. Guess ahead.** Add speculative decoding to the arithmetic. A draft model with a tenth of the weights and a tenth of the cache writes 4 guesses, one small pass each. The big model then checks them in one pass of 5 tokens per user. If each guess is right with probability *a*, a round writes 1 + *a* + *a*² + *a*³ + *a*⁴ tokens on average. The first always counts, because the big model writes it, and each one after needs one more right guess. Done when you've found a load where it more than doubles each user's speed, and one where it makes everyone slower, and explained both with `passMs`.
+**3. Guess ahead.** Add speculative decoding to the arithmetic. A draft model with a tenth of the weights and a tenth of the cache writes 4 guesses, one small pass each. The big model then checks them in one pass of 5 tokens per user. If each guess is right with probability *a*, a round writes 1 + *a* + *a*² + *a*³ + *a*⁴ tokens on average. The first always counts, because the big model writes it, and each one after needs one more right guess: *a*² is the chance that the first two are both right. With *a* at 0.5, that's about 1.9 tokens a round. Done when you've found a load where it more than doubles each user's speed, and one where it makes everyone slower, and explained both with `passMs`.
 
 <details><summary>Answer</summary>
 
@@ -724,7 +730,7 @@ For one user with 2,000 tokens and guesses right 80% of the time, the time per t
 
 </details>
 
-**4. The real thing.** Serve a small open model with vLLM on a free GPU notebook, such as Kaggle's. Start with the model in vLLM's [quickstart](https://docs.vllm.ai/en/latest/getting_started/quickstart.html), and load it with [`vllm bench serve`](https://docs.vllm.ai/en/latest/benchmarking/cli.html) at rising request rates until the first token's p99 climbs. If the notebook has two GPUs, try `--tensor-parallel-size 2`. Done when your write-up has the table, names the rate where it broke, and compares one row with `passMs` for that GPU's memory speed. Check what the notebook offers first: this one wasn't run for the book.
+**4. The real thing.** Serve a small open model with vLLM on a free GPU notebook, such as Kaggle's. Start with the model in vLLM's [quickstart](https://docs.vllm.ai/en/latest/getting_started/quickstart.html), and load it with [`vllm bench serve`](https://docs.vllm.ai/en/latest/benchmarking/cli.html) at rising request rates until the first token's p99 climbs. If the notebook has two GPUs, try `--tensor-parallel-size 2`, which splits every layer over both. Done when your write-up has the table, names the rate where it broke, and compares one row with `passMs` for that GPU's memory speed. Check what the notebook offers first: this one wasn't run for the book.
 
 **5. Design it.** In 60 minutes, on paper: an assistant that a million people have open at once, in three regions, with long documents pasted in by some. Use Chapter 39's template. Done when the doc has your `plan` numbers, a promise for the first token and for the gap, and at least two ways of handling the long documents, with the pros and cons of each. It must also say what happens when a region is lost, and what it all costs a month. Then review it with Chapter 39's rubric.
 
