@@ -13,25 +13,37 @@ server {
     if ($secure_link = "") { return 403; }
     if ($secure_link = "0") { return 410; }
     # Only reads, and nothing the cache key leaves out: the filer behind it writes and deletes without
-    # credentials, and answers ?metadata=true with the object's details instead of its bytes.
+    # credentials, answers ?metadata=true with the object's details instead of its bytes, and adds CORS
+    # headers only to a request that has an Origin header, so one reader's headers would be everyone's.
     limit_except GET { deny all; }   # GET allows HEAD too; anything else gets 403
     set $args "";
+    proxy_pass_request_headers off;
 
     # The origin: SeaweedFS's filer, which serves the bucket's objects inside the Docker network only.
     proxy_pass http://s3:8888/buckets/attachments/;
 
     proxy_cache media;
     proxy_cache_key $uri;         # the object, not the signature: every signed URL shares one copy
-    proxy_cache_valid 200 7d;     # a key's bytes never change, so a copy never goes stale
+    proxy_cache_valid 200 7d;     # after 7 days, ask the origin again
+    # A key's bytes never change, so an old copy is still right when the origin can't be reached.
+    proxy_cache_use_stale error timeout http_500 http_502 http_503 http_504;
     proxy_cache_lock on;          # many misses for one object at once: one goes to the origin
+    proxy_cache_lock_timeout 60s; # the others wait this long; the default, 5 seconds, sends them all
+    proxy_cache_lock_age 60s;     # and after this long, one more may try
     proxy_ignore_headers Cache-Control Expires Set-Cookie;
     proxy_hide_header Seaweed-X-Amz-Acl;
     proxy_hide_header Seaweed-X-Amz-Owner;
     proxy_hide_header Seaweed-X-Amz-Etag;
     proxy_hide_header X-Amz-Request-Id;
+    proxy_hide_header Access-Control-Allow-Origin;
+    proxy_hide_header Access-Control-Allow-Credentials;
+    proxy_hide_header Access-Control-Allow-Headers;
+    proxy_hide_header Access-Control-Allow-Methods;
     proxy_hide_header Access-Control-Expose-Headers;
 
-    add_header Cache-Control "private, max-age=3600" always;
+    # Not "always", which would add it to errors too: the app signs the same URL for a whole hour, and a
+    # browser would go on showing a 502 for that hour, after the store is back.
+    add_header Cache-Control "private, max-age=3600";
     add_header X-Content-Type-Options nosniff always;
     add_header X-Cache-Status $upstream_cache_status always;
   }

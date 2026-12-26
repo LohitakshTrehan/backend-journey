@@ -15,6 +15,7 @@ CREATE TABLE attachments (
   -- back to it is told it's gone (410), not that it never existed (404).
   status       text        NOT NULL DEFAULT 'uploading' CHECK (status IN ('uploading', 'uploaded', 'ready', 'rejected', 'expired')),
   reason       text,                          -- why the worker rejected it, or the sweep expired it
+  decodings    int         NOT NULL DEFAULT 0, -- decodings the worker began that never ended: countDecoding in thumbnails.mjs
   created_at   timestamptz NOT NULL DEFAULT now(),
   uploaded_at  timestamptz
 );

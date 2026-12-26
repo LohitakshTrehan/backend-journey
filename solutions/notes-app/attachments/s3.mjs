@@ -8,6 +8,7 @@ export function createS3({
   accessKeyId = process.env.S3_ACCESS_KEY ?? 'notesapp',
   secretAccessKey = process.env.S3_SECRET_KEY ?? 'notesapp-secret-key',
   region = process.env.S3_REGION ?? 'us-east-1',
+  timeoutMs = 10_000,
 } = {}) {
   const client = new S3Client({
     endpoint,
@@ -20,6 +21,11 @@ export function createS3({
     // checksums only where the API requires them.
     requestChecksumCalculation: 'WHEN_REQUIRED',
     responseChecksumValidation: 'WHEN_REQUIRED',
+    // Without these the SDK waits for ever, and so does whoever called it, when a store accepts a
+    // connection and never answers. connectionTimeout is for connecting, and socketTimeout for a
+    // connection on which nothing moves, before the answer or in the middle of it.
+    requestHandler: { connectionTimeout: 2_000, socketTimeout: timeoutMs },
+    maxAttempts: 2, // a request that fails or times out is sent once more
   });
   async function ensureBucket() {
     try {
@@ -28,5 +34,17 @@ export function createS3({
       if (err.name !== 'BucketAlreadyOwnedByYou' && err.name !== 'BucketAlreadyExists') throw err;
     }
   }
-  return { client, bucket, ensureBucket };
+  // Makes the bucket without keeping the caller waiting: while the store doesn't answer, it tries again
+  // every retryMs. The app starts and serves notes without its store; only attachments fail until then.
+  async function ensureBucketInBackground({ log = console.error, retryMs = 5_000 } = {}) {
+    for (;;) {
+      try {
+        return await ensureBucket();
+      } catch (err) {
+        log(`attachments: the object store isn't ready, trying again: ${err.message || err.code}`);
+        await new Promise((r) => setTimeout(r, retryMs).unref()); // unref: this wait alone doesn't keep a process running
+      }
+    }
+  }
+  return { client, bucket, ensureBucket, ensureBucketInBackground };
 }

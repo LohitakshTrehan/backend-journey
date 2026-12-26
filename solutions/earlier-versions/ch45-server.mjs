@@ -81,7 +81,7 @@ const concurrency = inFlight > 0 ? concurrencyLimit({ limiter: createConcurrency
 let attachments = null;
 if (process.env.S3_ENDPOINT) {
   const s3 = createS3();
-  await s3.ensureBucket();
+  s3.ensureBucketInBackground({ log: (message) => logger.warn(message) }); // don't wait: the app runs without its store
   attachments = attachmentsRouter({ pool, s3, edge: { secret: process.env.EDGE_SECRET ?? 'dev-edge-secret', base: process.env.EDGE_URL ?? 'http://localhost:8095' } });
 }
 // Chapter 41: questions about a note, answered by the model MODEL_PROVIDER names, within a daily budget.
