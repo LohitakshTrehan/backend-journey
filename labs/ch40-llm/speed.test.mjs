@@ -15,9 +15,14 @@ test('speedOf reports reading and writing speeds apart, from nanoseconds', () =>
 
 test('a speed with no time measured is null, and missing counts are 0', () => {
   const cachedPrompt = speedOf({ prompt_eval_count: 12, prompt_eval_duration: 0, eval_count: 40, eval_duration: 2_000_000_000, total_duration: 2_100_000_000 });
-  assert.equal(cachedPrompt.promptPerSecond, null, 'a prompt Ollama had cached took no time: no speed, rather than Infinity');
+  assert.equal(cachedPrompt.promptPerSecond, null, 'no time measured: no speed, rather than Infinity');
+  assert.equal(cachedPrompt.promptTokens, 12);
   assert.equal(cachedPrompt.outputPerSecond, 20);
   assert.equal(cachedPrompt.loadSeconds, 0, 'no load_duration means no load');
+  // A second question over the same 2,000-token prompt: Ollama read only the last 10 tokens, in 50 ms.
+  const again = speedOf({ prompt_eval_count: 2000, prompt_eval_cached_count: 1990, prompt_eval_duration: 50_000_000, eval_count: 1, eval_duration: 100_000_000 });
+  assert.equal(again.promptTokens, 2000, 'the whole prompt');
+  assert.ok(Math.abs(again.promptPerSecond - 200) < 1e-9, `the time covers only the 10 tokens that were not cached: 200 a second, not ${again.promptPerSecond}`);
   const empty = speedOf({});
   assert.deepEqual(empty, { promptTokens: 0, promptPerSecond: null, outputTokens: 0, outputPerSecond: null, loadSeconds: 0, totalSeconds: 0 });
   assert.equal(speedOf({ prompt_eval_count: 10, prompt_eval_duration: 1e9, eval_count: 0, eval_duration: 1e9 }).outputPerSecond, 0, 'no tokens in a measured second is 0 a second, not unknown');

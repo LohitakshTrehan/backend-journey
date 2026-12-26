@@ -1,6 +1,7 @@
-// A byte-level BPE tokenizer (Chapter 40): the kind GPT-2 introduced, and Gemma's and Qwen's
-// tokenizers build on. Every text is UTF-8 bytes first, so any text at all can be encoded, and
-// training learns merges: pairs of tokens that often sit side by side become one new token.
+// A byte-level BPE tokenizer (Chapter 40): the kind GPT-2 introduced and Qwen uses. (Gemma's starts
+// from characters, and falls back to bytes for the ones it doesn't know.) Every text is UTF-8 bytes
+// first, so any text at all can be encoded, and training learns merges: pairs of tokens that often sit
+// side by side become one new token.
 //
 // Token ids 0 to 255 are the bytes. Training returns `merges`, a list of [left, right] pairs in the
 // order they were learned: merges[i] makes token 256 + i.
@@ -21,7 +22,8 @@ export function splitWords(text) {
 // Learns up to vocabSize - 256 merges from text. Each round counts every adjacent pair of tokens
 // inside each word (a word seen 50 times counts 50 times), merges the most frequent pair, and
 // replaces it everywhere. Ties go to the pair with the smaller left id, then the smaller right id.
-// Training stops early when no pair occurs at least twice. Returns the merges, in order.
+// Training stops early when no pair occurs at least twice. Returns the merges, in order. Throws a
+// RangeError for a vocabSize below 256, which has no room for the bytes.
 export function train(text, { vocabSize }) {
   throw new Error('train: not written yet (Step 1)');
 }

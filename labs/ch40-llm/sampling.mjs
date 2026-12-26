@@ -4,8 +4,9 @@
 
 // Turns logits into probabilities that sum to 1: e^(logit / temperature), each divided by the total.
 // Subtracting the largest logit first changes nothing in the result, and keeps e^x from overflowing.
-// A logit of -Infinity gets probability 0. temperature must be above 0. A real vocabulary has up to
-// 262,144 logits, more than Math.max(...logits) can take as arguments: find the largest with a loop.
+// A logit of -Infinity gets probability 0. A temperature that isn't above 0 is a RangeError. A real
+// vocabulary has up to 262,144 logits, more than Math.max(...logits) can take as arguments: find the
+// largest with a loop.
 export function softmax(logits, temperature = 1) {
   throw new Error('softmax: not written yet (Step 3)');
 }
@@ -33,7 +34,8 @@ export function topP(logits, p) {
 // Picks a token index from logits. Temperature 0 means greedy: the argmax, and no draw. Otherwise:
 // top-k, then top-p, then softmax at the temperature, then one draw from random(), a number in [0, 1):
 // walk the tokens in index order, adding up probabilities, and take the first token whose running
-// total passes the draw.
+// total passes the draw. Rounding can leave the whole total a hair below the draw: then take the last
+// token that was kept.
 export function sample(logits, { temperature = 1, topK: k = 0, topP: p = 1, random = Math.random } = {}) {
   throw new Error('sample: not written yet (Step 3)');
 }

@@ -14,6 +14,8 @@ test('train merges the most frequent pair first, counts each word as often as it
   assert.deepEqual(train('acab acab', { vocabSize: 257 }), [[a, b]], 'a tie on the left id goes to the smaller right id: a+b before a+c');
   assert.deepEqual(train('abac abac', { vocabSize: 257 }), [[a, b]], 'ties go to the smaller ids, wherever the pair first appears: a+b before a+c, though a+c comes later');
   assert.deepEqual(train('aaa aaa bc bc bc', { vocabSize: 257 }), [[a, a]], 'aaa holds a+a twice: pairs overlap, so a+a (4) beats b+c (3)');
+  assert.deepEqual(train('abab abab', { vocabSize: 300 }), [[a, b], [256, 256]], 'a merge replaces its pair everywhere in a word, not only the first time');
+  assert.deepEqual(train('é é', { vocabSize: 300 }), [[0xc3, 0xa9]], 'words are UTF-8 bytes, not characters: é is two, c3 and a9');
   assert.deepEqual(train('ab cd', { vocabSize: 300 }), [], 'every pair occurs once: nothing is worth a merge');
   assert.deepEqual(train('ab ab', { vocabSize: 256 }), [], 'vocabSize 256 leaves room for no merge');
 });
@@ -32,6 +34,7 @@ test('encode applies merges in the order they were learned, not left to right', 
   assert.deepEqual(encode('abab', merges), [257, 257], 'merge every occurrence of a pair');
   assert.deepEqual(encode('', merges), []);
   assert.deepEqual(encode('a  b', [[space, space]]), [a, space, space, b], 'encode splits with splitWords first: the two spaces are in different pieces');
+  assert.deepEqual(encode('1234', [[51, 52]]), [49, 50, 51, 52], 'and so are the 3 and the 4: digits go in runs of up to three');
 });
 
 test('encode gives the training text the tokens training ended with', () => {
@@ -51,6 +54,7 @@ test('any text survives encode then decode, and a trained tokenizer uses fewer t
     '数据库 is a database 🚀🔥',
     'tabs\tand\n\nnew lines   and  spaces ',
     'Order 1234567 cost $89.50',
+    'cafe\u0301, \uFB01n and x\u00B2\r\nend',
     '\uFEFFa text that starts with U+FEFF, which a default TextDecoder drops',
     '',
   ];
@@ -60,6 +64,8 @@ test('any text survives encode then decode, and a trained tokenizer uses fewer t
     assert.equal(decode(ids, merges, vocab), text, `round trip of ${JSON.stringify(text.slice(0, 20))}`);
   }
   assert.equal(decode([0xe0, 0xa4], merges, vocab), '\uFFFD', 'a character cut off partway decodes as U+FFFD, not an error');
+  const line = '='.repeat(200_000);
+  assert.equal(encode(line, []).length, 200_000, 'one piece of 200,000 bytes: too many ids to spread into one push');
   const bytes = new TextEncoder().encode(english).length;
   assert.ok(encode(english, merges).length < bytes / 3, 'on the text it learned from, the tokenizer needs far fewer tokens than bytes');
 });
