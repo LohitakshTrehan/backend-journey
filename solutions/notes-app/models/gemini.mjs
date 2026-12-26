@@ -9,7 +9,7 @@ export const GEMINI_URL = 'https://generativelanguage.googleapis.com';
 // thinkingLevel, if given, goes in generationConfig.thinkingConfig; without it, the model's default.
 export function createGeminiModel({ apiKey, model, url = GEMINI_URL, price = { input: 0, output: 0 }, thinkingLevel, fetch: send = fetch }) {
   if (!apiKey) throw new Error('createGeminiModel needs an API key: set GEMINI_API_KEY');
-  if (!model) throw new Error('createGeminiModel needs a model name, such as gemini-3.1-flash-lite');
+  if (!model) throw new Error('createGeminiModel needs a model name, such as gemini-3.5-flash-lite');
   return {
     provider: 'gemini',
     name: model,

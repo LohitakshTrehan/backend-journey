@@ -1,7 +1,11 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { mkdtemp, rm, symlink } from 'node:fs/promises';
 import net from 'node:net';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { createPgStore } from '../store-pg.mjs';
@@ -757,4 +761,24 @@ test('end to end on a Redis stream: outbox, relay, bus, history service', { time
   }
   assert.ok(lines.some((line) => line.startsWith('redis: ')), 'each lost connection is logged');
   assert.ok(lines.some((line) => line.startsWith('reading ')), 'and each read that failed');
+
+  // node relay.mjs is the relay through a symbolic link too, such as a deploy's "current" folder. Its
+  // database doesn't answer here, so a relay that runs says so, and one that does nothing just ends.
+  const dir = await mkdtemp(path.join(tmpdir(), 'ch26-'));
+  await symlink(path.dirname(import.meta.dirname), path.join(dir, 'current'));
+  const env = { ...process.env, DATABASE_URL: 'postgres://127.0.0.1:1/none', REDIS_URL: process.env.TEST_REDIS_URL ?? 'redis://localhost:6379', KAFKA_BROKERS: '' };
+  const program = spawn(process.execPath, [path.join(dir, 'current', 'relay.mjs')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const ended = once(program, 'close');
+  let printed = '';
+  for (const out of [program.stdout, program.stderr]) out.on('data', (chunk) => { printed += chunk; });
+  try {
+    for (let i = 0; i < 250 && !printed.includes('relay: ') && program.exitCode === null; i++) await sleep(20);
+    assert.ok(printed.includes('relay: '), `relay.mjs, run through a symbolic link, ended with code ${program.exitCode} and printed: ${printed || '(nothing)'}`);
+    program.kill('SIGTERM');
+    await within(5000, ended, 'the relay to end after SIGTERM');
+    assert.equal(program.exitCode, 0, printed);
+  } finally {
+    program.kill('SIGKILL');
+    await rm(dir, { recursive: true, force: true });
+  }
 });

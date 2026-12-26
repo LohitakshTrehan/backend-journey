@@ -145,12 +145,18 @@ test('the tool-calling adapter: errors are ModelErrors, and an abort rejects wit
   err = await failure({ kind: 'status', status: 400, body: { error: 'model does not support tools' } });
   assert.deepEqual([err.code, err.retryable], ['bad_request', false]);
   assert.match(err.message, /does not support tools/);
+  err = await failure({ kind: 'cut', status: 503, retryAfter: 2 });
+  assert.deepEqual([err.code, err.status, err.retryable, err.retryAfterMs], ['unavailable', 503, true, 2000], `a 503 whose body breaks off is still a 503, worth another try; got ${err.name}: ${err.message}`);
+  err = await failure({ kind: 'cut' });
+  assert.deepEqual([err.code, err.retryable], ['incomplete', true], `a reply that breaks off is worth another try, unlike one that isn't JSON; got ${err.name}: ${err.message}`);
   err = await failure({ kind: 'error', message: 'out of memory' });
   assert.deepEqual([err.code, err.message], ['model_error', 'out of memory']);
   fake.next({ kind: 'reply', fn: () => ({ kind: 'calls', calls: [] }) });
   assert.deepEqual((await chat().chat({ messages: [{ role: 'user', content: 'x' }] })).toolCalls, []);
   const broken = createOllamaChat({ url: fake.url, model: 'm', fetch: async () => new Response(JSON.stringify({ message: { role: 'assistant', content: '', tool_calls: [{ function: { name: 'read_note', arguments: '{not json' } }] }, done: true }), { status: 200 }) });
   await assert.rejects(broken.chat({ messages: [] }), (e) => e instanceof ModelError && e.code === 'model_error' && /read_note/.test(e.message));
+  const garbled = createOllamaChat({ url: fake.url, model: 'm', fetch: async () => new Response('<html>', { status: 200 }) });
+  await assert.rejects(garbled.chat({ messages: [] }), (e) => e instanceof ModelError && e.code === 'model_error' && !e.retryable, "a body that isn't JSON");
   const empty = createOllamaChat({ url: fake.url, model: 'm', fetch: async () => new Response(JSON.stringify({ done: true }), { status: 200 }) });
   await assert.rejects(empty.chat({ messages: [] }), (e) => e.code === 'model_error', 'a body with no message');
   fake.next({ kind: 'hang' });

@@ -8,6 +8,8 @@
 //   { kind: 'error', message }                   200, with {"error": message}
 //   { kind: 'hang' }                             nothing, not even the headers
 //   { kind: 'partial' }                          the headers and the start of the body, then nothing
+//   { kind: 'cut', status, retryAfter }          that status (default 200) and the start of a body, then
+//                                                the connection breaks
 //   { kind: 'reply', fn }                        fn(body) returns the step to use, for a model that
 //                                                reacts to what it reads
 // Each reply reports 50 prompt tokens and 10 output tokens unless the step says otherwise (usage), and
@@ -39,6 +41,11 @@ export async function startFakeToolsServer() {
     if (step.kind === 'partial') {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.write('{"message":');
+      return;
+    }
+    if (step.kind === 'cut') {
+      res.writeHead(step.status ?? 200, { 'content-type': 'application/json', ...(step.retryAfter !== undefined && { 'retry-after': String(step.retryAfter) }) });
+      res.write('{"error":"the mod', () => res.destroy());
       return;
     }
     const send = (status, json) => {

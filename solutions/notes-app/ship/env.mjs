@@ -2,7 +2,7 @@
 // choose retrieval (SEARCH_DATABASE_URL, VECTORS_DATABASE_URL, EMBED_PROVIDER, RERANKER,
 // RAG_MIN_SCORE), and:
 //   MODEL_NAME       the local model, through Ollama (default gemma4:e2b-it-q4_K_M), tried first
-//   HOSTED_FALLBACK  true, with GEMINI_API_KEY set: Gemini (GEMINI_MODEL, default gemini-3.1-flash-lite)
+//   HOSTED_FALLBACK  true, with GEMINI_API_KEY set: Gemini (GEMINI_MODEL, default gemini-3.5-flash-lite)
 //                    is tried when the local model fails, with personal data redacted. Without both,
 //                    there's no hosted link, and users' notes never leave. Use a paid tier for real
 //                    users' notes: the free tier may use prompts to improve Google's products, and
@@ -54,7 +54,7 @@ export function shipModels(env = process.env, { tracer, meter } = {}) {
   const local = tracedModel(createOllamaModel({ url: env.OLLAMA_URL ?? 'http://localhost:11434', model: env.MODEL_NAME ?? 'gemma4:e2b-it-q4_K_M', price: SHADOW_PRICE }), { tracer, meter });
   const links = [{ name: 'local', model: local, breaker: linkBreaker(), hosted: false }];
   if (env.HOSTED_FALLBACK === 'true' && env.GEMINI_API_KEY) {
-    const name = env.GEMINI_MODEL ?? 'gemini-3.1-flash-lite';
+    const name = env.GEMINI_MODEL ?? 'gemini-3.5-flash-lite';
     if (!PRICES[name]) throw new Error(`no price for ${name}: add it to PRICES in models/index.mjs`);
     links.push({ name: 'hosted', model: tracedModel(createGeminiModel({ apiKey: env.GEMINI_API_KEY, model: name, price: PRICES[name] }), { tracer, meter }), breaker: linkBreaker(), hosted: true });
   }
