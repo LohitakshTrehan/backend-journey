@@ -585,7 +585,7 @@ node gameday.mjs postgres-hang
 curl -s localhost:9090/api/v1/alerts
 ```
 
-Here, every read failed for the two minutes, each when the script gave up after 5 seconds, and the page never fired. Prometheus counted about 4,700 requests from those minutes with `error_type="aborted"`, no status and no route: they never got past sign-in, which reads the session from Postgres. The SLO counts each one as good.
+Here, every read failed for the two minutes, each when the script gave up after 5 seconds, and the page never fired. Prometheus counted about 4,600 requests from those minutes with `error_type="aborted"`, no status and no route: they never got past sign-in, which reads the session from Postgres. The SLO counts each one as good.
 
 The fix is this chapter's first pattern, applied to Postgres: give the app's pool a deadline. Write `postgresTimeouts` in `guard-postgres.mjs`:
 
@@ -642,7 +642,7 @@ node gameday.mjs postgres-hang
 curl -s localhost:9090/api/v1/alerts
 ```
 
-Here, every read during the hang failed in about a second (p50 1,002 ms, p99 1,003 to 1,005 ms), each with a 500 the SLO counts. The script's report showed the page firing 30 seconds after the cut, and Prometheus gave its `activeAt` as 26 seconds after it. Once the toxic was removed, reads succeeded again within a second, with no restart: removing it closed the connections open through it, and the pool opened new ones. Two reads failed in the 10 seconds after it, then none. Stop the stack with `docker compose -f compose.yaml -f compose.gameday.yaml down` when you're done.
+Here, every read during the hang failed in about a second (p50 1,002 ms, p99 1,004 to 1,005 ms in two runs), each with a 500 the SLO counts. The script's report showed the page firing 30 seconds after the cut, and Prometheus gave its `activeAt` as 29 seconds after it. Once the toxic was removed, reads succeeded again within a second, with no restart: removing it closed the connections open through it, and the pool opened new ones. In the 10 seconds after it, 2 reads failed in one run and 4 in the other, then none. Stop the stack with `docker compose -f compose.yaml -f compose.gameday.yaml down` when you're done.
 
 ## Break it
 
