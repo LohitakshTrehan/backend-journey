@@ -102,6 +102,7 @@ def test_scaler_uses_the_statistics_it_is_given():
     X = np.column_stack([
         1000 + 50 * rng.standard_normal(200), rng.standard_normal(200), np.full(200, 0.1),
         5 + 1e-9 * rng.standard_normal(200), np.full(200, 2000.3),
+        1e-12 * rng.standard_normal(200), 1.8e18 + 1e6 * rng.standard_normal(200), np.r_[0.0, np.ones(198), 0.0],
     ])
     mean, std = fit_scaler(X)
     Xs = scale(X, mean, std)
@@ -121,7 +122,11 @@ def test_scaler_uses_the_statistics_it_is_given():
         f"a column of 200 copies of 2000.3 gets std 1 too, got {std[4]!r}: its computed std is about 7e-12 "
         "(and 4.5e-13 for the same values as a 1-D array), so no small threshold is safe; test max == min"
     )
-    later = np.array([[1050.0, 2.0, 0.1, 5.0, 2000.3]])
+    for i, what in [(5, "in tiny units"), (6, "of timestamps in nanoseconds"), (7, "whose first and last rows match")]:
+        assert np.isclose(std[i], X[:, i].std(), rtol=1e-3, atol=0), (
+            f"a column {what} varies too, so it keeps its own std ({X[:, i].std():.3g}), got {std[i]!r}"
+        )
+    later = np.array([[1050.0, 2.0, 0.1, 5.0, 2000.3, 0.0, 1.8e18, 1.0]])
     assert np.allclose(scale(later, mean, std), (later - mean) / std), "new rows use the training statistics"
 
 
@@ -129,7 +134,9 @@ def test_unscale_turns_scaled_weights_back_into_raw_ones():
     X, y = make_line(300, W_TRUE, B_TRUE, noise=0.5, seed=4, offset=[50.0, -20.0, 5.0], scale=[10.0, 3.0, 0.2])
     mean, std = fit_scaler(X)
     w_s, b_s = fit_closed_form(scale(X, mean, std), y)
+    before = w_s.copy()
     w, b = unscale(w_s, b_s, mean, std)
+    assert np.array_equal(w_s, before), "unscale returns new weights: the scaled ones must come back unchanged"
     w_raw, b_raw = fit_closed_form(X, y)
     assert np.allclose(w, w_raw) and np.isclose(b, b_raw), (
         f"unscaled {w}, {b} should equal the raw fit {w_raw}, {b_raw}"
@@ -200,6 +207,13 @@ def test_too_high_a_rate_raises_diverged():
         gradient_descent(X, y, lr=5.0, epochs=1000)
     assert 1 <= caught.value.epoch <= 20, f"it should blow up within a few epochs, not at {caught.value.epoch}"
     assert caught.value.loss > 1e6 * np.mean(y**2) or not np.isfinite(caught.value.loss)
+    X, y = make_line(1000, W_TRUE, B_TRUE, noise=0.3, seed=10)
+    try:  # 1,000 one-row steps overflow within the first epoch, and the loss is nan
+        fit = gradient_descent(X, y, lr=5.0, epochs=2, batch_size=1)
+    except Diverged as e:
+        assert e.epoch == 1, f"check after every epoch, counting from 1: got epoch {e.epoch}"
+    else:
+        pytest.fail(f"no Diverged, though the losses were {fit.losses}: nan > anything is False, so check np.isfinite too")
 
 
 def test_max_stable_lr_is_the_edge_of_divergence():

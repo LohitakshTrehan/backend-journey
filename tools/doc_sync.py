@@ -28,7 +28,7 @@ import argparse, difflib, json, pathlib, re, sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from fill_payload import straight_quotes  # noqa: E402
 
-LIST = re.compile(r'^(\s*)([-*]|\d+\.) ')
+LIST = re.compile(r'^(\s*)([-*+]|\d+\.) ')
 
 
 def blocks(text):
@@ -78,14 +78,16 @@ def blocks(text):
     return out
 
 
-ATOM = re.compile(r'`+[^`]*`+|\[[^\]]*\]\([^)]*\)|\*\*(?:`[^`]*`|\[[^\]]*\]\([^)]*\)|[^*])+\*\*|(?<![\w*])\*[^*\s][^*]*\*(?!\w)|\s+|[^\s`\[*]+|.')
+ATOM = re.compile(r'\\[!-/:-@\[-`{-~]|`+[^`]*`+|\[[^\]]*\]\([^)]*\)|\*\*(?:`[^`]*`|\[[^\]]*\]\([^)]*\)|[^*])+\*\*|(?<![\w*])\*[^*\s][^*]*\*(?!\w)|\s+|[^\s`\[*\\]+|.')
 
 
 def plain(md):
-    """What a find sees: no backticks around code, no bold or italics, a link's text only."""
+    """What a find sees: no backticks around code, no bold or italics, a link's text only, and an escaped
+    character, such as \\* or \\[, without its backslash."""
     out = []
     for a in ATOM.findall(md):
-        if a.startswith('`'): out.append(re.sub(r'^`+ ?|(?<=.) ?`+$', '', a) if a.startswith('``') else a.strip('`'))
+        if a.startswith('\\') and len(a) == 2: out.append(a[1])
+        elif a.startswith('`'): out.append(re.sub(r'^`+ ?|(?<=.) ?`+$', '', a) if a.startswith('``') else a.strip('`'))
         elif a.startswith('**') and len(a) > 4: out.append(plain(a[2:-2]))
         elif a.startswith('*') and len(a) > 2: out.append(plain(a[1:-1]))
         elif a.startswith('[') and '](' in a: out.append(plain(a[1:a.index('](')]))

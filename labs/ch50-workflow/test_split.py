@@ -8,6 +8,7 @@ from split import bucket, group_folds, normalize, split_by_text
 
 def test_normalize_and_bucket():
     assert normalize("  Ok   LAR...\tJoking\n") == "ok lar... joking", "lowercase, one space per run, none at the ends"
+    assert normalize("ok!\u00a0\u2003Bye.") == "ok! bye.", "any whitespace counts, a non-breaking space too; punctuation stays"
     expected = int(hashlib.sha256("0:hello".encode()).hexdigest()[:8], 16) / 16**8
     assert bucket("hello") == expected, f"the first 8 hex digits of sha256('0:hello') over 16**8 is {expected}"
     pound = int(hashlib.sha256("3:win £100".encode("utf-8")).hexdigest()[:8], 16) / 16**8
@@ -76,6 +77,8 @@ def test_group_folds():
     variants = [v for i in range(30) for v in (f"Call me {i} NOW", f"call me {i}  now", f" CALL ME {i}\tnow ")]
     three = group_folds(variants, k=3, seed=1)
     assert len(three) == 3, "k sets the number of folds"
+    seen = np.sort(np.concatenate([valid for _, valid in three]))
+    assert np.array_equal(seen, np.arange(len(variants))), "with k=3 too, every row is validation exactly once: fold i % k"
     for _, valid in three:
         assert len(valid) % 3 == 0 and all(set(range(3 * (i // 3), 3 * (i // 3) + 3)) <= set(valid) for i in valid), (
             "copies in other case and spacing share a fold"

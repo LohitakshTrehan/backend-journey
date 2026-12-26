@@ -29,8 +29,9 @@ def threshold_for_precision(y, scores, target):
     """The threshold with the most recall whose precision is at least target, on these rows.
 
     A message is called spam when its score is >= the threshold. Try every distinct score as the
-    threshold; recall only falls as the threshold rises, so the answer is the lowest one whose
-    precision reaches target. Returns (threshold, precision, recall), or None when no threshold does.
+    threshold. Recall never rises with it, so the lowest one whose precision reaches target has the
+    most recall. When several thresholds share that recall, the answer is the highest of them, because
+    all it drops is ham. Returns (threshold, precision, recall), or None when none reaches target.
     """
     raise NotImplementedError("threshold_for_precision: not written yet (Step 4)")
 

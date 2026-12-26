@@ -42,6 +42,12 @@ def test_softmax_matches_chapter_40_on_whole_rows():
     assert np.allclose(softmax(np.array([1.0, 2.0]), temperature=0.5), [0.11920, 0.88080], atol=1e-5), (
         "temperature 0.5 divides the logits by 0.5"
     )
+    assert np.allclose(softmax(np.array([1000.0, 0.0]), temperature=1000.0), [0.73106, 0.26894], atol=1e-5), (
+        "divide the logits by the temperature before the softmax: afterwards, a probability that rounded to 0 stays 0"
+    )
+    logits = np.array([2.0, 1.0])
+    softmax(logits, temperature=0.5)
+    assert np.array_equal(logits, [2.0, 1.0]), "the caller's logits must come back unchanged"
     assert np.allclose(softmax(np.array([0.0, -np.inf, 0.0])), [0.5, 0.0, 0.5]), "-inf gets probability 0"
     rows = np.array([[1.0, 2.0, 3.0], [5.0, 5.0, 5.0], [-1e4, 0.0, 1e4]])
     p = softmax(rows)
@@ -87,7 +93,9 @@ def test_cross_entropy_grad_matches_the_numeric_one():
     rng = np.random.default_rng(13)
     logits = rng.standard_normal((6, 4)) * 3
     labels = rng.integers(0, 4, size=6)
+    before = logits.copy()
     g = cross_entropy_grad(logits, labels)
+    assert np.array_equal(logits, before), "the caller's logits must come back unchanged"
     numeric = numeric_grad(lambda z: cross_entropy(z, labels), logits)
     assert g.shape == logits.shape
     assert relative_error(g, numeric) < 1e-6, f"(softmax - one_hot) / n; got\n{g}\nnumeric\n{numeric}"
@@ -114,12 +122,14 @@ def test_fit_softmax_separates_three_clusters():
     assert np.isclose(losses[0], math.log(3)), "from zeros, every class gets 1/3"
     assert all(a > c for a, c in zip(losses, losses[1:])), "the loss falls every step"
     assert accuracy(X, y, W, b) >= 0.95, f"accuracy {accuracy(X, y, W, b):.2f}"
-    G = np.zeros((2, 3))
-    c = np.zeros(3)
-    for _ in range(200):
-        P = np.exp(X @ G + c - logsumexp(X @ G + c, keepdims=True))
-        P[np.arange(len(y)), y] -= 1
-        G, c = G - 0.5 * X.T @ P / len(y), c - 0.5 * P.sum(axis=0) / len(y)
-    assert np.allclose(W, G, atol=1e-10) and np.allclose(b, c, atol=1e-10), (
-        "one step per epoch with softmax_loss_grad on all the rows, from zeros"
-    )
+    # The same training, written out, for the defaults, and then for four classes, of which no row is the last.
+    for k, lr, epochs, (W, b, losses) in [(3, 0.5, 200, (W, b, losses)), (4, 0.1, 5, fit_softmax(X, y, 4, lr=0.1, epochs=5))]:
+        assert W.shape == (2, k) and len(losses) == epochs + 1, f"k={k}, lr={lr}, epochs={epochs}: use all three"
+        G, c = np.zeros((2, k)), np.zeros(k)
+        for _ in range(epochs):
+            P = np.exp(X @ G + c - logsumexp(X @ G + c, keepdims=True))
+            P[np.arange(len(y)), y] -= 1
+            G, c = G - lr * X.T @ P / len(y), c - lr * P.sum(axis=0) / len(y)
+        assert np.allclose(W, G, atol=1e-10) and np.allclose(b, c, atol=1e-10), (
+            f"k={k}, lr={lr}, epochs={epochs}: one step per epoch with softmax_loss_grad on all the rows, from zeros"
+        )

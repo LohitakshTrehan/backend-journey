@@ -84,3 +84,6 @@ def test_fit_matches_scikit_learn():
     assert len(one.losses) == 2 and np.isclose(one.losses[1], logreg_grad(X, y, one.w, one.b, lam)[0]), (
         "losses[1] is the loss after the first step"
     )
+    two = fit_logreg(X, y, lam=0.05, lr=0.5, epochs=2)
+    _, dw, db = logreg_grad(X, y, one.w, one.b, 0.05)
+    assert np.allclose(two.w, one.w - 0.5 * dw) and np.isclose(two.b, one.b - 0.5 * db), "each step uses the lam it's given"

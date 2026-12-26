@@ -32,8 +32,8 @@ Order of work: the clarity reviews of all three groups and Chapter 40's technica
 
 - [x] Baseline: starting states (49 fails 22, 50 18, 51 15, 52 13, 40 23), references (Python three ways, Chapter 40's Node tests)
 - [x] Reviewers started: 49 with 50, 51 with 52, 40 alone, and two for clarity (49 with 50, 51 with 52)
-- [ ] Chapter 49: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
-- [ ] Chapter 50: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
+- [x] Chapter 49: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
+- [x] Chapter 50: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 51: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 52: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [x] Chapter 40: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed

@@ -10,8 +10,9 @@ import numpy as np
 def make_line(n, w, b, noise=0.1, seed=0, offset=0.0, scale=1.0):
     """n rows of features and targets: y = X @ w + b + noise.
 
-    Each feature is offset + scale * a standard normal draw, so offset and scale make the features
-    sit far from 0 or spread wide, as real ones do (a price in thousands, an age in tens).
+    Each feature is offset + scale * a draw from the bell curve with mean 0 and standard deviation 1
+    (a standard normal), so offset and scale make the features sit far from 0 or spread wide, as real
+    ones do (a price in thousands, an age in tens).
     Returns (X, y): X has shape (n, len(w)), y shape (n,).
     """
     rng = np.random.default_rng(seed)
