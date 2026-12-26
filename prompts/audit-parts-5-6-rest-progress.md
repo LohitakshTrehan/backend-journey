@@ -2,7 +2,7 @@
 
 The session running `prompts/audit-parts-5-6-rest.md` ticks each item as it finishes, so a later session can resume. Started on 2026-12-26, on branch `claude/affectionate-meitner-vi3a50`. The owner uploaded the DDIA PDF and chose "All three groups", so nobody needs to ask about the allowance between them.
 
-Order of work: the clarity reviews of all three groups and Chapter 40's technical review run beside Group A, because they barely use the CPU. A technical reviewer reports, the main session decides and reproduces, the same reviewer fixes in staged copies, and the main session checks and commits.
+Order of work: the clarity reviews of all three groups and Chapter 40's technical review run beside Group A, because they barely use the CPU. A technical reviewer reports, the main session decides and reproduces, the same reviewer fixes in staged copies, and the main session checks and commits. The reviewer then syncs its own tab of the doc, and the main session compares the export with `book/`.
 
 ## Setup
 
@@ -13,16 +13,16 @@ Order of work: the clarity reviews of all three groups and Chapter 40's technica
 - [x] Baseline: starting states and references as AGENTS.md lists (42 fails 11 of 11, 44 10 of 10, 45 14 of 15, 48 19 of 19); the notes-app suite, 309 passing and 24 skipped with `VECTOR_TESTS=1`, serially and at `--test-concurrency=7`; the eleven tabs exported identical to `book/`; the four DDIA ranges rechecked
 - [x] Reviewers started: 42 alone, 44 with 45, 48 alone, and two for clarity (42 with 44 and 45, 48 with 40)
 - [ ] Chapter 42: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
-- [ ] Chapter 44: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
-- [ ] Chapter 45: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
-- [ ] Chapter 48 (its first audit): sources, numbers, Break its, Hard problem answers and pictures checked; findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
+- [x] Chapter 44: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
+- [x] Chapter 45: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
+- [x] Chapter 48 (its first audit): sources, numbers, Break its, Hard problem answers and pictures checked; findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Group A clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
 - [ ] Group A rerun: every count as AGENTS.md lists, every Break it reproduced
 
 ## Group B: Chapters 53 and 54
 
 - [x] Baseline: starting states (53 fails 21 of 21, 54 19 of 22), references three ways
-- [ ] Reviewers started: 53 and 54 apart
+- [x] Reviewers started: 53 and 54 apart, and one for clarity
 - [ ] Chapter 53: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 54: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed (retrained and requoted only if a fix changed its training or numbers)
 - [ ] Group B clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
@@ -31,12 +31,12 @@ Order of work: the clarity reviews of all three groups and Chapter 40's technica
 ## Group C: Chapters 49 to 52, then 40
 
 - [x] Baseline: starting states (49 fails 22, 50 18, 51 15, 52 13, 40 23), references (Python three ways, Chapter 40's Node tests)
-- [ ] Reviewers started: 49 with 50, 51 with 52, 40 alone
+- [x] Reviewers started: 49 with 50, 51 with 52, 40 alone, and two for clarity (49 with 50, 51 with 52)
 - [ ] Chapter 49: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 50: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 51: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Chapter 52: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
-- [ ] Chapter 40: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
+- [x] Chapter 40: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [ ] Group C clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
 - [ ] Group C rerun: every count as AGENTS.md lists, every Break it reproduced
 
