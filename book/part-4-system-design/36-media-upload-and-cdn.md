@@ -78,13 +78,15 @@ Here is an upload whose connection drops after the first of its three parts. Pre
 
 *[Click here to play with this interaction](../assets/ch36-resume-upload/index.html) (open it from your clone: GitHub shows only its code), or use the [living book](https://claude.ai/artifact/8LTDKS2xnao4NF5AKkf3qD#d2a24fb9-f0d1).*
 
-Completing must be safe to repeat, since the client can't tell a lost answer from a failure. The lab locks the attachment's row while it completes, returns a finished upload as it is, and treats "no such upload" as done if the object is already there with the right size: an earlier completion whose database transaction never committed. `uploadStatus` does the same, so a client that resumes such an upload is told nothing is missing, and goes on to complete it. If the store has no such upload and no object at its size, the upload is gone: the bucket's own cleanup rule, described below, aborted it, say. So is one the hourly sweep below gave up on. Then both fail with `upload_gone`, which the routes answer with 410 Gone. A 500 would tell the client to try again later, which can never work; 410 says the upload is gone for good, so the client starts a new one.
+Completing must be safe to repeat, since the client can't tell a lost answer from a failure. The lab returns a finished upload as it is. Otherwise it ends by asking the store for the object, whatever happened before. An object at the upload's size means finished, whoever joined its parts: an earlier completion whose database transaction never committed, say, or another one running right now. When the store says "no such upload", `uploadStatus` asks for the object too, so a client that resumes such an upload is told nothing is missing, and goes on to complete it. If the store has no such upload and no object at its size, the upload is gone: the bucket's own cleanup rule, described below, aborted it, say. So is one the hourly sweep below gave up on. Then both fail with `upload_gone`, which the routes answer with 410 Gone. A 500 would tell the client to try again later, which can never work; 410 says the upload is gone for good, so the client starts a new one.
 
-Uploads that are started and never finished leave parts behind, and parts cost storage. Two cleanups, from both ends. `abortStaleUploads` aborts uploads the table says are over a day old, and completes one the store already finished; the thumbnail worker runs it every hour. It keeps an aborted upload's row, marked `expired`, rather than deleting it: a client that comes back to it days later is told it's gone (410), not that it never existed (404). The store answers "no such upload" both for one it finished and for one it dropped, so the sweep asks for the object with a HEAD. Only a HEAD that answers `NotFound` means the upload is gone; a store that fails to answer leaves the row for the next sweep. The other cleanup is the store's own. A *lifecycle rule* is a setting on a bucket that deletes or moves things by their age. `AbortIncompleteMultipartUpload` makes S3 drop any upload older than a set number of days, including ones the table never heard of.
+The obvious way to complete safely is one transaction: lock the row, call the store, mark the row, commit. Don't hold a transaction while another system works. It keeps a database connection, and the app's pool has ten. When the store hangs, ten people finishing uploads hold all ten, and nobody can open a note, although notes have nothing to do with the store. So the lab calls the store first, with no connection. Then one short transaction marks the row uploaded, only if it's still `uploading`, and adds the event only if that changed the row. Two completions at once both get that far, and only the first adds an event. The store's client also gets time limits, 2 seconds to connect and 10 to answer, because the SDK's own default is to wait for ever.
+
+Uploads that are started and never finished leave parts behind, and parts cost storage. Two cleanups, from both ends. `abortStaleUploads` aborts uploads the table says are over a day old, and completes one the store already finished; the thumbnail worker runs it every hour. It keeps an aborted upload's row, marked `expired`, rather than deleting it: a client that comes back to it days later is told it's gone (410), not that it never existed (404). The store answers "no such upload" both for one it finished and for one it dropped, so the sweep asks for the object with a HEAD. Only a HEAD that answers `NotFound` means the upload is gone; a store that fails to answer leaves the row for the next sweep. Deleting a note deletes its attachments' rows too, and leaves the store with an unfinished upload that no row names. So the sweep also lists the store's own unfinished uploads, and aborts those over a day old without a row. The other cleanup is the store's own. A *lifecycle rule* is a setting on a bucket that deletes or moves things by their age. `AbortIncompleteMultipartUpload` makes S3 drop any upload older than a set number of days, even when no worker runs. A real bucket should have both; Hard problem 5 adds the rule to the lab's.
 
 ## After the upload: checking and thumbnails
 
-A browser sends `Content-Type: image/png` because the file's name ends in `.png`. That's a claim, not a fact. The worker reads the image with [sharp](https://sharp.pixelplumbing.com/), a Node library that decodes, resizes and writes images. sharp knows each format by its *magic number* (a PNG starts with `89 50 4E 47`). The worker rejects a file that isn't an image at all, is a different format from the one declared, or can't be decoded. For a PDF it reads only the first five bytes, which must be `%PDF-`. Until the worker has checked a file, the app lists it without a URL. A browser that guesses the type of a mislabeled file can run it as HTML, so the edge sends `X-Content-Type-Options: nosniff` too.
+A browser sends `Content-Type: image/png` because the file's name ends in `.png`. That's a claim, not a fact. The worker reads the image with [sharp](https://sharp.pixelplumbing.com/), a Node library that decodes, resizes and writes images. sharp knows each format by its *magic number* (a PNG starts with `89 50 4E 47`). The worker rejects a file that isn't an image at all, is a different format from the one declared, or can't be decoded. Its option `failOn: 'error'` refuses a file that was cut short, and lets small mistakes in its header pass, such as the one a bug in [some Samsung phones](https://github.com/lovell/sharp/issues/1578) wrote into their photos. For a PDF it reads only the first five bytes, which must be `%PDF-`. Until the worker has checked a file, the app lists it without a URL. A browser that guesses the type of a mislabeled file can run it as HTML, so the edge sends `X-Content-Type-Options: nosniff` too.
 
 Three ways to make the smaller copies:
 
@@ -94,7 +96,14 @@ Three ways to make the smaller copies:
 
 The worker hears of uploads through the outbox, not Chapter 9's job queue. The event is written in the same transaction as the `uploaded` status, so there's no moment when an upload is finished but its job is lost; enqueueing a job after the commit is a dual write, as Chapter 26 showed. Every earlier consumer of the events, from the history service to the search index, ignores a type it doesn't know. Chapter 35's reindex also counts only note events when it reads a note's version, because an upload writes its event without taking the note's row lock.
 
-Three details matter in the worker. A phone stores a photo as the sensor saw it, and adds EXIF: a block of metadata with the time, the place and which way up to show it. sharp's output keeps no metadata unless asked, so without a fix the thumbnail comes out sideways. The worker calls `rotate()` first. With no angle, it reads that EXIF note and turns the pixels themselves. That loss of metadata is also a feature: the thumbnails don't carry the photo's GPS position, though the original still does. And sharp refuses an image of more than about 268 million pixels by default, so a small file that claims enormous dimensions can't make the worker decode it.
+An event that fails is delivered again until it succeeds, so the worker must tell what may still succeed from what never will. A store that's down fails the event, and the next try may work. Bytes that don't decode, or an original that's gone from the store, stay that way: the worker marks the file rejected, with the reason, and the event is done.
+
+Three details matter in the thumbnails. A phone stores a photo as the sensor saw it, and adds EXIF: a block of metadata with the time, the place and which way up to show it. sharp's output keeps no metadata unless asked, so without a fix the thumbnail comes out sideways. The worker calls `rotate()` first. With no angle, it reads that EXIF note and turns the pixels themselves. That loss of metadata is also a feature: the thumbnails don't carry the photo's GPS position, though the original still does. And WebP allows at most 16,383 pixels on a side, so the worker limits a thumbnail's height as well as its width. Without that, a full-page screenshot 1,280 pixels wide and 20,000 tall can't be written, and a good file is rejected.
+
+An image's size on disk says little about its size in memory. A progressive JPEG, one stored as a rough picture and then finer passes over it, must be held whole while it's decoded. One of 4.7 MB, with 268 million pixels, took 3.3 GB in a test for this chapter, and sharp's default limit just lets it through. In a container with 1 GB of memory, Linux kills the worker in the middle. No `catch` runs, and the event is still pending. So the worker reads it again as soon as it restarts, dies again, and nobody's photo gets a thumbnail. Two things stop that:
+
+- **A lower limit.** The worker refuses more than 50 million pixels, which took about 700 MB in the same test. A photo from a 48-megapixel phone fits, and one from a 200-megapixel phone doesn't: the limit is a choice, to set together with the worker's memory.
+- **A count.** The row's `decodings` goes up by one just before a decoding, and back to 0 when it ends, well or badly. A file that finds three decodings that never ended is rejected. Reading and writing the store happen outside the count, so a store that's down never counts against a file.
 
 ## Naming objects
 
@@ -123,10 +132,11 @@ Most of a page's wait is round trips, and a round trip can't beat the speed of l
 
 An edge server is a cache with a key, an origin to fill it from, and rules for how long a copy lives:
 
-- **The key** says which requests share a copy. The lab keys on the object's path alone, without the query, so two signed URLs for one object share it. The edge must then send the origin nothing the key leaves out: the lab's edge drops the query before it forwards a request, or `?metadata=true` would get the store's JSON cached under the object's key, for everyone. It forwards only reads, too: the store behind it would take a PUT or a DELETE without credentials.
+- **The key** says which requests share a copy. The lab keys on the object's path alone, without the query, so two signed URLs for one object share it. The edge must then send the origin nothing the key leaves out. The lab's edge drops the query before it forwards a request, or `?metadata=true` would get the store's JSON cached under the object's key, for everyone. Nor headers: the store adds CORS headers only to a request with an `Origin`, so the first reader's kind of request would decide, for 7 days, whether any page's script can read the object. The lab's edge drops the reader's headers too, and no script on another origin can. It forwards only reads, too: the store behind it would take a PUT or a DELETE without credentials.
 - **The origin** is where a miss goes. The lab's is SeaweedFS's *filer*, the part that serves stored objects by path over plain HTTP. Unlike the S3 address the app uses, it asks for no credentials, so it's reachable only inside Docker's network. An origin anyone can reach lets anyone skip the edge's checks. On AWS, CloudFront, Amazon's CDN, signs its own requests to the bucket, and the bucket refuses everyone else's: that's *origin access control*.
-- **The lifetime:** a name never changes its bytes, so the lab keeps a copy for 7 days, and ignores the origin's own `Cache-Control`.
-- **The stampede:** a popular object's first second brings many misses at once. `proxy_cache_lock` sends one of them to the origin and makes the others wait for its copy, which is Chapter 8's stampede guard at the edge.
+- **The lifetime:** a name never changes its bytes, so the lab keeps a copy for 7 days, and ignores the origin's own `Cache-Control`. When the store is down, an older copy is still right, and `proxy_cache_use_stale` serves it.
+- **Errors** get no `Cache-Control` at all. The app signs the same URL for a whole hour, so a browser told to keep a 502 for an hour would go on showing it after the store is back.
+- **The stampede:** a popular object's first second brings many misses at once. `proxy_cache_lock` sends one of them to the origin and makes the others wait for its copy, which is Chapter 8's stampede guard at the edge. The lab lets them wait 60 seconds. nginx's default is 5, and then they all go to the origin, just when it's slow.
 
 A big CDN adds layers the lab skips: a *shield* cache between the edges and the origin, so a miss in Sydney and one in Tokyo cost the origin one request, and consistent hashing to spread keys over each location's machines (Ref: DDIA: chapter 6 page 204).
 
@@ -164,7 +174,7 @@ Below are five requests for one thumbnail, the last two made with an old link. S
 
 nginx's `secure_link` module checks an MD5 of the expiry, the path and the secret. MD5 is a hash function from 1992 that nobody should pick today, because two inputs with the same hash are easy to make. It's what nginx offers without an extra module. Production CDNs use stronger signatures. Google Cloud CDN's is Chapter 34's HMAC, on the SHA-1 hash. CloudFront uses an RSA or ECDSA key pair, as Chapter 2's certificates do. The app signs with the private key and the edge holds only the public one, so a stolen edge configuration can't sign anything. With nginx, the app and the edge share one secret. Rotating it means accepting the old and the new one for as long as a URL can live: an hour, rounded up to a whole one, so up to two. nginx's `secure_link_md5` checks one expression, so the second secret needs a second check.
 
-Serving what users upload has its own rules. Send `X-Content-Type-Options: nosniff`, so a browser never guesses that a file is HTML. Serve user content from a separate domain, as Google does from googleusercontent.com, so a file that runs a script can't read the app's cookies. Cookies ignore ports, so the lab's edge on `localhost:8095` doesn't isolate them from the app on `localhost`: production needs a separate [registrable domain](https://developer.mozilla.org/en-US/docs/Glossary/Registrable_domain), the part of a name you buy, such as `example.com`. A subdomain such as `media.example.com` isn't enough, because its pages can read and set cookies meant for all of `example.com`. And send `Content-Disposition: attachment` for files that should download rather than open.
+Serving what users upload has its own rules. Send `X-Content-Type-Options: nosniff`, so a browser never guesses that a file is HTML. Serve user content from a separate domain, as Google does from googleusercontent.com, so a file that runs a script can't read the app's cookies. Cookies ignore ports, so the lab's edge on `localhost:8095` doesn't isolate them from the app on `localhost`: production needs a separate [registrable domain](https://developer.mozilla.org/en-US/docs/Glossary/Registrable_domain), the part of a name you buy, such as `example.com`. A subdomain such as `media.example.com` isn't enough, because its pages can read and set cookies meant for all of `example.com`. And send `Content-Disposition: attachment` for files that should download rather than open. The lab's originals have it, with the name the file came with: the app gives the store that header when it starts the upload, and the store sends it back with the object. Without it, a file would be saved under its id. An `<img>` ignores the header, and thumbnails don't have it.
 
 ## Video, briefly
 
@@ -203,14 +213,14 @@ docker compose -f compose.media.yaml up -d --wait
 
 The starter has these files:
 
-- `attachments/uploads.mjs`: `planParts`, `startUpload`, `uploadStatus` and `completeUpload`, which you write; the limits, `storedSize`, `expectedSize`, `partCountOf`, `presignParts`, `listParts`, `attachmentOf` and `abortStaleUploads`, complete
-- `attachments/thumbnails.mjs`: `makeThumbnails`, which you write; `consume`, complete
+- `attachments/uploads.mjs`: `planParts`, `startUpload`, `uploadStatus` and `completeUpload`, which you write; the limits, `storedSize`, `expectedSize`, `partCountOf`, `presignParts`, `listParts`, `attachmentOf`, `contentDisposition` and `abortStaleUploads`, complete
+- `attachments/thumbnails.mjs`: `makeThumbnails`, which you write; `readObject`, `countDecoding` and `consume`, complete
 - `attachments/signing.mjs`: `signMediaUrl`, which you write
 - `attachments/s3.mjs`, `routes.mjs`, `client.mjs` and `worker.mjs`, complete
 - `migrations/006_attachments.sql`, `compose.media.yaml`, `deploy/seaweedfs-s3.json` and `deploy/nginx-edge.conf.template`, complete
 - `test/ch36.test.mjs`: 12 tests
 
-Two of the tests need nothing but Node. The other ten need the media stack, and run only with `MEDIA_TESTS=1`, as Chapter 13's Docker tests run only when asked, so `npm test` still passes without Docker. With it, all 12 fail at the start:
+Two of the tests need nothing but Node. The other ten need the media stack, and one of them Redis for the worker. They run only with `MEDIA_TESTS=1`, as Chapter 13's Docker tests run only when asked, so `npm test` still passes without Docker. With it, all 12 fail at the start:
 
 ```bash
 MEDIA_TESTS=1 node --test test/ch36.test.mjs
@@ -256,7 +266,7 @@ import { attachmentsRouter } from './attachments/routes.mjs';
 let attachments = null;
 if (process.env.S3_ENDPOINT) {
   const s3 = createS3();
-  await s3.ensureBucket();
+  s3.ensureBucketInBackground({ log: (message) => logger.warn(message) }); // don't wait: the app runs without its store
   attachments = attachmentsRouter({ pool, s3, edge: { secret: process.env.EDGE_SECRET ?? 'dev-edge-secret', base: process.env.EDGE_URL ?? 'http://localhost:8095' } });
 }
 ```
@@ -273,12 +283,15 @@ Write `startUpload`:
 // Starts an upload of one file to a note: checks it, starts a multipart upload in the store, records
 // the attachment as uploading, and returns { attachmentId, partSize, partCount, parts: [{ partNumber,
 // url }] }. Errors carry a code: not_found (no such note of this owner's), too_large,
-// unsupported_type or bad_request.
+// unsupported_type or bad_request. A filename is 1 to 200 characters, with no slash, backslash or
+// control character (up to U+001F).
 //
-// TODO (Step 2): check the request in the order the tests expect (filename, size, type, then the
-// note), plan the parts, create the multipart upload under originals/<a new id>, insert the row with
-// its upload id (aborting the upload if the insert fails), and presign every part with
-// presignParts, which signs each part for its size, so give it the size and the part size.
+// TODO (Step 2): check the request in this order: filename, size, type, then the note. Plan the parts,
+// create the multipart upload under originals/<a new id>, with the content type and
+// contentDisposition(filename), insert the row with its upload id, and presign every part with
+// presignParts, which signs each part for its size, so give it the size and the part size. If the
+// insert fails, abort the upload and throw the insert's error, or not_found if that error's code is
+// 23503: the note was deleted after you checked it.
 export async function startUpload({ pool, s3, ownerId, noteId, filename, contentType, size, minPart = MIN_PART, expiresIn = URL_TTL }) {
   throw new Error('startUpload: not written yet (Step 2)');
 }
@@ -296,7 +309,7 @@ Check the filename, the size, the type, then the note, which must be the owner's
 SELECT 1 FROM notes WHERE id = $1 AND owner_id = $2
 ```
 
-Throw errors with `fail(code, message)`, which `routes.mjs` turns into statuses. Then `planParts`, a new id from `randomUUID()`, and `CreateMultipartUploadCommand` with the key and the content type. Insert the row with the upload id; if the insert throws, abort the upload before you throw again. Finish with `presignParts` for parts 1 to `partCount`.
+Throw errors with `fail(code, message)`, which `routes.mjs` turns into statuses. Then `planParts`, a new id from `randomUUID()`, and `CreateMultipartUploadCommand` with the key, `ContentType` and `ContentDisposition`. Insert the row with the upload id. If the insert throws, abort the upload, then throw `not_found` when `err.code` is `'23503'`, Postgres's code for a row that names a note that isn't there, and the error itself otherwise. Finish with `presignParts` for parts 1 to `partCount`.
 
 </details>
 
@@ -306,17 +319,24 @@ Write `uploadStatus` and `completeUpload`:
 
 ```js
 // Finishes an upload once the store has every part, each of the right size: completes the multipart
-// upload with the parts the store lists, then marks the attachment uploaded and adds an
-// attachment.uploaded event to the outbox, in one transaction. Safe to call again: a finished upload
-// returns as it is. Errors: not_found, incomplete (with missing: [part numbers]), or upload_gone (the
-// sweep expired the upload, or the store dropped it and there's no object at its size).
+// upload with the parts the store lists, then, in one transaction, marks the attachment uploaded and
+// adds an attachment.uploaded event to the outbox. Its payload is { attachmentId, key, contentType,
+// size }, with size a number. Safe to call again, or twice at once: the first to change the row adds
+// the one event, and a finished upload returns { attachmentId, status } as it is. Errors: not_found,
+// incomplete (with missing: [part numbers]), or upload_gone (the sweep expired the upload, or the
+// store dropped it and there's no object at its size).
 //
-// TODO (Step 3): in one transaction, lock the row; throw upload_gone if the sweep expired it, and
-// return it as it is if it's uploaded or later; list the parts, refuse with missing ones, complete
-// the upload with the listed ETags, check the object's size with storedSize, then mark the row
-// uploaded and insert the attachment.uploaded event into the outbox. If the list fails with
-// NoSuchUpload, skip to the size check, and throw upload_gone if there's no object at its size. On
-// any error, roll back and give the client back with it: client.release(err).
+// TODO (Step 3): read the row; throw upload_gone if the sweep expired it, and return it as it is if it's
+// uploaded or later.
+// Then the store's part. Borrow no client from the pool yet: a store that hangs would keep it. List the
+// parts, and if none is missing, complete the upload with the ETags you listed. Then ask storedSize for
+// the object's size, whatever the list said: at the row's size, the upload is finished, whoever joined
+// it. If it isn't, throw upload_gone when the list or the completion failed with NoSuchUpload, and
+// incomplete when parts are missing. Throw any other error as it is.
+// Then the database's part, one short transaction: mark the row uploaded, with uploaded_at now and no
+// upload_id, only if it's still uploading, and insert the event only if that changed the row. If it
+// didn't, read the row again and answer from that. On any error, roll back and give the client back with
+// it: client.release(err).
 export async function completeUpload({ pool, s3, ownerId, attachmentId }) {
   throw new Error('completeUpload: not written yet (Step 3)');
 }
@@ -326,11 +346,19 @@ export async function completeUpload({ pool, s3, ownerId, attachmentId }) {
 MEDIA_TESTS=1 node --test --test-name-pattern='go straight|resumes|wrong size|stops working|one transaction' test/ch36.test.mjs
 ```
 
-The resume test stops the client after one part, as a closed laptop would. Another puts a part that's too short, then one too long, straight into the store, and checks that each counts as missing; a presigned URL refuses either. The last checks that completing is one transaction, with its event inside it, and that the sweep finishes an upload the store completed. It also checks that a client resuming such an upload is told nothing is missing. Then it aborts an upload in the store, and checks that its status and its completion both answer 410 with the code `upload_gone`, while a HEAD that merely fails stays an error. A 500 would tell the client to retry an upload that can never finish; 410 tells it to start a new one, and `resumeUpload` throws with that code so its caller can. It also checks that a completion that fails gives its client back with the error, as Chapter 4's `inTransaction` does. Then it runs the sweep twice: first with a HEAD that fails, which must leave the rows alone, then for real. After that, every upload the sweep aborted is marked `expired`, answers 410 the same way, and is left out of the note's list.
+The resume test stops the client after one part, as a closed laptop would. Another puts a part that's too short, then one too long, straight into the store, and checks that each counts as missing; a presigned URL refuses either. The test that uploads a whole file also starts ten completions against a store that never answers, and asks for a note, which must still come.
 
-<details><summary>Hint 1: one transaction around the store's calls</summary>
+The last checks that completing is one transaction, with its event inside it, and that a completion that fails gives its client back with the error, as Chapter 4's `inTransaction` does. A client that resumes an upload the store has already joined is told nothing is missing. Then the test aborts an upload in the store, and checks that its status and its completion both answer 410 with the code `upload_gone`, while a store that merely fails to answer stays an error. A 500 would tell the client to retry an upload that can never finish; 410 tells it to start a new one, and `resumeUpload` throws with that code so its caller can. Last comes the sweep. When the store is down, it must leave the rows alone. By default, it must take only what is over a day old. Every upload it aborts is marked `expired`, answers 410 the same way, and is left out of the note's list, and an upload whose note was deleted is aborted in the store too.
 
-`BEGIN`, then `attachmentOf(client, ownerId, attachmentId, { lock: true })`. If its status is `expired`, throw `upload_gone`: the sweep aborted it. If it's `uploaded` or later, commit and return it. Otherwise `listParts`, and collect every part number from 1 to `partCountOf(a)` whose listed size isn't `expectedSize(a, n)`: if there are any, throw `incomplete` with them as `missing`. Complete with the listed ETags, in part order, then check the object's size with `storedSize`, update the row and insert the outbox row, and commit. The row lock makes a second completion wait for the first, then find it finished. If `listParts` fails with `NoSuchUpload`, skip to the size check: no object (`storedSize` returns null for a HEAD that answers `NotFound`), or a size that's wrong, means the store dropped the upload, so throw `upload_gone`. Throw any other error as it is, `storedSize`'s too. `uploadStatus` starts the same way: an `expired` row is `upload_gone`. In `catch`, roll back, and in `finally` give the client back with the error if there was one, `client.release(err)`.
+<details><summary>Hint 1: the store first, then one short transaction</summary>
+
+Read the row with `attachmentOf(pool, ownerId, attachmentId)`. If its status is `expired`, throw `upload_gone`: the sweep aborted it. If it's `uploaded` or later, return it. Otherwise `listParts`, and collect every part number from 1 to `partCountOf(a)` whose listed size isn't `expectedSize(a, n)`. If there are none, complete the upload with the listed ETags, in part order. Put both calls in one `try`: `NoSuchUpload` from either means the upload is dropped or already joined, so note it and go on, and throw any other error as it is.
+
+Now ask `storedSize`, which returns null for a HEAD that answers `NotFound`. At the row's size, the upload is finished. If not, throw `upload_gone` if you noted `NoSuchUpload`, or `incomplete` with the part numbers as `missing`. Ask even when parts are missing: while another completion finishes, the store is already clearing its parts away.
+
+Only then `pool.connect()` and `BEGIN`. The `UPDATE` ends with `WHERE id = ... AND status = 'uploading'`, and its `rowCount` tells whether you changed the row. If it's 1, insert the outbox row, with the payload the comment gives. Commit. If it was 0, read the row again: gone is `not_found`, `expired` is `upload_gone`, and otherwise return its status. In `catch`, roll back, and in `finally` give the client back with the error if there was one, `client.release(err)`.
+
+`uploadStatus` starts the same way: an `expired` row is `upload_gone`. It asks `storedSize` only when `listParts` fails with `NoSuchUpload`.
 
 </details>
 
@@ -340,22 +368,26 @@ Write `makeThumbnails` in `attachments/thumbnails.mjs`:
 
 ```js
 // Handles one event. For attachment.uploaded: an image whose bytes are what it says gets one WebP
-// thumbnail per width in WIDTHS (never wider than the original), stored as thumbs/<sha256>.webp and
-// recorded in thumbnails with its real width and height (two that come out the same size are
-// recorded once), then the attachment is marked ready. A file whose bytes aren't an image, or are
-// another format, or that sharp can't decode, is marked rejected with a reason: "not an image",
-// "declared <the content type>, but the bytes are <sharp's format>" (such as "declared image/png,
-// but the bytes are jpeg"), or "cannot decode: <sharp's message>". A PDF is marked ready with no
-// thumbnails if its first five bytes are %PDF-, and rejected if not, with "declared application/pdf,
-// but the bytes aren't a PDF"; read only those bytes.
+// thumbnail per width in WIDTHS (never wider than the original, and never taller than MAX_SIDE), stored
+// as thumbs/<sha256>.webp and recorded in thumbnails with its real width and height (two that come out
+// the same size are recorded once), then the attachment is marked ready. A file whose bytes are another
+// format, or that sharp can't decode, is marked rejected with a reason: "declared <the content type>,
+// but the bytes are <sharp's format>" (such as "declared image/png, but the bytes are jpeg"), or
+// "cannot decode: <sharp's message>". A PDF is marked ready with no thumbnails if its first five bytes
+// are %PDF-, and rejected if not, with "declared application/pdf, but the bytes aren't a PDF"; read only
+// those bytes. A file the store no longer has is rejected with "the original is gone from the store".
 // Make every thumbnail before writing any, so an image that fails to decode partway is rejected, not
 // retried forever. Returns 'ready', 'rejected', 'done' (already ready or rejected: a repeat) or
 // 'ignored' (another type of event, or an attachment that's gone). Safe to run twice for one event.
 //
-// TODO (Step 4): read the attachment by the event's attachmentId; check a PDF's first bytes with
-// readObject's range; read an image and let sharp read its format; make every thumbnail, catching a
-// failure to decode; then write each, named thumbs/<sha256 of its bytes>.webp, record its real size
-// (sharp's info), and mark the attachment ready. Every write must be safe to repeat.
+// TODO (Step 4): the event carries the payload you wrote in Step 3 as event.note. Read the attachment by
+// its attachmentId, then the original with readObject: for a PDF, only its first bytes, with a range.
+// Decode inside countDecoding, which takes a function that returns { thumbs } or { reason }, and give
+// every sharp(original, options) the options limitInputPixels: MAX_PIXELS and failOn: 'error', which
+// refuses a file cut short and lets small mistakes in its header pass. In there, let sharp read the
+// format, make every thumbnail, and catch a failure to decode. After it, write each thumbnail, named
+// thumbs/<sha256 of its bytes>.webp, with its ContentType, record its real size (sharp's info), and
+// mark the attachment ready. Every write must be safe to repeat.
 export async function makeThumbnails({ pool, s3, event }) {
   throw new Error('makeThumbnails: not written yet (Step 4)');
 }
@@ -365,11 +397,21 @@ export async function makeThumbnails({ pool, s3, event }) {
 MEDIA_TESTS=1 node --test --test-name-pattern='worker (checks|rejects)' test/ch36.test.mjs
 ```
 
-The tests send pictures of random pixels, so their thumbnails are new bytes on every run, a photo stored sideways with an EXIF note to turn it, and a PNG cut in half, whose header reads but whose pixels don't.
+The tests send pictures of random pixels, so their thumbnails are new bytes on every run, a photo stored sideways with an EXIF note to turn it, a screenshot 20,000 pixels tall, and a PNG cut in half, whose header reads but whose pixels don't. A PNG of about 1 KB claims 50.4 million pixels. No test kills your worker: they set the row's `decodings` by hand instead.
 
 <details><summary>Hint 1: sharp in three calls</summary>
 
-`await sharp(original).metadata()` throws for bytes that aren't an image, and its `format` is `jpeg`, `png` or `webp`; compare `FORMATS[meta.format]` with the declared type. Then, for each width, `sharp(original).rotate().resize({ width, withoutEnlargement: true }).webp({ quality: 80 }).toBuffer({ resolveWithObject: true })` gives the bytes and their real size, `info.width` and `info.height`. Make them all inside one `try`; if sharp throws, reject with `cannot decode:` and its message. Then hash the bytes for each key, `PutObjectCommand` them, and insert the row with its real size and `ON CONFLICT DO NOTHING`, so a repeat writes nothing new. For a PDF, `readObject(s3, a.object_key, 'bytes=0-4')` reads its first five bytes.
+`await sharp(original, options).metadata()` throws for bytes that aren't an image, and its `format` is `jpeg`, `png` or `webp`; compare `FORMATS[format]` with the declared type. Then, for each width, `sharp(original, options).rotate().resize({ width, height: MAX_SIDE, fit: 'inside', withoutEnlargement: true }).webp({ quality: 80 }).toBuffer({ resolveWithObject: true })` gives the bytes and their real size, `info.width` and `info.height`.
+
+Do all of it in the function you give to `countDecoding(pool, a.id, async () => { ... })`, inside one `try`. Return `{ thumbs }` when every thumbnail is made, `{ reason }` for another format, and from the `catch` a reason with `cannot decode:` and sharp's message. `countDecoding` returns what your function returned, or a reason of its own.
+
+</details>
+
+<details><summary>Hint 2: what goes around it</summary>
+
+Before it, `readObject(s3, a.object_key)`, or `readObject(s3, a.object_key, 'bytes=0-4')` for a PDF, whose first five bytes are all you need. Null means the original is gone: reject it. Don't catch anything else, so a store that's down fails the event, and the bus delivers it again.
+
+After it, reject the file if there's a reason. If not, hash each thumbnail's bytes for its key, `PutObjectCommand` them with `ContentType: 'image/webp'`, and insert the row with its real size and `ON CONFLICT DO NOTHING`, so a repeat writes nothing new. Then mark the attachment ready.
 
 </details>
 
@@ -394,7 +436,7 @@ export function signMediaUrl(key, { secret, now = Date.now(), ttlSeconds = 3600,
 MEDIA_TESTS=1 node --test test/ch36.test.mjs
 ```
 
-All 12 pass. The end-to-end test runs the relay and the worker on the in-memory bus, lists the note's attachments through the API, and fetches a thumbnail through the edge twice: `MISS`, then `HIT`.
+All 12 pass. The end-to-end test runs the relay, and `attachments/worker.mjs` in a process of its own, as you'd run it, on a Redis database apart from your app's. It lists the note's attachments through the API, and fetches a thumbnail through the edge twice: `MISS`, then `HIT`.
 
 <details><summary>Hint 1: the expiry and the signature</summary>
 
@@ -425,7 +467,7 @@ The first request is a `MISS`, the second a `HIT`, and the URL with its expiry c
 ## Break it
 
 1. **Let the SDK add its checksums.** In `attachments/s3.mjs`, delete the `requestChecksumCalculation` and `responseChecksumValidation` lines. Every upload test fails with a message like `part 3: 400 <?xml version="1.0" encoding="UTF-8"?> <Error><Code>BadDigest</Code><Message>The Content-Md5 you specified did not match what we received.</Message>`: each presigned URL carried the checksum of an empty body.
-2. **Trust the declared type.** In `makeThumbnails`, delete the line that compares `FORMATS[meta.format]` with the content type. The rejection test fails with `a JPEG declared as a PNG: trust the bytes, not the declared type`.
+2. **Trust the declared type.** In `makeThumbnails`, delete the line that compares `FORMATS[format]` with the content type. The rejection test fails with `a JPEG declared as a PNG: trust the bytes, not the declared type`.
 3. **Forget to turn the photo.** Delete `.rotate()`. The worker test fails with `shown upright the photo is 400 wide and 600 tall, so 320 wide is 480 tall`: the thumbnail came out sideways, and with no metadata left to fix it.
 4. **Key the cache by the whole URL.** In `deploy/nginx-edge.conf.template`, change the `proxy_cache_key` line to key on `request_uri`, the path with its query, then `docker compose -f compose.media.yaml restart edge`. The end-to-end test fails with `a URL signed later shares the cached copy: the signature isn't part of the cache key`, and `'MISS' !== 'HIT'`: every new signature fetched the object from the origin again. Put the line back, and restart the edge.
 
@@ -499,11 +541,11 @@ Instagram: store each photo once, with thumbnails at a few widths for each scree
 
 **4. A browser uploader.** Write a page in `public/` that uploads a file with a progress bar, three parts at a time, and resumes after the tab is closed: keep the attachment's id in `localStorage`, and slice the file again from the file picker. Done when a 90 MB upload survives closing the tab at 50%, and your write-up says what the store's CORS rules had to allow.
 
-**5. Garbage collection.** Deleting a note deletes its attachment rows but not their objects, and two attachments can share a thumbnail. Write a sweeper: list the store's keys, keep those the tables still name, and delete the rest that are older than a day. Done when a test shows a deleted note's original and its unshared thumbnails gone, a shared thumbnail kept, and an upload in progress untouched.
+**5. Garbage collection.** Deleting a note deletes its attachment rows but not their objects, and two attachments can share a thumbnail. Write a sweeper: list the store's keys, keep those the tables still name, and delete the rest that are older than a day. Done when a test shows a deleted note's original and its unshared thumbnails gone, a shared thumbnail kept, and an upload in progress untouched, and when the bucket has a lifecycle rule that aborts uploads left unfinished for a day.
 
 <details><summary>Answer</summary>
 
-It's mark and sweep: mark every key the tables name (originals, thumbnails, and uploads in progress), list the store by prefix, and sweep the unmarked. The grace period matters because the listing and the tables are read at different moments: an object written just after the marking would otherwise be swept while its row is being written. A thumbnail shared by two attachments is marked while either still exists, so no reference count is needed.
+It's mark and sweep: mark every key the tables name (originals, thumbnails, and uploads in progress), list the store by prefix, and sweep the unmarked. The grace period matters because the listing and the tables are read at different moments: an object written just after the marking would otherwise be swept while its row is being written. A thumbnail shared by two attachments is marked while either still exists, so no reference count is needed. An unfinished upload isn't an object, so the list never shows it. The hourly sweep aborts it, and the bucket's `AbortIncompleteMultipartUpload` rule, set with `PutBucketLifecycleConfigurationCommand`, does so when no worker runs.
 
 </details>
 

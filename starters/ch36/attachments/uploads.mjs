@@ -4,7 +4,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   CreateMultipartUploadCommand, UploadPartCommand, ListPartsCommand, CompleteMultipartUploadCommand,
-  AbortMultipartUploadCommand, HeadObjectCommand,
+  AbortMultipartUploadCommand, HeadObjectCommand, ListMultipartUploadsCommand,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
@@ -69,21 +69,34 @@ export async function listParts(s3, { key, uploadId }) {
 }
 
 // An attachment row, if ownerId owns it.
-export async function attachmentOf(db, ownerId, attachmentId, { lock = false } = {}) {
+export async function attachmentOf(db, ownerId, attachmentId) {
   if (!UUID.test(attachmentId)) return null;
-  const { rows } = await db.query(`SELECT * FROM attachments WHERE id = $1 AND owner_id = $2${lock ? ' FOR UPDATE' : ''}`, [attachmentId, ownerId]);
+  const { rows } = await db.query('SELECT * FROM attachments WHERE id = $1 AND owner_id = $2', [attachmentId, ownerId]);
   return rows[0] ?? null;
+}
+
+// The Content-Disposition header that makes a browser save a file under its own name instead of
+// opening it (RFC 6266). The object is stored under an id, so without this it would be saved as one.
+// filename* holds any name, in UTF-8; filename is a plain copy for clients that don't read filename*.
+export function contentDisposition(filename) {
+  const name = filename.toWellFormed(); // half of an emoji can't be encoded
+  const plain = name.replace(/[^ -~]|["\\%]/gu, '_').replace(/ +/g, ' ');
+  const encoded = encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `attachment; filename="${plain}"; filename*=UTF-8''${encoded}`;
 }
 
 // Starts an upload of one file to a note: checks it, starts a multipart upload in the store, records
 // the attachment as uploading, and returns { attachmentId, partSize, partCount, parts: [{ partNumber,
 // url }] }. Errors carry a code: not_found (no such note of this owner's), too_large,
-// unsupported_type or bad_request.
+// unsupported_type or bad_request. A filename is 1 to 200 characters, with no slash, backslash or
+// control character (up to U+001F).
 //
-// TODO (Step 2): check the request in the order the tests expect (filename, size, type, then the
-// note), plan the parts, create the multipart upload under originals/<a new id>, insert the row with
-// its upload id (aborting the upload if the insert fails), and presign every part with
-// presignParts, which signs each part for its size, so give it the size and the part size.
+// TODO (Step 2): check the request in this order: filename, size, type, then the note. Plan the parts,
+// create the multipart upload under originals/<a new id>, with the content type and
+// contentDisposition(filename), insert the row with its upload id, and presign every part with
+// presignParts, which signs each part for its size, so give it the size and the part size. If the
+// insert fails, abort the upload and throw the insert's error, or not_found if that error's code is
+// 23503: the note was deleted after you checked it.
 export async function startUpload({ pool, s3, ownerId, noteId, filename, contentType, size, minPart = MIN_PART, expiresIn = URL_TTL }) {
   throw new Error('startUpload: not written yet (Step 2)');
 }
@@ -105,17 +118,24 @@ export async function uploadStatus({ pool, s3, ownerId, attachmentId, expiresIn 
 }
 
 // Finishes an upload once the store has every part, each of the right size: completes the multipart
-// upload with the parts the store lists, then marks the attachment uploaded and adds an
-// attachment.uploaded event to the outbox, in one transaction. Safe to call again: a finished upload
-// returns as it is. Errors: not_found, incomplete (with missing: [part numbers]), or upload_gone (the
-// sweep expired the upload, or the store dropped it and there's no object at its size).
+// upload with the parts the store lists, then, in one transaction, marks the attachment uploaded and
+// adds an attachment.uploaded event to the outbox. Its payload is { attachmentId, key, contentType,
+// size }, with size a number. Safe to call again, or twice at once: the first to change the row adds
+// the one event, and a finished upload returns { attachmentId, status } as it is. Errors: not_found,
+// incomplete (with missing: [part numbers]), or upload_gone (the sweep expired the upload, or the
+// store dropped it and there's no object at its size).
 //
-// TODO (Step 3): in one transaction, lock the row; throw upload_gone if the sweep expired it, and
-// return it as it is if it's uploaded or later; list the parts, refuse with missing ones, complete
-// the upload with the listed ETags, check the object's size with storedSize, then mark the row
-// uploaded and insert the attachment.uploaded event into the outbox. If the list fails with
-// NoSuchUpload, skip to the size check, and throw upload_gone if there's no object at its size. On
-// any error, roll back and give the client back with it: client.release(err).
+// TODO (Step 3): read the row; throw upload_gone if the sweep expired it, and return it as it is if it's
+// uploaded or later.
+// Then the store's part. Borrow no client from the pool yet: a store that hangs would keep it. List the
+// parts, and if none is missing, complete the upload with the ETags you listed. Then ask storedSize for
+// the object's size, whatever the list said: at the row's size, the upload is finished, whoever joined
+// it. If it isn't, throw upload_gone when the list or the completion failed with NoSuchUpload, and
+// incomplete when parts are missing. Throw any other error as it is.
+// Then the database's part, one short transaction: mark the row uploaded, with uploaded_at now and no
+// upload_id, only if it's still uploading, and insert the event only if that changed the row. If it
+// didn't, read the row again and answer from that. On any error, roll back and give the client back with
+// it: client.release(err).
 export async function completeUpload({ pool, s3, ownerId, attachmentId }) {
   throw new Error('completeUpload: not written yet (Step 3)');
 }
@@ -125,30 +145,46 @@ export async function completeUpload({ pool, s3, ownerId, attachmentId }) {
 // it's gone (410), not that it never existed (404). An upload the store already finished, because
 // the app stopped between completing it and committing, is completed instead, as a retried
 // completeUpload would. A store that fails to answer stops the sweep, and leaves the row for the
-// next one. Returns { aborted, completed }. The thumbnail worker runs it every hour. A store's
-// lifecycle rule (AbortIncompleteMultipartUpload) does the same for uploads this table never heard of.
+// next one. It also aborts the store's uploads of that age that no row names: deleting a note deletes
+// its attachments' rows, and leaves the store's unfinished uploads behind. Returns { aborted,
+// completed }. The thumbnail worker runs it every hour. A real bucket gets a lifecycle rule
+// (AbortIncompleteMultipartUpload) as well, which works even when no worker runs.
 export async function abortStaleUploads({ pool, s3, olderThanMs = 24 * 3600 * 1000 }) {
   const { rows } = await pool.query(
     "SELECT id, owner_id, object_key, upload_id, size FROM attachments WHERE status = 'uploading' AND created_at < now() - make_interval(secs => $1)",
     [olderThanMs / 1000]);
+  const abort = (Key, UploadId) => s3.client.send(new AbortMultipartUploadCommand({ Bucket: s3.bucket, Key, UploadId })).catch((err) => {
+    if (err.name !== 'NoSuchUpload') throw err; // finished, or dropped already
+  });
   let aborted = 0;
   let completed = 0;
   for (const a of rows) {
-    try {
-      await s3.client.send(new AbortMultipartUploadCommand({ Bucket: s3.bucket, Key: a.object_key, UploadId: a.upload_id }));
-    } catch (err) {
-      if (err.name !== 'NoSuchUpload') throw err;
-      // No such upload: the store finished it, or dropped it. Only an object at its size means finished.
-      if (await storedSize(s3, a.object_key) === Number(a.size)) {
-        await completeUpload({ pool, s3, ownerId: a.owner_id, attachmentId: a.id });
-        completed++;
-        continue;
-      }
+    await abort(a.object_key, a.upload_id);
+    // Ask for the object even when the abort worked: a completion can finish at the same moment, and
+    // some stores then say yes to both.
+    if (await storedSize(s3, a.object_key) === Number(a.size)) {
+      await completeUpload({ pool, s3, ownerId: a.owner_id, attachmentId: a.id });
+      completed++;
+      continue;
     }
     const { rowCount } = await pool.query(
       "UPDATE attachments SET status = 'expired', upload_id = NULL, reason = 'never finished: the sweep aborted it' WHERE id = $1 AND status = 'uploading'",
       [a.id]);
     aborted += rowCount;
   }
+  const cutoff = Date.now() - olderThanMs; // before the list, so an upload started since is never old
+  let page = {};
+  do {
+    page = await s3.client.send(new ListMultipartUploadsCommand({
+      Bucket: s3.bucket, Prefix: 'originals/', KeyMarker: page.NextKeyMarker, UploadIdMarker: page.NextUploadIdMarker,
+    }));
+    for (const { Key, UploadId, Initiated } of page.Uploads ?? []) {
+      if (Initiated.getTime() >= cutoff) continue;
+      const { rowCount } = await pool.query('SELECT 1 FROM attachments WHERE upload_id = $1', [UploadId]);
+      if (rowCount > 0) continue;
+      await abort(Key, UploadId);
+      aborted++;
+    }
+  } while (page.IsTruncated);
   return { aborted, completed };
 }

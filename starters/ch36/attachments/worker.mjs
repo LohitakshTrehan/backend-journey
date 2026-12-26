@@ -19,6 +19,7 @@ const sweep = () => abortStaleUploads({ pool, s3 }).then(
 const sweeper = setInterval(sweep, 3600 * 1000);
 sweep();
 async function shutdown() {
+  setTimeout(() => { console.error('shutdown timed out'); process.exit(1); }, 10_000).unref(); // a store that hangs never answers
   clearInterval(sweeper);
   await subscription.stop();
   await bus.close();
