@@ -2,7 +2,8 @@
 
 The design drills of Part IV, each with the references to compare your design against. Pick one with
 `node drill.mjs`, which times you, then record it in `milestone.md`. Use each drill's name as it is
-here: `node checkdoc.mjs --milestone milestone.md` checks that your ten designs are ten different ones.
+here: `node checkdoc.mjs --milestone milestone.md` checks that your ten designs are ten different ones,
+and refuses a name it doesn't find here. To count a drill of your own, add a row for it first.
 
 | Drill | Chapter | The question | AlgoMaster | Jordan has no life |
 | --- | --- | --- | --- | --- |

@@ -20,63 +20,101 @@ const EMAIL = /[\w.+-]+@[\w-]+\.[\w.-]+/;
 // details' open), then > or />. So <details>, <br/> and <img src="burn.png"> are tags, while
 // <bring the logs> and <summary of the impact> are placeholders.
 const TAG = String.raw`(details|summary|br|kbd|sub|sup|img)(\s+(open|[\w-]+=("[^"]*"|'[^']*')))*\s*\/?>`;
-const PLACEHOLDER = new RegExp(String.raw`<(?!https?:\/\/)(?!${TAG})(\.\.\.|[A-Za-z][^<>]*)>`, 'i');
+const PLACEHOLDER = new RegExp(String.raw`(?<![A-Za-z0-9])<(?!https?:\/\/)(?!${TAG})(\.\.\.|[A-Za-z][^<>]*)>`, 'i');
 
-// The lines outside fenced code blocks. A fence is a line that starts, after any indentation, with
-// three or more ` or ~; its block ends at the next line that starts with at least as many of the same.
-function outsideCode(lines) {
-  const kept = [];
+// A fence opens a code block: a line that starts, after any indentation, with three or more ` or ~.
+// With backticks, no other backtick may follow on the line: ```npm ci``` is code inside a sentence.
+const FENCE = /^\s*(`{3,}(?!.*`)|~{3,})/;
+// Code inside a line: a run of backticks, up to the next run of the same length.
+const INLINE_CODE = /(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)/g;
+const COMMENT = /<!--[\s\S]*?-->/g;
+// Removes what `pattern` matches, but keeps its line breaks, so line numbers stay right.
+const blank = (text, pattern) => text.replace(pattern, (m) => m.replace(/[^\n]/g, ''));
+
+// The text with its code left out: fenced blocks and inline code. A block ends at the next line that
+// starts with at least as many of the character that opened it.
+function withoutCode(text) {
   let fence = null;
-  for (const line of lines) {
-    const f = /^\s*(`{3,}|~{3,})/.exec(line);
-    if (f && !fence) fence = f[1];
-    else if (f && f[1][0] === fence[0] && f[1].length >= fence.length) fence = null;
-    else if (!fence) kept.push(line);
-  }
-  return kept;
+  const kept = text.split('\n').map((line) => {
+    const f = FENCE.exec(line);
+    if (!fence) {
+      fence = f?.[1] ?? null;
+      return f ? '' : line;
+    }
+    if (f && f[1][0] === fence[0] && f[1].length >= fence.length) fence = null;
+    return '';
+  });
+  return blank(kept.join('\n'), INLINE_CODE);
 }
 
-export function checkPostmortem(text) {
-  const problems = [];
-  const lines = text.replace(/\r\n/g, '\n').split('\n').map((l) => l.trimEnd());
-  // A placeholder is <...>, or starts with a letter, so "p50 < 10 ms and p99 > 10 ms" isn't one. It
-  // may span lines. Code (fenced blocks and inline code), <!-- comments -->, <https://...> links and
-  // the tags in TAG aren't placeholders.
-  const prose = outsideCode(lines).join('\n').replace(/`[^`\n]*`/g, '').replace(/<!--[\s\S]*?-->/g, '');
-  if (PLACEHOLDER.test(prose)) problems.push('a <placeholder> from the template is still there');
+// Is there something to read in `text`? Not when it's empty, or only TODO or TBD.
+function hasText(text) {
+  const words = text.match(/[\p{L}\p{N}]+/gu) ?? [];
+  return words.length > 1 || (words.length === 1 && !/^(todo|tbd)$/i.test(words[0]));
+}
 
-  // Sections: the ## headings, in order.
-  const headings = lines.filter((l) => /^## /.test(l)).map((l) => l.slice(3).trim());
-  const missing = SECTIONS.filter((s) => !headings.includes(s));
-  if (missing.length) problems.push(`missing sections: ${missing.join(', ')}`);
-  const order = headings.filter((h) => SECTIONS.includes(h));
-  if (!missing.length && order.join() !== SECTIONS.join()) problems.push(`sections out of order: ${order.join(', ')}`);
-  const section = (name) => {
-    const i = lines.findIndex((l) => l === `## ${name}`);
-    if (i < 0) return '';
-    const end = lines.findIndex((l, j) => j > i && /^## /.test(l));
-    return lines.slice(i + 1, end < 0 ? undefined : end).join('\n').trim();
+// Is it a day that exists, as YYYY-MM-DD? Date moves 2027-02-30 to March, so compare what it gives back.
+function isDate(text) {
+  const day = new Date(`${text}T00:00:00Z`);
+  return /^\d{4}-\d{2}-\d{2}$/.test(text) && !Number.isNaN(day.getTime()) && day.toISOString().startsWith(text);
+}
+
+export function checkPostmortem(markdown) {
+  const problems = [];
+  const text = markdown.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/[ \t]+$/gm, ''); // no byte order mark
+  const lines = blank(text, COMMENT).split('\n'); // comments are for whoever writes it: they fill no section
+  const prose = blank(withoutCode(text), COMMENT); // what a reader reads: only this can blame, or hold a placeholder
+  // A placeholder is <...>, or starts with a letter, so "p50 < 10 ms and p99 > 10 ms" isn't one. It
+  // may span lines. Code, <!-- comments -->, <https://...> links and the tags in TAG aren't
+  // placeholders, nor is a < right after a letter or a digit, as in "p50<p99".
+  if (PLACEHOLDER.test(prose)) problems.push('a <placeholder> from the template is still there');
+  if (/\bTODO\b/.test(prose)) problems.push('a TODO is still there');
+
+  // The headings outside code: ## or ###, spaces, and the title, which may end with #s of its own.
+  const headings = [];
+  prose.split('\n').forEach((line, i) => {
+    const m = /^(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?$/.exec(line);
+    if (m) headings.push({ level: m[1].length, title: lines[i].slice(m[1].length).replace(/[ \t]+#+$/, '').trim(), line: i });
+  });
+  // The text of a section, up to the next heading of its level or higher; null when it's missing.
+  const body = (level, title) => {
+    const i = headings.findIndex((h) => h.level === level && h.title === title);
+    if (i < 0) return null;
+    const next = headings.slice(i + 1).find((h) => h.level <= level);
+    return lines.slice(headings[i].line + 1, next?.line).join('\n').trim();
   };
-  for (const name of SECTIONS) if (headings.includes(name) && !section(name)) problems.push(`the ${name} section is empty`);
+  const section = (name) => body(2, name) ?? '';
+  if (headings[0]?.level !== 1) problems.push('it starts with a # title: what users saw, not the cause');
+  const found = headings.filter((h) => h.level === 2 && SECTIONS.includes(h.title)).map((h) => h.title);
+  const missing = SECTIONS.filter((s) => !found.includes(s));
+  if (missing.length) problems.push(`missing sections: ${missing.join(', ')}`);
+  else if (found.join() !== SECTIONS.join()) problems.push(`sections out of order: ${found.join(', ')}`);
+  for (const name of SECTIONS) {
+    if (!found.includes(name)) continue; // reported as missing
+    if (!hasText(section(name))) problems.push(`the ${name} section is empty`);
+  }
   for (const sub of LESSONS) {
-    const i = lines.indexOf(`### ${sub}`);
-    if (i < 0) problems.push(`Lessons learned needs a "### ${sub}" part`);
-    else {
-      const end = lines.findIndex((l, j) => j > i && /^##/.test(l));
-      if (!lines.slice(i + 1, end < 0 ? undefined : end).join('').trim()) problems.push(`the "### ${sub}" part is empty`);
-    }
+    const part = body(3, sub);
+    if (part === null) problems.push(`Lessons learned needs a "### ${sub}" part`);
+    else if (!hasText(part)) problems.push(`the "### ${sub}" part is empty`);
   }
 
-  const text2 = lines.join('\n');
-  for (const field of ['Date', 'Status', 'Authors']) if (!new RegExp(`^${field}: \\S`, 'm').test(text2)) problems.push(`missing "${field}:" line`);
-  if (!/^Date: \d{4}-\d{2}-\d{2}$/m.test(text2)) problems.push('Date must be YYYY-MM-DD');
-  if (!/^Status: (draft|reviewed|final)$/m.test(text2)) problems.push('Status must be draft, reviewed or final');
+  // The lines between the title and the first section.
+  const front = lines.slice(0, headings.find((h) => h.level === 2)?.line);
+  const field = (name) => front.find((l) => l.startsWith(`${name}: `))?.slice(name.length + 2).trim() ?? '';
+  for (const name of ['Date', 'Status', 'Authors']) if (!hasText(field(name))) problems.push(`missing "${name}:" line`);
+  if (!isDate(field('Date'))) problems.push('Date must be a real day, as YYYY-MM-DD');
+  if (!/^(draft|reviewed|final)$/.test(field('Status'))) problems.push('Status must be draft, reviewed or final');
 
   // Impact: numbers, not adjectives.
   const impact = section('Impact');
   if (!/\d+(\.\d+)?\s?%/.test(impact)) problems.push('Impact needs the percentage of requests that failed');
-  if (!/\d+(\.\d+)?\s?(hours?|h\b|minutes?|min\b|seconds?|s\b)/.test(impact)) problems.push('Impact needs how long users were affected');
-  if (!impact.split(/(?<=[.!?])\s+/).some((s) => /error budget/i.test(s) && /\d+(\.\d+)?\s?%/.test(s))) {
+  // Such as "90 seconds", "a 90-second outage", "12 mins", "1h30m" or "2 days". The SLO's own 30 days don't count.
+  const lasted = /\d[\s-]?(days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b/i;
+  if (!lasted.test(impact.replace(/\b30[\s-]days?\b/gi, ''))) problems.push('Impact needs how long users were affected, such as 90 seconds or 1h30m');
+  // A sentence ends at a full stop, at a blank line, or where the next list item starts.
+  const sentences = impact.split(/(?<=[.!?])\s+|\n\s*\n|\n(?=\s*([-*+]|\d+\.)\s)/).filter(Boolean);
+  if (!sentences.some((s) => /error budget/i.test(s) && /\d+(\.\d+)?\s?%/.test(s))) {
     problems.push('Impact needs how much of the error budget was spent, as a percentage in the same sentence');
   }
 
@@ -108,8 +146,9 @@ export function checkPostmortem(text) {
     if (e) at[moment] = e.t;
     else problems.push(`Timeline needs an entry that starts with **${moment}.**`);
   }
-  if (MOMENTS.every((m) => m in at) && !MOMENTS.every((m, i) => i === 0 || at[m] >= at[MOMENTS[i - 1]])) {
-    problems.push('Start, Detected, Mitigated and Resolved must come in that order');
+  // An outage may end before anyone notices it, so Detected can come anywhere after Start.
+  if (MOMENTS.every((m) => m in at) && (at.Start > Math.min(at.Detected, at.Mitigated) || at.Mitigated > at.Resolved)) {
+    problems.push('Start must come first, and Mitigated before Resolved');
   }
   // The stated durations must agree with the timeline, to within 5 seconds.
   for (const [name, sectionName, moment] of [['Time to detect', 'Detection', 'Detected'], ['Time to mitigate', 'Resolution', 'Mitigated']]) {
@@ -125,8 +164,9 @@ export function checkPostmortem(text) {
   // Action items: a table of at least three, each typed, owned by a role, and prioritized.
   const rows = section('Action items')
     .split('\n')
-    .filter((l) => l.startsWith('|') && !/^\|\s*:?-/.test(l)) // not the separator row, | --- | or | :--- |
-    .map((l) => l.split('|').slice(1, -1).map((c) => c.trim()));
+    .filter((l) => l.startsWith('|'))
+    .map((l) => l.split(/(?<!\\)\|/).slice(1, -1).map((c) => c.trim())) // \| is a bar inside a cell
+    .filter((cells) => !cells.every((c) => /^:?-+:?$/.test(c))); // not the separator row, | --- | or | :--- |
   const header = (rows.shift() ?? []).map((c) => c.toLowerCase());
   if (['action', 'type', 'owner', 'priority'].some((c) => !header.includes(c))) {
     problems.push('Action items needs a table with Action, Type, Owner and Priority columns');
@@ -135,6 +175,7 @@ export function checkPostmortem(text) {
     if (rows.length < 3) problems.push(`Action items has ${rows.length} rows: at least three`);
     for (const row of rows) {
       const what = col(row, 'action').slice(0, 40);
+      if (!hasText(what)) problems.push(`action item ${rows.indexOf(row) + 1} says nothing: write what will change`);
       if (!['prevent', 'detect', 'mitigate'].includes(col(row, 'type').toLowerCase())) problems.push(`action "${what}": type must be prevent, detect or mitigate`);
       const owner = col(row, 'owner');
       if (!owner || /@/.test(owner) || /^(tbd|todo|n\/a|none|\?+|-+)$/i.test(owner)) problems.push(`action "${what}": the owner is a role, not empty or TBD, not an email or a handle`);
@@ -146,7 +187,7 @@ export function checkPostmortem(text) {
   }
 
   // Blameless: about systems and processes, never people.
-  lines.forEach((line, i) => {
+  prose.split('\n').forEach((line, i) => {
     for (const pattern of BLAME) if (pattern.test(line)) problems.push(`line ${i + 1} reads as blame ("${line.match(pattern)[0]}"): describe what the system allowed instead`);
     if (EMAIL.test(line)) problems.push(`line ${i + 1} names a person (an email address): use roles`);
     else if (/(^|\s)@\w/.test(line)) problems.push(`line ${i + 1} names a person (@): use roles`);

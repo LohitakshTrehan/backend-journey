@@ -23,7 +23,7 @@ Order of work (2026-12-25): the clarity reviews of all three groups ran first, b
 ## Group B: Chapters 27, 28, 29, 35 and 36
 
 - [x] Baseline, with the media opt-in for 36 (starting states and the notes app's references; the Go references in their reviewers' runs)
-- [ ] Reviewers started: 27 with 28, 29 and 35 (36 still to start)
+- [x] Reviewers started: 27 with 28, 29, 35, and 36 (the owner said yes to the last three chapters on 2026-12-25)
 - [x] Chapter 27: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [x] Chapter 28: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [x] Chapter 29: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
@@ -35,12 +35,12 @@ Order of work (2026-12-25): the clarity reviews of all three groups ran first, b
 ## Group C: Chapters 30, 37, 38, 25 and 39
 
 - [x] Baseline, with the promtool opt-in for 38
-- [ ] Reviewers started: 30 with 25, and 37 (38 with 39 still to start)
+- [x] Reviewers started: 30 with 25, 37, and 38 with 39
 - [x] Chapter 30: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [x] Chapter 37: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
-- [ ] Chapter 38: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
+- [x] Chapter 38: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [x] Chapter 25: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
-- [ ] Chapter 39: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
+- [x] Chapter 39: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [x] Group C clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
 - [ ] Group C rerun: done for 30, 37 and 25; 38's and 39's Break its wait for their review
 

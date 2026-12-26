@@ -100,7 +100,7 @@ Retry only what can succeed the second time and is safe to repeat: a timeout or 
 
 A breaker stops calling a dependency that's failing, so callers stop waiting on it and it gets a chance to recover. Chapter 8's Hard problem 3 sketched one for the cache; this chapter builds it fully.
 
-It has three states. **Closed**, it lets calls through and records how they ended over the last `windowMs`. Once at least `minimumCalls` are recorded and `failureRate` of them failed, it **opens**: every call is refused at once, without touching the dependency. After `openMs` it's **half-open**: one call goes through as a probe while the rest are still refused. If the probe succeeds the breaker closes, and if it fails it opens again.
+It has three states. **Closed**, it lets calls through and records how they ended over the last `windowMs`. Once at least `minimumCalls` are recorded and `failureRate` of them failed, it **opens**: every call is refused at once, without touching the dependency. After `openMs` it's **half-open**: one call goes through as a probe while the rest are still refused. If the probe succeeds the breaker closes, and if it fails it opens again. The breaker waits for its probe, so the call needs a timeout inside it: a probe that never ended would leave the breaker refusing every call for good.
 
 Below, Redis answered five calls, then five timed out, and the breaker opened. Press **Wait 5 seconds** and **Send 5 calls**, and count how many reach Redis. Then do it again with **Redis answers**.
 
@@ -113,7 +113,7 @@ Three ways to decide when to open:
 **A count of failures in a window.** Example: Chapter 8's sketch, 5 errors within 10 seconds.
 
 - Pros: the simplest state.
-- Cons: under heavy traffic, 5 failures is a tiny share; under light traffic, it may take minutes to see 5.
+- Cons: under heavy traffic, 5 failures is a tiny share; under light traffic, with one failing call every 3 seconds, it never sees 5, so it never opens.
 
 **A failure rate over a count of calls.** Example: half of the last 20 calls.
 
@@ -123,7 +123,7 @@ Three ways to decide when to open:
 **A failure rate over a time window,** the lab's. Example: half of the calls in the last 10 seconds, if there were at least 10.
 
 - Pros: reflects only recent behavior, and `minimumCalls` keeps one failure from tripping it at night.
-- Cons: two settings to tune instead of one.
+- Cons: two settings to tune instead of one. Under light traffic it may never open either: with one failing call every 2 seconds, 10 seconds never hold 10 calls, however long the outage lasts.
 
 What counts as a failure matters as much. A timeout or a 503 says the dependency is in trouble; a 404 says it works and the thing isn't there. So `isFailure` decides, and an error it rejects counts as a success: the dependency answered. A call that started before the breaker last changed state measured the old state, so the lab's breaker ignores it when it ends. So does a call whose caller gave up: `call(fn, { signal })` ignores a call whose signal aborted, since a client that hung up says nothing about the dependency.
 
@@ -136,14 +136,14 @@ Ships are split into watertight compartments, so one hole floods one compartment
 **A semaphore, the lab's.** Example: at most 10 calls to the thumbnail service at once, 20 waiting, and the rest refused.
 
 - Pros: costs nothing, and works in one Node process.
-- Cons: a call stuck forever holds its slot forever. A timeout frees the caller, not the slot: the dependency is still working on that call unless `fn` stops when its signal aborts, so make it stop. A call waiting in the queue isn't timed, so keep the queue short.
+- Cons: a call stuck forever holds its slot forever. A timeout frees the caller, not the slot: the dependency is still working on that call unless `fn` stops when its signal aborts, so make it stop. And a call in the queue waits for as long as the calls ahead of it run, so its wait needs a limit too. The lab's `run` takes a signal: a call whose signal aborts while it waits leaves the queue.
 
 **Separate pools of workers, or separate processes.** Example: Chapter 36's thumbnail worker runs in its own process, so a huge image can't take memory from the web server.
 
 - Pros: real isolation of memory and CPU.
 - Cons: more processes to run, and capacity that sits idle in one pool while another is full.
 
-The lab's `resilient` puts the patterns together in an order that makes each one useful. The retry loop, with its budget, is outside. A refusal from a full bulkhead or an open breaker is never retried, since retrying would only add load. Inside it, the bulkhead comes before the breaker, so waiting for a slot doesn't count as a failure of the dependency. The timeout applies to each attempt, and the caller's signal goes to the breaker too. An attempt keeps its bulkhead slot until `fn` itself settles, so a `fn` that ignores its signal still counts against the limit.
+The lab's `resilient` puts the patterns together in an order that makes each one useful. The retry loop, with its budget, is outside. A refusal from a full bulkhead or an open breaker is never retried, since retrying would only add load. Inside it, the bulkhead comes before the breaker, so waiting for a slot doesn't count as a failure of the dependency. The timeout applies to each attempt. A call waits for its slot at most that long too, and then fails with `bulkhead_full`. The caller's signal goes to the bulkhead, so a caller who hangs up leaves the queue at once, and to the breaker. An attempt keeps its bulkhead slot until `fn` itself settles, so a `fn` that ignores its signal still counts against the limit.
 
 Follow the red arrows, and see which one can lead back in. Errors that the work itself returns aren't drawn: one marked retryable takes the timeout's way back, and any other goes out.
 
@@ -155,7 +155,7 @@ The game day measured the breaker on the notes app's cache. With Redis made 300 
 
 Chapter 25 promised an SLO for the notes app. Three terms first:
 
-- A **service level indicator** (SLI) is a measurement of how users are served, best written as a ratio of good events to all events. Example: the proportion of API requests answered without a 5xx.
+- A **service level indicator** (SLI) is a measurement of how users are served, best written as a ratio of good events to all events. Example: the proportion of requests answered without a 5xx.
 - A **service level objective** (SLO) is a target for an SLI over a period. Example: 99.9% over a rolling 30 days (Ref: DDIA: chapter 1 page 15).
 - The **error budget** is what the objective leaves over: 0.1% of requests may fail. At Chapter 25's 220 million requests a day (10 million daily users, each reading 20 times and writing twice), that's 6.6 million failed requests in 30 days. As time, 30 days are 43,200 minutes, so 0.1% is 43.2 minutes: 43 minutes and 12 seconds of a total outage.
 
@@ -173,7 +173,7 @@ The notes app's SLO lives in `slo/notes-app.md`: availability at 99.9%, and 99% 
 - Pros: easy to explain as time, and every window counts the same.
 - Cons: a window just over the threshold counts as fully bad, and the result depends on the window's length.
 
-Where you measure matters too. The app's own metrics, the lab's choice, miss requests that never reached the app, such as nginx being down. A load balancer's logs catch those, and a *prober* catches DNS and network failures as well: a small program, outside the app, that sends it a request every few seconds and records whether it worked (Hard problem 4). The app's metrics also count a request the client gave up on as good: it got no status, and most such requests come from people who navigated away, which is no failure of the app. So a Postgres that hangs, the kind of slow dependency this chapter began with, makes no 5xx at all, and the page never fires (Step 10 measures it). The latency SLI (Hard problem 2) misses that hang too: each request is stuck in its sign-in check, which looks up the session in Postgres before Express picks the route, so it carries no `http.route` label. What turns a hang into errors the SLO counts is the app's own deadline on Postgres, this chapter's first pattern; a prober from outside sees it too.
+Where you measure matters too. The app's own metrics, the lab's choice, miss requests that never reached the app, such as nginx being down. A load balancer's logs catch those, and a *prober* catches DNS and network failures as well: a small program, outside the app, that sends it a request every few seconds and records whether it worked (Hard problem 4). The app's metrics count every request but health checks, static files included. Those keep loading while the API fails, so they thin out the error rate a little. The metrics also count a request the client gave up on as good: it got no status, and most such requests come from people who navigated away, which is no failure of the app. So a Postgres that hangs, the kind of slow dependency this chapter began with, makes no 5xx at all, and the page never fires (Step 10 measures it). The latency SLI (Hard problem 2) misses that hang too: each request is stuck in its sign-in check, which looks up the session in Postgres before Express picks the route, so it carries no `http.route` label. What turns a hang into errors the SLO counts is the app's own deadline on Postgres, this chapter's first pattern; a prober from outside sees it too.
 
 A health check is the app measuring itself, and it has a choice of its own. **A shallow check,** the notes app's: `/health` answers as long as the process serves HTTP, and asks no dependency. Example: Chapter 13's Compose health check, which marks a copy unhealthy when it stops answering.
 
@@ -302,7 +302,7 @@ The starter has these files:
 - `slo.mjs`: `errorBudget`, `burnRate` and `createSloMonitor`, which you write; `BURN_RATE_ALERTS`, complete
 - `deploy/slo-rules.yaml`: the error ratios, complete, and the alerts, which you write
 - `guard-redis.mjs`, `gameday.mjs`, `compose.gameday.yaml`, `deploy/slo-rules.test.yaml`, `deploy/toxiproxy.json`, `deploy/prometheus-gameday.yaml`, `slo/notes-app.md`, `postmortems/TEMPLATE.md` and `postmortems/check.mjs`: complete
-- `test/ch38.test.mjs`: 20 tests, on fake clocks and fakes, with no Postgres or Redis; the last one runs fake Postgres servers that never answer
+- `test/ch38.test.mjs`: 20 tests, on fake clocks and fakes, with no Postgres or Redis; the last one runs fake Postgres and Redis servers that never answer
 - `test/ch38-promtool.test.mjs`: 1 test, which runs only when `PROMTOOL` names a promtool command, and `test/ch38-postmortem.test.mjs`: 1 test of the complete `postmortems/check.mjs`, which passes from the start
 
 All 20 tests fail at the start. Week 1 is Steps 1 to 5, week 2 Steps 6 to 9, and week 3 Step 10 and the Hard problems.
@@ -314,14 +314,16 @@ Write `withTimeout` in `resilience.mjs`:
 ```js
 // Runs fn(signal) and gives up after ms: it rejects with a ResilienceError whose code is 'timeout',
 // and aborts the signal it passed to fn, with that error as the reason, so fn can stop its work. If
-// the caller's own signal aborts first, it rejects at once with that signal's reason. Either way, no
-// timer or listener is left behind once it settles.
+// the caller's own signal aborts first, it rejects at once with that signal's reason, and fn's signal
+// aborts with the same reason. If fn finishes in time, its signal is left alone: fn may have returned a
+// stream that still reads through it, as Chapter 41's do. Either way, no timer or listener is left
+// behind once it settles.
 export async function withTimeout(fn, ms, { signal } = {}) {
   throw new Error('withTimeout is not written yet (Step 1)');
 }
 ```
 
-Race `fn`'s promise against a timer. When the timer wins, abort the controller you passed to `fn`, then reject with `new ResilienceError('timeout', ...)`. Listen for the caller's signal too, and clean up in `finally`: clear the timer and remove the listener, whichever way it ended.
+Race `fn`'s promise against a timer. When the timer wins, abort the controller you passed to `fn`, then reject with `new ResilienceError('timeout', ...)`. Listen for the caller's signal too, and clean up in `finally`: clear the timer and remove the listener, whichever way it ended. If `fn` finished in time, don't abort its signal.
 
 <details><summary>Hint 1: one promise for both ways to stop</summary>
 
@@ -343,16 +345,20 @@ Write `createRetryBudget`:
 
 ```js
 // A retry budget, as Finagle and the SRE book describe it: retries may add at most `ratio` to the
-// requests of the last windowMs, plus a floor of minPerSecond so a quiet client can still retry.
-// recordRequest() counts a first attempt. tryRetry() says whether one more retry fits, and counts
-// it if so. Without a budget, every client retrying three times turns an overloaded server's 1,000
-// requests a second into 4,000.
-export function createRetryBudget({ ratio = 0.1, minPerSecond = 1, windowMs = 10_000, now = Date.now } = {}) {
+// requests of the last windowMs, plus, on top of that, a floor of minPerSecond so a quiet client can
+// still retry. recordRequest() counts a first attempt. tryRetry() says whether one more retry fits, and
+// counts it if so. stats() returns { requests, retries, allowed }: the counts still in the window, and
+// the allowance they give. Forget old requests as you record new ones too: while nothing fails, nobody
+// calls tryRetry, and the list would grow for as long as the process runs. Without a budget, every
+// client retrying three times turns an overloaded server's 1,000 requests a second into 4,000.
+export function createRetryBudget({ ratio = 0.1, minPerSecond = 1, windowMs = 10_000, now = () => performance.now() } = {}) {
   throw new Error('createRetryBudget is not written yet (Step 2)');
 }
 ```
 
-Keep the times of first attempts and of retries in two arrays, oldest first. Before each decision, drop the entries at or before `now() - windowMs`. A retry is allowed if, counting it, the retries stay within `minPerSecond * windowMs / 1000 + ratio * requests`.
+Keep the times of first attempts and of retries in two arrays, oldest first. Before each decision, and as you record each request, drop the entries at or before `now() - windowMs`. While nothing fails, no decision is ever made, so without the second, the array would grow for as long as the process runs. A retry is allowed if, counting it, the retries stay within `minPerSecond * windowMs / 1000 + ratio * requests`.
+
+The clock, `now`, is `performance.now()` here and in the steps below. It never goes backwards, while the time of day can: set back an hour, it would keep old retries counted, and a breaker open, for that hour (Chapter 22).
 
 <details><summary>Hint: what stats returns</summary>
 
@@ -368,35 +374,45 @@ Write `createCircuitBreaker`:
 
 ```js
 // A circuit breaker. Closed, it lets calls through and remembers how each of the last windowMs ended.
-// Once at least minimumCalls are in the window and failureRate of them failed, it opens: every call
-// is refused at once with code 'breaker_open', so a broken dependency costs nothing and gets a rest.
-// After openMs it is half-open: one call goes through as a probe, and the others are still refused.
-// If the probe succeeds, the breaker closes with an empty window; if it fails, it opens again.
-// isFailure(err) decides which errors are failures; any other error counts as a success, since the
-// dependency answered: a 404 means it works. Two kinds of call don't count when they end, as a
-// success or a failure: one that started before the breaker last changed state (it measured the old
-// state), and one whose caller gave up, so that `signal`, if call was given one, is aborted (it
-// measured nothing). A probe whose caller gave up leaves the breaker half-open, ready for another.
-// Its call is call(fn, { signal }): fn takes no arguments, and may throw at once or return a plain
-// value instead of a promise; signal is optional.
+// Once at least minimumCalls are in the window and failureRate of them failed, it opens: every call is
+// refused at once, with a ResilienceError whose code is 'breaker_open' and whose message is
+// 'circuit breaker is open' (server.mjs's log looks for those words), so a broken dependency costs
+// nothing and gets a rest. After openMs it is half-open: one call goes through as a probe, and the
+// others are still refused. If the probe succeeds, the breaker closes with an empty window; if it
+// fails, it opens again. isFailure(err) decides which errors are failures; any other error counts as a
+// success, since the dependency answered: a 404 means it works. Two kinds of call don't count when
+// they end, as a success or a failure: one that started before the breaker last changed state (it
+// measured the old state), and one whose caller gave up, so that `signal`, if call was given one, is
+// aborted (it measured nothing). A probe whose caller gave up leaves the breaker half-open, ready for
+// another.
+// The breaker has three methods:
+// - call(fn, { signal }) returns fn's value, or throws the very error fn threw. fn takes no arguments,
+//   and may throw at once or return a plain value instead of a promise; signal is optional. fn must
+//   settle, so put a timeout inside it: a probe that never ends leaves the breaker refusing for good.
+// - state() returns 'closed', 'open' or 'half-open', as of now; onStateChange(from, to) gets the same words.
+// - stats() returns { state, calls, failures }: how many outcomes are in the window now, and how many of
+//   them failed. Both are 0 unless it's closed.
+// It runs on every call to the dependency, so it must be cheap: don't go through the whole window each
+// time, which at 5,000 calls a second is 50,000 outcomes. Drop old outcomes from the front, and keep a
+// running count of the failures.
 export function createCircuitBreaker({
   failureRate = 0.5,
   minimumCalls = 10,
   windowMs = 10_000,
   openMs = 5_000,
   isFailure = () => true,
-  now = Date.now,
+  now = () => performance.now(),
   onStateChange = () => {},
 } = {}) {
   throw new Error('createCircuitBreaker is not written yet (Step 3)');
 }
 ```
 
-Keep the state, when it opened, whether a probe is running, a list of `{ at, failed }` outcomes, and a `generation` counter that goes up on every change of state. `state()` turns open into half-open once `openMs` has passed, so time moves the breaker even when nobody calls. `call(fn)` refuses while open, or while half-open with a probe running; otherwise it records the call's outcome, but only if the generation is still the one it started in. An error that `isFailure` rejects is recorded as a success: the dependency answered.
+Keep the state, when it opened, whether a probe is running, a list of `{ at, failed }` outcomes, how many of them failed, and a `generation` counter that goes up on every change of state. When outcomes leave the window, drop them from the front of the list and take the failures among them off the count. `state()` turns open into half-open once `openMs` has passed, so time moves the breaker even when nobody calls. `call(fn)` refuses while open, or while half-open with a probe running; otherwise it records the call's outcome, but only if the generation is still the one it started in. An error that `isFailure` rejects is recorded as a success: the dependency answered.
 
 <details><summary>Hint 1: one place that changes state</summary>
 
-Write `moveTo(next)`: it sets the state, adds one to the generation, empties the outcomes, notes the time if it's opening, and calls `onStateChange(from, next)`. Every transition goes through it, so none forgets a step.
+Write `moveTo(next)`: it sets the state, adds one to the generation, empties the outcomes and their count, notes the time if it's opening, and calls `onStateChange(from, next)`. Every transition goes through it, so none forgets a step.
 
 </details>
 
@@ -416,14 +432,19 @@ Write `createBulkhead`:
 // A bulkhead: at most `limit` calls run at once, and at most `queue` more wait for a slot, in order.
 // Any more are refused at once with code 'bulkhead_full'. Give each dependency its own, so a slow
 // one fills only its own slots and leaves the rest of the app its connections, memory and time.
-// Its call is run(fn): fn takes no arguments, and may throw at once or return a plain value instead
-// of a promise.
+// The bulkhead has two methods:
+// - run(fn, { signal }) returns fn's value, or throws fn's error. fn takes no arguments, and may throw at
+//   once or return a plain value instead of a promise; signal is optional. If signal aborts before fn
+//   starts, even before run was called, run rejects with the signal's reason, fn never runs, and its
+//   place in the queue is free again: a caller who has left mustn't keep others out. Once fn runs, the
+//   signal changes nothing here, and fn keeps its slot until it settles.
+// - stats() returns { active, waiting }: how many calls run now, and how many wait.
 export function createBulkhead({ limit, queue = 0 }) {
   throw new Error('createBulkhead is not written yet (Step 4)');
 }
 ```
 
-Count the calls running. If there's room, run. If not and the queue has room, wait on a promise whose `resolve` you push onto the queue. Otherwise throw `bulkhead_full`. When a call ends, either way, hand its slot to the first waiter, or count one fewer running. `fn` may throw before it returns a promise, or return a plain value: run it as `await fn()` inside `try`, so `finally` frees the slot whatever it does.
+Count the calls running. If there's room, run. If not and the queue has room, wait on a promise whose `resolve` you push onto the queue. Otherwise throw `bulkhead_full`. While a call waits, listen for its signal: on an abort, take it out of the queue and reject with the signal's reason. Remove the listener once it has its slot. An abort that came before the listener never reaches it, so check `signal?.aborted` first. When a call ends, either way, hand its slot to the first waiter, or count one fewer running. `fn` may throw before it returns a promise, or return a plain value: run it as `await fn()` inside `try`, so `finally` frees the slot whatever it does.
 
 After this step, 14 tests pass: the bulkhead's, and a test of `resilient` that uses it.
 
@@ -456,7 +477,7 @@ node gameday.mjs redis-slow
 docker compose -f compose.yaml -f compose.gameday.yaml logs app | grep 'cache breaker'
 ```
 
-The script signs up, makes 50 notes, then reads them at 40 a second for 4 minutes, adding 300 ms to every Redis reply for the middle two. Every 10 seconds it prints the reads, failures, p50 and p99. Here, without the breaker, the median read went from 2 to 3 ms to 103 to 104 ms while Redis was slow, and with it, the median stayed at 3 to 4 ms and the p99 at 53 to 54 ms in each 10-second report after the breaker opened. The logs show each copy's breaker opening, probing every 5 seconds, and closing once the delay was removed.
+The script signs up, makes 50 notes, then reads them at 40 a second for 4 minutes, adding 300 ms to every Redis reply for the middle two. Ctrl-C stops it at once, and undoes the fault first. Every 10 seconds it prints the reads, failures, p50 and p99. Here, without the breaker, the median read went from 2 to 3 ms to 103 to 104 ms while Redis was slow, and with it, the median stayed at 3 to 4 ms and the p99 at 53 to 54 ms in each 10-second report after the breaker opened. The logs show each copy's breaker opening, probing every 5 seconds, and closing once the delay was removed.
 
 ### Step 6: an error budget
 
@@ -488,12 +509,13 @@ Write `createSloMonitor`:
 
 ```js
 // Counts good and bad requests in buckets of bucketMs, keeps periodMs of them, and answers burn
-// rates and alerts as of now(). A window of w ms holds the buckets that start after now() - w: the
-// current bucket, partly filled, and the full ones before it. The monitor has record(good, bad),
-// which adds to the current bucket; burn(windowMs), the burn rate over a window; evaluate(), the
-// alerts firing now, each { name, severity, long, short } with its two burn rates; budget(), the
-// errorBudget of the last periodMs; and size(), the number of buckets kept.
-export function createSloMonitor({ objective, alerts = BURN_RATE_ALERTS, periodMs = 30 * DAY, bucketMs = MINUTE, now = Date.now }) {
+// rates and alerts as of now(), in milliseconds from any starting point, on a clock that only moves
+// forward: by default Node's monotonic one (Chapter 22). A window of w ms holds the buckets that
+// start after now() - w: the current bucket, partly filled, and the full ones before it. The monitor
+// has record(good, bad), which adds to the current bucket; burn(windowMs), the burn rate over a
+// window; evaluate(), the alerts firing now, each { name, severity, long, short } with its two burn
+// rates; budget(), the errorBudget of the last periodMs; and size(), the number of buckets kept.
+export function createSloMonitor({ objective, alerts = BURN_RATE_ALERTS, periodMs = 30 * DAY, bucketMs = MINUTE, now = () => performance.now() }) {
   throw new Error('createSloMonitor is not written yet (Step 7)');
 }
 ```
@@ -506,7 +528,7 @@ Keep a `Map` from each bucket's start to its counts. A `Map` remembers insertion
 
 </details>
 
-After this step, 19 of the 20 tests pass: the last is Step 10's. The outage test feeds three days of good traffic and ten minutes of total failure, minute by minute: the fast-burn page fires within 2 minutes and stops within 6 of recovery, while the hourly rate is still high. The slow-burn page stays on until the outage leaves its 30-minute window, about 30 minutes after recovery. The slow-burn test fails 0.2% of requests for 48 hours, a burn rate of 2. That never pages. It opens a ticket at 36 hours, when half of the 3-day window has burned at 2, which averages 1. Then the errors stop, and the ticket stops about 3 hours later, when half of the last 6 hours is clean and they burn below 1, although the last 3 days still burn above it.
+After this step, 19 of the 20 tests pass: the last is Step 10's. The outage test feeds three days of good traffic and ten minutes of total failure, minute by minute, and then a recovery in which 0.33% of requests still fail, a burn rate of 3.3. The fast-burn page fires within 2 minutes and stops within 6 of recovery, while the hourly rate is still high. The slow-burn page stays on until the outage leaves its 30-minute window, about 30 minutes after recovery. The slow-burn test fails 0.2% of requests for 48 hours, a burn rate of 2. That never pages. It opens a ticket at 36 hours, when half of the 3-day window has burned at 2, which averages 1. Then the errors stop, and the ticket stops about 3 hours later, when half of the last 6 hours is clean and they burn below 1, although the last 3 days still burn above it.
 
 ### Step 8: the same alerts for Prometheus
 
@@ -552,7 +574,7 @@ Copy `postmortems/TEMPLATE.md` to `postmortems/<date>-postgres-down.md`, fill it
 node postmortems/check.mjs postmortems/<date>-postgres-down.md
 ```
 
-It passes when every section is there, the timeline's times are in order and agree with your time to detect and to mitigate, the impact has numbers, there are at least three typed and owned action items, and none of the phrases it knows as blame appear. No placeholder from the template may be left either. A list of words can't judge every sentence, so the review does the rest; and it flags "should have" even about a system: say what the system did, and what it will do. Keep the stack running for Step 10, or start it again then with the `up` command above: Prometheus loads your rules as it starts, and Step 10 needs nothing else from this run.
+It passes when every section is there, the timeline's times are in order and agree with your time to detect and to mitigate, the impact has numbers, there are at least three typed and owned action items, and none of the phrases it knows as blame appear. No placeholder from the template may be left either, nor a section that's empty or says only `TBD`. An outage may end before anyone notices it, so the detection can come after the mitigation. A list of words can't judge every sentence, so the review does the rest; and it flags "should have" even about a system: say what the system did, and what it will do. Keep the stack running for Step 10, or start it again then with the `up` command above: Prometheus loads your rules as it starts, and Step 10 needs nothing else from this run.
 
 ### Step 10: a database that hangs
 
@@ -572,7 +594,8 @@ The fix is this chapter's first pattern, applied to Postgres: give the app's poo
 // for a connection to open, for a free one in the pool, or for a query's answer may last longer. A hang
 // then becomes errors, which the app answers with 500s the SLO counts. Use ClosingClient as the pool's
 // Client too, so a connection a timeout left in an unknown state is never lent out again. With ms of 0
-// or less, or none, it returns {}, so the pool is exactly as before.
+// or less, or none, it returns {}, so the pool is exactly as before. NaN, which Number() makes of a
+// setting such as "1s", is a RangeError: a typo mustn't quietly turn the deadline off.
 export function postgresTimeouts(ms) {
   throw new Error('postgresTimeouts is not written yet (Step 10)');
 }
@@ -582,7 +605,9 @@ Which of node-postgres's options does each wait need? The lesson's three kinds o
 
 A late `BEGIN` can also leave a transaction open. Code that gives the client back with the error, as Chapter 4's `inTransaction` does, has the pool close it. A client released without the error goes back to the pool, and the next caller's statements run inside the stale transaction. A single statement, such as the `INSERT` of a new session at sign-in, reports its row, but nothing commits it: unless a later caller's `COMMIT` does, the connection's close rolls it back. That later caller gets Postgres's warning `there is already a transaction in progress` at its `BEGIN`; its `COMMIT` saves the stale writes with its own, and its `ROLLBACK` throws them all away. In a run on a real Postgres behind a proxy that held its answers, with an `inTransaction` that released without the error, an `INSERT` after the hang reported one row and left none.
 
-`ClosingClient` ends both problems. It closes a connection the moment one of its queries times out, however it's given back: what was queued on it fails at once, Postgres rolls back what it held, and the pool opens a new one.
+`ClosingClient` ends both problems. It closes a connection the moment one of its queries times out, however it's given back: what was queued on it fails at once, Postgres rolls back a transaction left open on it, and the pool opens a new one.
+
+It can't take back the statement that timed out. Postgres may still finish that one, and a `COMMIT`, or an `INSERT` outside a transaction, then counts. In a run on a real Postgres, an `INSERT` waited for a lock and the app gave up on it after 300 ms. Once the lock was released, its row was there. So a 500 doesn't prove that a write failed, and a client that tries it again needs an idempotency key (Chapter 10).
 
 <details><summary>Hint 1: the options</summary>
 
@@ -592,7 +617,7 @@ A late `BEGIN` can also leave a transaction open. Code that gives the client bac
 
 <details><summary>Hint 2: the unset cases</summary>
 
-`server.mjs` passes `Number(process.env.DB_TIMEOUT_MS ?? 0)`, which is 0 when the variable is unset, and `NaN` for a value that isn't a number. `ms > 0` is false for 0, for a negative number and for `NaN`.
+`server.mjs` passes `Number(process.env.DB_TIMEOUT_MS ?? 0)`, which is 0 when the variable is unset, and `NaN` for a value that isn't a number, such as `1s`. Refuse `NaN` with a `RangeError`, which `Number.isNaN` finds: a typo that quietly turned the deadline off would show only in an outage. For 0 and for a negative number, `ms > 0` is false.
 
 </details>
 
@@ -607,7 +632,7 @@ import { postgresTimeouts } from './guard-postgres.mjs';
 const pool = new pg.Pool({ connectionString: config.databaseUrl, ...postgresTimeouts(Number(process.env.DB_TIMEOUT_MS ?? 0)) });
 ```
 
-After this step, all 20 tests pass. The last one runs two fake Postgres servers, one that never answers and one that answers the sign-in and then nothing. It checks the exact options `postgresTimeouts` returns, and that a connection whose query timed out is closed at once, so a `ROLLBACK` after it fails without waiting out a second deadline. Then it starts `server.mjs` itself, with and without `DB_TIMEOUT_MS`, and watches the one without for 3 seconds.
+After this step, all 20 tests pass. The last one runs two fake Postgres servers, one that never answers and one that answers the sign-in and then nothing. It checks the exact options `postgresTimeouts` returns, and that a connection whose query timed out is closed at once, so a `ROLLBACK` after it fails without waiting out a second deadline. Then it starts `server.mjs` itself, with and without `DB_TIMEOUT_MS`, and watches the one without for 3 seconds. Last, it starts it with a fake Redis that never answers, with and without `REDIS_GUARD=true`, to check the lines of Step 5: the breaker opens only with the guard, and the log says so.
 
 `compose.gameday.yaml` sets `DB_TIMEOUT_MS` to 1000, a second. A query here takes a millisecond or two, so a second is far above the 99.9th percentile the lesson suggests starting from, and it still ends a request in about a second instead of whenever the client gives up. `/health` still asks nothing of Postgres, for the reasons the lesson gives. Rebuild the app, and run the hang again:
 

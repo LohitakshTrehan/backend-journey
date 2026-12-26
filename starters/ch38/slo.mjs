@@ -30,11 +30,12 @@ export function burnRate({ objective, total, bad }) {
 }
 
 // Counts good and bad requests in buckets of bucketMs, keeps periodMs of them, and answers burn
-// rates and alerts as of now(). A window of w ms holds the buckets that start after now() - w: the
-// current bucket, partly filled, and the full ones before it. The monitor has record(good, bad),
-// which adds to the current bucket; burn(windowMs), the burn rate over a window; evaluate(), the
-// alerts firing now, each { name, severity, long, short } with its two burn rates; budget(), the
-// errorBudget of the last periodMs; and size(), the number of buckets kept.
-export function createSloMonitor({ objective, alerts = BURN_RATE_ALERTS, periodMs = 30 * DAY, bucketMs = MINUTE, now = Date.now }) {
+// rates and alerts as of now(), in milliseconds from any starting point, on a clock that only moves
+// forward: by default Node's monotonic one (Chapter 22). A window of w ms holds the buckets that
+// start after now() - w: the current bucket, partly filled, and the full ones before it. The monitor
+// has record(good, bad), which adds to the current bucket; burn(windowMs), the burn rate over a
+// window; evaluate(), the alerts firing now, each { name, severity, long, short } with its two burn
+// rates; budget(), the errorBudget of the last periodMs; and size(), the number of buckets kept.
+export function createSloMonitor({ objective, alerts = BURN_RATE_ALERTS, periodMs = 30 * DAY, bucketMs = MINUTE, now = () => performance.now() }) {
   throw new Error('createSloMonitor is not written yet (Step 7)');
 }

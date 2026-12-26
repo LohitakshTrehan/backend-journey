@@ -127,7 +127,7 @@ Part IV ends when you have written ten designs, each reviewed against a referenc
 
 ## What the lab builds
 
-`labs/ch39-design/` is a Node lab with no dependencies. You write the checker in `checkdoc.mjs`: `sections`, `checkStructure`, `checkGoals`, `checkNumbers`, `checkAlternatives`, `checkEstimates` and `checkMilestone`. Its helpers `under`, `bullets`, `prose` and `checkDoc`, and the command line, are complete. So are `template.md`, `designs/shared-notes.md`, `rubric.md`, `review.md`, `drills.md`, `milestone.md` and `drill.mjs`.
+`labs/ch39-design/` is a Node lab with no dependencies. You write the checker in `checkdoc.mjs`: `sections`, `checkStructure`, `checkGoals`, `checkNumbers`, `checkAlternatives`, `checkEstimates` and `checkMilestone`. Its helpers `under`, `hasText`, `bullets`, `prose`, `isScale` and `checkDoc`, the sentences it reports (`MESSAGES`), and the command line are complete. So are `template.md`, `designs/shared-notes.md`, `rubric.md`, `review.md`, `drills.md`, `milestone.md` and `drill.mjs`.
 
 ## Read alongside
 
@@ -155,7 +155,7 @@ node --test
 
 The starter has these files:
 
-- `checkdoc.mjs`: `sections`, `checkStructure`, `checkGoals`, `checkNumbers`, `checkAlternatives`, `checkEstimates` and `checkMilestone`, which you write; `REQUIRED`, `CONCERNS`, `under`, `bullets`, `prose`, `checkDoc` and the command line, complete
+- `checkdoc.mjs`: `sections`, `checkStructure`, `checkGoals`, `checkNumbers`, `checkAlternatives`, `checkEstimates` and `checkMilestone`, which you write; `REQUIRED`, `CONCERNS`, `MESSAGES`, `FENCE`, `under`, `hasText`, `bullets`, `prose`, `isScale`, `checkDoc` and the command line, complete
 - `template.md`, `designs/shared-notes.md`, `rubric.md`, `review.md`, `drills.md`, `milestone.md` and `drill.mjs`: complete
 - `checkdoc.test.mjs`: 15 tests, on the worked design and copies of it with one thing broken, with a fake in place of Chapter 25's checker
 
@@ -166,12 +166,12 @@ All 15 tests fail at the start.
 Write `sections` and `checkStructure`:
 
 ```js
-// Splits a Markdown document at its headings: one { level, title, body } per heading, in order. A
-// heading is 1 to 6 #, a space, and the title, trimmed. The body is the text up to the next heading
-// of any level, trimmed. Lines inside a fenced code block are code, not headings: a fence is a line
-// that starts, after any indentation, with three or more ` or ~, and it ends at the next line that
-// starts with at least as many of the same character. Text before the first heading is ignored;
-// \r\n line ends work too.
+// Splits a Markdown document at its headings, and returns an array with one { level, title, body } per
+// heading, in order. A heading is 1 to 6 #, a space or a tab, and the title, trimmed; a run of #s after
+// the title and a space closes the heading, and isn't part of the title. The body is the text up to the
+// next heading of any level, trimmed. Lines inside a fenced code block are code, not headings: FENCE
+// matches the line that opens one, and it ends at the next line that starts with at least as many of
+// the same character. Text before the first heading is ignored; \r\n line ends work too.
 export function sections(markdown) {
   throw new Error('sections is not written yet (Step 1)');
 }
@@ -182,30 +182,33 @@ export function sections(markdown) {
 // between it and the first ## section, every REQUIRED section as a ## heading, in order (reported
 // only when none is missing), none of them empty (a section whose only text is in its subsections
 // isn't empty), and no <placeholder>, even one that spans lines, or TODO left from the template. A
-// placeholder has a letter or a dot right after its <, so a comparison such as "p99 < 60 s", an
-// arrow such as <-> and a <!-- comment --> aren't one; neither are code (fenced blocks and inline
-// code), <https://...> links, or the HTML tags details, summary, br, kbd, sub, sup and img written
-// as tags: the name, any attributes (open, or name="value"), then > or />. So <summary> and
-// <img src="chart.png"> are tags, while <summary of the impact> and <sub-cause> are placeholders.
+// placeholder has a letter or a dot right after its <, and no letter or digit right before it. So
+// comparisons such as "p99 < 60 s" and "p50<p99", and an arrow such as <->, aren't one; neither are what
+// prose leaves out (code and comments), <https://...> links, or the HTML tags details, summary, br, kbd,
+// sub, sup and img written as tags: the name, any attributes (open, or name="value"), then > or />. So
+// <summary> and <img src="chart.png"> are tags, while <summary of the impact> and <sub-cause> are
+// placeholders. Returns an array of the problems it finds, as sentences from MESSAGES: empty when all is well.
 export function checkStructure(markdown) {
   throw new Error('checkStructure is not written yet (Step 1)');
 }
 ```
 
-Walk the lines, remembering the fence that opened the code block you're in, if any, and start a new section at each heading outside a fence. Then `checkStructure` compares the `##` titles with `REQUIRED`, uses `under` to see whether a section with an empty body has subsections with text, and looks for placeholders in what the complete `prose` helper leaves: the text without its code.
+Walk the lines, remembering the fence that opened the code block you're in, if any, and start a new section at each heading outside a fence. The complete `FENCE` matches a line that can open or close one. Then `checkStructure` compares the `##` titles with `REQUIRED`, uses `under` and `hasText` to see whether a section or one of its subsections has text, and looks for placeholders in what the complete `prose` helper leaves: the text without its code and comments.
+
+Each check returns an array of problems, which is empty when all is well. The tests compare the exact sentences, so take them from `MESSAGES`: `problems.push(MESSAGES.title)`, or `problems.push(MESSAGES.empty('Rollout'))` for one that names something.
 
 <details><summary>Hint 1: a heading</summary>
 
-`/^(#{1,6})[ \t]+(.+?)\s*$/` matches a heading: the number of `#` is the level, and the rest is the title. A `#` with no space after it isn't a heading in Markdown, and neither are seven of them.
+`/^(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?\s*$/` matches a heading: the number of `#` is the level, and the second group is the title. Markdown lets a heading close with more of them, as in `## Rollout ##`, so the title stops before a space and a last run of `#`. A `#` with no space after it isn't a heading, and neither are seven of them.
 
 </details>
 
 <details><summary>Hint 2: placeholders but not code</summary>
 
-The `prose` helper drops fenced blocks and inline code, so `Map<string, number>` in backticks isn't a placeholder. A placeholder can span lines: look for a `<` followed by a letter or a dot, then anything but `<` or `>`, then a `>`. That leaves out `p99 < 60 s` and `p99 <250 ms`, the arrow `<->` and `<!--` comments. Skip links such as `<https://example.com>` with a lookahead, and the HTML tags the comment names with another. That one must match the whole tag, up to its `>`: a lookahead that stops after the name would also skip `<summary of the impact>` and `<sub-cause>`.
+The `prose` helper drops fenced blocks and inline code, so `Map<string, number>` in backticks isn't a placeholder. A placeholder can span lines: look for a `<` followed by a letter or a dot, then anything but `<` or `>`, then a `>`. That leaves out `p99 < 60 s`, `p99 <250 ms` and the arrow `<->`. A lookbehind, `(?<!...)`, leaves out a `<` right after a letter or a digit, as in `p50<p99`. Skip links such as `<https://example.com>` with a lookahead, and the HTML tags the comment names with another. That one must match the whole tag, up to its `>`: a lookahead that stops after the name would also skip `<summary of the impact>` and `<sub-cause>`.
 
 ```js
-const placeholder = /<(?!https?:\/\/)(?!(?:details|summary|br|kbd|sub|sup|img)(?:\s+(?:open|[\w-]+=(?:"[^"]*"|'[^']*')))*\s*\/?>)[A-Za-z.][^<>]*>/.exec(prose(markdown));
+const placeholder = /(?<![A-Za-z0-9])<(?!https?:\/\/)(?!(?:details|summary|br|kbd|sub|sup|img)(?:\s+(?:open|[\w-]+=(?:"[^"]*"|'[^']*')))*\s*\/?>)[A-Za-z.][^<>]*>/.exec(prose(markdown));
 ```
 
 </details>
@@ -217,27 +220,28 @@ After this step, 5 tests pass.
 Write `checkGoals` and `checkNumbers`:
 
 ```js
-// Goals and non-goals: a ### Goals and a ### Non-goals part, each with at least two bullets. The
-// non-goals bound the scope: what reviewers shouldn't expect, so they don't ask for it.
+// Goals and non-goals: a ### Goals and a ### Non-goals part, each with at least two bullets with text.
+// The non-goals bound the scope: what reviewers shouldn't expect, so they don't ask for it. Returns an
+// array of problems, as checkStructure does.
 export function checkGoals(markdown) {
   throw new Error('checkGoals is not written yet (Step 2)');
 }
 ```
 
 ```js
-// Numbers, not adjectives. Requirements (its ## body and its subsections) must state, each on one
-// line: a latency, a percentile (p99, or the 99th percentile) and a time (ms, s, seconds) together;
-// an availability, a percentage of at least two digits with a decimal point (99.9%); and a scale, a
-// number (with k, M, B, thousand, million or billion if you like, but not a %), then at most two
-// words, then what it counts: users, requests, QPS, RPS, operations, ops, reads, writes, edits,
-// batches, events or messages. Cross-cutting concerns needs a ### part with text for each of
-// CONCERNS, and its Reliability part names its SLO as a percentage.
+// Numbers, not adjectives. Requirements (its ## body and its subsections) must state, each on one line:
+// - a latency: a time (ms, s, sec, seconds) with a percentile (p50, p99, p99.9 or the 99th percentile), or
+//   with the share of requests that make it, from 50% up ("within 1 s for 99% of requests");
+// - an availability: a percentage from 90 up, with a decimal point (99.9%);
+// - a scale: a line for which isScale, above, is true.
+// Cross-cutting concerns needs a ### part with text for each of CONCERNS, and its Reliability part names
+// its SLO as a percentage. Returns an array of problems, as checkStructure does.
 export function checkNumbers(markdown) {
   throw new Error('checkNumbers is not written yet (Step 2)');
 }
 ```
 
-The `bullets` helper above them returns a section's bullet lines, so its `length` counts them. For the numbers, join the bodies of Requirements and its subsections, then look for a line that matches each kind: a percentile, such as `p99`, and a time together; a percentage with a decimal point; and a number followed closely by what it counts.
+The `bullets` helper above them returns a section's bullets with text, so its `length` counts them. For the numbers, join the bodies of Requirements and its subsections, then look for a line of each kind. A latency is a time beside a percentile, such as `p99`, or beside a share, such as `99% of`. An availability is a percentage from 90 up with a decimal point. The complete `isScale` finds a scale: a count such as "1 million daily users", or a rate such as "5,000 requests a second".
 
 After this step, 8 tests pass.
 
@@ -247,13 +251,14 @@ Write `checkAlternatives`:
 
 ```js
 // Alternatives considered: at least two ### alternatives, each with a "- Pros:" bullet, a "- Cons:"
-// bullet and a "- Why not:" bullet (a * bullet counts too), each with text after the colon.
+// bullet and a "- Why not:" bullet (a * bullet counts too), each with text after the colon and a space.
+// Returns an array of problems, as checkStructure does.
 export function checkAlternatives(markdown) {
   throw new Error('checkAlternatives is not written yet (Step 3)');
 }
 ```
 
-Take the `###` sections under Alternatives considered, and look in each body for three bullet lines, each marked `-` or `*`, that start with `Pros:`, `Cons:` and `Why not:`, each followed by a space and text.
+Take the `###` sections under Alternatives considered, and look among each one's `bullets` for three that start with `Pros:`, `Cons:` and `Why not:`, each followed by a space and text. `hasText` says whether what follows is text: `TBD` isn't.
 
 After this step, 10 tests pass.
 
@@ -266,8 +271,9 @@ Write `checkEstimates`:
 // claims. `check` is Chapter 25's check(markdown), which reads the first ```json block that holds
 // "inputs" in what it's given, so give it the section's own text, "## Estimates" and its body: a json
 // example elsewhere in the doc can't be mistaken for the estimates. It returns one { name, claimed,
-// computed, ok, problem } row per claim. No rows is a problem: the block claims nothing. A row that
-// isn't ok becomes a problem naming the estimate; if check throws, its message does.
+// computed, ok, problem } row per claim. No rows is a problem: the block claims nothing. Each row that
+// isn't ok becomes a problem: its own (badClaim) when it has one, or else the two numbers (wrongClaim). If
+// check throws, its error becomes the only problem. Returns an array of problems, as checkStructure does.
 export function checkEstimates(markdown, check) {
   throw new Error('checkEstimates is not written yet (Step 4)');
 }
@@ -293,14 +299,14 @@ Write `checkMilestone`:
 // other tables in the file are ignored. Each row has a real date, as YYYY-MM-DD, a drill named only
 // once in the table (ignoring case), whole minutes from 1 to 90, a reference that is a Markdown link
 // with a text and a URL, a rubric score from 1 to 4, and what the reference had that you missed. A
-// file with no such table is a problem, not an error. Returns { designs, problems }: designs counts
-// the rows.
+// file with no such table is a problem, not an error. Returns { designs, problems }: designs counts the
+// rows, good and bad, and problems is an array of sentences from MESSAGES.
 export function checkMilestone(markdown) {
   throw new Error('checkMilestone is not written yet (Step 5)');
 }
 ```
 
-Split the file into tables, runs of lines that start with `|`, and take the first whose header has the six columns, so a table of averages beside it doesn't count. Find the columns by name in the header row, so their order doesn't matter, skip the separator row, colons and all, and report each row's problems with its drill's name. A date such as 2027-02-30 has the right shape but no such day: `new Date` moves it to March, so compare what it gives back. After this step, all 15 tests pass, and `node checkdoc.mjs --milestone milestone.md` prints `0 designs recorded`.
+Split the file into tables, runs of lines that start with `|`, and take the first whose header has the six columns, so a table of averages beside it doesn't count. Find the columns by name in the header row, so their order doesn't matter, skip the separator row, colons and all, and report each row's problems with its drill's name, or `row 3` for one that has none. A date such as 2027-02-30 has the right shape but no such day: `new Date` moves it to March, so compare what it gives back. After this step, all 15 tests pass, and `node checkdoc.mjs --milestone milestone.md` prints `0 designs recorded`. The command line also looks each name up in `drills.md`, so that one drill under two names doesn't count twice. For a drill of your own, add a row there first.
 
 ### Step 6: review the worked design
 
@@ -324,7 +330,7 @@ node drill.mjs --list
 node drill.mjs
 ```
 
-It picks a drill you haven't recorded, and prints each phase as it starts, over 45 minutes (`MINUTES=60` for an hour). Work on paper or a whiteboard. When time is up, watch or read the two references it names, score your design with the rubric, and add a row to `milestone.md`. Do ten in weeks 48 to 50, about three a week; that's Part IV's milestone.
+It picks a drill you haven't recorded, and prints each phase as it starts, over 45 minutes (`MINUTES=60` for an hour, 90 at most). Work on paper or a whiteboard. When time is up, watch or read the two references it names, score your design with the rubric, and add a row to `milestone.md`. Do ten in weeks 48 to 50, about three a week; that's Part IV's milestone.
 
 ## Break it
 
