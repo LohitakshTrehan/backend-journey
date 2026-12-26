@@ -5,14 +5,14 @@
 import express from 'express';
 import { annSearch } from './store.mjs';
 import { hybridSearch } from './hybrid.mjs';
-import { docsTable, liveGeneration } from '../search/store.mjs';
+import { onLiveTable } from '../search/store.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Titles for result ids, from the search service's live index, which keeps each note's title.
 async function titlesOf(searchPool, ownerId, ids) {
   if (ids.length === 0) return new Map();
-  const { rows } = await searchPool.query(`SELECT note_id, title FROM ${docsTable(await liveGeneration(searchPool))} WHERE owner_id = $1 AND note_id = ANY($2) AND NOT deleted`, [ownerId, ids]);
+  const { rows } = await onLiveTable(searchPool, (table) => searchPool.query(`SELECT note_id, title FROM ${table} WHERE owner_id = $1 AND note_id = ANY($2) AND NOT deleted`, [ownerId, ids]));
   return new Map(rows.map((r) => [r.note_id, r.title]));
 }
 
@@ -61,6 +61,8 @@ export function createVectorsApp({ vectorsPool, searchPool, embedder }) {
     }
   });
   app.use((err, req, res, next) => {
+    // 54000, program_limit_exceeded: more "not" signs in a row than Postgres's query parser takes (Chapter 35).
+    if (err.code === '54000') return res.status(400).json({ error: { code: 'bad_query', message: 'q is too complex: use words, "quoted words", -word and or' } });
     console.error(err);
     res.status(500).json({ error: { code: 'internal', message: 'internal error' } });
   });

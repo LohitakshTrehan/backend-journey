@@ -4,11 +4,14 @@
 //   book       (the default) every paragraph of this book, embedded by EMBED_PROVIDER's model; the
 //              embeddings are kept in vectors/.bench-cache/, so a second run doesn't embed again
 //   synthetic  N (50,000) random vectors in 100 clusters, no model needed
-// QUERIES (100) held-out vectors are searched both ways. It works in its own table, bench_vectors,
-// which it drops at the end.
+// QUERIES (100) held-out vectors are searched both ways. The HNSW rows run with enable_seqscan off:
+// pgvector's estimate of a scan's cost grows with ef_search, so on a small table a wide search would
+// read every row instead, an exact search under HNSW's name. It works in its own table,
+// bench_vectors, which it drops at the end.
 import { readdir, readFile, mkdir, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { embedderFromEnv, unit } from '../models/embeddings.mjs';
 import { recallAtK } from './math.mjs';
@@ -32,7 +35,7 @@ function seeded(seed) {
 const gaussian = (random) => Math.sqrt(-2 * Math.log(random() || 1e-12)) * Math.cos(2 * Math.PI * random());
 
 async function bookParagraphs() {
-  const dir = new URL('../../book/', import.meta.url).pathname;
+  const dir = fileURLToPath(new URL('../../book/', import.meta.url));
   const files = [];
   async function walk(d) {
     for (const e of await readdir(d, { withFileTypes: true })) {
@@ -67,6 +70,7 @@ async function embedAll(texts, embedder) {
     const batch = missing.slice(i, i + 32);
     const vectors = await embedder.embed(batch.map((text) => ({ text })), { kind: 'document' });
     batch.forEach((t, j) => (cache[key(t)] = vectors[j].map((x) => Number(x.toFixed(6)))));
+    if ((i / 32) % 10 === 9) await writeFile(file, JSON.stringify(cache)); // so an interrupted run loses little
     if ((i / 32) % 10 === 0) console.error(`embedded ${Math.min(i + 32, missing.length)} of ${missing.length}, ${((i + batch.length) / ((performance.now() - started) / 1000)).toFixed(1)} a second`);
   }
   if (missing.length) await writeFile(file, JSON.stringify(cache));
@@ -117,7 +121,10 @@ await pool.query('VACUUM ANALYZE bench_vectors');
 async function search(vector, { exact, ef }) {
   return inTransaction(pool, async (client) => {
     if (exact) await client.query('SET LOCAL enable_indexscan = off');
-    else await client.query("SELECT set_config('hnsw.ef_search', $1, true)", [String(ef)]);
+    else {
+      await client.query("SELECT set_config('hnsw.ef_search', $1, true)", [String(ef)]);
+      await client.query('SET LOCAL enable_seqscan = off');
+    }
     const t = performance.now();
     const { rows } = await client.query(`SELECT id FROM bench_vectors ORDER BY embedding <=> $1::vector LIMIT ${K}`, [toSql(vector)]);
     return { ids: rows.map((r) => r.id), ms: performance.now() - t };

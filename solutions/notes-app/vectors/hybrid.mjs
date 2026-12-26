@@ -30,11 +30,11 @@ export function reciprocalRankFusion(lists, { k = 60, weights = lists.map(() => 
   return [...byId.values()].sort((a, b) => b.score - a.score || best(a) - best(b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
-// One owner's hybrid search for q: in parallel, the top `candidates` from searchNotes (BM25, on the
-// search service's database) and from annSearch (on the vectors database, with q embedded as a query),
-// fused with reciprocalRankFusion (keyword list first), cut to limit. Returns { results: [{ noteId,
-// score, keywordRank, semanticRank }] }. An empty q, or one BM25 finds nothing for, still gets the
-// semantic list.
+// One owner's hybrid search for q: the top `candidates` from searchNotes (BM25, on the search service's
+// database) and from annSearch (on the vectors database, with q embedded as a query), fused with
+// reciprocalRankFusion (keyword list first), cut to limit. The two run in parallel: BM25 doesn't wait
+// for the embedding, nor the embedding for BM25. Returns { results: [{ noteId, score, keywordRank,
+// semanticRank }] }. An empty q, or one BM25 finds nothing for, still gets the semantic list.
 //
 // TODO (Step 6).
 export async function hybridSearch({ searchPool, vectorsPool, embedder, ownerId, q, limit = 10, candidates = 50, efSearch = 40, k = 60 }) {

@@ -3,7 +3,7 @@
 // long and of length 1, so a dot product is the cosine similarity. kind is 'query' for what a user
 // searches with, and 'document' for what is searched: retrieval models embed the two differently.
 //   EMBED_PROVIDER  ollama (the default), gemini or fake
-//   EMBED_MODEL     embeddinggemma for Ollama, gemini-embedding-001 for Gemini
+//   EMBED_MODEL     embeddinggemma for Ollama; gemini-embedding-001 for Gemini, or gemini-embedding-2
 //   OLLAMA_URL, GEMINI_API_KEY as in Chapter 41's models/index.mjs
 import { ModelError, errorFromResponse, networkError } from './errors.mjs';
 
@@ -19,6 +19,7 @@ export function unit(v) {
 }
 
 // EmbeddingGemma's prompts, from its model card: a query and a document are written differently.
+// gemini-embedding-2 asks for the same two.
 export function embeddingGemmaText({ text, title }, kind) {
   return kind === 'query' ? `task: search result | query: ${text}` : `title: ${title || 'none'} | text: ${text}`;
 }
@@ -37,19 +38,22 @@ export function createOllamaEmbedder({ url = 'http://localhost:11434', model = '
       } catch (err) {
         throw networkError(err, signal);
       }
-      if (!res.ok) throw errorFromResponse(res, await res.text());
-      const { embeddings } = await res.json();
+      if (!res.ok) throw errorFromResponse(res, await res.text().catch(() => '')); // the status counts, even if the body breaks off
+      const { embeddings } = await res.json().catch((err) => { throw networkError(err, signal); }); // cut off halfway: worth another try
       if (embeddings?.length !== input.length) throw new ModelError('model_error', `asked for ${input.length} embeddings, got ${embeddings?.length}`);
       return embeddings.map((v) => unit(v.slice(0, dimensions)));
     },
   };
 }
 
-// Gemini Embedding through batchEmbedContents, 100 texts a request, with task types for queries and
-// documents and outputDimensionality 768. gemini-embedding-001 doesn't scale a cut vector back to
-// length 1, so this does. Not run against Google in this book's sandbox: see ERRATA.
+// Gemini Embedding through batchEmbedContents, 100 texts a request, with outputDimensionality 768.
+// gemini-embedding-001 takes queries and documents apart by a task type, and doesn't scale a cut vector
+// back to length 1, so this does. Google shuts it down on May 14, 2028. Its replacement,
+// gemini-embedding-2, has no task types: it takes the same two prompts as EmbeddingGemma, in the text.
+// Not run against Google in this book's sandbox: see ERRATA.
 export function createGeminiEmbedder({ apiKey, model = 'gemini-embedding-001', dimensions = DIMENSIONS, url = 'https://generativelanguage.googleapis.com', fetch: send = fetch }) {
   if (!apiKey) throw new Error('createGeminiEmbedder needs an API key: set GEMINI_API_KEY');
+  const taskTypes = model === 'gemini-embedding-001';
   return {
     name: model,
     dimensions,
@@ -57,11 +61,11 @@ export function createGeminiEmbedder({ apiKey, model = 'gemini-embedding-001', d
       const all = items(list);
       const out = [];
       for (let i = 0; i < all.length; i += 100) {
-        const requests = all.slice(i, i + 100).map(({ text, title }) => ({
+        const requests = all.slice(i, i + 100).map((item) => ({
           model: `models/${model}`,
-          content: { parts: [{ text }] },
-          taskType: kind === 'query' ? 'RETRIEVAL_QUERY' : 'RETRIEVAL_DOCUMENT',
-          ...(kind === 'document' && title && { title }),
+          content: { parts: [{ text: taskTypes ? item.text : embeddingGemmaText(item, kind) }] },
+          ...(taskTypes && { taskType: kind === 'query' ? 'RETRIEVAL_QUERY' : 'RETRIEVAL_DOCUMENT' }),
+          ...(taskTypes && kind === 'document' && item.title && { title: item.title }),
           outputDimensionality: dimensions,
         }));
         let res;
@@ -72,8 +76,8 @@ export function createGeminiEmbedder({ apiKey, model = 'gemini-embedding-001', d
         } catch (err) {
           throw networkError(err, signal);
         }
-        if (!res.ok) throw errorFromResponse(res, await res.text());
-        const { embeddings } = await res.json();
+        if (!res.ok) throw errorFromResponse(res, await res.text().catch(() => ''));
+        const { embeddings } = await res.json().catch((err) => { throw networkError(err, signal); });
         if (embeddings?.length !== requests.length) throw new ModelError('model_error', `asked for ${requests.length} embeddings, got ${embeddings?.length}`);
         out.push(...embeddings.map((e) => unit(e.values)));
       }
@@ -106,7 +110,7 @@ export function createFakeEmbedder({ dimensions = DIMENSIONS, synonyms = {} } = 
         const words = `${title} ${text}`.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
         for (const raw of words) {
           if (raw.length < 3 || STOP.has(raw)) continue;
-          const word = synonyms[raw] ?? raw;
+          const word = Object.hasOwn(synonyms, raw) ? synonyms[raw] : raw; // a note may hold the word "constructor"
           let h = fnv(word);
           for (let j = 0; j < 8; j++) {
             h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d) >>> 0;

@@ -8,16 +8,14 @@
 import { busFromEnv } from '../buses.mjs';
 import { servicePool } from '../pools.mjs';
 import { embedderFromEnv } from '../models/embeddings.mjs';
-import { applyEvent, migrateVectors } from './store.mjs';
+import { applyEvent, checkModel, migrateVectors } from './store.mjs';
 import { createVectorsApp } from './app.mjs';
 
 const vectorsPool = servicePool(process.env.VECTORS_DATABASE_URL, { name: 'vectors' });
 const searchPool = servicePool(process.env.SEARCH_DATABASE_URL, { name: 'search' });
 await migrateVectors(vectorsPool);
 const embedder = embedderFromEnv(process.env);
-// One index, one model: vectors from two models aren't comparable, so refuse to mix them.
-const { rows: models } = await vectorsPool.query('SELECT DISTINCT model FROM note_vectors WHERE NOT deleted AND model IS DISTINCT FROM $1', [embedder.name]);
-if (models.length) throw new Error(`note_vectors holds vectors from ${models.map((m) => m.model).join(', ')}, not ${embedder.name}: empty it and run vectors/backfill.mjs with this model`);
+await checkModel(vectorsPool, embedder.name);
 const bus = await busFromEnv(process.env);
 const subscription = await bus.subscribe({ group: 'vectors', handler: (event) => applyEvent(vectorsPool, embedder, event) });
 const server = createVectorsApp({ vectorsPool, searchPool, embedder }).listen(Number(process.env.PORT ?? 8084), process.env.HOST ?? '127.0.0.1', (err) => {
