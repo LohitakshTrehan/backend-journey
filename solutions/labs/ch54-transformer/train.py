@@ -50,8 +50,9 @@ def get_batch(ids, block_size, batch_size, rng):
 
 def estimate_loss(model, ids, batch_size, batches, seed=0):
     """The mean loss over `batches` batches of windows of model.block_size tokens, drawn by get_batch
-    from np.random.default_rng(seed), in evaluation mode and without gradients; the model goes back to
-    the mode it was in. Fixed draws make two estimates of the same model the same."""
+    from np.random.default_rng(seed) and moved to the model's device, next(model.parameters()).device,
+    in evaluation mode and without gradients; the model goes back to the mode it was in. Fixed draws
+    make two estimates of the same model the same."""
     was_training = model.training
     model.eval()
     rng = np.random.default_rng(seed)
@@ -84,8 +85,8 @@ def train(model, train_ids, val_ids, config, device="cpu", log=print):
     warmup_cosine(step, config.steps, config.warmup_steps, config.peak_lr, config.final_lr); get a
     batch; compute the loss; zero the gradients; backpropagate; clip the gradients' total norm to
     config.clip with torch.nn.utils.clip_grad_norm_; step. After the steps that are multiples of
-    config.eval_every, and after the last, append {"step" (steps done), "lr", "train_loss",
-    "val_loss", "seconds"}, with both losses from estimate_loss (config.batch_size,
+    config.eval_every, and after the last (once, when it's one of them), append {"step" (steps done),
+    "lr", "train_loss", "val_loss", "seconds"}, with both losses from estimate_loss (config.batch_size,
     config.eval_batches), and log a line.
     """
     torch.manual_seed(config.seed)

@@ -54,8 +54,14 @@ def test_dataset_and_loader():
     assert first != list(range(70))
     assert order_of(make_loader(images, labels, 32, shuffle=True, seed=1)) == first, "the same seed, the same order"
     assert order_of(make_loader(images, labels, 32, shuffle=True, seed=2)) != first
-    assert global_state_unchanged(lambda: order_of(make_loader(images, labels, 32, shuffle=True, seed=1))), (
-        "shuffle with the loader's own generator, not torch's global random state")
+    next_draws = []
+    for global_seed in (1, 2):
+        torch.manual_seed(global_seed)
+        assert order_of(make_loader(images, labels, 32, shuffle=True, seed=1)) == first, (
+            "shuffle with the loader's own generator, not torch's global random state")
+        next_draws.append(torch.rand(4))  # a DataLoader may take one draw from the global state for its workers
+    assert not torch.equal(*next_draws), (
+        "seed the loader's own generator, never torch's global random state: no torch.manual_seed here")
     batches = list(make_loader(images, labels, 32, shuffle=True, drop_last=True))
     assert [len(b[1]) for b in batches] == [32, 32], "drop_last drops the last 6"
     assert batches[0][0].shape == (32, 3, 8, 8) and batches[0][0].dtype == torch.uint8
@@ -108,6 +114,19 @@ def test_random_crop():
     assert max(counts.values()) < 36 and len(set(offsets[-75:])) > 15, (
         f"every image draws its own offset, each about 12 times in 300, the last images too: got "
         f"{counts.most_common(2)} most often, and {len(set(offsets[-75:]))} different offsets among the last 75")
+    # Copies of one image with its 64 pixels numbered: the pixel a crop puts at (4, 4) tells its offset.
+    numbered = torch.arange(1, 65, dtype=torch.uint8).view(1, 1, 8, 8).expand(40_000, 1, 8, 8)
+    pixel = random_crop(numbered, 2, torch.Generator().manual_seed(1))[:, 0, 4, 4].long() - 1
+    row, col = pixel // 8 - 2, pixel % 8 - 2
+    shares = torch.bincount(5 * row + col, minlength=25)
+    assert 1360 < shares.min() and shares.max() < 1840, (
+        "every offset is equally likely: 40,000 crops should give each of the 25 about 1,600, by row and column "
+        f"got {shares.view(5, 5).tolist()}. (Rounding a random fraction gives the first and last offsets half a share.)")
+    wide = torch.from_numpy(np.random.default_rng(3).integers(1, 256, (30, 3, 6, 9), dtype=np.uint8))
+    around, cut = F.pad(wide, (1,) * 4), random_crop(wide, 1, torch.Generator().manual_seed(0))
+    assert cut.shape == wide.shape, f"a crop keeps the image's height and width, 6 by 9 here: got {tuple(cut.shape)}"
+    assert all(any(torch.equal(cut[i], around[i, :, r:r + 6, c:c + 9]) for r in range(3) for c in range(3))
+               for i in range(30)), "each crop of a 6-by-9 image is a 6-by-9 window of the padded image"
     again = random_crop(images, 2, torch.Generator().manual_seed(0))
     assert torch.equal(out, again), "the same generator seed, the same crops"
     assert global_state_unchanged(lambda: random_crop(images, 2, torch.Generator().manual_seed(0))), (

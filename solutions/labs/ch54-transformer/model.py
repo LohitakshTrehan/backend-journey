@@ -178,11 +178,12 @@ def generate(model, prompt, max_new_tokens, temperature=1.0, top_k=0, top_p=1.0,
 
     Use evaluation mode, and put the model back in the mode it was in at the end. Draw with
     sampling.sample from one seeded_random(seed). Each step needs the logits of the last position,
-    with the context cut to the last block_size tokens. Without the cache, run the model on that
-    whole context every step. With it, run the model on the whole context once into a new KVCache,
-    then on just the newest token, while the sequence still fits in block_size; once it doesn't,
-    every step's context starts at a new place, so its positions all change, and each step must
-    start a new cache from the cut context. Both ways choose exactly the same tokens.
+    with the context cut to the last block_size tokens, in a tensor on the model's device,
+    next(model.parameters()).device. Without the cache, run the model on that whole context every
+    step. With it, run the model on the whole context once into a new KVCache, then on just the
+    newest token, while the sequence still fits in block_size; once it doesn't, every step's context
+    starts at a new place, so its positions all change, and each step must start a new cache from
+    the cut context. Both ways choose exactly the same tokens.
     """
     was_training = model.training
     model.eval()

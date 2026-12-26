@@ -109,6 +109,28 @@ def test_train_epoch_steps_per_batch(monkeypatch):
     train_epoch(model, make_loader(images, labels, 32), opt, sched, "cpu", config(augment=False), torch.Generator())
     assert calls == [], "no augmentation when config.augment is False"
 
+    yours, by_hand = small_model(dropout=0.0), small_model(dropout=0.0)
+    opt = make_optimizer(yours, 0.05)
+    loss, acc = train_epoch(yours, make_loader(images, labels, 32, drop_last=True), opt, make_scheduler(opt, 60, 0, 0.05),
+                            "cpu", config(augment=False), torch.Generator())
+    opt = make_optimizer(by_hand, 0.05)
+    sched = make_scheduler(opt, 60, 0, 0.05)
+    by_hand.train()
+    losses, right = [], 0
+    for x, y in make_loader(images, labels, 32, drop_last=True):
+        logits = by_hand(normalize(x, MEAN, STD))
+        losses.append(F.cross_entropy(logits, y))
+        right += (logits.argmax(1) == y).sum().item()
+        opt.zero_grad()
+        losses[-1].backward()
+        opt.step()
+        sched.step()
+    assert all(torch.allclose(a, b, atol=1e-4) for a, b in zip(yours.parameters(), by_hand.parameters())), (
+        "each step uses the gradient of its own batch's mean cross-entropy: zero the gradients first, and don't scale them")
+    assert math.isclose(loss, sum(losses).item() / 6, rel_tol=1e-4) and math.isclose(acc, right / 192), (
+        f"average over the 192 images the epoch saw: drop_last left 8 of the 200 out, so len(loader.dataset) is too many. "
+        f"Expected accuracy {right / 192:.4f}, got {acc:.4f}")
+
     still = small_model(dropout=0.0)
     opt = make_optimizer(still, 1e-12)
     sched = make_scheduler(opt, total_steps=60, warmup_steps=0, peak_lr=1e-12)
@@ -203,6 +225,10 @@ def test_early_stopping():
         "with min_delta 0.01, a new best is lower than the best so far, 0.9, by more than 0.01: 0.895 isn't "
         "(an improvement smaller than min_delta doesn't count), and 0.888 is, though it's only 0.007 below 0.895")
     assert strict.best == 0.888 and strict.bad_epochs == 0, "0.888 is the new best, and the count starts again"
+    creeping = EarlyStopping(patience=2, min_delta=0.01)
+    assert [(creeping.step(loss), creeping.should_stop) for loss in [0.9, 0.895, 0.892]] == [
+        (True, False), (False, False), (False, True)], (
+        "a loss lower by less than min_delta counts as an epoch without improvement: two in a row, with patience 2, stop")
     absolute = EarlyStopping(min_delta=0.01)
     assert [absolute.step(loss) for loss in [2.0, 1.985]] == [True, True], (
         "min_delta is an amount of loss, not a share of it: 1.985 is lower than 2.0 by more than 0.01")
@@ -339,8 +365,14 @@ def test_fit_stops_and_keeps_the_best(tmp_path, monkeypatch):
         return real_loader(*args, **kwargs)
 
     monkeypatch.setattr(train, "make_loader", recording_loader)
+    synced = []
+    real_fsync = train.os.fsync
+    monkeypatch.setattr(train.os, "fsync", lambda fd: (synced.append(fd), real_fsync(fd))[1])
     model = small_model()
     history = fit(model, TRAIN_SET, VAL_SET, config(epochs=5, patience=2), tmp_path, log=lambda line: None)
+    assert len(synced) >= 2 * len(saves), (
+        "save best.pt with write_atomically, as last.pt is: each save syncs its file and the folder, so these "
+        f"{len(saves)} saves make {2 * len(saves)} syncs; got {len(synced)}")
     assert seeds == [train.epoch_seed(0, e) for e in range(1, 5)], "a new shuffle each epoch, seeded from its number"
     assert math.isclose(history[0]["lr"], warmup_cosine(37, 5 * 37, 18, 0.05)), "the rate after the epoch's last step"
     assert [row["epoch"] for row in history] == [1, 2, 3, 4], "two epochs without a better loss after epoch 2: stop after 4"
@@ -362,9 +394,21 @@ def test_fit_stops_and_keeps_the_best(tmp_path, monkeypatch):
         "4 epochs of 37 full batches: the training loader drops the last partial batch")
 
     trained.clear()
-    lines = []
+    lines, loads = [], []
+    real_load = torch.load
+
+    def recording_load(*args, **kwargs):
+        given = inspect.signature(real_load).bind(*args, **kwargs).arguments
+        loads.append((str(given.get("map_location")), given.get("weights_only", True) is not False))
+        return real_load(*args, **kwargs)
+
+    monkeypatch.setattr(torch, "load", recording_load)
     again = small_model(seed=5)
     resumed = fit(again, TRAIN_SET, VAL_SET, config(epochs=5, patience=2), tmp_path, resume=True, log=lines.append)
+    monkeypatch.setattr(torch, "load", real_load)
+    assert set(loads) == {("cpu", True)}, (
+        "load last.pt and best.pt alike with map_location=device and weights_only=True, so a run saved on a GPU loads "
+        f"anywhere, and safely: got (map_location, weights_only) {loads}")
     assert trained == [], "the run had already stopped early: resuming it trains no more epochs"
     assert resumed == history, "resuming a finished run returns the history its last.pt saved"
     assert any("resumed after epoch 4" in line for line in lines), f"log `resumed after epoch 4`; the log was {lines}"
@@ -401,8 +445,19 @@ def test_resume_after_a_crash(tmp_path, monkeypatch):
                "resuming a run saved with 3 epochs, with 5: compare last.pt's config with dataclasses.asdict(config), "
                "and raise ValueError naming the fields that differ, so two schedules never mix")
     other = dataclasses.replace(cfg, peak_lr=cfg.peak_lr / 2, batch_size=cfg.batch_size // 2)
-    with pytest.raises(ValueError, match="batch_size, peak_lr"):
+    with pytest.raises(ValueError) as refused:
         fit(small_model(), TRAIN_SET, VAL_SET, other, tmp_path / "fresh", resume=True, log=lambda line: None)
+    assert "batch_size" in str(refused.value) and "peak_lr" in str(refused.value), (
+        f"name every setting that differs, batch_size and peak_lr here: got {refused.value}")
+    for field in dataclasses.fields(Config):
+        value = getattr(cfg, field.name)
+        new = ([v / 2 for v in value] if isinstance(value, list) else not value if isinstance(value, bool)
+               else 9 if value is None else value + 1)
+        with pytest.raises(ValueError) as refused:
+            fit(small_model(), TRAIN_SET, VAL_SET, dataclasses.replace(cfg, **{field.name: new}), tmp_path / "fresh",
+                resume=True, log=lambda line: None)
+        assert field.name in str(refused.value), (
+            f"compare every setting: {field.name} changed from {value} to {new}, and the error doesn't name it: {refused.value}")
     straight = small_model()
     expected = fit(straight, TRAIN_SET, VAL_SET, cfg, tmp_path / "straight", log=lambda line: None)
 
@@ -424,6 +479,7 @@ def test_resume_after_a_crash(tmp_path, monkeypatch):
     resumed = small_model(seed=99)  # a fresh process: different starting weights, overwritten by the checkpoint
     lines = []
     history = fit(resumed, TRAIN_SET, VAL_SET, cfg, tmp_path / "crash", resume=True, log=lines.append)
+    assert len(lines) >= 2, f"log a line for each epoch too: resuming for epoch 3 logged only {lines}"
     assert any("resumed after epoch 2" in line for line in lines), (
         f"log `resumed after epoch 2` when resuming from a last.pt saved after epoch 2; the log was {lines}")
     strip = lambda rows: [{k: v for k, v in r.items() if k != "seconds"} for r in rows]
@@ -431,6 +487,37 @@ def test_resume_after_a_crash(tmp_path, monkeypatch):
     assert same_weights(straight, resumed), (
         "resuming after epoch 2 must give exactly the weights of a run that never stopped: restore the optimizer's "
         "momentum, the scheduler's step and the early stopper, and seed each epoch from its number")
+
+    few = (TRAIN_SET[0][:128], TRAIN_SET[1][:128])
+    ends = {}
+    for name in ("unbroken", "broken"):
+        script = iter([(0.5, 0.5), (0.9, 0.5), (0.4, 0.5)])  # epoch 2 is worse than epoch 1
+        monkeypatch.setattr(train, "evaluate", lambda *args, **kwargs: next(script))
+        ends[name] = small_model()
+        if name == "broken":
+            count["n"] = 0
+            monkeypatch.setattr(train, "train_epoch", dies_in_epoch_3)
+            with pytest.raises(KeyboardInterrupt):
+                fit(ends[name], few, VAL_SET, cfg, tmp_path / name, log=lambda line: None)
+            monkeypatch.setattr(train, "train_epoch", real)
+            ends[name] = small_model(seed=99)
+        fit(ends[name], few, VAL_SET, cfg, tmp_path / name, resume=True, log=lambda line: None)
+    assert same_weights(ends["unbroken"], ends["broken"]), (
+        "resume from last.pt's weights, epoch 2's, not from the best epoch's: they go with the momentum and the schedule "
+        "last.pt saved. best.pt is only for the end of the run")
+
+    def dies_at_once(*args, **kwargs):
+        raise KeyboardInterrupt("the machine was taken away")
+
+    monkeypatch.setattr(train, "train_epoch", dies_at_once)
+    with pytest.raises(KeyboardInterrupt):  # a new run in a folder that holds a finished one
+        fit(small_model(), few, VAL_SET, cfg, tmp_path / "unbroken", log=lambda line: None)
+    monkeypatch.undo()
+    lines = []
+    fit(small_model(), few, VAL_SET, cfg, tmp_path / "unbroken", resume=True, log=lines.append)
+    assert not any("resumed" in line for line in lines), (
+        "without resume, delete the last.pt an older run left: this new run was killed in its first epoch, and resuming "
+        f"it brought back the older run. The log was {lines}")
 
     best_saves, falling = [], iter([(0.9, 0.5), (0.8, 0.6), (0.7, 0.7)])  # each epoch a new best
     real_save = torch.save

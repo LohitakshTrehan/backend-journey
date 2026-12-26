@@ -13,8 +13,9 @@
     uv run python experiments.py all
 
 Each run trains for EPOCHS epochs (default 15) on DEVICE (default: the fastest here) and keeps its
-checkpoints in checkpoints/<name>/, so a run that's stopped resumes where it was. train, classes and
-evalmode share checkpoints/train/. Each experiment prints Markdown tables: copy them into notes/ch53.md.
+checkpoints in checkpoints/<name>/, so a run that's stopped resumes where it was, and a finished one
+is read back, not trained again: delete its folder after you change the code or EPOCHS. train, classes
+and evalmode share checkpoints/train/. Each experiment prints Markdown tables: copy them into notes/ch53.md.
 """
 
 import json
