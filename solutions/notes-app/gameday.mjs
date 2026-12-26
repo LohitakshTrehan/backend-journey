@@ -6,16 +6,38 @@
 // With the stack of compose.yaml and compose.gameday.yaml running. Optional: APP_URL (default
 // http://localhost:8080), TOXIPROXY_URL (http://localhost:8474), PROMETHEUS_URL (http://localhost:9090),
 // RATE (requests a second, default 40), and SPEED (default 1; 2 runs every phase twice as fast).
+// Ctrl-C stops it at once, and undoes the fault first.
 const APP = process.env.APP_URL ?? 'http://localhost:8080';
 const TOXIPROXY = process.env.TOXIPROXY_URL ?? 'http://localhost:8474';
 const PROMETHEUS = process.env.PROMETHEUS_URL ?? 'http://localhost:9090';
 const RATE = Number(process.env.RATE ?? 40);
 const SPEED = Number(process.env.SPEED ?? 1);
 
-async function toxiproxy(method, path, body) {
-  const res = await fetch(`${TOXIPROXY}${path}`, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
-  if (!res.ok) throw new Error(`toxiproxy ${method} ${path}: ${res.status} ${await res.text()}`);
+// Calls to toxiproxy go one after another, so a reset can't overtake a fault that's still on its way.
+let previous = Promise.resolve();
+function toxiproxy(method, path, body) {
+  const call = previous.then(async () => {
+    const res = await fetch(`${TOXIPROXY}${path}`, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
+    if (!res.ok) throw new Error(`toxiproxy ${method} ${path}: ${res.status} ${await res.text()}`);
+  });
+  previous = call.catch(() => {});
+  return call;
 }
+
+// A game day must be able to stop at once, and never leave the app broken: Ctrl-C (SIGINT), or a
+// SIGTERM, undoes the fault, then exits. It waits at most 2 seconds for toxiproxy.
+let stopping = false;
+function stopOn(signal, exitCode) {
+  process.once(signal, async () => {
+    stopping = true;
+    const undone = toxiproxy('POST', '/reset').then(() => 'the fault is undone', (err) => `could not undo the fault: ${err.message}`);
+    const late = new Promise((resolve) => setTimeout(resolve, 2_000, `toxiproxy didn't answer: undo the fault yourself, with curl -X POST ${TOXIPROXY}/reset`));
+    console.log(`\n${clock()} ${signal}: ${await Promise.race([undone, late])}`);
+    process.exit(exitCode);
+  });
+}
+stopOn('SIGINT', 130);
+stopOn('SIGTERM', 143);
 
 // Each scenario: phases in order, each with a name, a length in seconds and what to do as it starts.
 const SCENARIOS = {
@@ -89,10 +111,10 @@ async function main() {
   const all = [];
   const inFlight = new Set();
   const send = () => {
+    const sent = { at: Date.now(), phase }; // when it was sent: a read that hangs ends seconds later, maybe in the next phase
     const p = readNote(user).then((r) => {
-      r.at = Date.now();
       window.push(r);
-      all.push({ ...r, phase });
+      all.push({ ...r, ...sent });
       inFlight.delete(p);
     });
     inFlight.add(p);
@@ -112,6 +134,7 @@ async function main() {
   }, 10_000 / SPEED);
   try {
     for (const p of phases) {
+      if (stopping) return; // the signal's handler is undoing the fault, and exits
       phase = p.name;
       await p.start?.();
       console.log(`${clock()} --- ${p.name} ---`);
@@ -125,7 +148,10 @@ async function main() {
   }
   const bad = all.filter((r) => r.bad);
   console.log(`\n${all.length} reads, ${bad.length} failed: ${(100 * (1 - bad.length / all.length)).toFixed(2)}% succeeded`);
-  if (bad.length) console.log(`first failure at ${clock(bad[0].at)}, last at ${clock(bad.at(-1).at)} (UTC)`);
+  if (bad.length) {
+    const times = bad.map((r) => r.at).sort((a, b) => a - b); // they ended in another order
+    console.log(`first failed read sent at ${clock(times[0])}, last at ${clock(times.at(-1))} (UTC)`);
+  }
   for (const p of phases) {
     const ms = all.filter((r) => r.phase === p.name).map((r) => r.ms).sort((a, b) => a - b);
     console.log(`${p.name.padEnd(14)} p50 ${percentile(ms, 0.5).toFixed(0)} ms, p99 ${percentile(ms, 0.99).toFixed(0)} ms`);

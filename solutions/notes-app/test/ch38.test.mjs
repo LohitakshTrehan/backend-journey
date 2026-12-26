@@ -9,13 +9,15 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { getEventListeners, once } from 'node:events';
 import { inspect } from 'node:util';
 import { spawn } from 'node:child_process';
+import v8 from 'node:v8';
+import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { withTimeout, createRetryBudget, createCircuitBreaker, createBulkhead, resilient } from '../resilience.mjs';
 import { guardRedis } from '../guard-redis.mjs';
 import { createCachedStore } from '../cache.mjs';
 import { createMemoryStore } from '../store-memory.mjs';
-import { errorBudget, burnRate, createSloMonitor, MINUTE, HOUR, DAY } from '../slo.mjs';
+import { errorBudget, burnRate, createSloMonitor, BURN_RATE_ALERTS, MINUTE, HOUR, DAY } from '../slo.mjs';
 import { postgresTimeouts, ClosingClient } from '../guard-postgres.mjs';
 import { createApp } from '../app.mjs';
 import { createPgStore } from '../store-pg.mjs';
@@ -48,21 +50,27 @@ test('withTimeout returns the value, and leaves no timer behind', { timeout: 5_0
   assert.equal(timers(), before, 'a timer is still pending after the call failed');
   await assert.rejects(withTimeout(() => { throw new Error('thrown at once'); }, 10_000), /thrown at once/);
   assert.equal(timers(), before, 'a timer is still pending after fn threw before returning a promise');
+  let given;
+  await withTimeout(async (signal) => (given = signal), 10_000);
+  assert.equal(given.aborted, false, "fn finished in time, but its signal was aborted afterward: a stream it returned would be cut off (Chapter 41's answers). Abort it only when time runs out or the caller aborts");
 });
 
 test('withTimeout gives up after ms, with code timeout, and aborts the signal it gave', { timeout: 5_000 }, async () => {
-  let given;
-  const start = Date.now();
-  const err = await withTimeout((signal) => {
-    given = signal;
-    return new Promise(() => {}); // never settles
-  }, 50).then(() => assert.fail('a call that never settles resolved'), (e) => e);
-  const took = Date.now() - start;
-  assert.equal(err.code, 'timeout', `rejected with ${err.message}, not a ResilienceError with code 'timeout'`);
-  assert.ok(took >= 45 && took < 300, `gave up after ${took} ms, not 50`);
-  assert.ok(given instanceof AbortSignal, 'fn gets an AbortSignal as its argument');
-  assert.equal(given.aborted, true, 'the signal given to fn is aborted when time runs out, so fn can stop');
-  assert.equal(given.reason, err, "the signal's reason is the timeout error");
+  const caller = new AbortController(); // never aborts
+  for (const [who, options] of [['', undefined], [", with a caller's signal too", { signal: caller.signal }]]) {
+    let given;
+    const start = Date.now();
+    const err = await withTimeout((signal) => {
+      given = signal;
+      return new Promise(() => {}); // never settles
+    }, 50, options).then(() => assert.fail('a call that never settles resolved'), (e) => e);
+    const took = Date.now() - start;
+    assert.equal(err.code, 'timeout', `rejected with ${err.message}, not a ResilienceError with code 'timeout'${who}`);
+    assert.ok(took >= 45 && took < 300, `gave up after ${took} ms, not 50${who}`);
+    assert.ok(given instanceof AbortSignal, `fn gets an AbortSignal as its argument${who}`);
+    assert.equal(given.aborted, true, `the signal given to fn is aborted when time runs out, so fn can stop${who}: give fn your own controller's signal, never the caller's`);
+    assert.equal(given.reason, err, `the signal's reason is the timeout error${who}`);
+  }
 });
 
 test("the caller's signal ends the wait at once", { timeout: 5_000 }, async () => {
@@ -76,6 +84,7 @@ test("the caller's signal ends the wait at once", { timeout: 5_000 }, async () =
   assert.ok(Date.now() - start < 1_000, 'it waited for its own timeout instead of the abort');
   assert.equal(timers(), before, "after the caller's abort, the 10-second timer is still pending, although fn never settled: clear it");
   assert.equal(given.aborted, true, "the caller's abort reaches fn's signal");
+  assert.equal(given.reason, gone, "fn's signal aborts with the caller's reason, so fn knows why it must stop");
   let called = false;
   await assert.rejects(withTimeout(() => (called = true), 10_000, { signal: controller.signal }), (e) => e === gone);
   assert.equal(called, false, 'with a signal already aborted, fn is never called');
@@ -104,6 +113,15 @@ test('a retry budget allows retries up to its ratio of requests, plus its floor'
   const quiet = createRetryBudget({ ratio: 0.1, minPerSecond: 1, windowMs: 10_000, now: clock.now });
   const floor = Array.from({ length: 11 }, () => quiet.tryRetry()).filter(Boolean).length;
   assert.equal(floor, 10, `a floor of 1 a second over 10 seconds allows 10 retries without requests, not ${floor}`);
+
+  const both = createRetryBudget({ ratio: 0.1, minPerSecond: 1, windowMs: 10_000, now: clock.now });
+  for (let i = 0; i < 100; i++) both.recordRequest();
+  const sum = Array.from({ length: 25 }, () => both.tryRetry()).filter(Boolean).length;
+  assert.equal(sum, 20, `100 requests at 10%, plus a floor of 1 a second for 10 seconds, allow 20 retries, not ${sum}: add the two`);
+  assert.deepEqual(both.stats(), { requests: 100, retries: 20, allowed: 20 });
+
+  const short = createRetryBudget({ ratio: 0.1, minPerSecond: 1, windowMs: 2_000, now: clock.now });
+  assert.equal(short.stats().allowed, 2, `a floor of 1 a second over a window of 2 seconds allows 2 retries, not ${short.stats().allowed}: use windowMs`);
 });
 
 test("old requests and retries leave the budget's window", () => {
@@ -126,29 +144,52 @@ test("old requests and retries leave the budget's window", () => {
   clock.advance(5_000);
   assert.equal(budget.stats().requests, 20, 'the first 30 requests left the window 10 seconds after they came');
   assert.equal(budget.stats().retries, 5, 'the retries, 5 seconds old, are still in it');
+
+  const short = createRetryBudget({ ratio: 1, minPerSecond: 0, windowMs: 2_000, now: clock.now });
+  short.recordRequest();
+  clock.advance(2_000);
+  assert.equal(short.stats().requests, 0, 'with windowMs of 2 seconds, a request 2 seconds old has left the window: use windowMs, not 10 seconds');
+
+  // A day of a healthy dependency: a million requests, 10 a second, and nothing to retry.
+  v8.setFlagsFromString('--expose-gc');
+  const collectGarbage = vm.runInNewContext('gc');
+  const healthy = createRetryBudget({ now: clock.now });
+  collectGarbage();
+  const before = process.memoryUsage().heapUsed;
+  for (let i = 0; i < 1_000_000; i++) {
+    healthy.recordRequest();
+    clock.advance(100);
+  }
+  collectGarbage();
+  const grown = (process.memoryUsage().heapUsed - before) / 1e6;
+  assert.ok(grown < 4, `after a million requests with nothing to retry, the budget holds ${grown.toFixed(1)} MB for the ${healthy.stats().requests} requests in its window: forget old requests in recordRequest too`);
 });
 
 // --- Step 3: a circuit breaker ----------------------------------------------------------------------
 
 const ok = async () => 'ok';
-const fail = async () => { throw Object.assign(new Error('dependency failed'), { status: 503 }); };
+const failure = Object.assign(new Error('dependency failed'), { status: 503 });
+const theFailure = (err) => err === failure; // the very error fn threw, with its status and code
+const fail = async () => { throw failure; };
 const notFound = async () => { throw Object.assign(new Error('no such note'), { status: 404 }); };
 
 test('the breaker opens once enough calls fail, and then refuses at once', async () => {
   const clock = fakeClock();
   const breaker = createCircuitBreaker({ failureRate: 0.5, minimumCalls: 4, windowMs: 10_000, openMs: 5_000, now: clock.now });
   assert.equal(await breaker.call(ok), 'ok');
-  await assert.rejects(breaker.call(fail));
+  await assert.rejects(breaker.call(fail), theFailure, "the caller gets the dependency's own error, not one of the breaker's: rethrow it as it is");
   await assert.rejects(breaker.call(fail));
   assert.equal(breaker.state(), 'closed', '3 calls, fewer than minimumCalls: 4, so it stays closed however many failed');
   assert.equal(await breaker.call(ok), 'ok');
   assert.equal(breaker.state(), 'open', '2 of 4 calls failed, the failure rate of 0.5: it opens');
   let called = false;
-  assert.equal(await code(breaker.call(async () => (called = true))), 'breaker_open', "an open breaker refuses with code 'breaker_open'");
+  const refusal = await breaker.call(async () => (called = true)).then(() => ({}), (err) => err);
+  assert.equal(refusal.code, 'breaker_open', "an open breaker refuses with code 'breaker_open'");
+  assert.equal(refusal.message, 'circuit breaker is open', "the refusal's message is 'circuit breaker is open': server.mjs keeps lines that end with it out of the log");
   assert.equal(called, false, 'an open breaker never calls the dependency');
 });
 
-test('the breaker counts only failures isFailure accepts, and only within its window', async () => {
+test('the breaker counts only failures isFailure accepts, and only within its window', { timeout: 30_000 }, async () => {
   const clock = fakeClock();
   const breaker = createCircuitBreaker({ minimumCalls: 4, windowMs: 10_000, isFailure: (err) => err.status >= 500, now: clock.now });
   for (let i = 0; i < 10; i++) await assert.rejects(breaker.call(notFound));
@@ -166,6 +207,24 @@ test('the breaker counts only failures isFailure accepts, and only within its wi
   const busy = createCircuitBreaker({ failureRate: 0.5, minimumCalls: 10, windowMs: 10_000, now: clock.now });
   for (let i = 0; i < 100; i++) await busy.call(i % 10 === 9 ? fail : ok).catch(() => {});
   assert.deepEqual(busy.stats(), { state: 'closed', calls: 100, failures: 10 }, '10 failures in 100 calls is a rate of 0.1, below 0.5: a rate, not a count');
+  clock.advance(10_000);
+  assert.deepEqual(busy.stats(), { state: 'closed', calls: 0, failures: 0 }, '10 seconds later, no outcome is in the window, although no call has come since');
+
+  const short = createCircuitBreaker({ minimumCalls: 2, windowMs: 2_000, now: clock.now });
+  await assert.rejects(short.call(fail));
+  clock.advance(2_000);
+  await assert.rejects(short.call(fail));
+  assert.equal(short.state(), 'closed', 'with windowMs of 2 seconds, a failure 2 seconds old has left the window: use windowMs, not 10 seconds');
+
+  // 8,000 outcomes in the window, 800 calls a second: CPU time, so a busy machine changes little. The
+  // reference takes 1 to 2 microseconds a call here, and one that goes through the window twice about 45.
+  const heavy = createCircuitBreaker({ windowMs: 10_000, now: clock.now });
+  const next = () => (clock.advance(1.25), heavy.call(ok));
+  for (let i = 0; i < 8_000; i++) await next();
+  const before = process.cpuUsage().user;
+  for (let i = 0; i < 5_000; i++) await next();
+  const each = (process.cpuUsage().user - before) / 5_000;
+  assert.ok(each < 25, `with 8,000 outcomes in its window, the breaker spends ${each.toFixed(0)} microseconds of CPU on each call, more with every call a second: keep a running count of the failures, and drop old outcomes from the front, instead of going through them all`);
 });
 
 test('after openMs one probe goes through: success closes the breaker, failure opens it again', async () => {
@@ -177,18 +236,19 @@ test('after openMs one probe goes through: success closes the breaker, failure o
   clock.advance(4_999);
   assert.equal(await code(breaker.call(ok)), 'breaker_open', 'still open just before openMs');
   clock.advance(1);
-  assert.equal(breaker.state(), 'half-open', 'openMs after it opened, it is half-open');
+  assert.equal(breaker.state(), 'half-open', 'openMs after it opened, it is half-open, although nobody has called');
+  assert.deepEqual(breaker.stats(), { state: 'half-open', calls: 0, failures: 0 }, 'and holds no outcomes');
   const probe = deferred();
   const first = breaker.call(() => probe.promise);
   assert.equal(await code(breaker.call(ok)), 'breaker_open', 'while the probe runs, other calls are refused');
-  probe.reject(new Error('still down'));
-  await assert.rejects(first);
+  probe.reject(failure);
+  await assert.rejects(first, theFailure, "the probe's caller gets the dependency's own error too");
   assert.equal(breaker.state(), 'open', 'a failed probe opens it again');
   assert.equal(await code(breaker.call(ok)), 'breaker_open', 'for another openMs');
   clock.advance(5_000);
   assert.equal(await breaker.call(ok), 'ok', 'the next probe goes through');
   assert.equal(breaker.state(), 'closed', 'and closes it');
-  assert.equal(breaker.stats().calls, 0, 'closed again, it starts with an empty window');
+  assert.deepEqual(breaker.stats(), { state: 'closed', calls: 0, failures: 0 }, 'closed again, it starts with an empty window, and no failures counted');
   assert.deepEqual(changes, ['closed->open', 'open->half-open', 'half-open->open', 'open->half-open', 'half-open->closed']);
   const picky = createCircuitBreaker({ minimumCalls: 2, openMs: 5_000, isFailure: (err) => err.status >= 500, now: clock.now });
   await assert.rejects(picky.call(fail));
@@ -254,6 +314,8 @@ test('a call whose caller gave up counts as neither a success nor a failure', as
   clock.advance(5_000);
   await assert.rejects(hangUp((w) => w.reject(new Error('aborted'))));
   assert.equal(breaker.state(), 'half-open', 'a probe whose caller gave up leaves the breaker half-open');
+  await hangUp((w) => w.resolve('ok'));
+  assert.equal(breaker.state(), 'half-open', "even one that succeeds after its caller left: it doesn't count as a success either");
   assert.equal(await breaker.call(ok), 'ok', 'and the next call is the probe');
   assert.equal(breaker.state(), 'closed');
 });
@@ -293,6 +355,32 @@ test('a bulkhead runs at most limit calls, queues up to queue more, and refuses 
   await first;
   await Promise.all(rest);
   assert.deepEqual(order, [1, 2, 3], 'waiting calls get the slot in the order they came');
+
+  // A caller who gives up while waiting.
+  const line = createBulkhead({ limit: 1, queue: 2 });
+  const busy = deferred();
+  const running = line.run(() => busy.promise);
+  const gone = new Error('the client went away');
+  const leaver = new AbortController();
+  const ran = [];
+  const left = line.run(() => ran.push('left'), { signal: leaver.signal });
+  const stayer = new AbortController();
+  const stayed = line.run(() => ran.push('stayed'), { signal: stayer.signal });
+  leaver.abort(gone);
+  const outcome = await Promise.race([left.then(() => 'ran', (err) => err), sleep(500).then(() => 'still waiting')]);
+  assert.equal(outcome, gone, "a waiting call whose signal aborts rejects at once, with the signal's reason, instead of waiting for a caller who has left");
+  assert.deepEqual(line.stats(), { active: 1, waiting: 1 }, 'and its place in the queue is free');
+  const late = line.run(() => ran.push('late'), { signal: leaver.signal });
+  assert.equal(await Promise.race([late.then(() => 'ran', (err) => err), sleep(500).then(() => 'still waiting')]), gone, 'a call whose signal had already aborted is refused at once too: an abort listener added after the abort never fires');
+  busy.resolve();
+  await running;
+  await stayed;
+  assert.deepEqual(ran, ['stayed'], 'the slot goes to the next caller who still waits, and never to one who left');
+  assert.deepEqual(line.stats(), { active: 0, waiting: 0 }, 'and it is free afterward');
+  assert.equal(getEventListeners(stayer.signal, 'abort').length, 0, "a listener is left on a caller's signal after its call got a slot: remove it");
+  await assert.rejects(line.run(() => ran.push('late'), { signal: leaver.signal }), (err) => err === gone, 'nor does a call whose signal had already aborted run when a slot is free');
+  assert.deepEqual(ran, ['stayed']);
+  assert.deepEqual(line.stats(), { active: 0, waiting: 0 });
 });
 
 // --- Step 5: putting them together ------------------------------------------------------------------
@@ -312,8 +400,40 @@ test('resilient retries a timeout within its budget, and never retries a refusal
   calls = 0;
   const breaker = createCircuitBreaker({ minimumCalls: 1, now: clock.now });
   await assert.rejects(breaker.call(fail));
-  assert.equal(await code(resilient(hang, { ...quick, breaker })), 'breaker_open');
+  const waits = [];
+  const caller = new AbortController();
+  const watched = { ...quick, signal: caller.signal, baseMs: 50, random: () => 1, sleep: async (ms, signal) => waits.push([ms, signal === caller.signal]) };
+  assert.equal(await code(resilient(hang, { ...watched, breaker })), 'breaker_open');
   assert.equal(calls, 0, 'an open breaker is not retried');
+  assert.deepEqual(waits, [], 'nor waited for');
+
+  assert.equal(await code(resilient(hang, watched)), 'timeout');
+  assert.deepEqual(waits, [[50, true], [100, true]], "each retry waits twice as long as the one before (backoffDelay), a wait the caller's signal can end");
+  const counted = createRetryBudget({ ratio: 2, minPerSecond: 0, now: clock.now });
+  const trips = createCircuitBreaker({ minimumCalls: 3, now: clock.now });
+  assert.equal(await code(resilient(hang, { ...quick, budget: counted, breaker: trips })), 'timeout');
+  assert.deepEqual(counted.stats(), { requests: 1, retries: 2, allowed: 2 }, 'three tries are one request and two retries');
+  assert.equal(trips.state(), 'open', 'and three failures to the breaker, which is inside the retry loop and outside the timeout');
+
+  calls = 0;
+  const broken = async () => { calls++; throw failure; };
+  await assert.rejects(resilient(broken, { ...quick, budget: counted }), theFailure);
+  assert.equal(calls, 1, "an error that isn't marked retryable is not retried");
+  assert.equal(counted.stats().retries, 2, 'nor charged to the budget');
+  const flaky = async () => { if (++calls < 4) throw Object.assign(new Error('try again'), { retryable: true }); return 'ok'; };
+  assert.equal(await resilient(flaky, quick), 'ok', 'an error marked retryable is');
+  calls = 0;
+  const outOfTime = Object.assign(new Error("the caller's own deadline"), { code: 'timeout' }); // as an outer withTimeout aborts
+  const leaves = async () => { calls++; caller.abort(outOfTime); throw Object.assign(new Error('try again'), { retryable: true }); };
+  await assert.rejects(resilient(leaves, watched));
+  assert.equal(calls, 1, 'nothing is retried for a caller who has given up');
+  assert.equal(waits.length, 2, 'nor waited for');
+  let given;
+  await resilient(async (signal) => (given = signal), quick);
+  assert.ok(given instanceof AbortSignal, "fn gets the timeout's signal, so it can stop its work");
+  const start = Date.now();
+  assert.equal(await code(resilient(hang, { ...quick, timeoutMs: 150, retries: 9, budget: empty })), 'timeout');
+  assert.ok(Date.now() - start < 1_000, `one try with a timeout of 150 ms took ${Date.now() - start} ms: timeoutMs limits each try, not all of them together`);
 });
 
 test("resilient keeps a bulkhead slot until fn stops, and a caller's abort isn't the dependency's failure", { timeout: 5_000 }, async () => {
@@ -326,6 +446,32 @@ test("resilient keeps a bulkhead slot until fn stops, and a caller's abort isn't
   work.resolve('done late');
   await sleep(5);
   assert.equal(await resilient(ok, { retries: 0, bulkhead }), 'ok', 'once fn settles, the slot is free');
+
+  // Waiting for a slot behind a call that never ends.
+  const stuck = deferred();
+  const line = createBulkhead({ limit: 1, queue: 1 });
+  const calls = createCircuitBreaker({ now: clock.now });
+  const running = line.run(() => stuck.promise);
+  const refused = await Promise.race([resilient(ok, { timeoutMs: 30, bulkhead: line, breaker: calls }).catch((err) => err), sleep(1_000).then(() => ({ code: 'still waiting' }))]);
+  assert.equal(refused.code, 'bulkhead_full', "a call waits for a slot at most timeoutMs, or it could wait forever: pass run's signal to the queue");
+  assert.match(refused.message, /waited 30 ms/);
+  assert.deepEqual(line.stats(), { active: 1, waiting: 0 }, 'and then leaves the queue');
+  let waits = 0;
+  const full = { bulkhead: createBulkhead({ limit: 0 }), timeoutMs: 10_000, sleep: async () => waits++ };
+  const before = timers();
+  assert.equal(await code(resilient(ok, full)), 'bulkhead_full');
+  assert.equal(waits, 0, "a full bulkhead's refusal is never retried: that would only add load");
+  assert.equal(await resilient(ok, { bulkhead: createBulkhead({ limit: 1 }), timeoutMs: 10_000 }), 'ok');
+  assert.equal(timers(), before, 'no timer is left after a refusal, or after a call that got its slot');
+  const hungUp = new AbortController();
+  const waiter = resilient(ok, { timeoutMs: 5_000, bulkhead: line, breaker: calls, signal: hungUp.signal });
+  hungUp.abort(new Error('the client hung up'));
+  assert.equal(await Promise.race([code(waiter), sleep(1_000).then(() => 'still waiting')]), 'the client hung up', 'a caller who leaves the queue is let go at once');
+  assert.equal(calls.stats().calls, 0, 'neither call counts as an outcome of the dependency: the bulkhead is outside the breaker');
+  const patient = resilient(ok, { timeoutMs: 5_000, bulkhead: line });
+  stuck.resolve();
+  await running;
+  assert.equal(await patient, 'ok', 'a call that gets its slot in time runs');
 
   const breaker = createCircuitBreaker({ minimumCalls: 2, now: clock.now });
   for (let i = 0; i < 4; i++) {
@@ -341,11 +487,11 @@ test("resilient keeps a bulkhead slot until fn stops, and a caller's abort isn't
 test('the guarded cache stops calling a slow Redis, and calls it again once it recovers', { timeout: 10_000 }, async () => {
   const clock = fakeClock();
   let slow = true;
-  const seen = { get: 0, del: 0 };
+  const seen = { get: 0, del: 0, expiry: null };
   const values = new Map();
   const fakeRedis = {
     async get(k) { seen.get++; if (slow) await sleep(200); return values.get(k) ?? null; },
-    async set(k, v) { if (slow) await sleep(200); values.set(k, v); return 'OK'; },
+    async set(k, v, options) { if (slow) await sleep(200); seen.expiry = options?.expiration?.value; values.set(k, v); return 'OK'; },
     async del(k) { seen.del++; values.delete(k); return 1; },
   };
   const store = createMemoryStore();
@@ -365,6 +511,7 @@ test('the guarded cache stops calling a slow Redis, and calls it again once it r
   clock.advance(1_000);
   await cache.get(note.id, { ownerId: 'u1' });
   assert.equal(breaker.state(), 'closed', 'after openMs, a probe finds Redis fast again');
+  assert.ok(seen.expiry > 0, "a set through the guard keeps the cache's expiry: guardRedis passes every argument on");
   const stats = cache.stats();
   await cache.get(note.id, { ownerId: 'u1' });
   assert.equal(cache.stats().hits, stats.hits + 1, 'and reads hit the cache again');
@@ -385,6 +532,9 @@ test('error budget and burn rate', () => {
   assert.ok(none.allowed === 0 && none.spent === Infinity, `an objective of 1 allows no failures, so 5 overspend it: spent should be Infinity, not ${none.spent}`);
   assert.equal(burnRate({ objective: 1, total: 100, bad: 0 }), 0, 'nothing failed: no burn, whatever the objective');
   assert.equal(burnRate({ objective: 1, total: 100, bad: 1 }), Infinity, 'one failure against an objective of 1 burns infinitely fast');
+  const spends = BURN_RATE_ALERTS.map((a) => (a.burnRate * a.longMs) / (30 * DAY));
+  assert.ok(near(spends[0], 0.02) && near(spends[1], 0.05) && near(spends[2], 0.1), `the workbook's alerts fire once 2%, 5% and 10% of the month's budget is gone, not ${spends}`);
+  assert.ok(BURN_RATE_ALERTS.every((a) => a.shortMs === a.longMs / 12), 'each with a short window a twelfth of the long one');
 });
 
 // --- Step 7: burn-rate alerts on simulated time ---------------------------------------------------
@@ -422,11 +572,12 @@ test('a full outage pages within two minutes; the fast page stops within 6 minut
   let stopped = null;
   let slowStopped = null;
   for (let m = 0; m < 35; m++) {
-    monitor.record(600, 0);
+    monitor.record(598, 2); // recovered, but for 0.33% of requests: a burn rate of 3.3, below both pages' limits
     const firing = monitor.evaluate();
     if (stopped === null && !names(firing).includes('fast-burn')) {
       stopped = m + 1;
       assert.ok(monitor.burn(HOUR) > 14.4, 'when the page stops, the hour still burns fast: the short window stopped it');
+      assert.ok(near(monitor.burn(5 * MINUTE), 2 / 600 / 0.001), 'and the last 5 minutes still burn at 3.3, below 14.4: compare the short window with the same limit as the long one');
     }
     if (slowStopped === null && !names(firing).includes('slow-burn')) slowStopped = m + 1;
     clock.advance(MINUTE);
@@ -494,14 +645,48 @@ test('the monitor buckets by bucketMs, and uses its own alerts and periodMs', ()
   assert.ok(near(five.budget().allowed, 0.55), `the budget counts the 11 buckets that start after an hour ago, 55 requests, 1% of them 0.55, not ${five.budget().allowed}`);
   five.record(0, 5);
   assert.deepEqual(names(five.evaluate()), ['any-errors'], 'evaluate checks the alerts it was given');
+
+  const own = createSloMonitor({
+    objective: 0.99, bucketMs: 5 * MINUTE, now: clock.now,
+    alerts: [
+      { name: 'recent', severity: 'ticket', longMs: HOUR, shortMs: 30 * MINUTE, burnRate: 10 },
+      { name: 'huge', severity: 'page', longMs: HOUR, shortMs: 30 * MINUTE, burnRate: 50 },
+    ],
+  });
+  own.record(80, 20); // 20% fail, a burn rate of 20 at an objective of 99%
+  clock.advance(20 * MINUTE);
+  const firing = own.evaluate();
+  assert.deepEqual(names(firing), ['recent'], `20% of requests failed 20 minutes ago, a burn rate of 20 at an objective of 0.99: only the alert above 10 fires, for its own 30-minute short window, not ${JSON.stringify(names(firing))}: use the monitor's objective, and each alert's shortMs`);
+  assert.ok(near(firing[0].long, 20) && near(firing[0].short, 20));
 });
 
 // --- Step 10: a deadline on Postgres ----------------------------------------------------------------
 
+// One message of Postgres's protocol: its type, its length, its content.
+function message(type, ...parts) {
+  const content = Buffer.concat(parts.map((p) => (typeof p === 'string' ? Buffer.from(`${p}\0`) : p)));
+  const length = Buffer.alloc(4);
+  length.writeInt32BE(content.length + 4);
+  return Buffer.concat([Buffer.from(type), length, content]);
+}
+const int16 = (n) => Buffer.from([n >> 8, n & 255]);
+const int32 = (n) => Buffer.concat([int16(n >> 16), int16(n & 65_535)]);
+// The answer to a query with parameters, as text columns: one row, or none.
+function rows(columns, row) {
+  const described = columns.map((name) => Buffer.concat([Buffer.from(`${name}\0`), int32(0), int16(0), int32(25), int16(-1 & 65_535), int32(-1), int16(0)]));
+  const values = (row ?? []).flatMap((v) => [int32(Buffer.byteLength(v)), Buffer.from(v)]);
+  return Buffer.concat([
+    message('1'), message('2'), message('T', int16(columns.length), ...described), // parsed, bound, the columns
+    ...(row ? [message('D', int16(columns.length), ...values)] : []),
+    message('C', `SELECT ${row ? 1 : 0}`),
+  ]);
+}
+
 // A fake Postgres on a port of its own. 'silent' accepts each connection and never says a word.
 // 'after-startup' answers the startup (AuthenticationOk, then ReadyForQuery), then answers a simple
 // query only while `answering` is true, and otherwise swallows it: a database that hangs after the
-// pool has connected to it. It counts the connections opened and closed.
+// pool has connected to it. To a query with parameters, it answers that every session is Ada's, and
+// that there are no notes. It counts the connections opened and closed.
 async function fakePostgres(kind) {
   const fake = { answering: false, opened: 0, closed: 0 };
   const sockets = new Set();
@@ -520,14 +705,16 @@ async function fakePostgres(kind) {
         const at = started ? 1 : 0; // the startup message has no type byte
         if (buffer.length < at + 4 || buffer.length < at + buffer.readInt32BE(at)) return;
         const type = started ? String.fromCharCode(buffer[0]) : 'startup';
+        const content = buffer.subarray(at + 4, at + buffer.readInt32BE(at)).toString('latin1');
         buffer = buffer.subarray(at + buffer.readInt32BE(at));
         if (type === 'startup') {
           started = true;
           socket.write(Buffer.concat([Buffer.from([0x52, 0, 0, 0, 8, 0, 0, 0, 0]), ready])); // AuthenticationOk
         } else if (type === 'Q' && fake.answering) {
-          const tag = Buffer.from('SELECT 0\0');
-          const complete = Buffer.from([0x43, 0, 0, 0, 4 + tag.length]); // CommandComplete
-          socket.write(Buffer.concat([complete, tag, ready]));
+          socket.write(Buffer.concat([message('C', 'SELECT 0'), ready])); // CommandComplete
+        } else if (type === 'P' && fake.answering) { // Parse: its Sync, with the rest of the query, comes with it
+          const ada = content.includes('sessions') ? [randomUUID(), 'ada@example.com', 'user'] : null;
+          socket.write(Buffer.concat([rows(['id', 'email', 'role'], ada), ready]));
         }
       }
     });
@@ -571,7 +758,31 @@ async function appOn(fake, options) {
   };
 }
 
-// server.mjs itself, as a program, on `fake`, with no Redis or telemetry: its URL, and stop().
+// A fake Redis that answers what a client asks as it connects, and then never answers a GET: `gets` counts them.
+async function fakeRedis() {
+  const fake = { gets: 0 };
+  const sockets = new Set();
+  const server = net.createServer((socket) => {
+    sockets.add(socket);
+    socket.on('error', () => {});
+    socket.on('data', (data) => {
+      for (const command of data.toString('latin1').split(/^\*\d+\r\n/m).slice(1)) {
+        if (/^\$3\r\nGET\r\n/i.test(command)) fake.gets++;
+        else socket.write('+OK\r\n');
+      }
+    });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  fake.url = `redis://127.0.0.1:${server.address().port}`;
+  fake.close = () => {
+    for (const socket of sockets) socket.destroy();
+    server.close();
+  };
+  return fake;
+}
+
+// server.mjs itself, as a program, on `fake`, with no telemetry: its URL, what it has printed, and stop().
 async function serverOn(fake, env) {
   const free = net.createServer().listen(0, '127.0.0.1');
   await once(free, 'listening');
@@ -600,7 +811,28 @@ async function serverOn(fake, env) {
     }
     await sleep(50);
   }
-  return { url: `${url}/auth/me`, stop };
+  return { url: `${url}/auth/me`, notes: `${url}/notes`, printed: () => output, stop };
+}
+
+// Reads through server.mjs with a Redis that hangs: 20 at once, which is enough to open its breaker, then
+// 10 more. Returns what it printed, and how many GETs the last 10 sent to Redis.
+async function readsWithRedisHanging(env) {
+  const redis = await fakeRedis();
+  const postgres = await fakePostgres('after-startup');
+  postgres.answering = true;
+  const app = await serverOn(postgres, { REDIS_URL: redis.url, ...env });
+  try {
+    const read = () => request(`${app.notes}/${randomUUID()}`, 3_000);
+    await sleep(100); // server.mjs connects to Redis on its own time
+    const statuses = await Promise.all(Array.from({ length: 20 }, read));
+    assert.deepEqual([...new Set(statuses.map((s) => s.status))], [404], 'with Redis hanging, server.mjs still answers from Postgres, which has no notes here');
+    const before = redis.gets;
+    await Promise.all(Array.from({ length: 10 }, read));
+    return { printed: app.printed(), gets: redis.gets - before };
+  } finally {
+    await app.stop();
+    redis.close();
+  }
 }
 
 test('a deadline on Postgres turns a hang into a fast 500, and throws away a connection whose query timed out', { timeout: 30_000 }, async () => {
@@ -621,6 +853,7 @@ test('a deadline on Postgres turns a hang into a fast 500, and throws away a con
       await app.close();
     }
   }
+  assert.throws(() => postgresTimeouts(Number('1s')), RangeError, 'postgresTimeouts(NaN), from a setting such as DB_TIMEOUT_MS=1s, must throw a RangeError: a typo that quietly turns the deadline off is found only in an outage');
   const deadline = postgresTimeouts(200);
   assert.deepEqual(deadline, { connectionTimeoutMillis: 200, query_timeout: 200, Client: ClosingClient }, `postgresTimeouts(200) returned ${inspect(deadline)}, not { connectionTimeoutMillis: 200, query_timeout: 200, Client: ClosingClient }: both deadlines are ms, and nothing else in the pool changes`);
   for (const unset of [0, undefined, -1]) {
@@ -633,7 +866,7 @@ test('a deadline on Postgres turns a hang into a fast 500, and throws away a con
   pool.on('error', () => {});
   try {
     fake.answering = true;
-    await pool.query('SELECT 1');
+    assert.equal((await pool.query('SELECT 1')).command, 'SELECT', "ClosingClient passes a query's result on");
     await sleep(20);
     await pool.query('SELECT 1');
     assert.equal(fake.opened, 1, `two queries on a healthy Postgres opened ${fake.opened} connections, not 1: the pool should keep one that works`);
@@ -674,4 +907,13 @@ test('a deadline on Postgres turns a hang into a fast 500, and throws away a con
   } finally {
     await Promise.all([timed.stop(), untimed.stop()]);
   }
+
+  // server.mjs's other addition, Step 5's: the cache's breaker, only with REDIS_GUARD=true.
+  const guarded = await readsWithRedisHanging({ REDIS_GUARD: 'true' });
+  assert.match(guarded.printed, /cache breaker: closed -> open/, "server.mjs with REDIS_GUARD=true never logged that the cache's breaker opened, after 20 reads that Redis never answered: Step 5 gives the cache guardRedis(redis, { breaker })");
+  assert.equal(guarded.gets, 0, 'and with the breaker open, no read goes to Redis');
+  assert.doesNotMatch(guarded.printed, /circuit breaker is open/, "it logs the breaker's changes, not each call it refuses: Step 5's log leaves those out");
+  const unguarded = await readsWithRedisHanging({});
+  assert.doesNotMatch(unguarded.printed, /cache breaker/, 'server.mjs without REDIS_GUARD=true must use Redis exactly as before');
+  assert.equal(unguarded.gets, 10, 'and each read asks Redis');
 });

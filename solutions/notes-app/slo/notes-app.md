@@ -8,7 +8,7 @@ People open a note or a list of notes, and save changes. A failed read for a min
 
 ## Service level indicators
 
-1. **Availability:** the proportion of API requests (every route but `/health`) answered without a 5xx. Measured at the app, from the count of Chapter 11's `http.server.request.duration` histogram by `http.response.status_code`. A 503 from Chapter 28's load shedder counts as bad: the user didn't get an answer. A 429 from Chapter 27's rate limiter counts as good: the client went over its own limit. A request the client abandoned has no status, and counts as good: most are people who navigated away, which is no failure of the app.
+1. **Availability:** the proportion of requests (all but `/health`) answered without a 5xx. Static files and unknown paths count too, as good requests, so they thin out the errors a little. They have no `http.route`, but neither does a request that fails at sign-in, so the rules can't leave them out by route. Measured at the app, from the count of Chapter 11's `http.server.request.duration` histogram by `http.response.status_code`. A 503 from Chapter 28's load shedder counts as bad: the user didn't get an answer. A 429 from Chapter 27's rate limiter counts as good: the client went over its own limit. A request the client abandoned has no status, and counts as good: most are people who navigated away, which is no failure of the app.
 2. **Latency:** the proportion of `GET /notes/:id` requests answered in 250 ms or less, from the same histogram's 0.25-second bucket.
 
 ## Objectives

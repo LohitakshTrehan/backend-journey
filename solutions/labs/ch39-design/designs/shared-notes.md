@@ -34,7 +34,7 @@ This doc covers sharing a note with named users, editing it from several people 
 
 - `POST /notes/:id/shares` shares a note with a user by email, as an editor or a viewer; `DELETE /notes/:id/shares/:userId` takes it back. Only the note's owner can do either.
 - An editor or viewer opens a shared note and receives every change live; an editor's changes reach everyone else's open copy.
-- `PATCH /notes/:id` refuses a shared note with a 409 that points to the collaboration service, so a shared note's text has one writer.
+- `PATCH /notes/:id` refuses a change to a shared note's body with a 409 that points to the collaboration service, so its text has one writer. It still changes the title and the tags, for the note's owner only, as before; the others see the change when they next open the note.
 - A device that edited offline sends its changes on reconnect, and every copy converges to the same text.
 - Removing a share closes that user's open connections to the note within 5 seconds.
 
@@ -151,7 +151,7 @@ The owner merges edits in memory and writes the whole note every few seconds.
 
 ### Security and privacy
 
-- The owner keeps each open note's share list in memory, so it checks every socket message without a query. Removing a share publishes a message to the note's owner through Redis pub/sub, as in Chapter 31, and the owner updates the list and closes that user's sockets within 5 seconds, whether they were sending or only receiving.
+- The owner copy keeps each open note's share list in memory, so it checks every socket message without a query. Removing a share publishes a message to that copy through Redis pub/sub, as in Chapter 31, and the copy updates the list and closes that user's sockets, whether they were sending or only receiving. Pub/sub delivers at most once, and a copy that's cut off from Redis for a moment misses the message. So each copy also rereads the shares of all its open notes every 4 seconds, in one query: a removal takes effect within 5 seconds even when its message is lost.
 - The collaboration token is short-lived and names one note: a leaked token can open a socket only within its minute, and that socket lasts until the share is removed.
 - Edits record their author. Deleting an account replaces its id with a placeholder in old edits, and the edit log keeps only 30 days (Ref: DDIA: chapter 12 page 533-543).
 

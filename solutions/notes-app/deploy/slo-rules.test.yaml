@@ -10,14 +10,15 @@ group_eval_order:
   - notes-slo-ratios
   - notes-slo-alerts
 tests:
-  # 600 requests a minute for 8 hours, then a full outage from minute 480 to 510, then all good again.
-  # 429s are answers the SLO counts as good, and /health isn't part of it.
+  # 600 requests a minute for 8 hours, then a full outage from minute 480 to 510, then all good again,
+  # but for 2 failures a minute: 0.3%, a burn rate of 3, below both pages' limits. 429s are answers the
+  # SLO counts as good, and /health isn't part of it.
   - interval: 1m
     input_series:
       - series: 'http_server_request_duration_seconds_count{http_route="/notes/:id", http_response_status_code="200"}'
         values: '0+600x480 288000x29 288600+600x120'
       - series: 'http_server_request_duration_seconds_count{http_route="/notes/:id", http_response_status_code="500"}'
-        values: '0x480 600+600x29 18000x120'
+        values: '0x480 600+600x29 18002+2x119'
       - series: 'http_server_request_duration_seconds_count{http_route="/notes/:id", http_response_status_code="429"}'
         values: '0+30x631' # rate-limited: not an error of the app
       - series: 'http_server_request_duration_seconds_count{http_route="/health", http_response_status_code="503"}'
@@ -37,8 +38,8 @@ tests:
               severity: page
             exp_annotations:
               summary: The notes app is spending its error budget fast
-      # Ten minutes after the errors stop, the fast window has cleared, but six hours with 5% of
-      # the budget gone, and errors in the last 30 minutes, still page.
+      # Ten minutes after the outage, the fast window has cleared, but six hours with 5% of the budget
+      # gone, and the outage in the last 30 minutes, still page. The ticket is open beside the page.
       - eval_time: 520m
         alertname: NotesErrorBudgetBurn
         exp_alerts:
@@ -46,6 +47,13 @@ tests:
               severity: page
             exp_annotations:
               summary: The notes app is spending its error budget fast
+      - eval_time: 520m
+        alertname: NotesErrorBudgetTicket
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+            exp_annotations:
+              summary: The notes app is spending its error budget faster than it earns it
       # 25 minutes after, the last 30 minutes still hold 5 minutes of errors: still a page.
       - eval_time: 535m
         alertname: NotesErrorBudgetBurn
@@ -54,7 +62,8 @@ tests:
               severity: page
             exp_annotations:
               summary: The notes app is spending its error budget fast
-      # 35 minutes after, both short windows are clean: the page stops.
+      # 35 minutes after, both short windows burn at 3, below their limits: the page stops, although the
+      # hour and the six hours still burn far above them.
       - eval_time: 545m
         alertname: NotesErrorBudgetBurn
         exp_alerts: []
@@ -67,14 +76,15 @@ tests:
             exp_annotations:
               summary: The notes app is spending its error budget faster than it earns it
 
-  # The same 30-minute outage, then eight hours of good traffic. The last three days still burn far
-  # faster than 1, but once the outage leaves the 6-hour window, the ticket stops.
+  # The same 30-minute outage at ten times the traffic, then eight hours in which 0.05% of requests fail.
+  # The last three days still burn far faster than 1, but once the outage leaves the 6-hour window, that
+  # one burns at 0.5, and the ticket stops.
   - interval: 1m
     input_series:
       - series: 'http_server_request_duration_seconds_count{http_route="/notes/:id", http_response_status_code="200"}'
-        values: '0+600x480 288000x29 288600+600x480'
+        values: '0+6000x480 2880000x29 2885997+5997x480'
       - series: 'http_server_request_duration_seconds_count{http_route="/notes/:id", http_response_status_code="500"}'
-        values: '0x480 600+600x29 18000x480'
+        values: '0x480 6000+6000x29 180003+3x480'
     alert_rule_test:
       - eval_time: 860m
         alertname: NotesErrorBudgetTicket
@@ -238,22 +248,23 @@ tests:
             exp_annotations:
               summary: The notes app is spending its error budget faster than it earns it
 
-  # Three good days, then 12 hours at a burn rate of 2. The last six hours burn at 2, but the last
-  # three days only at about 0.33: no ticket yet.
+  # Three good days, then 30 hours at a burn rate of 2. The last six hours burn at 2, but the last
+  # three days only at about 0.83: no ticket yet.
   - interval: 5m
     input_series:
       - series: 'http_server_request_duration_seconds_count{http_route="/notes", http_response_status_code="200"}'
-        values: '0+50000x864 43249900+49900x143'
+        values: '0+50000x864 43249900+49900x359'
       - series: 'http_server_request_duration_seconds_count{http_route="/notes", http_response_status_code="500"}'
-        values: '0x864 100+100x143'
+        values: '0x864 100+100x359'
     alert_rule_test:
-      - eval_time: 5040m
+      - eval_time: 6115m
         alertname: NotesErrorBudgetTicket
         exp_alerts: []
 
   # After six hours of good traffic, a four-minute burst in which 30% of requests fail, a burn rate of
-  # 300. The last hour burns at 20 and the last 5 minutes far faster: a page. Six minutes after the
-  # burst, the 5-minute window is clean, so the page stops; six hours have spent too little to page.
+  # 300. The last hour burns at 20 and the last 5 minutes far faster: a page. Three minutes after the
+  # burst, the last 5 minutes still hold its end, and the page is still on. Six minutes after, the
+  # 5-minute window is clean, so the page stops; six hours have spent too little to page.
   - interval: 1m
     input_series:
       - series: 'http_server_request_duration_seconds_count{http_route="/notes", http_response_status_code="200"}'
@@ -268,6 +279,71 @@ tests:
               severity: page
             exp_annotations:
               summary: The notes app is spending its error budget fast
+      - eval_time: 367m
+        alertname: NotesErrorBudgetBurn
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: The notes app is spending its error budget fast
+      - eval_time: 370m
+        alertname: NotesErrorBudgetBurn
+        exp_alerts: []
+
+  # The same kind of burst, seen every 10 seconds instead of every minute: 5 minutes and 20 seconds
+  # after its last failure, the 5-minute window is clean, and the page has stopped.
+  - interval: 10s
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{http_route="/notes", http_response_status_code="200"}'
+        values: '0+100x2160 216070+70x21 217640+100x40'
+      - series: 'http_server_request_duration_seconds_count{http_route="/notes", http_response_status_code="500"}'
+        values: '0x2160 30+30x21 660x40'
+    alert_rule_test:
+      - eval_time: 366m
+        alertname: NotesErrorBudgetBurn
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: The notes app is spending its error budget fast
+      - eval_time: 369m
+        alertname: NotesErrorBudgetBurn
+        exp_alerts: []
+
+  # After five hours of good traffic, 2% of requests fail for 70 minutes, a burn rate of 20. Half of them
+  # fail at sign-in, before Express picks a route, so they have no http_route: they count like the
+  # others. Without them, the burn rate would be 10, and nobody would be paged.
+  - interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{http_route="/notes", http_response_status_code="200"}'
+        values: '0+1000x300 300980+980x69'
+      - series: 'http_server_request_duration_seconds_count{http_route="/notes", http_response_status_code="500"}'
+        values: '0x300 10+10x69'
+      - series: 'http_server_request_duration_seconds_count{http_response_status_code="500"}'
+        values: '0x300 10+10x69'
+    alert_rule_test:
+      - eval_time: 370m
+        alertname: NotesErrorBudgetBurn
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: The notes app is spending its error budget fast
+
+  # After five hours of good traffic, 10 of every 1,000 requests fail for 70 minutes, a burn rate of 10.
+  # 340 more were abandoned by their clients, so they have no status, and 350 were rate-limited: both
+  # count as good requests. Leave either out, and the rate would pass 14.4. No page.
+  - interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{http_route="/notes", http_response_status_code="200"}'
+        values: '0+1000x300 300300+300x69'
+      - series: 'http_server_request_duration_seconds_count{http_route="/notes", http_response_status_code="500"}'
+        values: '0x300 10+10x69'
+      - series: 'http_server_request_duration_seconds_count{http_route="/notes", error_type="aborted"}'
+        values: '0x300 340+340x69'
+      - series: 'http_server_request_duration_seconds_count{http_route="/notes", http_response_status_code="429"}'
+        values: '0x300 350+350x69'
+    alert_rule_test:
       - eval_time: 370m
         alertname: NotesErrorBudgetBurn
         exp_alerts: []
