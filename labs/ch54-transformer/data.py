@@ -1,9 +1,9 @@
 """Chapter 54's data: this book's own text, as characters or as Chapter 40's BPE tokens. Complete.
 
 The corpus is every Markdown file under book/ except ERRATA.md, read from this repository. Six
-chapters, one from each part, are held out for validation: whole documents, so no window of text
-seen in training overlaps one used to measure it (Chapter 50's leaks). The book grows as you read
-it, so your corpus may be larger than the chapter's.
+chapters, one from each of Parts I to VI, are held out for validation: whole documents, so no window
+of text seen in training overlaps one used to measure it (Chapter 50's leaks). The book grows as you
+read it, so your corpus may be larger than the chapter's.
 """
 
 import hashlib

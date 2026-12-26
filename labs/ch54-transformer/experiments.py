@@ -29,7 +29,7 @@ import torch
 import torch.nn.functional as F
 
 from attention import attention, causal_mask
-from data import BPETokenizer, CharTokenizer, read_book, split_documents
+from data import VALIDATION, BPETokenizer, CharTokenizer, read_book, split_documents
 from model import TinyGPT, generate
 from train import Config, estimate_loss, train
 
@@ -67,8 +67,8 @@ def data():
     for name, text in [("Training", train_text), ("Validation", val_text)]:
         n_bpe = len(bpe.encode(text))
         rows.append([name, f"{len(text):,}", f"{len(text.encode('utf-8')):,}", f"{n_bpe:,}", f"{len(text) / n_bpe:.2f}"])
-    print(f"{len(docs)} documents; validation holds {sum(1 for p, _ in docs if pathlib.Path(p).name.startswith(('04-', '12-', '21-', '33-', '44-', '50-')))}: "
-          f"{', '.join(p for p, _ in docs if pathlib.Path(p).name.startswith(('04-', '12-', '21-', '33-', '44-', '50-')))}\n")
+    held_out = [p for p, _ in docs if pathlib.Path(p).name.startswith(VALIDATION)]
+    print(f"{len(docs)} documents; validation holds {len(held_out)}: {', '.join(held_out)}\n")
     table(["Split", "Characters", "Bytes", "BPE tokens", "Characters per token"], rows)
     print(f"{chars.vocab_size} distinct characters in training (with id 0 for any other); {unseen} validation "
           f"characters are new. BPE: {bpe.vocab_size} tokens, {len(bpe.merges)} merges, trained in {seconds:.0f} s "

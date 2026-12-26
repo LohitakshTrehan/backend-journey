@@ -27,6 +27,13 @@ def test_out_size():
         out_size(2, 5)
     with pytest.raises(ValueError):
         out_size(2, 3)  # (2 - 3) // 1 + 1 = 0 positions: no room for even one
+    try:
+        got = out_size(2, 3, stride=2)
+    except ValueError:
+        got = None
+    assert got is None, (
+        f"a kernel of 3 doesn't fit an input of 2 at any stride, so raise ValueError: got {got}. Round down with //: "
+        "-1 // 2 is -1, where int(-1 / 2) is 0")
 
 
 def test_im2col_layout():

@@ -79,7 +79,7 @@ def test_generate_samples_with_its_settings():
     assert generate(flat, [7, 3], 10, temperature=0)[2:] == [0] * 10, "temperature 0 is argmax: the first of a tie, no draw"
 
 
-def test_generate_uses_the_cache_and_evaluation_mode():
+def test_generate_uses_the_cache_and_evaluation_mode(on_gpu):
     model = small_model(2)
     lengths = []
     real = model.forward
@@ -104,3 +104,13 @@ def test_generate_uses_the_cache_and_evaluation_mode():
     assert generate(noisy, [1, 2], 12, temperature=0) == generate(noisy, [1, 2], 12, temperature=0), (
         "generate in evaluation mode: dropout off, so greedy decoding is repeatable")
     assert noisy.training, "generate puts the model back in the mode it was in, as estimate_loss does"
+    noisy.eval()
+    generate(noisy, [1, 2], 2, temperature=0)
+    assert not noisy.training, "a model in evaluation mode stays in it"
+    assert generate(noisy, [1, 2], 0) == [1, 2], "no new tokens: the prompt alone"
+    long = [t % 40 for t in range(3, 33)]
+    for use_cache in (True, False):
+        assert generate(noisy, long, 3, temperature=0, use_cache=use_cache) == by_hand(noisy, long, 3, 0, 0, 1.0, 0), (
+            "a prompt of 30 tokens in a window of 24: the model reads its last 24")
+        remote = on_gpu(vocab_size=40, block_size=24, n_layer=2, n_head=2, n_embd=16).to("meta")
+        assert generate(remote, [1, 2, 3], 3, temperature=0, use_cache=use_cache) == [1, 2, 3, 0, 0, 0]

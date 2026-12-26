@@ -64,14 +64,20 @@ def test_the_model():
         b, _ = model(changed)
     assert torch.allclose(a[0, :6], b[0, :6], atol=1e-6), "logits at positions 0 to 5 can't see tokens 6 to 9"
     assert not torch.allclose(a[0, 6:], b[0, 6:])
-    with torch.no_grad():
-        h = model.tok(idx) + model.pos(torch.arange(10))
-        for block in model.blocks:
-            h = block(h)
-        assert torch.allclose(a, model.head(model.ln_f(h)), atol=1e-6), (
-            "token embeddings plus position vectors, the blocks, the final layer norm, then the output layer")
-    with pytest.raises(ValueError):
-        model(torch.zeros(1, 17, dtype=torch.long))
+    for positions in ("learned", "sinusoidal", "none"):
+        torch.manual_seed(2)
+        model = TinyGPT(vocab_size=30, block_size=16, n_layer=2, n_head=2, n_embd=16, positions=positions).eval()
+        with torch.no_grad():
+            h = model.tok(idx)
+            vectors = model.position_vectors(0, 10, idx.device)
+            h = h if vectors is None else h + vectors
+            for block in model.blocks:
+                h = block(h)
+            assert torch.allclose(model(idx)[0], model.head(model.ln_f(h)), atol=1e-6), (
+                f"{positions}: token embeddings plus position vectors (when not None), the blocks, the final "
+                "layer norm, then the output layer")
+        with pytest.raises(ValueError):
+            model(torch.zeros(1, 17, dtype=torch.long))
     for positions in ("learned", "sinusoidal"):
         # the meta device stands in for the Mac's GPU: a mask made on the CPU fails here, as it would on MPS
         remote = TinyGPT(40, block_size=24, n_layer=2, n_head=2, n_embd=16, positions=positions).to("meta").eval()
@@ -117,6 +123,10 @@ def test_dropout_where_it_belongs(monkeypatch):
     model.eval()
     model(idx)
     assert rates == [0.0, 0.0], "in evaluation mode, dropout_p is 0"
+    cache = KVCache(model.n_layer)
+    model(idx[:, :5], cache=cache)
+    model(idx[:, 5:6], cache=cache)
+    assert rates == [0.0] * 6, "in evaluation mode, dropout_p is 0 with a cache too"
 
 
 def test_the_first_loss_is_a_uniform_guess():

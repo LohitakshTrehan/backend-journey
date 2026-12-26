@@ -23,10 +23,10 @@ Order of work: the clarity reviews of all three groups and Chapter 40's technica
 
 - [x] Baseline: starting states (53 fails 21 of 21, 54 19 of 22), references three ways
 - [x] Reviewers started: 53 and 54 apart, and one for clarity
-- [ ] Chapter 53: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
-- [ ] Chapter 54: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed (retrained and requoted only if a fix changed its training or numbers)
-- [ ] Group B clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
-- [ ] Group B rerun: every count as AGENTS.md lists, every Break it reproduced
+- [x] Chapter 53: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
+- [x] Chapter 54: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed (no fix changed its training or numbers, so nothing was retrained)
+- [x] Group B clarity review (53: 29 terms, 17 passages; 54: 17 and 13): every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
+- [x] Group B rerun: every count as AGENTS.md lists, every Break it reproduced
 
 ## Group C: Chapters 49 to 52, then 40
 

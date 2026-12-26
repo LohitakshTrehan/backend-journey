@@ -1,9 +1,11 @@
 """Chapter 53's training loop: epochs, evaluation, early stopping and checkpoints you can resume."""
 
 import dataclasses
+import errno
 import math
 import os
 import pathlib
+import sys
 import time
 
 import torch
@@ -112,12 +114,28 @@ class EarlyStopping:
         raise NotImplementedError("load_state_dict: not written yet (Step 6)")
 
 
+def to_disk(fd):
+    """Makes the disk keep what was written to fd, an open file or folder. Complete.
+
+    On a Mac, fsync stops at the drive's own cache, and a power cut can lose what's in it (Chapter
+    16). F_FULLFSYNC goes on to the disk itself. A network share may not support it: fsync has to do.
+    """
+    os.fsync(fd)
+    if sys.platform == "darwin":
+        import fcntl
+        try:
+            fcntl.fcntl(fd, fcntl.F_FULLFSYNC)
+        except OSError as e:
+            if e.errno != errno.ENOTSUP:
+                raise
+
+
 def write_atomically(path, obj):
     """torch.save(obj) to path, so that a crash or a power cut partway leaves the old file whole.
     Complete.
 
-    Write a temporary file beside path, flush it and fsync it to the disk, rename it over path, then
-    fsync the folder, so the rename itself survives a power cut too (Chapter 37's writeAtomically
+    Write a temporary file beside path, flush it and sync it with to_disk, rename it over path, then
+    sync the folder, so the rename itself survives a power cut too (Chapter 37's writeAtomically
     does the same). A rename alone is atomic if the process dies, but after a power cut the new name
     could point at data that never reached the disk. A failed write removes its temporary file.
     """
@@ -127,14 +145,14 @@ def write_atomically(path, obj):
         with open(tmp, "wb") as f:
             torch.save(obj, f)
             f.flush()
-            os.fsync(f.fileno())
+            to_disk(f.fileno())
         os.replace(tmp, path)
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
     folder = os.open(path.parent, os.O_RDONLY)
     try:
-        os.fsync(folder)
+        to_disk(folder)
     finally:
         os.close(folder)
 
@@ -170,7 +188,8 @@ def fit(model, train, val, config, checkpoint_dir, device="cpu", resume=False, l
     differs from dataclasses.asdict(config), raise ValueError naming the fields that differ (a
     resume continues the same run; a changed one would mix two schedules); otherwise load it, log
     `resumed after epoch N` (N the epoch it saved), and continue after that epoch; a run that had
-    already stopped early trains no more. With resume and no last.pt, start from epoch 1.
+    already stopped early trains no more. With resume and no last.pt, start from epoch 1. Without
+    resume, delete a last.pt that an older run left, or a crash in the first epoch would resume that run.
 
     For each epoch e, counting from 1: seed = epoch_seed(config.seed, e); call torch.manual_seed(seed)
     (dropout draws from torch's global state); make the training loader with make_loader(...,
