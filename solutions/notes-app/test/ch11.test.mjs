@@ -26,8 +26,8 @@ function parse(line) {
 }
 
 // Polls until find() returns something, because spans and log lines are written as a response finishes.
-async function waitFor(find, what) {
-  for (let i = 0; i < 200; i++) {
+async function waitFor(find, what, ms = 2_000) {
+  for (const end = performance.now() + ms; performance.now() < end;) {
     const found = find();
     if (found) return found;
     await sleep(10);
@@ -242,14 +242,18 @@ async function runServer(t, endpoint) {
   t.after(() => child.kill('SIGKILL'));
   let output = '';
   for (const stream of [child.stdout, child.stderr]) stream.on('data', (chunk) => { output += chunk; });
-  await waitFor(() => output.includes('listening on port'), `server.mjs to start: ${output}`);
+  // On a busy machine, loading telemetry can take seconds. A server that ended won't start, so say so at once.
+  await waitFor(() => {
+    assert.equal(child.exitCode, null, `server.mjs ended before it was listening:\n${output}`);
+    return output.includes('listening on port');
+  }, 'server.mjs to start', 10_000);
   await fetch(`http://127.0.0.1:${PORT}/health`);
   child.kill('SIGTERM');
   const [code] = await once(child, 'exit');
   return { code, output };
 }
 
-test('a traceparent header continues the caller\'s trace', { timeout: 20_000 }, async (t) => {
+test('a traceparent header continues the caller\'s trace', { timeout: 40_000 }, async (t) => {
   const { url, otel, lines } = await startApp(t);
   const traceId = '4bf92f3577b34da6a3ce929d0e0e4736';
   const parentId = '00f067aa0ba902b7';

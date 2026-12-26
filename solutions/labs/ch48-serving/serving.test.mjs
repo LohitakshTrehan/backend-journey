@@ -373,4 +373,9 @@ test("the worked estimate's numbers are what your plan says", () => {
   const rows = check(readFileSync(new URL('./estimates/million-users.md', import.meta.url), 'utf8'));
   assert.equal(rows.length, 6);
   for (const r of rows) assert.ok(r.ok, `${r.name}: the document says ${r.claimed}, your plan says ${r.computed}`);
+  // 10 questions a second: 9 and 11 are exactly 10% off, which passes.
+  const inputs = { onlineUsers: 1200, secondsBetweenQuestions: 120, promptTokens: 80, outputTokens: 20, tokensPerSecond: 25 };
+  const claims = (questionsPerSecond) => check(`\`\`\`json\n${JSON.stringify({ inputs, claims: { questionsPerSecond } })}\n\`\`\``)[0];
+  for (const claimed of [9, 11]) assert.ok(claims(claimed).ok, `check.mjs refused ${claimed}, exactly 10% off 10`);
+  for (const claimed of [8.99, 11.01]) assert.ok(!claims(claimed).ok, `check.mjs accepted ${claimed}, more than 10% off 10`);
 });
