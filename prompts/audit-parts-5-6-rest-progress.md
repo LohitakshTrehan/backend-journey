@@ -17,7 +17,7 @@ Order of work: the clarity reviews of all three groups and Chapter 40's technica
 - [x] Chapter 45: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [x] Chapter 48 (its first audit): sources, numbers, Break its, Hard problem answers and pictures checked; findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [x] Group A clarity review (42: 14 terms, 13 passages; 44: 10 and 9; 45: 17 and 9; 48: 12 and 18): every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
-- [ ] Group A rerun: every count as AGENTS.md lists, every Break it reproduced
+- [x] Group A rerun: every count as AGENTS.md lists, every Break it reproduced
 
 ## Group B: Chapters 53 and 54
 
@@ -44,4 +44,6 @@ Order of work: the clarity reviews of all three groups and Chapter 40's technica
 
 - [x] ERRATA's section "Parts V and VI, the other eleven chapters, on 2026-12-26", after the first prompt's, naming the chapters done and not done
 - [x] AGENTS.md labs' descriptions, counts and Progress updated
-- [ ] Report to the owner, with the clarity counts per chapter and any decisions to ask
+- [x] Report to the owner, with the clarity counts per chapter and any decisions to ask
+
+Complete on 2026-12-26: nothing is left for a later session. The last rerun used the two pushed branches: every starting state failed and every reference passed as AGENTS.md lists, and the notes app passed 309 with `VECTOR_TESTS=1` (24 skipped), one file at a time and at `--test-concurrency=7`. Four follow-ups in chapters outside this audit wait for the owner's answer: see AGENTS.md, "Pending for the owner".
