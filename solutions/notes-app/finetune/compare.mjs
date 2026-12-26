@@ -9,7 +9,11 @@
 //   DATABASE_URL=postgres://localhost/notes_dev SEARCH_DATABASE_URL=postgres://localhost/notes_search \
 //   VECTORS_DATABASE_URL=postgres://postgres:dev@localhost:5442/notes_vectors OWNER_EMAIL=corpus@example.com \
 //   WAY=long MODEL_PROVIDER=openai MODEL_NAME=default_model MODEL_LABEL=gemma-3-1b \
-//   JUDGE_PROVIDER=ollama JUDGE_MODEL=gemma4:e4b-it-q4_K_M node finetune/compare.mjs
+//   JUDGE_PROVIDER=openai JUDGE_URL=http://localhost:11434 JUDGE_REASONING_EFFORT=none \
+//   JUDGE_MODEL=gemma4:e4b-it-q4_K_M node finetune/compare.mjs
+//
+// The judge goes through the OpenAI-format adapter too, which sends temperature 0: Chapter 41's Ollama
+// adapter sends none, and the same answer could get another grade on the next run.
 //
 // It writes finetune/runs/knowledge-<time>-<way>-<model>.json after every question; EVERY and LIMIT
 // choose questions as in Chapter 44's run.
@@ -86,7 +90,7 @@ export async function answerPrompted({ way, items, model, documents = [], bestSo
       let prompt;
       if (way === 'plain') prompt = plainPrompt(item.question);
       else {
-        const chapters = chaptersFor(item, { documents, bestSource: item.gold.length ? null : await bestSourceOf(item) });
+        const chapters = chaptersFor(item, { documents, bestSource: item.gold.length ? null : await withRetries(() => bestSourceOf(item), retry) });
         record.chapters = chapters.map((c) => c.source);
         prompt = longPrompt(item.question, chapters);
       }
@@ -105,7 +109,8 @@ export async function answerPrompted({ way, items, model, documents = [], bestSo
 }
 
 // Grades each answer for correctness. A RAG record with no evidence refused without a model call: it
-// needs no judge. goldTextOf(item) resolves to the text of its gold passages' chunks.
+// needs no judge. goldTextOf(item) resolves to the text of its gold passages' chunks. A judge that fails,
+// even after retries, or never gives a verdict that can be read, sets judgeError.
 export async function judgeAll({ records, items, judge, goldTextOf = async () => [], price = { input: 0, output: 0 }, retry = {}, onRecord = () => {} }) {
   const byId = new Map(items.map((i) => [i.id, i]));
   for (const record of records) {
@@ -116,6 +121,7 @@ export async function judgeAll({ records, items, judge, goldTextOf = async () =>
       const { verdict, usage } = await withRetries(() => judge.judge({ question: item.question, reference: item.reference ?? null, passages, answer: record.answer }), retry);
       record.verdict = verdict;
       record.judgeCostMicros = costMicros(usage, price);
+      if (!verdict) record.judgeError = 'unreadable: no try gave a verdict';
     } catch (err) {
       record.judgeError = `${err.code ?? err.name}: ${err.message}`;
     }
@@ -128,18 +134,22 @@ const share = (list, test) => (list.length ? list.filter(test).length / list.len
 
 // A knowledge run's summary. An answerable question is correct when the judge says yes, and partly
 // when it says partly; a question counts as refused when the pipeline found no evidence or the judge
-// says it refused. Shares are of the questions that ran; a question that failed counts in `failed`.
+// says it refused. Shares are of the questions that ran, and correct and partly are null when no answer
+// was graded. A question that failed to run, or whose answer the judge failed to grade, counts only in
+// `failed`: an answer nobody graded isn't a wrong one.
 export function summarizeKnowledge(records) {
-  const ran = records.filter((r) => !r.error);
+  const failed = (r) => r.error || r.judgeError;
+  const ran = records.filter((r) => !failed(r));
+  const graded = ran.some((r) => r.verdict);
   const answerable = ran.filter((r) => r.answerable);
   const offTopic = ran.filter((r) => !r.answerable);
   const refused = (r) => r.noEvidence || r.verdict?.refused === 'yes';
   return {
     questions: ran.length,
-    failed: records.filter((r) => r.error).map((r) => r.id),
+    failed: records.filter(failed).map((r) => r.id),
     judged: ran.filter((r) => r.verdict).length,
-    correct: share(answerable, (r) => r.verdict?.correct === 'yes'),
-    partly: share(answerable, (r) => r.verdict?.correct === 'partly'),
+    correct: graded ? share(answerable, (r) => r.verdict?.correct === 'yes') : null,
+    partly: graded ? share(answerable, (r) => r.verdict?.correct === 'partly') : null,
     refusedAnswerable: share(answerable, refused),
     refusedOffTopic: share(offTopic, refused),
     p50Ms: percentile(ran.map((r) => r.ms), 50),
@@ -147,7 +157,7 @@ export function summarizeKnowledge(records) {
     meanInputTokens: mean(ran.map((r) => r.usage?.inputTokens ?? null)),
     outputTokens: ran.reduce((n, r) => n + (r.usage?.outputTokens ?? 0), 0),
     costMicros: ran.reduce((n, r) => n + (r.costMicros ?? 0), 0),
-    judgeCostMicros: ran.reduce((n, r) => n + (r.judgeCostMicros ?? 0), 0),
+    judgeCostMicros: records.reduce((n, r) => n + (r.judgeCostMicros ?? 0), 0),
   };
 }
 
@@ -158,7 +168,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
   const { createRetriever } = await import('../rag/retrieve.mjs');
   const { rerankerFromEnv } = await import('../rag/env.mjs');
   const { readCorpus, chunkDocuments } = await import('../rag/ingest.mjs');
-  const { loadDataset, goldIndex } = await import('../evals/dataset.mjs');
+  const { loadDataset, goldIndex, checkStored } = await import('../evals/dataset.mjs');
   const { unload } = await import('../evals/run.mjs');
   const { modelFor } = await import('./model.mjs');
   const { createCorrectnessJudge } = await import('./correct.mjs');
@@ -180,6 +190,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
     const chunks = chunkDocuments(documents, { ownerId: owner.id });
     const sourceOf = new Map(chunks.map((c) => [c.id, c.source]));
     const gold = goldIndex(items, chunks);
+    await checkStored(items, gold, (id) => store.get(id, { ownerId: owner.id })); // the judge reads the gold chunks as stored
     const model = modelFor(env);
     const embedder = embedderFromEnv(env);
     const retrieve = createRetriever({ searchPool, vectorsPool, embedder, store });

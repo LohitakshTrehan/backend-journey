@@ -10,15 +10,15 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { GRADES } from './judge.mjs';
 import { confusionMatrix, percentAgreement, cohensKappa } from './agreement.mjs';
-import { answerHash, readLabels } from './label.mjs';
+import { labelFits, readLabels } from './label.mjs';
 
-// The pairs of grades for one criterion: yours and the judge's, for each answer both graded.
+// The pairs of grades for one criterion: yours and the judge's, for each answer both graded. When an
+// answer has several labels, the last one counts.
 export function pairs(records, labels, criterion) {
-  const byKey = new Map(labels.map((l) => [`${l.id}:${l.answerHash}`, l]));
   const mine = [];
   const judge = [];
   for (const r of records) {
-    const label = byKey.get(`${r.id}:${answerHash(r.answer)}`);
+    const label = labels.findLast((l) => labelFits(l, r));
     if (!label?.[criterion] || !r.verdict) continue;
     mine.push(label[criterion]);
     judge.push(r.verdict[criterion]);
@@ -44,6 +44,10 @@ export function calibrate(records, labels) {
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
+  if (!process.argv[2]) {
+    console.error('usage: node evals/calibrate.mjs evals/runs/<run>.json');
+    process.exit(2);
+  }
   const run = JSON.parse(await readFile(process.argv[2], 'utf8'));
   const labels = await readLabels(fileURLToPath(new URL('./labels.jsonl', import.meta.url)));
   for (const [criterion, c] of Object.entries(calibrate(run.records, labels))) {

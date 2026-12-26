@@ -2,15 +2,18 @@
 // /v1/chat/completions, streamed as server-sent events, the format mlx_lm.server, llama.cpp's server,
 // vLLM and Ollama's /v1 speak. Like Chapter 41's fake model server, it follows a script: next(...steps)
 // queues one step per request, and a request with no step left gets { kind: 'ok' }. Steps:
-//   { kind: 'ok', tokens, usage, finishReason, reasoning, noUsage, delayMs, crlf, reply, finishWithLast, usageTwice, finishBefore }
+//   { kind: 'ok', tokens, usage, finishReason, reasoning, noUsage, delayMs, crlf, reply, finishWithLast, usageTwice, finishBefore, holdOpen }
 //       streams a role chunk, then each token as a delta (a reasoning step first sends each of its
-//       pieces as delta.reasoning), then a chunk with finish_reason (unless finishReason is null), then
-//       a usage chunk with empty choices (only when the request asked for it and noUsage isn't set), then
-//       data: [DONE]. usage is { input, output, cached, reasoning }; reply(body) may return the tokens
-//       from the request body instead. finishWithLast sends the last token in the chunk that carries
-//       finish_reason, as vLLM does; usageTwice sends an early usage chunk (1 and 1) before the real one;
-//       finishBefore sends a chunk with that finish_reason before the real one
-//   { kind: 'status', status, retryAfter, body }   answers with that status and an error body
+//       pieces as delta.reasoning and delta.reasoning_content, the two names servers use), then a chunk
+//       with finish_reason (unless finishReason is null), then a usage chunk with empty choices (only
+//       when the request asked for it and noUsage isn't set), then data: [DONE]. usage is { input,
+//       output, cached, reasoning }; reply(body) may return the tokens from the request body instead.
+//       finishWithLast sends the last token in the chunk that carries finish_reason, as vLLM does;
+//       usageTwice sends an early usage chunk (1 and 1) before the real one; finishBefore sends a chunk
+//       with that finish_reason before the real one; holdOpen keeps the connection open after data:
+//       [DONE]
+//   { kind: 'status', status, retryAfter, body }   answers with that status and an error body (cutBody: a
+//                                                  body that breaks off)
 //   { kind: 'error-chunk', after }                 `after` tokens, then a chunk with an "error" field
 //   { kind: 'eof', after, finish, usage }          `after` tokens (then a finish_reason chunk, with finish,
 //                                                  and a usage chunk, with usage), then ends the response
@@ -53,6 +56,11 @@ export async function startFakeOpenAiServer() {
       const headers = { 'content-type': 'application/json' };
       if (step.retryAfter !== undefined) headers['retry-after'] = String(step.retryAfter);
       record.finished = true;
+      if (step.cutBody) {
+        res.writeHead(step.status, { ...headers, 'content-length': 500 }).write('{"error":');
+        await sleep(10);
+        return res.socket.destroy();
+      }
       return res.writeHead(step.status, headers).end(JSON.stringify(step.body ?? { error: { message: `fake error ${step.status}`, type: 'server_error' } }));
     }
     if (step.kind === 'hang') return;
@@ -64,7 +72,7 @@ export async function startFakeOpenAiServer() {
     const tokens = step.reply ? step.reply(body) : step.tokens ?? ['Hello', ' there', '.'];
     const count = step.kind === 'ok' ? tokens.length : (step.after ?? 0);
     send(chunk({ role: 'assistant', content: '' }));
-    for (const piece of step.reasoning ?? []) send(chunk({ reasoning: piece }));
+    for (const piece of step.reasoning ?? []) send(chunk({ reasoning: piece, reasoning_content: piece }));
     const together = step.kind === 'ok' && step.finishWithLast && step.finishReason !== null && count > 0;
     for (let i = 0; i < (together ? count - 1 : count); i++) {
       if (step.delayMs) await sleep(step.delayMs);
@@ -107,6 +115,7 @@ export async function startFakeOpenAiServer() {
       } });
     }
     send('[DONE]');
+    if (step.holdOpen) return;
     record.finished = true;
     res.end();
   });

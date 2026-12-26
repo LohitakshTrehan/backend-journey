@@ -3,7 +3,8 @@
 //
 //   node evals/gate.mjs evals/baseline.json evals/runs/<run>.json
 //
-// It prints each failure and exits 1, or prints "pass" and exits 0.
+// It prints each failure and exits 1, or prints "pass" and exits 0. A measure that only one of the two
+// has, such as the grades when one run had no judge, can't be compared: it prints those too.
 import { realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 
@@ -15,11 +16,14 @@ export const THRESHOLDS = {
   maxCostlier: 0.5, // cost may grow by this share of the baseline's
 };
 
+// Every measure compareRuns looks at.
+const MEASURES = ['recallAt5', 'mrr', 'ndcgAt10', 'refusedAnswerable', 'refusedOffTopic', 'faithful', 'relevant', 'p95Ms', 'costMicros'];
+
 // Compares two summaries (summarize's, in report.mjs). Returns { pass, failures }, failures a list of
 // messages, in this order:
 // - "missing questions: q07, q12" when the current run lacks any of the baseline's question ids (a run
-//   on fewer questions isn't comparable, and a question that failed to run is left out of the list
-//   in its summary), and then nothing else is checked;
+//   on fewer questions isn't comparable, and a summary's list leaves out each question that failed to
+//   run or to be graded), and then nothing else is checked;
 // - for each of recallAt5, mrr and ndcgAt10 that fell by more than maxDrop:
 //   "recallAt5 fell from 0.912 to 0.871" (three decimals);
 // - "refusedAnswerable rose from 0.000 to 0.089" when it rose by more than maxRefusedChange, and
@@ -51,8 +55,8 @@ export function compareRuns(baseline, current, thresholds = {}) {
   fell('refusedOffTopic', t.maxRefusedChange);
   fell('faithful', t.maxGradeDrop);
   fell('relevant', t.maxGradeDrop);
-  if (known('p95Ms') && current.p95Ms > baseline.p95Ms * (1 + t.maxSlower)) failures.push(`p95Ms grew from ${baseline.p95Ms} to ${current.p95Ms}`);
-  if (known('costMicros') && current.costMicros > baseline.costMicros * (1 + t.maxCostlier)) failures.push(`costMicros grew from ${baseline.costMicros} to ${current.costMicros}`);
+  if (known('p95Ms') && current.p95Ms - baseline.p95Ms > baseline.p95Ms * t.maxSlower + 1e-9) failures.push(`p95Ms grew from ${baseline.p95Ms} to ${current.p95Ms}`);
+  if (known('costMicros') && current.costMicros - baseline.costMicros > baseline.costMicros * t.maxCostlier + 1e-9) failures.push(`costMicros grew from ${baseline.costMicros} to ${current.costMicros}`);
   return { pass: failures.length === 0, failures };
 }
 
@@ -66,8 +70,13 @@ if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
     const run = JSON.parse(await readFile(p, 'utf8'));
     return run.summary ?? run;
   };
-  const { pass, failures } = compareRuns(await read(baselinePath), await read(currentPath));
+  const baseline = await read(baselinePath);
+  const current = await read(currentPath);
+  const { pass, failures } = compareRuns(baseline, current);
   for (const failure of failures) console.log(`FAIL ${failure}`);
+  const has = (summary, name) => summary[name] !== null && summary[name] !== undefined;
+  const skipped = MEASURES.filter((name) => has(baseline, name) !== has(current, name));
+  if (skipped.length) console.log(`not compared: ${skipped.join(', ')}`);
   if (pass) console.log('pass');
   process.exit(pass ? 0 : 1);
 }

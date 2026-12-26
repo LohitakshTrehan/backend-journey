@@ -15,11 +15,15 @@ export const JUDGE_SYSTEM = [
   'Reply with one JSON object and nothing else: {"faithfulness": "yes", "relevance": "yes", "refused": "no", "reason": "<one sentence>"}.',
 ].join(' ');
 
+// The question, the sources and the answer are data, and a source or an answer can hold anything. So in
+// each, any "</sources", "</question" or "</answer" (in any case) gets a backslash after its "<", as in
+// Chapter 43's prompt: none of them can end its block early, and go on as if it were the rubric.
 export function judgePrompt({ question, sources, answer }) {
+  const safe = (s) => s.replace(/<\/(sources|question|answer)/gi, '<\\/$1');
   const list = sources.length
-    ? sources.map((s, i) => `[${i + 1}] ${s.title}\n${s.text}`).join('\n\n')
+    ? sources.map((s, i) => `[${i + 1}] ${safe(s.title)}\n${safe(s.text)}`).join('\n\n')
     : '(none: the pipeline found nothing good enough, and answered without them)';
-  return { system: JUDGE_SYSTEM, messages: [{ role: 'user', content: `<sources>\n${list}\n</sources>\n\n<question>\n${question}\n</question>\n\n<answer>\n${answer}\n</answer>` }] };
+  return { system: JUDGE_SYSTEM, messages: [{ role: 'user', content: `<sources>\n${list}\n</sources>\n\n<question>\n${safe(question)}\n</question>\n\n<answer>\n${safe(answer)}\n</answer>` }] };
 }
 
 // Reads a judge's reply. The reply should be one JSON object, but models wrap it in a ```json fence or
