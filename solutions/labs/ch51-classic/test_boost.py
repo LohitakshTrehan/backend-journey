@@ -34,3 +34,7 @@ def test_each_tree_fits_what_is_left():
     default = fit_boosting(X, y, n_trees=3, max_depth=1)
     explicit = fit_boosting(X, y, n_trees=3, learning_rate=0.1, max_depth=1)
     assert np.allclose(predict_boosting(default, X), predict_boosting(explicit, X)), "learning_rate defaults to 0.1"
+    whole = np.array([0, 0, 0, 1] * 50)
+    assert np.isclose(fit_boosting(X, whole, n_trees=1).losses[0], np.var(whole)), (
+        "whole-number targets: F must be an array of floats, or the mean, 0.25, is cut to 0"
+    )

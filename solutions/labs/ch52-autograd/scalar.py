@@ -62,7 +62,8 @@ class Value:
         return out
 
     def tanh(self):
-        """tanh(self). d(tanh x)/dx = 1 - tanh(x) ** 2, which reuses the output."""
+        """tanh(self), from math.tanh: written out with exp, it overflows for x above 355.
+        d(tanh x)/dx = 1 - tanh(x) ** 2, which reuses the output."""
         t = math.tanh(self.data)
         out = Value(t, (self,), "tanh")
 
@@ -84,8 +85,9 @@ class Value:
         return out
 
     def relu(self):
-        """max(0, self). The gradient passes through where self > 0, and is 0 elsewhere (at 0 too)."""
-        out = Value(max(0.0, self.data), (self,), "relu")
+        """max(0, self). The gradient passes through where self > 0, and is 0 elsewhere (at 0 too).
+        nan must stay nan, and Python's max(0.0, nan) is 0.0: write max(nan, 0.0), which is nan."""
+        out = Value(max(self.data, 0.0), (self,), "relu")
 
         def _backward():
             self.grad += (1.0 if self.data > 0 else 0.0) * out.grad
@@ -97,7 +99,10 @@ class Value:
         """Fills in grad for every Value this one depends on.
 
         Order the graph topologically, inputs before the Values made from them, with each Value
-        once even when it's used many times. Set this Value's grad to 1, then call _backward on each
+        once even when it's used many times. Set the grad of every Value an operation made (one
+        with inputs in _prev) to 0: otherwise a second backward() through the same Values would pass
+        the first one's gradients on again. A Value you made yourself keeps its grad, so that
+        gradients add up across calls. Set this Value's grad to 1, then call _backward on each
         Value in reverse order, so a Value passes its gradient on only after every Value made from
         it has added to it. Don't recurse: a chain of thousands of operations would pass Python's
         recursion limit. Use your own stack.
@@ -116,6 +121,9 @@ class Value:
             for child in v._prev:
                 if id(child) not in seen:
                     stack.append((child, False))
+        for v in topo:
+            if v._prev:
+                v.grad = 0.0
         self.grad = 1.0
         for v in reversed(topo):
             v._backward()

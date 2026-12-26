@@ -35,6 +35,9 @@ class Tensor:
     same shape, d(output)/d(data), filled in by backward(). An operation's other input may be a
     Tensor, an array or a plain number: as_tensor wraps the last two."""
 
+    # Without this, NumPy answers array + Tensor itself, with an array of Tensors, and never asks __radd__.
+    __array_ufunc__ = None
+
     def __init__(self, data, parents=(), op=""):
         self.data = np.array(data, dtype=float)
         self.grad = np.zeros_like(self.data)
@@ -74,8 +77,14 @@ class Tensor:
 
     def __matmul__(self, other):
         """self @ other, for two 2-D arrays: (n, d) @ (d, k) gives (n, k). For out = A @ B, the
-        gradients are dA = dout @ B.T and dB = A.T @ dout: each has its input's shape."""
+        gradients are dA = dout @ B.T and dB = A.T @ dout: each has its input's shape. Raise
+        ValueError for any other number of axes: NumPy multiplies those too, but these gradients
+        would be wrong for them, sometimes without an error."""
         other = as_tensor(other)
+        if self.data.ndim != 2 or other.data.ndim != 2:
+            raise ValueError(
+                f"@ needs two 2-D arrays, not {self.shape} and {other.shape}: pass one row as X[:1], not X[0]"
+            )
         out = Tensor(self.data @ other.data, (self, other), "@")
 
         def _backward():
@@ -119,9 +128,10 @@ class Tensor:
 
     def backward(self):
         """Fills in grad for every Tensor this one depends on, as Value.backward does: a
-        topological order without recursion, this Tensor's grad set to 1, then each _backward in
-        reverse order. Only a Tensor with one element (a loss) can start it: raise ValueError for any
-        other, since its gradient would need a choice of direction."""
+        topological order without recursion, zeros in the grad of every Tensor an operation made
+        (one with inputs in _parents), this Tensor's grad set to 1, then each _backward in reverse
+        order. Only a Tensor with one element (a loss) can start it: raise ValueError for any other,
+        since a gradient is the slope of one number."""
         if self.data.size != 1:
             raise ValueError(f"backward() needs a single number, such as a loss; this has shape {self.shape}")
         topo, seen = [], set()
@@ -138,6 +148,9 @@ class Tensor:
             for parent in t._parents:
                 if id(parent) not in seen:
                     stack.append((parent, False))
+        for t in topo:
+            if t._parents:
+                t.grad = np.zeros_like(t.data)
         self.grad = np.ones_like(self.data)
         for t in reversed(topo):
             t._backward()
@@ -166,9 +179,10 @@ def cross_entropy(logits, labels):
     """Chapter 49's cross-entropy as one Tensor operation: logits (n, k), labels n class numbers.
 
     Forward: the mean of -log_softmax(logits)[row, label], computed with the max subtracted so it
-    never overflows. Backward: the logits get (softmax(logits) - one_hot(labels)) / n, times the
-    output's gradient. Doing it as one operation is faster and more stable than building it from
-    exp, sum and log.
+    never overflows, and never as the log of a softmax, which rounds to 0 for a logit far below the
+    largest. Backward: the logits get (softmax(logits) - one_hot(labels)) / n, times the output's
+    gradient. Doing it as one operation is faster and more stable than building it from exp, sum
+    and log.
     """
     labels = np.asarray(labels)
     z = logits.data - logits.data.max(axis=1, keepdims=True)

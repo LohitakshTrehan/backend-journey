@@ -50,8 +50,8 @@ class MLP:
 
 
 def zero_grad(params):
-    """Sets every parameter's grad back to zeros: backward() adds to grads, so each step starts
-    clean. Complete."""
+    """Sets every parameter's grad back to zeros: backward() adds to a parameter's grad, so each
+    step starts clean. Complete."""
     for p in params:
         p.grad = np.zeros_like(p.data)
 

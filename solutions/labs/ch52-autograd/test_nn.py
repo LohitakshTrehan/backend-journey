@@ -62,6 +62,7 @@ def test_train_takes_exactly_the_specified_steps():
     X, y = rng.standard_normal((50, 4)), rng.integers(0, 3, 50)
     model = MLP([4, 6, 3], seed=6)
     copy = torch_copy(model)
+    cross_entropy(model(X[:16]), y[:16]).backward()  # old gradients, which train must zero before its first step
     history = train(model, X, y, epochs=2, lr=0.2, batch_size=16, seed=7)
     order_rng = np.random.default_rng(7)
     opt = torch.optim.SGD(copy.parameters(), lr=0.2)
