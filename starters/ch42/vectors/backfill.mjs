@@ -3,12 +3,14 @@
 // newer event the service applied meanwhile is never overwritten, and a delete is written as a tombstone.
 //   DATABASE_URL=postgres://localhost/notes_dev VECTORS_DATABASE_URL=postgres://postgres:dev@localhost:5442/notes_vectors \
 //   EMBED_PROVIDER=ollama node vectors/backfill.mjs
+import { realpathSync } from 'node:fs';
 import pg from 'pg';
 import { readNotesSnapshot } from '../search/store.mjs';
 import { embedderFromEnv } from '../models/embeddings.mjs';
-import { migrateVectors, documentOf, toSql } from './store.mjs';
+import { checkModel, migrateVectors, documentOf, toSql } from './store.mjs';
 
 export async function backfill({ notesPool, vectorsPool, embedder, batchSize = 32, log = console.log }) {
+  await checkModel(vectorsPool, embedder.name); // or it would skip the notes another model embedded, and mix the rest in
   let notes = 0;
   const started = performance.now();
   await readNotesSnapshot(notesPool, {
@@ -42,7 +44,7 @@ export async function backfill({ notesPool, vectorsPool, embedder, batchSize = 3
   return { notes };
 }
 
-if (import.meta.filename === process.argv[1]) {
+if (process.argv[1] && import.meta.filename === realpathSync(process.argv[1])) { // also through a symbolic link
   const notesPool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
   const vectorsPool = new pg.Pool({ connectionString: process.env.VECTORS_DATABASE_URL });
   await migrateVectors(vectorsPool);

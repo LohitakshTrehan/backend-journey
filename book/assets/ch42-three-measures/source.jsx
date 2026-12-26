@@ -25,7 +25,7 @@ return <div>
 <path d={`M${X(0)} ${Y(0)}L${X(0.6)} ${Y(0.8)}`} stroke={quiet} strokeWidth='2' markerEnd='url(#near-quiet)'/>
 <path d={`M${X(0)} ${Y(0)}L${X(b.at(0))} ${Y(b.at(1))}`} stroke={accent} strokeWidth='2.5' markerEnd='url(#near-accent)'/>
 <path d={`M${X(0)} ${Y(0)}H${X(1)}`} stroke={ink} strokeWidth='2.5' markerEnd='url(#near-ink)'/>
-<text data-claude-text-id='a' x='126' y='172' fontWeight='600' fill={ink}>A</text><text x={X(b.at(0)) + 6} y={Y(b.at(1)) - 7} fontWeight='600' fill={ink}>B</text><text data-claude-text-id='query' x='128' y='326' textAnchor='middle' fontWeight='600' fill={ink}>the query</text>
+<text data-claude-text-id='a' x='126' y='172' fontWeight='600' fill={ink}>A</text><text x={X(b.at(0)) + (n > 15 && n < 19 ? -18 : 6)} y={Y(b.at(1)) - (n > 15 && n < 19 ? 4 : 7)} fontWeight='600' fill={ink}>B</text><text data-claude-text-id='query' x='128' y='326' textAnchor='middle' fontWeight='600' fill={ink}>the query</text>
 </g>
 <g data-claude-anchor='measures'>
 <text data-claude-text-id='head-a' x='595' y='102' textAnchor='end' fontWeight='600' fill={ink}>A</text><text data-claude-text-id='head-b' x='647' y='102' textAnchor='end' fontWeight='600' fill={ink}>B</text><text data-claude-text-id='head-pick' x='668' y='102' fontWeight='600' fill={ink}>Nearer</text><path d='M396 114H736M396 172H736M396 230H736' stroke={edge} strokeWidth='1'/>

@@ -12,11 +12,11 @@ Order of work: the clarity reviews of all three groups and Chapter 40's technica
 
 - [x] Baseline: starting states and references as AGENTS.md lists (42 fails 11 of 11, 44 10 of 10, 45 14 of 15, 48 19 of 19); the notes-app suite, 309 passing and 24 skipped with `VECTOR_TESTS=1`, serially and at `--test-concurrency=7`; the eleven tabs exported identical to `book/`; the four DDIA ranges rechecked
 - [x] Reviewers started: 42 alone, 44 with 45, 48 alone, and two for clarity (42 with 44 and 45, 48 with 40)
-- [ ] Chapter 42: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
+- [x] Chapter 42: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [x] Chapter 44: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [x] Chapter 45: findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
 - [x] Chapter 48 (its first audit): sources, numbers, Break its, Hard problem answers and pictures checked; findings reproduced, fixed, rerun, doc and `book/`, ERRATA, committed
-- [ ] Group A clarity review: every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
+- [x] Group A clarity review (42: 14 terms, 13 passages; 44: 10 and 9; 45: 17 and 9; 48: 12 and 18): every chapter's obscure words defined or linked, thin passages explained more, in the doc and `book/`, ERRATA, committed
 - [ ] Group A rerun: every count as AGENTS.md lists, every Break it reproduced
 
 ## Group B: Chapters 53 and 54
@@ -42,6 +42,6 @@ Order of work: the clarity reviews of all three groups and Chapter 40's technica
 
 ## Wrap-up
 
-- [ ] ERRATA's shared section "Parts V and VI, audited again on <date>", naming the chapters done and not done
-- [ ] AGENTS.md labs' descriptions, counts and Progress updated
+- [x] ERRATA's section "Parts V and VI, the other eleven chapters, on 2026-12-26", after the first prompt's, naming the chapters done and not done
+- [x] AGENTS.md labs' descriptions, counts and Progress updated
 - [ ] Report to the owner, with the clarity counts per chapter and any decisions to ask
