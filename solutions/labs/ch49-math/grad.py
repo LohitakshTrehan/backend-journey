@@ -22,9 +22,9 @@ def numeric_grad(f, x, h=1e-5):
     for i in np.ndindex(x.shape):
         old = x[i]
         x[i] = old + h
-        up = f(x)
+        up = float(f(x))  # a number, not a view: an f that returns part of x returns what x holds later
         x[i] = old - h
-        down = f(x)
+        down = float(f(x))
         x[i] = old
         grad[i] = (up - down) / (2 * h)
     return grad

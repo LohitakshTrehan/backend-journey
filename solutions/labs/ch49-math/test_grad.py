@@ -50,3 +50,8 @@ def test_numeric_grad_puts_each_element_back():
         f"df/dx0 = x1 x2 = -8, df/dx1 = x0 x2 = 6, df/dx2 = x0 x1 = -3; got {g}: "
         "restore each element before nudging the next"
     )
+    w = np.array([1.0, 2.0])
+    g = numeric_grad(lambda v: v @ w, w)
+    assert relative_error(g, [1.0, 2.0]) < 1e-8, (
+        f"the slope of v @ w at v = w is w, [1, 2]; got {g}: nudge a copy, because f may use the caller's array too"
+    )

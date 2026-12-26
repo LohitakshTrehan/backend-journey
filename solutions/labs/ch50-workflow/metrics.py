@@ -35,16 +35,20 @@ def threshold_for_precision(y, scores, target):
     """The threshold with the most recall whose precision is at least target, on these rows.
 
     A message is called spam when its score is >= the threshold. Try every distinct score as the
-    threshold; recall only falls as the threshold rises, so the answer is the lowest one whose
-    precision reaches target. Returns (threshold, precision, recall), or None when no threshold does.
+    threshold. Recall never rises with it, so the lowest one whose precision reaches target has the
+    most recall. When several thresholds share that recall, the answer is the highest of them, because
+    all it drops is ham. Returns (threshold, precision, recall), or None when none reaches target.
     """
     y = np.asarray(y)
     scores = np.asarray(scores)
+    best = None
     for t in np.unique(scores):
         p, r, _ = precision_recall_f1(y, scores >= t)
+        if best and r < best[2]:
+            break
         if p >= target:
-            return float(t), p, r
-    return None
+            best = float(t), p, r
+    return best
 
 
 def roc_curve(y, scores):

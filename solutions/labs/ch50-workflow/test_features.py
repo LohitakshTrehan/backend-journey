@@ -51,3 +51,7 @@ def test_fit_learns_only_from_what_it_is_given():
     assert set(tfidf.vocabulary_) == {"win", "a", "prize", "see", "you", "soon"}, "transform adds no terms"
     assert X.shape == (1, 6) and X.nnz == 3
     assert X.toarray().sum() > 0 and np.isclose(np.linalg.norm(X.toarray()), 1)
+    again, fresh = tfidf.fit(["see a film", "a prize"]), Tfidf().fit(["see a film", "a prize"])
+    assert again.vocabulary_ == fresh.vocabulary_ and np.allclose(again.idf_, fresh.idf_), (
+        "a second fit starts over: a vectorizer that remembers the last fold's messages leaks them into this one"
+    )

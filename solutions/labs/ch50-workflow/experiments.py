@@ -101,7 +101,9 @@ def compare(texts, y):
 
 
 def sk_fit(X, y, lam):
-    return LogisticRegression(alpha=sklearn_alpha(lam, X.shape[0]), max_iter=5000).fit(X, y)
+    """scikit-learn's fit, run until it converges. Its default, tol=1e-4, stops early at small penalties,
+    which is a penalty of its own, and where it stops depends on the machine's rounding."""
+    return LogisticRegression(alpha=sklearn_alpha(lam, X.shape[0]), tol=1e-8, max_iter=100_000).fit(X, y)
 
 
 def leaks(texts, y):

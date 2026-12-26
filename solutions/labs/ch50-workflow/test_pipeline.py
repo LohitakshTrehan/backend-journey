@@ -83,6 +83,9 @@ def test_the_report_holds_together():
     assert len(r.train) + len(r.valid) + len(r.test) == len(TEXTS)
     assert set(r.test_metrics) == {"precision", "recall", "f1", "auc"}
     assert r.test_metrics["f1"] > 0.85 and r.test_metrics["auc"] > 0.95, f"test metrics {r.test_metrics}"
+    assert run(TEXTS, LABELS, target_precision=1.01, epochs=1).threshold == 0.5, (
+        "when no threshold reaches the target, run falls back to 0.5"
+    )
     X = r.vectorizer.transform(TEXTS)
     own = fit_logreg(X[r.train], LABELS[r.train], epochs=300)
     assert np.allclose(r.model.w, own.w) and np.isclose(r.model.b, own.b), (
